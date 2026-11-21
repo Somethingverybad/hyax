@@ -1994,6 +1994,7 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
     unreadOpenRef.current = unreadAtOpen || 0;
     setUnreadMarkId(null);
     setAnchoring(unreadOpenRef.current > 0 || hasSavedPos(chatId));
+    blankLoggedRef.current = null;
     setNewBelow(0);
     setAwayFromBottom(false);
     setFreshIds(new Set());
@@ -2293,7 +2294,54 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
    *  сообщением оставалась пустота ~130 px при прокрутке в самом низу. В лог —
    *  зазор до поля ввода и хвост ленты: верх+высота, прозрачность, видимость,
    *  анимации, своё ли (msg-in-own) и черновик ли (pending-) у последних строк. */
+  /** Сообщения в ленте есть, а на экране ни одного пузыря (баг-репорт
+   *  04761ace, компьютер: «Улетели сообщения» — пустая лента при 576
+   *  сообщениях и высоте ленты 5649 px). Причину из журнала было не понять,
+   *  поэтому раз на вход в чат пишем, что с лентой: прозрачность и видимость
+   *  самой ленты и окна чата, сколько строк нарисовано, где первая и
+   *  последняя относительно окна ленты, их прозрачность и анимации. */
+  const blankLoggedRef = useRef<string | null>(null);
+  const anchoringRef = useRef(false);
+  const blankWheelRef = useRef(0);
+  const checkBlankAfterWheel = () => {
+    window.clearTimeout(blankWheelRef.current);
+    blankWheelRef.current = window.setTimeout(() => { try { checkBlank("wheel"); } catch { /* только диагностика */ } }, 500);
+  };
+  const checkBlank = (why: string) => {
+    const n = scrollRef.current, f = feedRef.current;
+    if (!n || !f || !activeRef.current || !messagesRef.current || blankLoggedRef.current === chatIdRef.current) return;
+    // Пока встаём к непрочитанному, лента прозрачна нарочно (не дольше 3 с).
+    if (anchoringRef.current && why !== "late") return;
+    const box = n.getBoundingClientRect();
+    if (box.height < 40) return;
+    const rows = Array.from(f.querySelectorAll<HTMLElement>(':scope > [id^="msg-"]'));
+    const seen = rows.some((k) => {
+      const r = k.getBoundingClientRect();
+      if (r.bottom <= box.top || r.top >= box.bottom || r.height < 1) return false;
+      const st = getComputedStyle(k);
+      return st.visibility === "visible" && +st.opacity > 0.05;
+    });
+    if (seen) return;
+    blankLoggedRef.current = chatIdRef.current;
+    const ns = getComputedStyle(n), fs = getComputedStyle(f);
+    let layer = "";
+    for (let p = n.parentElement; p && p !== document.body; p = p.parentElement) {
+      const s = getComputedStyle(p);
+      if (s.visibility !== "visible" || +s.opacity < 1 || s.transform !== "none" || s.display === "none") {
+        layer += ` ${p.className.toString().split(" ").slice(0, 3).join(".") || p.tagName}:${s.visibility[0]}o${(+s.opacity).toFixed(2)}${s.transform !== "none" ? "t" : ""}`;
+      }
+    }
+    const desc = (k?: HTMLElement) => {
+      if (!k) return "-";
+      const r = k.getBoundingClientRect(), st = getComputedStyle(k);
+      return `${Math.round(r.top - box.top)}+${Math.round(r.height)} o${(+st.opacity).toFixed(2)}${st.visibility !== "visible" ? " hid" : ""}${k.getAnimations({ subtree: true }).length ? ` a${k.getAnimations({ subtree: true }).length}` : ""}`;
+    };
+    applog.warn(`feed blank ${why}: msgs=${messagesRef.current} rows=${rows.length} hiddenRows=${hiddenRowsRef.current} top=${Math.round(n.scrollTop)} sh=${n.scrollHeight} ch=${n.clientHeight}`
+      + ` box=${Math.round(box.top)}+${Math.round(box.height)} o=${ns.opacity} v=${ns.visibility} feed=${Math.round(f.getBoundingClientRect().top - box.top)}+${Math.round(f.offsetHeight)} fo=${fs.opacity}`
+      + ` anchoring=${anchoringRef.current ? 1 : 0} windowed=${windowedRef.current ? 1 : 0} first=[${desc(rows[0])}] last=[${desc(rows[rows.length - 1])}]${layer ? ` layers:${layer}` : ""}`);
+  };
   const logTail = (why: string) => {
+    try { checkBlank(why); } catch { /* только диагностика */ }
     const n = scrollRef.current, f = feedRef.current, cs = composeRef.current;
     if (!n || !f) return;
     const end = f.lastElementChild as HTMLElement | null;
@@ -2605,6 +2653,7 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
   const unreadOpenRef = useRef(0);
   const [unreadMarkId, setUnreadMarkId] = useState<string | null>(null);
   const [anchoring, setAnchoring] = useState(false);
+  anchoringRef.current = anchoring;
   useEffect(() => {
     if (!anchoring) return;
     const t = setTimeout(() => setAnchoring(false), 3000); // страховка: ленту не прячем надолго
@@ -2714,6 +2763,7 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
   const openPosition = async (id: string) => {
     const r = await restoreChatPos(id);
     setTimeout(() => logTail("position"), 1500);
+    setTimeout(() => checkBlank("late"), 4000);
     if (r === true) { unreadOpenRef.current = 0; setAnchoring(false); feedReady(id); return; }
     // Запомненного места в ленте уже нет (история ушла дальше) — как раньше.
     if (r === false && unreadOpenRef.current === 0) { pinnedRef.current = true; goBottom(false); }
@@ -2739,6 +2789,7 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
     const snap = () => { const el = scrollRef.current; if (el && pinnedRef.current) el.scrollTop = el.scrollHeight; };
     requestAnimationFrame(() => { snap(); requestAnimationFrame(() => { snap(); logFeed("snap"); feedReady(chatIdRef.current); }); });
     setTimeout(() => logTail("open"), 1500);
+    setTimeout(() => checkBlank("late"), 4000);
   };
 
   /** После отправки (текст, медиа, стикер) — вниз, плавно. */
@@ -3665,6 +3716,7 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
     const id = chatId;
     void syncSince(id).then(() => { if (pinnedRef.current) goBottom(false); });
     setTimeout(() => logTail("reshow"), 1500);
+    setTimeout(() => checkBlank("late"), 4000);
     const t = setTimeout(() => { api.markChatAsRead(id).catch(() => {}); }, 600);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -4746,7 +4798,7 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
         className={cn("flex-1 min-h-0 flex flex-col overflow-y-auto overflow-x-hidden overscroll-contain chat-scroll px-3 md:px-7 py-4 md:py-6", wallpaper && "!bg-transparent")}
         onTouchStart={(e) => { feedTouchRef.current = true; markUserScroll(); kbSwipeRef.current = { y: e.touches[0].clientY, done: false }; }}
         onTouchMoveCapture={markUserScroll}
-        onWheel={markUserScroll}
+        onWheel={() => { markUserScroll(); checkBlankAfterWheel(); }}
         onKeyDown={markUserScroll}
         onTouchEnd={settleAfterTouch}
         onTouchCancel={settleAfterTouch}
