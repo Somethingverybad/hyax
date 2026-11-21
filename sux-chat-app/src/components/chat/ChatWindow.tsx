@@ -2336,7 +2336,20 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
       const r = k.getBoundingClientRect(), st = getComputedStyle(k);
       return `${Math.round(r.top - box.top)}+${Math.round(r.height)} o${(+st.opacity).toFixed(2)}${st.visibility !== "visible" ? " hid" : ""}${k.getAnimations({ subtree: true }).length ? ` a${k.getAnimations({ subtree: true }).length}` : ""}`;
     };
-    applog.warn(`feed blank ${why}: msgs=${messagesRef.current} rows=${rows.length} hiddenRows=${hiddenRowsRef.current} top=${Math.round(n.scrollTop)} sh=${n.scrollHeight} ch=${n.clientHeight}`
+    // Пустота ниже последнего сообщения (16.11: «смог прокрутить ниже
+    // последнего, и они поднялись за экран»): откуда лишняя высота — отступ
+    // ленты снизу, зазор между последней строкой и концом ленты, питомцы
+    // (слой внутри ленты, двигается transform) или одна огромная строка.
+    const fb = f.getBoundingClientRect();
+    const lastRow = rows[rows.length - 1];
+    const tailGap = lastRow ? Math.round(fb.bottom - lastRow.getBoundingClientRect().bottom) : -1;
+    let petBottom = -1;
+    f.querySelectorAll<HTMLElement>(":scope > .absolute *").forEach((e) => { const b = e.getBoundingClientRect().bottom - fb.top; if (b > petBottom) petBottom = Math.round(b); });
+    let tall = "";
+    let tallH = 0;
+    for (const k of rows) { const h = k.offsetHeight; if (h > tallH) { tallH = h; tall = k.id.slice(4, 12); } }
+    const extra = `pb=${ns.paddingBottom} cx=${n.style.getPropertyValue("--compose-extra") || "-"} feedH=${Math.round(fb.height)} tailGap=${tailGap} pets=${petBottom} tallest=${tall}:${tallH}`;
+    applog.warn(`feed blank ${why}: ${extra} msgs=${messagesRef.current} rows=${rows.length} hiddenRows=${hiddenRowsRef.current} top=${Math.round(n.scrollTop)} sh=${n.scrollHeight} ch=${n.clientHeight}`
       + ` box=${Math.round(box.top)}+${Math.round(box.height)} o=${ns.opacity} v=${ns.visibility} feed=${Math.round(f.getBoundingClientRect().top - box.top)}+${Math.round(f.offsetHeight)} fo=${fs.opacity}`
       + ` anchoring=${anchoringRef.current ? 1 : 0} windowed=${windowedRef.current ? 1 : 0} first=[${desc(rows[0])}] last=[${desc(rows[rows.length - 1])}]${layer ? ` layers:${layer}` : ""}`);
   };
