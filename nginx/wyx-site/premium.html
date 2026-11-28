@@ -21,65 +21,88 @@
 
   /* ── Интерактивная голографическая карта WYX Premium Pass ── */
   .pass-stage {
-    perspective: 1100px;
     display: flex; justify-content: center;
     margin: 22px auto 30px;
   }
   .holo-pass {
-    --mx: 50%; --my: 50%; --rx: 0deg; --ry: 0deg; --glare: 0;
+    --mx: 50%; --my: 50%; --bgx: 50%; --bgy: 50%; --fx: 0%; --fy: 0%; --gx: 0%; --gy: 0%; --rx: 0deg; --ry: 0deg; --glare: 0;
     position: relative; width: min(420px, 100%); aspect-ratio: 1.62 / 1;
     border-radius: 24px; padding: 22px 24px;
     display: flex; flex-direction: column; justify-content: space-between;
-    overflow: hidden; cursor: default; user-select: none;
+    overflow: hidden; isolation: isolate; cursor: pointer; user-select: none;
+    touch-action: manipulation; -webkit-tap-highlight-color: transparent;
     color: #F4FBF2;
     background:
-      radial-gradient(circle at 18% 15%, rgba(199, 249, 100, .28), transparent 52%),
-      radial-gradient(circle at 86% 82%, rgba(92, 232, 214, .26), transparent 55%),
-      linear-gradient(135deg, #17332D 0%, #244D44 46%, #1B3934 72%, #29414C 100%);
+      radial-gradient(circle at 16% 14%, rgba(199, 249, 100, .20), transparent 50%),
+      radial-gradient(circle at 88% 86%, rgba(78, 224, 204, .18), transparent 52%),
+      linear-gradient(135deg, #132A25 0%, #1E443C 48%, #16302C 100%);
     box-shadow:
-      0 22px 46px -14px rgba(17, 41, 35, .52),
-      0 0 0 1px rgba(199, 249, 100, .32) inset;
-    transform: rotateX(var(--rx)) rotateY(var(--ry)) translateZ(0);
-    transition: transform .18s cubic-bezier(.22, 1, .36, 1), box-shadow .25s ease;
+      0 22px 46px -14px rgba(10, 26, 22, .56),
+      0 0 0 1px rgba(255, 255, 255, .16) inset;
+    -webkit-transform: perspective(900px) rotateX(var(--rx)) rotateY(var(--ry)) translateZ(0);
+    transform: perspective(900px) rotateX(var(--rx)) rotateY(var(--ry)) translateZ(0);
+    transition: transform .24s cubic-bezier(.22, 1, .36, 1), box-shadow .25s ease;
     will-change: transform;
+  }
+  .holo-pass.is-tilting {
+    transition: box-shadow .25s ease;
   }
   .holo-pass:hover {
     box-shadow:
-      0 28px 58px -12px rgba(17, 41, 35, .62),
-      0 0 28px -4px rgba(199, 249, 100, .28),
-      0 0 0 1px rgba(199, 249, 100, .55) inset;
+      0 28px 58px -12px rgba(10, 26, 22, .66),
+      0 0 32px -6px rgba(199, 249, 100, .22),
+      0 0 0 1px rgba(199, 249, 100, .42) inset;
   }
-  /* Переливающаяся призматическая фольга */
-  .holo-pass::before {
-    content: ""; position: absolute; inset: -40%; pointer-events: none;
-    background: conic-gradient(
-      from 120deg at var(--mx) var(--my),
-      rgba(199, 249, 100, .38),
-      rgba(90, 242, 224, .34),
-      rgba(128, 178, 255, .30),
-      rgba(216, 148, 255, .32),
-      rgba(255, 224, 130, .30),
-      rgba(199, 249, 100, .38)
+  /* GPU-композитный призматический фольгированный перелив (плавный на iOS Safari и десктопе) */
+  .pass-foil {
+    position: absolute; inset: -65%; pointer-events: none; z-index: 1;
+    background: linear-gradient(
+      122deg,
+      rgba(199, 249, 100, 0) 14%,
+      rgba(199, 249, 100, .34) 28%,
+      rgba(86, 236, 214, .30) 40%,
+      rgba(126, 184, 255, .28) 52%,
+      rgba(208, 150, 255, .28) 64%,
+      rgba(255, 224, 140, .24) 76%,
+      rgba(199, 249, 100, 0) 88%
     );
-    mix-blend-mode: color-dodge;
-    opacity: calc(.34 + var(--glare) * .36);
-    animation: holoDrift 9s linear infinite;
+    mix-blend-mode: screen;
+    opacity: calc(.42 + var(--glare) * .42);
+    -webkit-transform: translate3d(var(--fx), var(--fy), 0);
+    transform: translate3d(var(--fx), var(--fy), 0);
     transition: opacity .25s ease;
+    will-change: transform;
   }
-  /* Точечный световой блик за курсором + тонкая сетка фольги */
-  .holo-pass::after {
-    content: ""; position: absolute; inset: 0; pointer-events: none;
-    background:
-      radial-gradient(240px circle at var(--mx) var(--my), rgba(255, 255, 255, .42), rgba(199, 249, 100, .12) 40%, transparent 72%),
-      repeating-linear-gradient(115deg, rgba(255, 255, 255, .04) 0 2px, transparent 2px 7px);
-    mix-blend-mode: overlay;
-    opacity: calc(.55 + var(--glare) * .45);
+  .holo-pass.is-idle .pass-foil {
+    animation: foilDrift 7.5s ease-in-out infinite;
+  }
+  /* Деликатный рассеянный световой блик, следящий за курсором / наклоном */
+  .pass-glare {
+    position: absolute; inset: -50%; pointer-events: none; z-index: 1;
+    background: radial-gradient(
+      circle at 50% 50%,
+      rgba(255, 255, 255, .30) 0%,
+      rgba(199, 249, 100, .12) 26%,
+      transparent 56%
+    );
+    mix-blend-mode: soft-light;
+    opacity: calc(.30 + var(--glare) * .70);
+    -webkit-transform: translate3d(var(--gx), var(--gy), 0);
+    transform: translate3d(var(--gx), var(--gy), 0);
+    transition: opacity .25s ease;
+    will-change: transform;
   }
   .pass-shine {
-    position: absolute; inset: 0; pointer-events: none;
-    background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, .22) 48%, rgba(199, 249, 100, .26) 52%, transparent 70%);
-    transform: translateX(-120%);
-    animation: passSweep 5.5s ease-in-out infinite;
+    position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 1;
+    background: linear-gradient(
+      115deg,
+      transparent 34%,
+      rgba(255, 255, 255, .14) 49%,
+      rgba(199, 249, 100, .14) 52%,
+      transparent 66%
+    );
+    transform: translateX(-130%);
+    animation: passSweep 6.5s ease-in-out infinite;
   }
   .pass-row { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .pass-brand { display: flex; align-items: center; gap: 10px; }
@@ -88,9 +111,8 @@
   .pass-chip {
     font-size: 11px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase;
     padding: 5px 11px; border-radius: 999px;
-    background: rgba(199, 249, 100, .2); color: #D9FF84;
+    background: rgba(199, 249, 100, .20); color: #D9FF84;
     border: 1px solid rgba(199, 249, 100, .45);
-    backdrop-filter: blur(8px);
   }
   .pass-mid { position: relative; z-index: 2; text-align: left; }
   .pass-holder-label { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: rgba(244, 251, 242, .62); }
@@ -109,13 +131,16 @@
   @media (max-width: 700px) { .prem-perks { grid-template-columns: 1fr; } }
   .holo-tile {
     --mx: 50%; --my: 50%; --rx: 0deg; --ry: 0deg; --glare: 0;
-    position: relative; overflow: hidden;
+    position: relative; overflow: hidden; cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
     background: var(--surface); border-radius: var(--radius); padding: 20px;
     border: 1px solid var(--divider);
     box-shadow: var(--shadow);
+    -webkit-transform: perspective(800px) rotateX(var(--rx)) rotateY(var(--ry));
     transform: perspective(800px) rotateX(var(--rx)) rotateY(var(--ry));
     transition: transform .18s cubic-bezier(.22, 1, .36, 1), border-color .22s ease, box-shadow .22s ease;
   }
+  .holo-tile.is-tilting { transition: border-color .22s ease, box-shadow .22s ease; }
   .holo-tile::before {
     content: ""; position: absolute; inset: 0; pointer-events: none;
     background:
@@ -148,37 +173,39 @@
   @media (max-width: 540px) { .plans { grid-template-columns: 1fr; } }
 
   .plan {
-    --mx: 50%; --my: 50%; --rx: 0deg; --ry: 0deg; --glare: 0;
+    --mx: 50%; --my: 50%; --bgx: 50%; --bgy: 50%; --rx: 0deg; --ry: 0deg; --glare: 0;
     position: relative; overflow: hidden; text-align: left; cursor: pointer;
     font: inherit; color: var(--fg);
     background: var(--surface3);
     border: 2px solid transparent; border-radius: 18px; padding: 16px 18px;
+    -webkit-transform: perspective(760px) rotateX(var(--rx)) rotateY(var(--ry));
     transform: perspective(760px) rotateX(var(--rx)) rotateY(var(--ry));
     transition: transform .16s cubic-bezier(.22, 1, .36, 1), border-color .2s ease, background .2s ease, box-shadow .22s ease;
   }
-  /* Голографический перелив внутри карточки тарифа */
+  .plan.is-tilting { transition: border-color .2s ease, background .2s ease, box-shadow .22s ease; }
+  /* Мягкий призматический перелив внутри карточки тарифа */
   .plan::before {
-    content: ""; position: absolute; inset: -30%; pointer-events: none;
+    content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
     background: linear-gradient(
       125deg,
-      transparent 20%,
-      rgba(199, 249, 100, .24) 36%,
-      rgba(86, 232, 214, .22) 48%,
-      rgba(176, 140, 255, .20) 58%,
-      transparent 75%
+      rgba(199, 249, 100, 0) 10%,
+      rgba(199, 249, 100, .16) 30%,
+      rgba(86, 232, 214, .15) 50%,
+      rgba(176, 140, 255, .14) 70%,
+      rgba(199, 249, 100, 0) 90%
     );
-    transform: translateX(-35%);
-    opacity: 0;
-    transition: opacity .25s ease, transform .55s ease;
+    background-size: 260% 260%;
+    background-position: var(--bgx) var(--bgy);
+    opacity: calc(var(--glare) * .9);
+    transition: opacity .25s ease;
   }
   .plan::after {
-    content: ""; position: absolute; inset: 0; pointer-events: none;
-    background: radial-gradient(190px circle at var(--mx) var(--my), rgba(255, 255, 255, .36), rgba(199, 249, 100, .14) 45%, transparent 72%);
+    content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+    background: radial-gradient(220px circle at var(--mx) var(--my), rgba(255, 255, 255, .24), rgba(199, 249, 100, .08) 45%, transparent 72%);
     opacity: var(--glare);
-    transition: opacity .2s ease;
+    transition: opacity .22s ease;
   }
   .plan:hover { border-color: rgba(114, 210, 175, .55); }
-  .plan:hover::before { opacity: .85; transform: translateX(15%); }
 
   .plan[aria-checked="true"] {
     background:
@@ -186,10 +213,10 @@
       linear-gradient(130deg, #C7F964, #4CE2C8, #8E9BFF, #D78DFF, #C7F964) border-box;
     border: 2px solid transparent;
     background-size: 100% 100%, 260% 260%;
-    animation: borderHolo 4.5s linear infinite;
-    box-shadow: 0 12px 26px -10px rgba(47, 91, 83, .38), 0 0 18px -4px rgba(199, 249, 100, .35);
+    animation: borderHolo 5s linear infinite;
+    box-shadow: 0 12px 26px -10px rgba(47, 91, 83, .34), 0 0 18px -6px rgba(199, 249, 100, .30);
   }
-  .plan[aria-checked="true"]::before { opacity: .65; animation: planGlide 4.8s ease-in-out infinite; }
+  .plan[aria-checked="true"]::before { opacity: calc(.45 + var(--glare) * .55); }
   .plan-top, .plan-price, .plan-sub { position: relative; z-index: 2; }
   .plan-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .plan-name { font-size: 15.5px; font-weight: 700; color: var(--title); }
@@ -259,17 +286,13 @@
   .form-err { margin: 12px 0 0; font-size: 13.5px; color: #d9534f; font-weight: 500; }
   .foot-note { margin-top: 14px; font-size: 12.5px; color: var(--subtle); text-align: center; }
 
-  @keyframes holoDrift {
-    0% { transform: rotate(0deg) scale(1.06); }
-    100% { transform: rotate(360deg) scale(1.06); }
+  @keyframes foilDrift {
+    0%, 100% { -webkit-transform: translate3d(-14%, -10%, 0); transform: translate3d(-14%, -10%, 0); }
+    50% { -webkit-transform: translate3d(14%, 10%, 0); transform: translate3d(14%, 10%, 0); }
   }
   @keyframes passSweep {
-    0%, 58% { transform: translateX(-130%); }
+    0%, 62% { transform: translateX(-130%); }
     100% { transform: translateX(130%); }
-  }
-  @keyframes planGlide {
-    0%, 100% { transform: translateX(-28%); }
-    50% { transform: translateX(22%); }
   }
   @keyframes borderHolo {
     0% { background-position: 0% 50%, 0% 50%; }
@@ -277,10 +300,10 @@
     100% { background-position: 0% 50%, 0% 50%; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .holo-pass::before, .pass-shine, .plan[aria-checked="true"], .plan[aria-checked="true"]::before, .pay-btn::after {
+    .holo-pass.is-idle .pass-foil, .pass-shine, .plan[aria-checked="true"], .pay-btn::after {
       animation: none !important;
     }
-    .holo-pass, .holo-tile, .plan { transform: none !important; }
+    .holo-pass, .holo-tile, .plan { transform: none !important; -webkit-transform: none !important; }
   }
 </style>
 </head>
@@ -312,7 +335,9 @@
 
     <!-- Интерактивная голографическая карта пропуска -->
     <div class="pass-stage">
-      <div class="holo-pass" data-holo="10" aria-label="Карта подписки WYX Premium">
+      <div class="holo-pass is-idle" data-holo="10" aria-label="Карта подписки WYX Premium">
+        <div class="pass-foil" aria-hidden="true"></div>
+        <div class="pass-glare" aria-hidden="true"></div>
         <div class="pass-shine" aria-hidden="true"></div>
         <div class="pass-row">
           <div class="pass-brand">
@@ -430,22 +455,34 @@
   var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   var passCard = document.querySelector(".holo-pass");
 
-  function applyTilt(el, nx, ny, glare) {
+  function applyTilt(el, nx, ny, glare, degScale) {
     if (!el) return;
-    var maxDeg = parseFloat(el.getAttribute("data-holo") || "7");
+    var maxDeg = parseFloat(el.getAttribute("data-holo") || "7") * (degScale || 1);
     var cx = Math.max(-1, Math.min(1, nx));
     var cy = Math.max(-1, Math.min(1, ny));
-    el.style.setProperty("--mx", ((cx * 0.5 + 0.5) * 100).toFixed(1) + "%");
-    el.style.setProperty("--my", ((cy * 0.5 + 0.5) * 100).toFixed(1) + "%");
+    var px = (cx * 0.5 + 0.5) * 100;
+    var py = (cy * 0.5 + 0.5) * 100;
+    el.style.setProperty("--mx", px.toFixed(1) + "%");
+    el.style.setProperty("--my", py.toFixed(1) + "%");
+    el.style.setProperty("--bgx", (100 - px).toFixed(1) + "%");
+    el.style.setProperty("--bgy", (100 - py).toFixed(1) + "%");
+    el.style.setProperty("--fx", (-cx * 22).toFixed(2) + "%");
+    el.style.setProperty("--fy", (-cy * 22).toFixed(2) + "%");
+    el.style.setProperty("--gx", (cx * 24).toFixed(2) + "%");
+    el.style.setProperty("--gy", (cy * 24).toFixed(2) + "%");
     el.style.setProperty("--rx", (-cy * maxDeg).toFixed(2) + "deg");
     el.style.setProperty("--ry", (cx * maxDeg).toFixed(2) + "deg");
     el.style.setProperty("--glare", String(glare));
   }
 
   if (!reduceMotion) {
+    var gyroActive = false;
+
     document.querySelectorAll("[data-holo]").forEach(function (el) {
       el.addEventListener("pointermove", function (e) {
         if (e.pointerType === "touch") return;
+        el.classList.remove("is-idle");
+        el.classList.add("is-tilting");
         var rect = el.getBoundingClientRect();
         if (!rect.width || !rect.height) return;
         var nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -453,64 +490,171 @@
         applyTilt(el, nx, ny, 1);
       });
       el.addEventListener("pointerleave", function () {
+        if (gyroActive && (el === passCard || el.getAttribute("aria-checked") === "true")) return;
+        el.classList.remove("is-tilting");
         applyTilt(el, 0, 0, 0);
+        if (el === passCard && !gyroActive) el.classList.add("is-idle");
       });
     });
 
+    // Плавный отклик на касание пальцем по карте, пока гироскоп ещё не активирован
+    if (passCard) {
+      passCard.addEventListener("touchmove", function (e) {
+        if (gyroActive || !e.touches || !e.touches[0]) return;
+        var rect = passCard.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        passCard.classList.remove("is-idle");
+        passCard.classList.add("is-tilting");
+        var t = e.touches[0];
+        var nx = ((t.clientX - rect.left) / rect.width) * 2 - 1;
+        var ny = ((t.clientY - rect.top) / rect.height) * 2 - 1;
+        applyTilt(passCard, nx, ny, 1);
+      }, { passive: true });
+      passCard.addEventListener("touchend", function () {
+        if (gyroActive) return;
+        passCard.classList.remove("is-tilting");
+        applyTilt(passCard, 0, 0, 0);
+        passCard.classList.add("is-idle");
+      }, { passive: true });
+    }
+
     // Гироскоп (deviceorientation) с автокалибровкой под естественный угол телефона
-    var gyroActive = false;
-    var baseBeta = null, baseGamma = null;
+    var baseX = null, baseY = null;
     var smoothX = 0, smoothY = 0;
     var targetX = 0, targetY = 0;
     var rafId = 0;
+    var lastPlanEl = null;
+
+    function getScreenAngle() {
+      if (window.screen && window.screen.orientation && typeof window.screen.orientation.angle === "number") {
+        return window.screen.orientation.angle;
+      }
+      return typeof window.orientation === "number" ? window.orientation : 0;
+    }
 
     function tickGyro() {
       if (!gyroActive) { rafId = 0; return; }
-      smoothX += (targetX - smoothX) * 0.16;
-      smoothY += (targetY - smoothY) * 0.16;
+      smoothX += (targetX - smoothX) * 0.18;
+      smoothY += (targetY - smoothY) * 0.18;
       var glare = Math.min(1, Math.hypot(smoothX, smoothY) * 1.15 + 0.25);
-      applyTilt(passCard, smoothX, smoothY, glare.toFixed(2));
+      if (passCard) {
+        passCard.classList.add("is-tilting");
+        applyTilt(passCard, smoothX, smoothY, glare.toFixed(2), 1.3);
+      }
       var activePlan = document.querySelector('.plan[aria-checked="true"]');
-      if (activePlan) applyTilt(activePlan, smoothX * 0.85, smoothY * 0.85, (glare * 0.85).toFixed(2));
+      if (lastPlanEl && lastPlanEl !== activePlan) {
+        lastPlanEl.classList.remove("is-tilting");
+        applyTilt(lastPlanEl, 0, 0, 0);
+      }
+      if (activePlan) {
+        activePlan.classList.add("is-tilting");
+        applyTilt(activePlan, smoothX * 0.9, smoothY * 0.9, (glare * 0.85).toFixed(2), 1.2);
+      }
+      lastPlanEl = activePlan;
       rafId = requestAnimationFrame(tickGyro);
     }
 
     function onOrientation(e) {
       if (typeof e.beta !== "number" || typeof e.gamma !== "number") return;
-      if (baseBeta === null) { baseBeta = e.beta; baseGamma = e.gamma; }
-      // Медленно подстраиваем ноль, если человек сменил позу
-      baseBeta += (e.beta - baseBeta) * 0.008;
-      baseGamma += (e.gamma - baseGamma) * 0.008;
-      var dx = (e.gamma - baseGamma) / 24;
-      var dy = (e.beta - baseBeta) / 24;
-      targetX = Math.max(-1, Math.min(1, dx));
-      targetY = Math.max(-1, Math.min(1, dy));
+      var angle = getScreenAngle();
+      var rawX = e.gamma;
+      var rawY = e.beta;
+      if (angle === 90) { rawX = e.beta; rawY = -e.gamma; }
+      else if (angle === -90 || angle === 270) { rawX = -e.beta; rawY = e.gamma; }
+
+      if (baseX === null) { baseX = rawX; baseY = rawY; }
+      // Мягко подстраиваем ноль, если человек сменил положение телефона
+      baseX += (rawX - baseX) * 0.003;
+      baseY += (rawY - baseY) * 0.003;
+      targetX = Math.max(-1, Math.min(1, (rawX - baseX) / 18));
+      targetY = Math.max(-1, Math.min(1, (rawY - baseY) / 18));
       if (!rafId) rafId = requestAnimationFrame(tickGyro);
     }
 
     function startGyro() {
       if (gyroActive) return;
       gyroActive = true;
-      baseBeta = null; baseGamma = null;
+      if (passCard) {
+        passCard.classList.remove("is-idle");
+        passCard.classList.add("is-tilting");
+      }
+      baseX = null; baseY = null;
       window.addEventListener("deviceorientation", onOrientation, { passive: true });
+      window.addEventListener("orientationchange", function () { baseX = null; baseY = null; }, { passive: true });
     }
 
     var isTouch = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
     if (typeof window.DeviceOrientationEvent !== "undefined") {
       if (typeof window.DeviceOrientationEvent.requestPermission === "function") {
-        // iOS 13+ Safari: запускаем по первому касанию страницы, без отдельных кнопок
-        var askedGyro = false;
-        var askIosGyro = function () {
-          if (askedGyro || gyroActive) return;
-          askedGyro = true;
-          document.removeEventListener("touchend", askIosGyro, true);
-          document.removeEventListener("click", askIosGyro, true);
-          window.DeviceOrientationEvent.requestPermission()
-            .then(function (res) { if (res === "granted") startGyro(); })
-            .catch(function () {});
-        };
-        document.addEventListener("touchend", askIosGyro, { capture: true, passive: true });
-        document.addEventListener("click", askIosGyro, { capture: true });
+        // iOS 13+ Safari: запрос разрешения строго внутри реального тапа (не скролла!)
+        // Если Safari отклонил жест без выбора пользователя — не отключаем слушатели, пробуем на следующем тапе
+        var gyroPending = false;
+        var gyroDone = false;
+        var tapX = 0, tapY = 0, tapT = 0;
+
+        function cleanupIosListeners() {
+          document.removeEventListener("touchstart", onTapStart, true);
+          document.removeEventListener("touchend", onTapEnd, true);
+          document.removeEventListener("click", onTapClick, true);
+          window.removeEventListener("deviceorientation", onProbeOrientation, true);
+        }
+
+        function onProbeOrientation(e) {
+          if (typeof e.beta === "number" && typeof e.gamma === "number") {
+            gyroDone = true;
+            cleanupIosListeners();
+            startGyro();
+            onOrientation(e);
+          }
+        }
+        window.addEventListener("deviceorientation", onProbeOrientation, { capture: true, passive: true });
+
+        function requestIosGyro() {
+          if (gyroDone || gyroPending || gyroActive) return;
+          gyroPending = true;
+          try {
+            var req = window.DeviceOrientationEvent.requestPermission();
+            Promise.resolve(req).then(function (res) {
+              gyroPending = false;
+              if (res === "granted") {
+                gyroDone = true;
+                cleanupIosListeners();
+                startGyro();
+              } else if (res === "denied") {
+                gyroDone = true;
+                cleanupIosListeners();
+              }
+            }).catch(function () {
+              // Например, NotAllowedError на невалидном жесте — оставляем шанс для следующего тапа
+              gyroPending = false;
+            });
+          } catch (_) {
+            gyroPending = false;
+          }
+        }
+
+        function onTapStart(e) {
+          if (!e.touches || e.touches.length !== 1) return;
+          tapX = e.touches[0].clientX;
+          tapY = e.touches[0].clientY;
+          tapT = Date.now();
+        }
+        function onTapEnd(e) {
+          if (gyroDone || gyroPending || gyroActive) return;
+          var t = e.changedTouches && e.changedTouches[0];
+          if (!t) return;
+          var dist = Math.hypot(t.clientX - tapX, t.clientY - tapY);
+          if (dist < 10 && Date.now() - tapT < 350) {
+            requestIosGyro();
+          }
+        }
+        function onTapClick() {
+          requestIosGyro();
+        }
+
+        document.addEventListener("touchstart", onTapStart, { capture: true, passive: true });
+        document.addEventListener("touchend", onTapEnd, { capture: true, passive: true });
+        document.addEventListener("click", onTapClick, { capture: true });
       } else if (isTouch) {
         // Android Chrome / Firefox: работает сразу по HTTPS без диалога
         startGyro();
