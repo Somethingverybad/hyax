@@ -14,7 +14,7 @@ export function effectiveWallpaper(info?: { wallpaper?: ChatWallpaper | null; my
 
 /** Слой обоев под лентой на весь экран (переписка, канал): видео крутится,
  *  если анимация не выключена в настройках, иначе — его постер. */
-export function WallpaperLayer({ info }: { info?: { wallpaper?: ChatWallpaper | null; my_wallpaper?: ChatWallpaper | null } | null }) {
+export function WallpaperLayer({ info, active = true }: { info?: { wallpaper?: ChatWallpaper | null; my_wallpaper?: ChatWallpaper | null } | null; active?: boolean }) {
   const wallpaper = effectiveWallpaper(info);
   const src = useMediaUrl(wallpaper?.url || null);
   const poster = useMediaUrl(wallpaper?.poster || null);
@@ -27,15 +27,16 @@ export function WallpaperLayer({ info }: { info?: { wallpaper?: ChatWallpaper | 
     return () => window.removeEventListener("hyax:setting", on);
   }, []);
   if (!wallpaper || !(src || poster)) return null;
+  const imgSrc = (wallpaper.kind === "video" ? poster : src) || src || undefined;
   return (
     // Свой слой композиции: кадры видео-обоев (на iOS — анимированный WebP во
     // весь экран) перерисовывают только его, а не всю переписку — и в переходе
     // между экранами тоже (баг-репорт 2dd6c250: тормоза на чатах с обоями).
     <div className="absolute inset-0 -z-10 overflow-hidden pointer-events-none" style={{ willChange: "transform" }} aria-hidden>
       {wallpaper.kind === "video" && anim && src ? (
-        <WallpaperVideo src={src} poster={poster} anim={animSrc || null} />
+        <WallpaperVideo key={src} src={src} poster={poster} anim={animSrc || null} active={active} />
       ) : (
-        <img src={(wallpaper.kind === "video" ? poster : src) || src || undefined} alt="" decoding="async" className="absolute inset-0 w-full h-full object-cover" />
+        <img key={imgSrc} src={imgSrc} alt="" decoding="async" className="absolute inset-0 w-full h-full object-cover" />
       )}
       <div className="absolute inset-0 bg-black/20" />
     </div>
@@ -47,7 +48,7 @@ export function WallpaperLayer({ info }: { info?: { wallpaper?: ChatWallpaper | 
  *  лежит постер. Если iOS отказала в автозапуске (энергосбережение), вместо
  *  видео крутится анимированный WebP того же ролика, а по первому касанию
  *  экрана пробуем снова запустить видео — и возвращаемся к нему. */
-export const WallpaperVideo = ({ src, poster, anim }: { src: string; poster?: string | null; anim?: string | null }) => {
+export const WallpaperVideo = ({ src, poster, anim, active = true }: { src: string; poster?: string | null; anim?: string | null; active?: boolean }) => {
   const ref = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
   const [denied, setDenied] = useState(false);
@@ -60,6 +61,7 @@ export const WallpaperVideo = ({ src, poster, anim }: { src: string; poster?: st
     el.defaultMuted = true;
     el.setAttribute("muted", "");
     el.setAttribute("playsinline", "");
+    if (!active) { el.pause(); return; }
     let gestureBound = false;
     const unbind = () => { window.removeEventListener("touchend", onGesture); window.removeEventListener("pointerdown", onGesture); gestureBound = false; };
     const onGesture = () => { unbind(); el.play().catch(() => {}); };
@@ -74,7 +76,7 @@ export const WallpaperVideo = ({ src, poster, anim }: { src: string; poster?: st
     };
     if (el.readyState >= 2) tryPlay(); else el.addEventListener("loadeddata", tryPlay, { once: true });
     return () => { el.removeEventListener("loadeddata", tryPlay); unbind(); };
-  }, [src]);
+  }, [src, active]);
   const showAnim = denied && !playing && !!anim;
   return (
     <>

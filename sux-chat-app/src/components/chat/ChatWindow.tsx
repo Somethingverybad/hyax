@@ -387,8 +387,11 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
   const [profileOpen, setProfileOpen] = useState(false);
   // Обои: чат целиком (с wallpaper/my_wallpaper) подтягиваем отдельно и
   // перечитываем по событию от собеседника. Меню «⋮» — профиль/настройки и обои.
-  // Кеш чатов между входами: обои видны сразу, без пустого кадра на перечитывании.
-  const [chatInfo, setChatInfo] = useState<ChatFull | null>(() => (chatId && chatInfoCache.get(chatId)) || null);
+  // Кеш чатов между входами + начальные поля из списка чатов: обои видны сразу,
+  // без пустого кадра на перечитывании и без гонки при быстром переключении чатов.
+  const chatFromList = chatId ? (chats?.find((c) => c.id === chatId) as ChatFull | undefined) : undefined;
+  const [chatInfo, setChatInfo] = useState<ChatFull | null>(() => (chatId && (chatInfoCache.get(chatId) || chatFromList)) || null);
+  const chatInfoReqRef = useRef(0);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   // Поиск по сообщениям этого чата (ChatSearchPanel) — из меню шапки.
   const [searchOpen, setSearchOpen] = useState(false);
@@ -417,9 +420,21 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
   const [wallpaperAnim, setWallpaperAnim] = useState(() => getSetting("wallpaper_anim"));
   const loadChatInfo = useCallback(() => {
     if (!chatId) return;
-    api.getChat(chatId).then((c) => { if (c && c.id) { chatInfoCache.set(chatId, c); setChatInfo(c); } }).catch(() => {});
+    const reqId = ++chatInfoReqRef.current;
+    const targetId = chatId;
+    api.getChat(targetId).then((c) => {
+      if (c && c.id) {
+        chatInfoCache.set(targetId, c);
+        if (chatInfoReqRef.current === reqId) setChatInfo(c);
+      }
+    }).catch(() => {});
   }, [chatId]);
-  useEffect(() => { setChatInfo(chatId ? chatInfoCache.get(chatId) || null : null); loadChatInfo(); }, [loadChatInfo, chatId]);
+  useEffect(() => {
+    const cached = chatId ? (chatInfoCache.get(chatId) || (chats?.find((c) => c.id === chatId) as ChatFull | undefined) || null) : null;
+    setChatInfo(cached);
+    loadChatInfo();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadChatInfo, chatId]);
   useEffect(() => {
     const onWp = (e: Event) => { if ((e as CustomEvent).detail?.chat_id === chatId) loadChatInfo(); };
     const onSetting = (e: Event) => { if ((e as CustomEvent).detail?.key === "wallpaper_anim") setWallpaperAnim((e as CustomEvent).detail.value); };
@@ -521,8 +536,10 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
     }
   };
   // Действующие обои: личные перекрывают общие; "none" — скрыты у меня.
+  // Берём данные строго для текущего chatId — без кадра чужих обоев до эффекта.
+  const currentChatInfo = chatInfo && chatInfo.id === chatId ? chatInfo : (chatId ? (chatInfoCache.get(chatId) || chatFromList || null) : null);
   const wallpaper = (() => {
-    const my = chatInfo?.my_wallpaper, shared = chatInfo?.wallpaper;
+    const my = currentChatInfo?.my_wallpaper, shared = currentChatInfo?.wallpaper;
     if (my?.kind === "none") return null;
     const w = my?.url ? my : shared;
     return w?.url ? w : null;
@@ -1506,7 +1523,7 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
   // принесёт, — не «новые входящие», а пропущенное, звучать не должно.
   const primedRef = useRef(false);
   // Сохранение позиции прокрутки при подгрузке старых сообщений сверху.
-  const scrollAdjustRef = useRef<{ height: number; top: number } | null>(null);
+  const scrollAdjustRef = useRef<{ height: number; top: number; row: HTMLElement | null; rowTop: number } | null>(null);
   // Положение ленты. «Прижата к низу» (pinned) — человек смотрит на последние
   // сообщения: новые приходят с доездом вниз, а рост содержимого (догрузилась
   // картинка, развернулась расшифровка) низ не отрывает. Отлистал вверх —
@@ -2193,15 +2210,23 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId]);
 
-  // Подгрузили страницу сверху — удерживаем то, что было на экране, на месте:
-  // до перерисовки высоту ленты запомнили в scrollAdjustRef.
+  // Подгрузили строки сверху — смещаем текущую позицию на фактический сдвиг
+  // старой строки. Сохранённый scrollTop здесь нельзя восстанавливать: пока
+  // React рисует страницу, палец и инерция успевают прокрутить ленту дальше.
+  const rememberScrollAnchor = (el: HTMLElement) => {
+    const row = feedRef.current?.querySelector<HTMLElement>('[id^="msg-"]') ?? null;
+    scrollAdjustRef.current = { height: el.scrollHeight, top: el.scrollTop, row, rowTop: row?.getBoundingClientRect().top ?? 0 };
+  };
   useLayoutEffect(() => {
     const a = scrollAdjustRef.current;
     const el = scrollRef.current;
     if (!a || !el) return;
     scrollAdjustRef.current = null;
     expandingRef.current = false;
-    el.scrollTop = a.top + (el.scrollHeight - a.height);
+    const shift = a.row?.isConnected
+      ? a.row.getBoundingClientRect().top - a.rowTop + (el.scrollTop - a.top)
+      : el.scrollHeight - a.height;
+    el.scrollTop += shift;
   }, [messages, renderLimit]);
 
   /** Слить ответ сервера в ленту: обновить по id, убрать удалённые,
@@ -2417,7 +2442,7 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
       // (адрес без параметров), а «история не подтягивается» иначе не разобрать.
       applog.info(`feed older +${r.messages.length} (было ${messagesListRef.current.length}), ещё ${r.has_more ? "есть" : "нет"}`);
       const el = scrollRef.current;
-      if (el) scrollAdjustRef.current = { height: el.scrollHeight, top: el.scrollTop };
+      if (el) rememberScrollAnchor(el);
       setHasMore(r.has_more);
       hasMoreRef.current = r.has_more;
       if (r.messages.length) { applyBatch(r.messages, [], "prepend"); setRenderLimit((l) => l + r.messages.length); }
@@ -2481,7 +2506,7 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
       if (hiddenRowsRef.current > 0) {
         if (!expandingRef.current) {
           expandingRef.current = true;
-          scrollAdjustRef.current = { height: el.scrollHeight, top: el.scrollTop };
+          rememberScrollAnchor(el);
           setRenderLimit((l) => l + RENDER_STEP);
         }
       } else if (hasMoreRef.current && !loadingOlderRef.current) void loadOlder();
@@ -4657,13 +4682,13 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
           </div>
         )}
       {/* Обои: слой под лентой на весь экран чата; видео крутится, если
-          анимация не выключена в настройках, иначе — его постер. */}
+          анимация не выключена в настройках и чат активен, иначе — его постер. */}
       {wallpaper && (wallpaperSrc || wallpaperPoster) && (
-        <div className="absolute inset-0 -z-10 overflow-hidden" aria-hidden>
+        <div className="absolute inset-0 -z-10 overflow-hidden pointer-events-none" style={{ willChange: "transform" }} aria-hidden>
           {wallpaper.kind === "video" && wallpaperAnim && wallpaperSrc ? (
-            <WallpaperVideo src={wallpaperSrc} poster={wallpaperPoster} anim={wallpaperAnimSrc || null} />
+            <WallpaperVideo key={wallpaperSrc} src={wallpaperSrc} poster={wallpaperPoster} anim={wallpaperAnimSrc || null} active={active} />
           ) : (
-            <img src={(wallpaper.kind === "video" ? wallpaperPoster : wallpaperSrc) || wallpaperSrc || undefined} alt="" className="absolute inset-0 w-full h-full object-cover" />
+            <img key={(wallpaper.kind === "video" ? wallpaperPoster : wallpaperSrc) || wallpaperSrc || undefined} src={(wallpaper.kind === "video" ? wallpaperPoster : wallpaperSrc) || wallpaperSrc || undefined} alt="" decoding="async" className="absolute inset-0 w-full h-full object-cover" />
           )}
           <div className="absolute inset-0 bg-black/20" />
         </div>

@@ -23,7 +23,8 @@ import type { LatestMessage } from "@/components/chat/ChatWindow";
 import UpdateBanner from "@/components/UpdateBanner";
 import TermsGate from "@/components/TermsGate";
 import { syncThemeFromProfile } from "@/lib/theme";
-import { api, mediaUrl, type WallState } from "@/api/client";
+import { api, mediaUrl, type WallState, type ChatWallpaper } from "@/api/client";
+import { resolveMediaUrl } from "@/hooks/use-media-url";
 import { syncNotificationSounds } from "@/lib/notificationSounds";
 import { requestMediaPermissionsOnce } from "@/lib/permissions";
 import { playSfx } from "@/lib/sfx";
@@ -53,6 +54,9 @@ interface ChatType {
   unread_count?: number;
   /** Непрочитанное упоминание или ответ на моё — «@» в списке. */
   unread_mention?: boolean;
+  /** Обои чата — приходят в списке /chats/, чтобы показывать их мгновенно. */
+  wallpaper?: ChatWallpaper | null;
+  my_wallpaper?: ChatWallpaper | null;
 }
 
 const ts = (s?: string | null) => (s ? Date.parse(s) || 0 : 0);
@@ -91,7 +95,7 @@ const ChannelView = lazy(() => import("@/components/chat/ChannelView"));
 const MemoChannelView = memo(ChannelView);
 const prefetchChatChunks = () => { void import("@/components/chat/ChatWindow"); void import("@/components/chat/ChannelView"); };
 
-const Chat = ({ savedMode = false, wallMode = false }: { savedMode?: boolean; wallMode?: boolean } = {}) => {
+const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { savedMode?: boolean; wallMode?: boolean; screenActive?: boolean } = {}) => {
   const isMobile = useIsMobile();
   const [user, setUser] = useState<ProfileType | null>(() => readCache<ProfileType>("user"));
   useEffect(() => { prefetchChatChunks(); }, []);
@@ -373,24 +377,42 @@ const Chat = ({ savedMode = false, wallMode = false }: { savedMode?: boolean; wa
   const openChannelFromWallNav = useStable((id: string, title?: string) => navigate("/chat", { state: { chatId: id, kind: "channel", title } }));
   const openProfile = useStable(() => navigate("/profile"));
   const tab: "wall" | "saved" | "chat" = wallMode ? "wall" : savedMode ? "saved" : "chat";
-  // Пул недавних переписок (телефон): последние POOL_SIZE личных и групповых
-  // чатов остаются смонтированными скрытыми слоями — повторное открытие не
-  // строит окно заново (PERF_PLAN.md, п. 4). Каналы и Стена — не в пуле.
-  const POOL_SIZE = 3;
+  // Пул недавних переписок: последние POOL_SIZE чатов остаются смонтированными
+  // скрытыми слоями — повторное переключение мгновенное, без пересборки ленты
+  // (PERF_PLAN.md, п. 4). Каналы и Стена — не в пуле.
+  const POOL_SIZE = isMobile ? 3 : 5;
   const [recentChats, setRecentChats] = useState<string[]>([]);
   const recentChatsRef = useRef(recentChats);
   recentChatsRef.current = recentChats;
   useEffect(() => {
-    if (!isMobile || !selectedChatId) return;
+    if (!selectedChatId) return;
     const kind = selectedKind || (chatsRef.current.find((c) => c.id === selectedChatId) as { kind?: string } | undefined)?.kind;
-    if (kind === "channel" || kind === "wall" || kind === "saved") return;
+    if (kind === "channel" || kind === "wall") return;
+    if (isMobile && kind === "saved") return;
     setRecentChats((prev) => {
       const next = [...prev.filter((id) => id !== selectedChatId), selectedChatId].slice(-POOL_SIZE);
       // Ушла из пула — её лента пересоберётся заново, переходу снова ждать.
       prev.filter((id) => !next.includes(id)).forEach((id) => readyIdsRef.current.delete(id));
       return next;
     });
-  }, [selectedChatId, selectedKind, isMobile]);
+  }, [selectedChatId, selectedKind, isMobile, POOL_SIZE]);
+  // Прогрев подписанных S3-ссылок обоев из списка чатов: при первом клике по
+  // чату с обоями картинка/видео уже имеют готовую ссылку без ожидания сети.
+  useEffect(() => {
+    const urls: string[] = [];
+    for (const c of chats) {
+      const my = c.my_wallpaper, shared = c.wallpaper;
+      if (my?.kind === "none") continue;
+      const w = my?.url ? my : shared;
+      if (w?.url?.startsWith("s3://")) urls.push(w.url);
+      if (w?.poster?.startsWith("s3://")) urls.push(w.poster);
+    }
+    if (!urls.length) return;
+    const id = window.setTimeout(() => {
+      urls.slice(0, 12).forEach((u) => { void resolveMediaUrl(u).catch(() => {}); });
+    }, 600);
+    return () => window.clearTimeout(id);
+  }, [chats]);
   // Чат удалили или его нет в списке — из пула долой.
   useEffect(() => {
     setRecentChats((prev) => prev.filter((id) => chats.some((c) => c.id === id) || id === selectedChatId));
@@ -509,7 +531,7 @@ const Chat = ({ savedMode = false, wallMode = false }: { savedMode?: boolean; wa
 
   // При открытии чата помечаем его прочитанным на сервере и гасим бейдж.
   useEffect(() => {
-    if (!selectedChatId) return;
+    if (!selectedChatId || !screenActive) return;
     api.markChatAsRead(selectedChatId).catch(() => {});
     // Его уведомления на экране телефона больше не нужны.
     dismissChatNotifications([selectedChatId]);
@@ -527,7 +549,7 @@ const Chat = ({ savedMode = false, wallMode = false }: { savedMode?: boolean; wa
       leftChatRef.current = { id: selectedChatId, until: Date.now() + 8000, lastAt };
       api.markChatAsRead(selectedChatId).catch(() => {});
     };
-  }, [selectedChatId]);
+  }, [selectedChatId, screenActive]);
 
   // 🔔 Проверка аутентификации и получение профиля + инициализация уведомлений
   useEffect(() => {
@@ -1254,46 +1276,78 @@ const Chat = ({ savedMode = false, wallMode = false }: { savedMode?: boolean; wa
         onChatCreated={handleChatCreated}
       />
 
-      {selectedChatId ? (
-        isChannelOpen || isWallOpen ? (
-          <Suspense fallback={null}><MemoChannelView
-            key={isWallOpen ? "wall" : selectedChatId}
-            channelId={selectedChatId}
-            userId={user.id}
-            wall={isWallOpen}
-            onOpenChannel={openChannelFromWall}
-            onWallChanged={() => { void refreshWall(); }}
-            onDeleted={() => { setSelectedChatId(null); refreshChats(); }}
-          /></Suspense>
-        ) : (
-        <Suspense fallback={null}><ChatWindow
-          chatId={selectedChatId}
-          userId={user.id}
-          onRov={sendRov}
-          peer={peer}
-          group={selectedChat?.is_group ? selectedChat : null}
-          saved={isSavedOpen}
-          chats={listChats}
-          savedChatId={savedChat?.id}
-          onGroupUpdated={refreshChats}
-          onCall={startCall}
-            onLatest={handleLatest}
-            unreadAtOpen={unreadAtOpen}
-          title={chatHeaderTitle}
-        /></Suspense>
-        )
-      ) : (
-        <div className="flex-1 flex items-center justify-center bg-gradient-to-br from-background to-primary/5">
-          <div className="text-center p-8">
-            {/* Логотип, как на экране входа (раньше — пустая заглушка аватара). */}
-            <img src={logo} alt="WYX" draggable={false} className="w-24 h-24 mx-auto mb-6 rounded-[18px] select-none pointer-events-none" />
-            <h2 className="text-2xl font-bold text-foreground mb-2">{tr("Выберите чат")}</h2>
-            <p className="text-muted-foreground max-w-md">
-              {tr("Слева — список чатов. Откройте любой, чтобы начать переписку или позвонить.")}
-            </p>
+      <div className="flex-1 min-w-0 min-h-0 relative flex">
+        {/* Пул недавних чатов на десктопе: переключение между частыми чатами
+            мгновенное, без пересборки DOM и перезапуска эффектов; неактивные
+            видео-обои автоматически ставятся на паузу через active={false}. */}
+        {(() => {
+          const poolIds = selectedChatId && !isChannelOpen && !isWallOpen && !recentChats.includes(selectedChatId)
+            ? [...recentChats, selectedChatId]
+            : recentChats;
+          return poolIds.map((id) => {
+            const activeChat = id === selectedChatId && !isChannelOpen && !isWallOpen;
+            const isSavedItem = id === savedChat?.id || (activeChat && isSavedOpen);
+            const c = chats.find((x) => x.id === id);
+            const p = isSavedItem || c?.is_group ? null : c?.participants?.find((x) => x.id !== user.id) || null;
+            const itemTitle = activeChat
+              ? chatHeaderTitle
+              : isSavedItem
+                ? tr("Избранное")
+                : (c?.is_group ? c.name || tr("Группа") : p?.username || tr("Чат"));
+            return (
+              <div
+                key={id}
+                className={`absolute inset-0 flex min-h-0 ${activeChat ? "" : "invisible pointer-events-none"}`}
+                aria-hidden={!activeChat}
+                {...(activeChat ? {} : { inert: "" as unknown as boolean })}
+              >
+                <Suspense fallback={null}><ChatWindow
+                  chatId={id}
+                  active={screenActive && activeChat}
+                  userId={user.id}
+                  onRov={sendRov}
+                  peer={p}
+                  group={c?.is_group ? c : null}
+                  saved={isSavedItem}
+                  chats={listChats}
+                  savedChatId={savedChat?.id}
+                  onGroupUpdated={refreshChats}
+                  onCall={startCall}
+                  onLatest={handleLatest}
+                  unreadAtOpen={activeChat ? unreadAtOpen : 0}
+                  title={itemTitle}
+                /></Suspense>
+              </div>
+            );
+          });
+        })()}
+        {selectedChatId && (isChannelOpen || isWallOpen) && (
+          <div className="absolute inset-0 flex min-h-0 z-10 bg-background">
+            <Suspense fallback={null}><MemoChannelView
+              key={isWallOpen ? "wall" : selectedChatId}
+              channelId={selectedChatId}
+              userId={user.id}
+              wall={isWallOpen}
+              active={screenActive}
+              onOpenChannel={openChannelFromWall}
+              onWallChanged={() => { void refreshWall(); }}
+              onDeleted={() => { setSelectedChatId(null); refreshChats(); }}
+            /></Suspense>
           </div>
-        </div>
-      )}
+        )}
+        {!selectedChatId && (
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-gradient-to-br from-background to-primary/5">
+            <div className="text-center p-8">
+              {/* Логотип, как на экране входа (раньше — пустая заглушка аватара). */}
+              <img src={logo} alt="WYX" draggable={false} className="w-24 h-24 mx-auto mb-6 rounded-[18px] select-none pointer-events-none" />
+              <h2 className="text-2xl font-bold text-foreground mb-2">{tr("Выберите чат")}</h2>
+              <p className="text-muted-foreground max-w-md">
+                {tr("Слева — список чатов. Откройте любой, чтобы начать переписку или позвонить.")}
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
       </div>
       <BottomNav />
       {/* Почта для восстановления — тем, у кого её нет (раз за вход, lib/emailPrompt). */}

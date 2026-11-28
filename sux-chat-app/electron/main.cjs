@@ -87,7 +87,17 @@ function serveDist() {
     if (!rel || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
       full = path.join(base, 'index.html');
     }
-    return net.fetch(pathToFileURL(full).toString());
+    const res = net.fetch(pathToFileURL(full).toString());
+    // Хешированные чанки Vite (/assets/*) неизменны — кэшируем в браузере,
+    // чтобы при переходах не гонять повторно через IPC и синхронный fs.
+    if (rel.startsWith('assets/')) {
+      return res.then((r) => {
+        const headers = new Headers(r.headers);
+        headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+        return new Response(r.body, { status: r.status, statusText: r.statusText, headers });
+      });
+    }
+    return res;
   });
 }
 

@@ -70,37 +70,47 @@ export function resolveMediaUrl(fileUrl: string): Promise<string> {
 }
 
 export function useMediaUrl(fileUrl?: string | null): string {
-  const isS3 = !!fileUrl && fileUrl.startsWith("s3://");
-  const [url, setUrl] = useState<string>(() => cachedMediaUrl(fileUrl));
+  const hit = cachedMediaUrl(fileUrl);
+  const [resolved, setResolved] = useState<{ raw: string | null | undefined; url: string }>(() => ({ raw: fileUrl, url: hit }));
 
   useEffect(() => {
-    if (!fileUrl) { setUrl(""); return; }
-    const hit = cachedMediaUrl(fileUrl);
-    if (hit) { setUrl(hit); return; }
+    if (!fileUrl) return;
+    const c = cachedMediaUrl(fileUrl);
+    if (c) {
+      setResolved((prev) => (prev.raw === fileUrl && prev.url === c ? prev : { raw: fileUrl, url: c }));
+      return;
+    }
     let alive = true;
-    resolveMediaUrl(fileUrl).then((u) => { if (alive) setUrl(u); }).catch(() => {});
+    resolveMediaUrl(fileUrl).then((u) => { if (alive) setResolved({ raw: fileUrl, url: u }); }).catch(() => {});
     return () => { alive = false; };
-  }, [fileUrl, isS3]);
+  }, [fileUrl]);
 
-  return url;
+  if (!fileUrl) return "";
+  if (hit) return hit;
+  return resolved.raw === fileUrl ? resolved.url : "";
 }
 
 /** То же, что useMediaUrl, плюс признак отказа: сервер не подписал ссылку
  *  (вложение удалено, доступа нет) — показывать «грузится» дальше незачем. */
 export function useMediaUrlState(fileUrl?: string | null): { url: string; failed: boolean } {
-  const isS3 = !!fileUrl && fileUrl.startsWith("s3://");
-  const [st, setSt] = useState<{ url: string; failed: boolean }>(() => ({ url: cachedMediaUrl(fileUrl), failed: false }));
+  const hit = cachedMediaUrl(fileUrl);
+  const [st, setSt] = useState<{ raw: string | null | undefined; url: string; failed: boolean }>(() => ({ raw: fileUrl, url: hit, failed: false }));
 
   useEffect(() => {
-    if (!fileUrl) { setSt({ url: "", failed: false }); return; }
-    const hit = cachedMediaUrl(fileUrl);
-    if (hit) { setSt({ url: hit, failed: false }); return; }
+    if (!fileUrl) return;
+    const c = cachedMediaUrl(fileUrl);
+    if (c) {
+      setSt((prev) => (prev.raw === fileUrl && prev.url === c && !prev.failed ? prev : { raw: fileUrl, url: c, failed: false }));
+      return;
+    }
     let alive = true;
     resolveMediaUrl(fileUrl)
-      .then((u) => { if (alive) setSt({ url: u, failed: false }); })
-      .catch(() => { if (alive) setSt({ url: "", failed: true }); });
+      .then((u) => { if (alive) setSt({ raw: fileUrl, url: u, failed: false }); })
+      .catch(() => { if (alive) setSt({ raw: fileUrl, url: "", failed: true }); });
     return () => { alive = false; };
-  }, [fileUrl, isS3]);
+  }, [fileUrl]);
 
-  return st;
+  if (!fileUrl) return { url: "", failed: false };
+  if (hit) return { url: hit, failed: false };
+  return st.raw === fileUrl ? { url: st.url, failed: st.failed } : { url: "", failed: false };
 }

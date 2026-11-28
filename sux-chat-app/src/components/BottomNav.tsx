@@ -160,6 +160,18 @@ const MintIsland = () => {
   );
 };
 
+/** Предзагрузка чанка вкладки при наведении/нажатии на десктопе — к отпусканию
+ *  кнопки мыши экран уже в памяти и открывается без паузы. */
+const prefetchedTabs = new Set<string>();
+const prefetchTab = (to: string) => {
+  if (prefetchedTabs.has(to)) return;
+  prefetchedTabs.add(to);
+  if (to === "/music") void import("@/pages/Music");
+  else if (to === "/profile") void import("@/pages/Profile");
+};
+
+const RAIL_ROUTES = new Set(["/chat", "/saved", "/wall", "/music", "/profile"]);
+
 /** Широкое окно: те же вкладки столбиком у левого края, сверху вниз. */
 const NavRail = ({ mint }: { mint: boolean }) => {
   const { pathname } = useLocation();
@@ -193,7 +205,10 @@ const NavRail = ({ mint }: { mint: boolean }) => {
         {mint && pos >= 0 && pos < items.length && <span className="mint-rail-pill" style={{ ["--i" as string]: pos }} aria-hidden />}
         {items.map(({ id, to, label, icon: Icon }) => (
           <NavLink key={to} to={to} aria-label={t(label)} title={t(label)} {...NO_DRAG}
-            {...(to === "/profile" ? profileHold : {})}
+            onMouseEnter={() => prefetchTab(to)}
+            {...(to === "/profile"
+              ? { ...profileHold, onPointerDown: (e: React.PointerEvent) => { prefetchTab(to); profileHold.onPointerDown(e); } }
+              : { onPointerDown: () => prefetchTab(to) })}
             className={({ isActive }) => mint
               ? cn("mint-rail-item", isActive && "mint-nav-on")
               : cn("ui-nav-item relative flex items-center justify-center w-12 h-12 rounded-md transition-colors hover:bg-surface-2",
@@ -215,13 +230,24 @@ const NavRail = ({ mint }: { mint: boolean }) => {
   );
 };
 
+/** Единая боковая панель для широкого окна — живёт в App.tsx выше AnimatedRoutes,
+ *  чтобы не пересоздавать навигацию и мини-плеер при каждом переходе между вкладками. */
+export const DesktopNavRail = () => {
+  const isMobile = useIsMobile();
+  const { pathname } = useLocation();
+  const mint = useMint();
+  if (isMobile !== false || !RAIL_ROUTES.has(pathname)) return null;
+  return <NavRail mint={mint} />;
+};
+
 const BottomNav = () => {
   const mint = useMint();
   const wallNew = useWallNew();
   const profileHold = useProfileSwitcherProps();
   const items = useTabs(false);
   const isMobile = useIsMobile();
-  if (isMobile === false) return <NavRail mint={mint} />;
+  // На широком окне панель рендерится один раз на уровне App (DesktopNavRail).
+  if (isMobile === false) return null;
   if (mint) return <MintIsland />;
   return (
     <nav className="ui-bottom-nav shrink-0 flex border-t border-border bg-background pad-safe-bottom">

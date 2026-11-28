@@ -11,6 +11,8 @@ import { readCache } from "@/lib/session-cache";
 
 import EscapeKey from "./components/EscapeKey";
 import SettingsFrame from "./components/SettingsFrame";
+import { DesktopNavRail } from "@/components/BottomNav";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { applog } from "@/lib/applog";
 import { Capacitor } from "@capacitor/core";
 import { Toaster as Sonner } from "@/components/ui/sonner";
@@ -166,12 +168,66 @@ const CHAT_TABS = new Set(["/chat", "/saved", "/wall"]);
 
 /** Частые экраны — подгрузить заранее, когда главный экран уже нарисован и
  *  приложение простаивает: переход в «Музыку» или профиль тогда мгновенный. */
-const prefetchScreens = () => {
-  const run = () => { void import("@/pages/Music"); void import("./pages/Profile"); void import("./pages/ProfileAppearance"); void import("./pages/ProfileNotifications"); };
+const prefetchScreens = (desktop: boolean) => {
+  const run = () => {
+    void import("@/pages/Music");
+    void import("./pages/Profile");
+    void import("./pages/ProfileAppearance");
+    void import("./pages/ProfileNotifications");
+    if (desktop) {
+      void import("./pages/ProfilePrivacy");
+      void import("./pages/ProfileEdit");
+      void import("./pages/ProfileDevices");
+      void import("./pages/ProfileLanguage");
+    }
+  };
+  if (desktop) { window.setTimeout(run, 1200); return; }
   const w = window as unknown as { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => void };
   if (w.requestIdleCallback) w.requestIdleCallback(run, { timeout: 15000 }); else window.setTimeout(run, 6000);
 };
-const PrefetchScreens = () => { useEffect(() => { prefetchScreens(); }, []); return null; };
+const PrefetchScreens = () => {
+  const isMobile = useIsMobile();
+  useEffect(() => { prefetchScreens(isMobile === false); }, [isMobile]);
+  return null;
+};
+
+/** На компьютере экран чатов остаётся смонтированным при переходе в «Музыку»
+ *  или «Настройки» — возврат в чаты мгновенный, без пересборки сайдбара и ленты. */
+const DesktopChatHost = () => {
+  const isMobile = useIsMobile();
+  const location = useLocation();
+  const isChatTab = CHAT_TABS.has(location.pathname);
+  const [mounted, setMounted] = useState(false);
+  const [lastTab, setLastTab] = useState<string>("/chat");
+
+  useEffect(() => {
+    if (isMobile !== false) { setMounted(false); return; }
+    if (location.pathname === "/auth" || location.pathname === "/onboarding") { setMounted(false); return; }
+    if (isChatTab) {
+      setMounted(true);
+      setLastTab(location.pathname);
+    }
+  }, [isMobile, isChatTab, location.pathname]);
+
+  if (isMobile !== false || !mounted) return null;
+  const activeTab = isChatTab ? location.pathname : lastTab;
+  return (
+    <div
+      className={isChatTab ? "absolute inset-0 h-full z-10" : "absolute inset-0 h-full invisible pointer-events-none"}
+      aria-hidden={!isChatTab}
+      {...(isChatTab ? {} : { inert: "" as unknown as boolean })}
+    >
+      <Chat savedMode={activeTab === "/saved"} wallMode={activeTab === "/wall"} screenActive={isChatTab} />
+    </div>
+  );
+};
+
+const ChatRoute = ({ savedMode = false, wallMode = false }: { savedMode?: boolean; wallMode?: boolean }) => {
+  const isMobile = useIsMobile();
+  // На широком окне чаты рендерит постоянный DesktopChatHost выше.
+  if (isMobile === false) return null;
+  return <Chat savedMode={savedMode} wallMode={wallMode} />;
+};
 
 const AnimatedRoutes = ({ children }: { children: React.ReactNode }) => {
   const location = useLocation();
@@ -403,6 +459,8 @@ const App = () => {
             <ThemeFromProfile />
             <PushOpen />
             <PrefetchScreens />
+            <DesktopNavRail />
+            <DesktopChatHost />
             <AnimatedRoutes>
               {/* Лендинг в приложении не нужен — сразу решаем, куда вести.
                   Токен есть → в чат, нет → на вход. */}
@@ -417,10 +475,10 @@ const App = () => {
               />
               <Route path="/auth" element={<Auth />} />
               <Route path="/onboarding" element={<Onboarding />} />
-              <Route path="/chat" element={<Chat />} />
+              <Route path="/chat" element={<ChatRoute />} />
               {/* «Избранное» — та же страница чатов, сразу открытая на личном чате. */}
-              <Route path="/saved" element={<Chat savedMode />} />
-              <Route path="/wall" element={<Chat wallMode />} />
+              <Route path="/saved" element={<ChatRoute savedMode />} />
+              <Route path="/wall" element={<ChatRoute wallMode />} />
               {/* Музыка: плейлисты из того, что присылали в переписке. */}
               <Route path="/music" element={<Music />} />
               {/* Плейлист по ссылке «Поделиться». */}
