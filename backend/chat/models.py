@@ -1649,6 +1649,9 @@ class VpnNode(models.Model):
     path = models.CharField(max_length=200, blank=True, default="")
     mode = models.CharField(max_length=16, blank=True, default="auto")
     alpn = models.CharField(max_length=40, blank=True, default="h2", help_text="через запятую")
+    # Доп. параметры XHTTP как есть в xhttpSettings клиента (packet-up через CDN:
+    # {"uplinkHTTPMethod": "OPTIONS", "xPaddingBytes": "100-1000", ...}) — меняются без новой версии.
+    xhttp_extra = models.JSONField(default=dict, blank=True)
     # Чем проверять живость для xhttp: адрес, который должен ответить HTTP (любой код < 500)
     probe_url = models.CharField(max_length=300, blank=True, default="")
     # В каких inbound'ах панели 3x-ui заводить клиента (id через запятую)

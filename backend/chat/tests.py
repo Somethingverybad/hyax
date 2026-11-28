@@ -4545,6 +4545,18 @@ class VpnTests(TestCase):
         # частный адрес не берём — он и так идёт напрямую
         self.assertEqual(d["cidrs"], ["194.164.245.144/32", "203.0.113.0/24"])
 
+    def test_xhttp_extra_goes_to_profile(self):
+        """Параметры XHTTP для узла через CDN — в профиле как есть."""
+        import json
+        self.alive.mode = "packet-up"
+        self.alive.xhttp_extra = {"uplinkHTTPMethod": "OPTIONS", "xPaddingBytes": "100-1000"}
+        self.alive.save()
+        nodes = json.loads(client_for(self.me).get("/api/vpn/profile/").data["payload"])["nodes"]
+        n = next(x for x in nodes if x["id"] == "alive")
+        self.assertEqual(n["mode"], "packet-up")
+        self.assertEqual(n["extra"], {"uplinkHTTPMethod": "OPTIONS", "xPaddingBytes": "100-1000"})
+        self.assertNotIn("extra", next(x for x in nodes if x["id"] == "dead"))
+
     def test_direct_entries_are_normalized(self):
         from chat.vpn import normalize_entry
         cases = {"Example.COM": "example.com", "*.example.com": "example.com", ".ru": "ru", "ru": "ru",

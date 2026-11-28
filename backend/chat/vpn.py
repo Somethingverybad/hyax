@@ -76,6 +76,8 @@ def node_payload(n: VpnNode):
         d.update({"pbk": n.public_key, "sid": n.short_id, "fp": n.fingerprint or "chrome", "flow": n.flow})
     else:
         d.update({"path": n.path, "mode": n.mode or "auto", "alpn": [a.strip() for a in (n.alpn or "h2").split(",") if a.strip()]})
+        if n.xhttp_extra:
+            d["extra"] = n.xhttp_extra
     return d
 
 
