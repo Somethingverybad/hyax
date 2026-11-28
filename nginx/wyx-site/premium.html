@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WYX Premium — подписка</title>
+<meta name="description" content="Оформите подписку WYX Premium: мультиаккаунт до 5 аккаунтов на одном устройстве, новые возможности и поддержка развития мессенджера WYX.">
+<meta name="theme-color" content="#F4F8F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#222B27" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="/mark.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/style.css">
+<style>
+  .prem-wrap { max-width: 720px; margin: 0 auto; padding: 36px 0 64px; }
+  .prem-hero { text-align: center; margin-bottom: 28px; }
+  .prem-badge {
+    display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 999px;
+    background: var(--accent); color: var(--accent-fg); font-size: 13px; font-weight: 700; letter-spacing: .04em;
+  }
+  .prem-hero h1 { margin: 14px 0 8px; font-size: clamp(26px, 4vw, 34px); color: var(--title); line-height: 1.2; }
+  .prem-hero p { margin: 0 auto; max-width: 540px; color: var(--muted); font-size: 16px; }
+  .prem-perks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 24px; }
+  @media (max-width: 680px) { .prem-perks { grid-template-columns: 1fr; } }
+  .prem-perk { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); padding: 18px; }
+  .prem-perk h3 { margin: 0 0 4px; font-size: 15px; color: var(--title); }
+  .prem-perk p { margin: 0; font-size: 13.5px; color: var(--muted); }
+  .prem-card { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); padding: 26px clamp(18px, 4vw, 32px); }
+  .prem-section-label { font-size: 13.5px; font-weight: 600; color: var(--title); margin: 0 0 10px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .plans { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 22px; }
+  @media (max-width: 520px) { .plans { grid-template-columns: 1fr; } }
+  .plan {
+    position: relative; text-align: left; cursor: pointer; font: inherit; color: var(--fg);
+    background: var(--surface3); border: 2px solid transparent; border-radius: 16px; padding: 14px 16px;
+    transition: border-color .15s ease, background .15s ease, transform .1s ease;
+  }
+  .plan:hover { border-color: var(--divider); }
+  .plan[aria-checked="true"] { border-color: var(--primary); background: var(--surface4); }
+  .plan-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .plan-name { font-size: 15px; font-weight: 600; color: var(--title); }
+  .plan-tag {
+    font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px;
+    background: var(--accent); color: var(--accent-fg);
+  }
+  .plan-price { margin-top: 6px; font-size: 21px; font-weight: 700; color: var(--title); }
+  .plan-sub { margin-top: 2px; font-size: 12.5px; color: var(--muted); }
+  .cur-pills { display: inline-flex; background: var(--surface3); padding: 3px; border-radius: 999px; gap: 2px; }
+  .cur-pills button {
+    border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; font-weight: 600;
+    padding: 4px 10px; border-radius: 999px; cursor: pointer;
+  }
+  .cur-pills button[aria-pressed="true"] { background: var(--primary); color: var(--primary-fg); }
+  .field { margin-bottom: 16px; }
+  .field label { display: block; font-size: 13.5px; font-weight: 600; color: var(--title); margin-bottom: 6px; }
+  .field input {
+    width: 100%; height: 46px; padding: 0 14px; border-radius: 12px; border: 1.5px solid var(--divider);
+    background: var(--surface3); color: var(--fg); font: inherit; font-size: 15px; outline: none;
+    transition: border-color .15s ease;
+  }
+  .field input:focus { border-color: var(--primary); }
+  .field .hint { margin-top: 6px; font-size: 12.5px; color: var(--muted); }
+  .acct-preview {
+    margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--surface3);
+    display: flex; align-items: center; gap: 10px; font-size: 14px;
+  }
+  .acct-preview.ok { border: 1.5px solid var(--primary); }
+  .acct-preview.err { border: 1.5px solid #d9534f; color: #d9534f; }
+  .acct-avatar {
+    width: 38px; height: 38px; border-radius: 10px; object-fit: cover; flex: none;
+    background: var(--surface4); display: grid; place-items: center; font-weight: 700; color: var(--title);
+  }
+  .acct-meta { min-width: 0; flex: 1; }
+  .acct-meta b { display: block; color: var(--title); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .acct-meta span { display: block; font-size: 12.5px; color: var(--muted); }
+  .pay-btn {
+    width: 100%; height: 50px; border: 0; border-radius: 999px; cursor: pointer; font: inherit;
+    font-size: 16px; font-weight: 700; background: var(--primary); color: var(--primary-fg);
+    box-shadow: var(--shadow); transition: opacity .15s ease, transform .1s ease; margin-top: 6px;
+  }
+  .pay-btn:hover:not(:disabled) { transform: translateY(-1px); }
+  .pay-btn:disabled { opacity: .5; cursor: not-allowed; }
+  .msg-box {
+    margin-bottom: 20px; padding: 16px 18px; border-radius: 16px; font-size: 14.5px;
+    background: var(--surface); box-shadow: var(--shadow); border: 2px solid var(--primary);
+  }
+  .msg-box.warn { border-color: #d9822b; }
+  .msg-box.err { border-color: #d9534f; }
+  .msg-box h3 { margin: 0 0 4px; font-size: 16px; color: var(--title); }
+  .msg-box p { margin: 0; color: var(--muted); }
+  .form-err { margin: 12px 0 0; font-size: 13.5px; color: #d9534f; font-weight: 500; }
+  .foot-note { margin-top: 14px; font-size: 12.5px; color: var(--subtle); text-align: center; }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="WYX">
+      <img src="/mark.svg" alt="" width="30" height="30">
+      <span>WYX</span>
+    </a>
+    <nav class="nav">
+      <a href="/#download">Скачать</a>
+      <a href="/premium" aria-current="page">Premium</a>
+      <a href="/terms" class="hide-sm">Правила</a>
+      <a href="/privacy" class="hide-sm">Конфиденциальность</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="prem-wrap">
+    <div class="prem-hero">
+      <span class="prem-badge">✦ WYX PREMIUM</span>
+      <h1>Подписка WYX Premium</h1>
+      <p>Расширенные возможности мессенджера и прямая поддержка независимой разработки WYX.</p>
+    </div>
+
+    <div id="status-banner" class="msg-box" hidden></div>
+
+    <div class="prem-perks">
+      <div class="prem-perk">
+        <h3>Мультиаккаунт</h3>
+        <p>До 5 аккаунтов на одном устройстве с раздельными чатами, черновиками и секретными чатами.</p>
+      </div>
+      <div class="prem-perk">
+        <h3>Новые функции раньше</h3>
+        <p>Доступ ко всем новым возможностям Premium по мере выхода обновлений.</p>
+      </div>
+      <div class="prem-perk">
+        <h3>Поддержка проекта</h3>
+        <p>Оплата серверов, звонков, медиа и развития независимого мессенджера.</p>
+      </div>
+    </div>
+
+    <form id="checkout-form" class="prem-card" novalidate>
+      <div class="prem-section-label">
+        <span>Выберите период</span>
+        <span class="cur-pills" role="group" aria-label="Валюта">
+          <button type="button" data-cur="RUB" aria-pressed="true">₽ RUB</button>
+          <button type="button" data-cur="USD" aria-pressed="false">$ USD</button>
+          <button type="button" data-cur="EUR" aria-pressed="false">€ EUR</button>
+        </span>
+      </div>
+
+      <div class="plans" role="radiogroup" aria-label="Тариф WYX Premium">
+        <button type="button" class="plan" role="radio" data-period="MONTHLY" aria-checked="true">
+          <div class="plan-top"><span class="plan-name">1 месяц</span></div>
+          <div class="plan-price" data-price="MONTHLY">149 ₽</div>
+          <div class="plan-sub">149 ₽ в месяц</div>
+        </button>
+        <button type="button" class="plan" role="radio" data-period="PERIOD_90_DAYS" aria-checked="false">
+          <div class="plan-top"><span class="plan-name">3 месяца</span><span class="plan-tag">−11%</span></div>
+          <div class="plan-price" data-price="PERIOD_90_DAYS">400 ₽</div>
+          <div class="plan-sub">133 ₽ в месяц</div>
+        </button>
+        <button type="button" class="plan" role="radio" data-period="PERIOD_180_DAYS" aria-checked="false">
+          <div class="plan-top"><span class="plan-name">6 месяцев</span><span class="plan-tag">−33%</span></div>
+          <div class="plan-price" data-price="PERIOD_180_DAYS">600 ₽</div>
+          <div class="plan-sub">100 ₽ в месяц</div>
+        </button>
+        <button type="button" class="plan" role="radio" data-period="PERIOD_YEAR" aria-checked="false">
+          <div class="plan-top"><span class="plan-name">1 год</span><span class="plan-tag">−44% · выгодно</span></div>
+          <div class="plan-price" data-price="PERIOD_YEAR">1 000 ₽</div>
+          <div class="plan-sub">83 ₽ в месяц</div>
+        </button>
+      </div>
+
+      <div class="field">
+        <label for="wyx-username">Ваш ник или логин в WYX</label>
+        <input id="wyx-username" name="username" type="text" placeholder="например, knopech" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+        <div id="acct-preview" class="acct-preview" hidden></div>
+        <p class="hint">Подписка активируется автоматически именно на этот аккаунт сразу после оплаты.</p>
+      </div>
+
+      <div class="field">
+        <label for="wyx-email">Email для чека и управления подпиской</label>
+        <input id="wyx-email" name="email" type="email" placeholder="you@example.com" autocomplete="email" required>
+        <p class="hint">На эту почту lava.top пришлёт чек и ссылку для отмены автопродления в любой момент.</p>
+      </div>
+
+      <button id="pay-btn" type="submit" class="pay-btn">Перейти к оплате</button>
+      <p id="form-err" class="form-err" hidden></p>
+      <p class="foot-note">
+        Оплата обрабатывается через защищённый шлюз lava.top. Нажимая кнопку, вы соглашаетесь с
+        <a href="/terms">правилами сервиса</a> и <a href="/privacy">политикой конфиденциальности</a>.
+      </p>
+    </form>
+  </div>
+</main>
+
+<footer class="wrap">
+  <div class="links">
+    <a href="/">Главная</a>
+    <a href="/terms">Правила</a>
+    <a href="/privacy">Конфиденциальность</a>
+  </div>
+  <div>WYX · wyx.su</div>
+</footer>
+
+<script>
+(function () {
+  var API = "/api/premium";
+  var state = { period: "MONTHLY", currency: "RUB", profile: null };
+  var RUB_PRICES = { MONTHLY: "149 ₽", PERIOD_90_DAYS: "400 ₽", PERIOD_180_DAYS: "600 ₽", PERIOD_YEAR: "1 000 ₽" };
+
+  var form = document.getElementById("checkout-form");
+  var userInput = document.getElementById("wyx-username");
+  var emailInput = document.getElementById("wyx-email");
+  var preview = document.getElementById("acct-preview");
+  var payBtn = document.getElementById("pay-btn");
+  var formErr = document.getElementById("form-err");
+  var banner = document.getElementById("status-banner");
+
+  function showErr(text) {
+    if (!text) { formErr.hidden = true; formErr.textContent = ""; return; }
+    formErr.textContent = text;
+    formErr.hidden = false;
+  }
+
+  function fmtDate(iso) {
+    if (!iso) return "";
+    try { return new Date(iso).toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric" }); }
+    catch (_) { return iso; }
+  }
+
+  function updatePrices() {
+    document.querySelectorAll("[data-price]").forEach(function (el) {
+      var p = el.getAttribute("data-price");
+      if (state.currency === "RUB") {
+        el.textContent = RUB_PRICES[p] || "";
+      } else {
+        el.textContent = state.currency === "USD" ? "В USD на оплате" : "В EUR на оплате";
+      }
+    });
+  }
+
+  document.querySelectorAll(".plan").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      state.period = btn.getAttribute("data-period");
+      document.querySelectorAll(".plan").forEach(function (b) {
+        b.setAttribute("aria-checked", b === btn ? "true" : "false");
+      });
+    });
+  });
+
+  document.querySelectorAll("[data-cur]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      state.currency = btn.getAttribute("data-cur");
+      document.querySelectorAll("[data-cur]").forEach(function (b) {
+        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+      });
+      updatePrices();
+    });
+  });
+
+  // Живая проверка аккаунта WYX по нику или логину
+  var lookupTimer = 0;
+  var lookupSeq = 0;
+  function renderPreview(kind, data) {
+    preview.hidden = false;
+    preview.className = "acct-preview " + kind;
+    preview.innerHTML = "";
+    if (kind === "err") {
+      preview.textContent = data;
+      return;
+    }
+    if (data.avatar_url) {
+      var img = document.createElement("img");
+      img.className = "acct-avatar";
+      img.src = data.avatar_url.indexOf("http") === 0 ? data.avatar_url : "https://hyax.ru" + data.avatar_url;
+      img.alt = "";
+      preview.appendChild(img);
+    } else {
+      var ph = document.createElement("span");
+      ph.className = "acct-avatar";
+      ph.textContent = (data.username || "?")[0].toUpperCase();
+      preview.appendChild(ph);
+    }
+    var meta = document.createElement("div");
+    meta.className = "acct-meta";
+    var b = document.createElement("b");
+    b.textContent = "@" + data.username;
+    var s = document.createElement("span");
+    s.textContent = data.is_premium
+      ? (data.premium_until ? "WYX Premium активен до " + fmtDate(data.premium_until) + " (оплата продлит срок)" : "WYX Premium уже активен")
+      : "Аккаунт найден — подписка придёт сюда";
+    meta.appendChild(b);
+    meta.appendChild(s);
+    preview.appendChild(meta);
+  }
+
+  function runLookup() {
+    var q = userInput.value.trim().replace(/^@/, "");
+    state.profile = null;
+    if (q.length < 2) { preview.hidden = true; return; }
+    var seq = ++lookupSeq;
+    fetch(API + "/lookup/?q=" + encodeURIComponent(q), { cache: "no-store" })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (res) {
+        if (seq !== lookupSeq) return;
+        if (res.ok && res.d && res.d.id) {
+          state.profile = res.d;
+          renderPreview("ok", res.d);
+          showErr("");
+        } else {
+          renderPreview("err", (res.d && res.d.error) || "Аккаунт не найден");
+        }
+      })
+      .catch(function () {
+        if (seq !== lookupSeq) return;
+        renderPreview("err", "Не удалось проверить аккаунт");
+      });
+  }
+
+  userInput.addEventListener("input", function () {
+    clearTimeout(lookupTimer);
+    lookupTimer = setTimeout(runLookup, 380);
+  });
+
+  // Подстановка ника из ссылки ?u=<ник>
+  var params = new URLSearchParams(location.search);
+  var preUser = params.get("u");
+  if (preUser) { userInput.value = preUser; runLookup(); }
+
+  // Возврат со страницы оплаты lava.top
+  var payStatus = params.get("status");
+  if (payStatus === "success") {
+    var lastOrder = "";
+    try { lastOrder = sessionStorage.getItem("wyx_premium_order") || ""; } catch (_) {}
+    banner.hidden = false;
+    banner.className = "msg-box";
+    banner.innerHTML = "<h3>Оплата получена</h3><p>Проверяем активацию WYX Premium…</p>";
+    if (lastOrder) {
+      var tries = 0;
+      var poll = function () {
+        tries++;
+        fetch(API + "/order/" + encodeURIComponent(lastOrder) + "/", { cache: "no-store" })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (d) {
+            if (d && (d.status === "paid" || d.is_premium)) {
+              var until = d.premium_until ? " до " + fmtDate(d.premium_until) : "";
+              banner.innerHTML = "<h3>WYX Premium активирован!</h3><p>Подписка для <b>@" + (d.username || "") + "</b> активна" + until + ". Просто перезайдите в Профиль в приложении.</p>";
+              return;
+            }
+            if (tries < 15) setTimeout(poll, 2000);
+            else banner.innerHTML = "<h3>Оплата обрабатывается</h3><p>Платёж ещё подтверждается шлюзом — подписка активируется автоматически в течение пары минут.</p>";
+          })
+          .catch(function () { if (tries < 15) setTimeout(poll, 2000); });
+      };
+      poll();
+    } else {
+      banner.innerHTML = "<h3>Оплата прошла успешно!</h3><p>WYX Premium активируется автоматически в течение минуты. Откройте Профиль в приложении WYX.</p>";
+    }
+  } else if (payStatus === "cancelled") {
+    banner.hidden = false;
+    banner.className = "msg-box warn";
+    banner.innerHTML = "<h3>Оплата отменена</h3><p>Деньги не списались. Вы можете выбрать другой период и попробовать снова.</p>";
+  } else if (payStatus === "failed") {
+    banner.hidden = false;
+    banner.className = "msg-box err";
+    banner.innerHTML = "<h3>Платёж не прошёл</h3><p>Проверьте данные карты или попробуйте другой способ оплаты.</p>";
+  }
+
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    showErr("");
+    var username = userInput.value.trim().replace(/^@/, "");
+    var email = emailInput.value.trim();
+    if (username.length < 2) { showErr("Введите ваш ник или логин в WYX"); userInput.focus(); return; }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { showErr("Введите корректный email для чека"); emailInput.focus(); return; }
+
+    payBtn.disabled = true;
+    payBtn.textContent = "Создаём счёт…";
+    fetch(API + "/checkout/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: username,
+        email: email,
+        periodicity: state.period,
+        currency: state.currency,
+        lang: "ru"
+      })
+    })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (res) {
+        if (res.ok && res.d && res.d.payment_url) {
+          try { sessionStorage.setItem("wyx_premium_order", res.d.order_id || ""); } catch (_) {}
+          location.href = res.d.payment_url;
+          return;
+        }
+        showErr((res.d && res.d.error) || "Не удалось создать счёт на оплату");
+        payBtn.disabled = false;
+        payBtn.textContent = "Перейти к оплате";
+      })
+      .catch(function () {
+        showErr("Ошибка сети — попробуйте ещё раз");
+        payBtn.disabled = false;
+        payBtn.textContent = "Перейти к оплате";
+      });
+  });
+})();
+</script>
+</body>
+</html>

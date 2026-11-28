@@ -10,7 +10,7 @@ from django.db.models import Count, Q
 from .models import (
     ChatAction,
     Block, BugReport, Channel, Chat, ChatParticipant, Friendship, Message, NotificationSound,
-    Profile, Report, SoundPack, StickerPack, TgLeave, Theme,
+    PremiumOrder, Profile, Report, SoundPack, StickerPack, TgLeave, Theme,
 )
 
 
@@ -22,7 +22,7 @@ class ProfileAdmin(admin.ModelAdmin):
     «Жалобы» пересобирается: выдал роль support — человек сразу видит чат,
     забрал — чат у него пропадает, руками ничего делать не нужно.
     """
-    list_display = ("username", "role", "is_bot", "status", "created_at")
+    list_display = ("username", "role", "premium_until", "is_bot", "status", "created_at")
     list_editable = ("role",)
     list_filter = ("role", "is_bot")
     search_fields = ("username", "user__username")
@@ -408,4 +408,14 @@ class VpnLoginAdmin(admin.ModelAdmin):
     list_filter = ("status", "platform")
     raw_id_fields = ("profile", "message")
     exclude = ("secret_hash",)
+    date_hierarchy = "created_at"
+
+
+@admin.register(PremiumOrder)
+class PremiumOrderAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "profile", "periodicity", "amount", "currency", "status", "last_event", "paid_at")
+    list_filter = ("status", "periodicity", "currency", "provider")
+    search_fields = ("profile__username", "buyer_email", "contract_id", "parent_contract_id")
+    raw_id_fields = ("profile",)
+    readonly_fields = ("contract_id", "parent_contract_id", "applied_events", "raw_webhook", "created_at", "updated_at", "paid_at")
     date_hierarchy = "created_at"

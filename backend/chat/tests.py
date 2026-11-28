@@ -4868,3 +4868,161 @@ class PushReplyTests(TestCase):
         from chat.push_reply import can_reply
         self.assertEqual([can_reply(Chat(kind=k)) for k in ("direct", "group", "channel", "secret", "saved")],
                          [True, True, False, False, False])
+
+
+class PremiumTests(TestCase):
+    """Оплата WYX Premium через lava.top и обработка вебхуков."""
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+        from django.core.cache import cache
+        from rest_framework.test import APIClient
+        from chat.models import Profile
+        cache.clear()
+        self.client = APIClient()
+        u = User.objects.create_user(username="zz_test_prem", password="p")
+        self.p = Profile.objects.create(user=u, username="zz_test_prem", email="prem@example.com", email_verified=True)
+        u_admin = User.objects.create_user(username="zz_test_adm", password="p")
+        self.admin = Profile.objects.create(user=u_admin, username="zz_test_adm", role=Profile.ROLE_ADMIN)
+        self.env = {
+            "LAVA_API_KEY": "test-lava-api-key",
+            "LAVA_WEBHOOK_SECRET": "test-webhook-secret",
+            "LAVA_PREMIUM_PRODUCT_ID": "01c180c6-478c-4689-b2db-d06211d490fb",
+            "LAVA_PREMIUM_OFFER_ID": "7df3f38a-8cb2-4016-9f69-90fbdcccadf7",
+        }
+
+    def test_lookup_checkout_and_webhooks(self):
+        from unittest import mock
+        from django.utils import timezone
+        from chat.models import PremiumOrder
+        from chat.serializers import is_premium_profile
+
+        self.assertFalse(is_premium_profile(self.p))
+
+        with mock.patch.dict(os.environ, self.env):
+            r = self.client.get("/api/premium/lookup/?q=zz_test_prem")
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.data["username"], "zz_test_prem")
+            self.assertFalse(r.data["is_premium"])
+
+            fake_invoice = {"id": "ctr-initial-1", "paymentUrl": "https://pay.lava.top/ctr-initial-1", "amount": 149}
+            with mock.patch("chat.premium._create_lava_invoice", return_value=fake_invoice) as inv:
+                c = self.client.post(
+                    "/api/premium/checkout/",
+                    {"username": "zz_test_prem", "email": "buyer@example.com", "periodicity": "MONTHLY", "currency": "RUB"},
+                    format="json",
+                )
+            self.assertEqual(c.status_code, 201)
+            self.assertEqual(c.data["contract_id"], "ctr-initial-1")
+            self.assertEqual(c.data["payment_url"], "https://pay.lava.top/ctr-initial-1")
+            self.assertEqual(inv.call_count, 1)
+            order_id = c.data["order_id"]
+
+            # Неверный X-Api-Key → 403
+            bad = self.client.post(
+                "/api/premium/lava/webhook/",
+                {"eventType": "payment.success", "contractId": "ctr-initial-1"},
+                format="json",
+                HTTP_X_API_KEY="wrong",
+            )
+            self.assertEqual(bad.status_code, 403)
+
+            # Успешная первичная оплата → активирует premium_until на 31 день
+            ok = self.client.post(
+                "/api/premium/lava/webhook/",
+                {"eventType": "payment.success", "contractId": "ctr-initial-1", "amount": 149, "currency": "RUB", "periodicity": "MONTHLY"},
+                format="json",
+                HTTP_X_API_KEY="test-webhook-secret",
+            )
+            self.assertEqual(ok.status_code, 200)
+            self.p.refresh_from_db()
+            self.assertTrue(is_premium_profile(self.p))
+            first_until = self.p.premium_until
+            self.assertIsNotNone(first_until)
+            self.assertGreater(first_until, timezone.now())
+
+            # Повторная доставка того же вебхука → идемпотентна, срок не удваивается
+            dup = self.client.post(
+                "/api/premium/lava/webhook/",
+                {"eventType": "payment.success", "contractId": "ctr-initial-1", "amount": 149, "currency": "RUB"},
+                format="json",
+                HTTP_X_API_KEY="test-webhook-secret",
+            )
+            self.assertEqual(dup.status_code, 200)
+            self.assertTrue(dup.data.get("duplicate"))
+            self.p.refresh_from_db()
+            self.assertEqual(self.p.premium_until, first_until)
+
+            # Рекуррентное продление (новый contractId + parentContractId) → продлевает от first_until
+            ren = self.client.post(
+                "/api/premium/lava/webhook/",
+                {"eventType": "subscription.recurring.payment.success", "contractId": "ctr-renew-2", "parentContractId": "ctr-initial-1", "amount": 149, "currency": "RUB"},
+                format="json",
+                HTTP_X_API_KEY="test-webhook-secret",
+            )
+            self.assertEqual(ren.status_code, 200)
+            self.p.refresh_from_db()
+            self.assertGreater(self.p.premium_until, first_until)
+
+            # Отмена подписки не обрезает уже оплаченный срок
+            canc = self.client.post(
+                "/api/premium/lava/webhook/",
+                {"eventType": "subscription.cancelled", "contractId": "ctr-initial-1"},
+                format="json",
+                HTTP_X_API_KEY="test-webhook-secret",
+            )
+            self.assertEqual(canc.status_code, 200)
+            self.p.refresh_from_db()
+            self.assertTrue(is_premium_profile(self.p))
+            self.assertEqual(PremiumOrder.objects.get(id=order_id).status, PremiumOrder.CANCELLED)
+
+            # Проверка статуса заказа
+            st = self.client.get(f"/api/premium/order/{order_id}/")
+            self.assertEqual(st.status_code, 200)
+            self.assertTrue(st.data["is_premium"])
+
+            # Возврат средств снимает premium_until
+            ref = self.client.post(
+                "/api/premium/lava/webhook/",
+                {"event_type": "refund.success", "contract_id": "ctr-initial-1"},
+                format="json",
+                HTTP_X_API_KEY="test-webhook-secret",
+            )
+            self.assertEqual(ref.status_code, 200)
+            self.p.refresh_from_db()
+            self.assertFalse(is_premium_profile(self.p))
+            self.assertIsNone(self.p.premium_until)
+
+    def test_admin_keeps_admin_role_and_direct_email_fallback(self):
+        from unittest import mock
+        from chat.models import Profile
+        from chat.serializers import is_admin_profile, is_premium_profile
+
+        with mock.patch.dict(os.environ, self.env):
+            # Оплата напрямую на lava.top (минуя checkout) матчится по подтверждённому email
+            r = self.client.post(
+                "/api/premium/lava/webhook/",
+                {"eventType": "payment.success", "contractId": "ctr-direct-1", "buyer": {"email": "prem@example.com"}, "amount": 1000, "currency": "RUB"},
+                format="json",
+                HTTP_X_API_KEY="test-webhook-secret",
+            )
+            self.assertEqual(r.status_code, 200)
+            self.p.refresh_from_db()
+            self.assertTrue(is_premium_profile(self.p))
+            # 1000 RUB → годовой период (> 300 дней)
+            self.assertGreater((self.p.premium_until - self.p.created_at).days, 300)
+
+            # Админ с оплаченным premium остаётся админом
+            fake_invoice = {"id": "ctr-adm-1", "paymentUrl": "https://pay.lava.top/adm"}
+            with mock.patch("chat.premium._create_lava_invoice", return_value=fake_invoice):
+                self.client.post("/api/premium/checkout/", {"username": "zz_test_adm", "email": "a@example.com", "periodicity": "MONTHLY"}, format="json")
+            self.client.post(
+                "/api/premium/lava/webhook/",
+                {"eventType": "payment.success", "contractId": "ctr-adm-1"},
+                format="json",
+                HTTP_X_API_KEY="test-webhook-secret",
+            )
+            self.admin.refresh_from_db()
+            self.assertEqual(self.admin.role, Profile.ROLE_ADMIN)
+            self.assertTrue(is_admin_profile(self.admin))
+            self.assertTrue(is_premium_profile(self.admin))

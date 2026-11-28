@@ -148,6 +148,9 @@ class Profile(models.Model):
         (ROLE_ADMIN, "Администратор"),
     ]
     role = models.CharField(max_length=16, choices=ROLES, default=ROLE_USER, db_index=True)
+    # Оплаченная подписка WYX Premium (chat/premium.py, lava.top). Живёт отдельно
+    # от role, чтобы не затирать роли admin/support при оплате и продлении.
+    premium_until = models.DateTimeField(null=True, blank=True, db_index=True)
 
     @property
     def is_staff_role(self):
@@ -1754,3 +1757,38 @@ class VpnLogin(models.Model):
 
     def __str__(self):
         return f"Вход в Бупень {self.profile.username} · {self.device_name} · {self.status}"
+
+
+class PremiumOrder(models.Model):
+    """Заказ и подписка WYX Premium через lava.top (chat/premium.py).
+
+    При создании счёта (POST /api/v3/invoice) запоминаем contract_id и профиль,
+    чтобы вебхук payment.success / subscription.recurring.payment.success
+    автоматически продлевал подписку без привязки к совпадению почты.
+    applied_events хранит обработанные события (идемпотентность при ретраях).
+    """
+    PENDING, PAID, FAILED, CANCELLED, REFUNDED = "pending", "paid", "failed", "cancelled", "refunded"
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="premium_orders")
+    provider = models.CharField(max_length=16, default="lava")
+    contract_id = models.CharField(max_length=128, unique=True, db_index=True)
+    parent_contract_id = models.CharField(max_length=128, blank=True, default="", db_index=True)
+    offer_id = models.CharField(max_length=128, blank=True, default="")
+    periodicity = models.CharField(max_length=32, default="MONTHLY")
+    currency = models.CharField(max_length=8, default="RUB")
+    amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    buyer_email = models.EmailField(blank=True, default="")
+    status = models.CharField(max_length=24, default=PENDING, db_index=True)
+    payment_url = models.TextField(blank=True, default="")
+    applied_events = models.JSONField(default=list, blank=True)
+    last_event = models.CharField(max_length=64, blank=True, default="")
+    raw_webhook = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    paid_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ("-created_at",)
+
+    def __str__(self):
+        return f"Premium {self.profile.username} · {self.periodicity} · {self.status}"

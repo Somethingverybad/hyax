@@ -23,3 +23,5 @@ backend/media/pets/
 
 # реквизиты панели 3x-ui, положены пользователем — не коммитить
 bugpic/vpn.txt
+# ключи API и вебхуков lava.top — не коммитить
+lava_api.env

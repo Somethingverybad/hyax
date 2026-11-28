@@ -19,6 +19,7 @@ from .live import LiveSpeechView, LiveTextView
 from .graffiti import GraffitiView
 from .vpn import VpnDirectShareView, VpnDirectView, VpnProfileView, VpnReportView
 from .bypen_login import LoginStartView, LoginPollView
+from .premium import PremiumPlansView, PremiumLookupView, PremiumCheckoutView, PremiumOrderStatusView, LavaWebhookView
 from .wall import WallView, WallSeenView, WallPostsView, WallPostsCheckView, WallMuteView, WallNotifyMuteView, WallRepostView, WallAdminPostView, WallAdminBansView
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from .serializers import CustomTokenObtainPairSerializer
@@ -205,6 +206,12 @@ urlpatterns = [
     path('sounds/sound/<uuid:pk>/', SoundDetailView.as_view(), name='sound-detail'),
     path('media/sign/', MediaSignView.as_view(), name='media-sign'),
     path('sticker-packs/import/', StickerPackViewSet.as_view({'post': 'import_pack'}), name='sticker-pack-import'),
+    # WYX Premium (chat/premium.py, оплата и вебхуки lava.top)
+    path('premium/plans/', PremiumPlansView.as_view(), name='premium-plans'),
+    path('premium/lookup/', PremiumLookupView.as_view(), name='premium-lookup'),
+    path('premium/checkout/', PremiumCheckoutView.as_view(), name='premium-checkout'),
+    path('premium/order/<uuid:pk>/', PremiumOrderStatusView.as_view(), name='premium-order-status'),
+    path('premium/lava/webhook/', LavaWebhookView.as_view(), name='premium-lava-webhook'),
     # Роутер ПОСЛЕ кастомных маршрутов
     path('', include(router.urls)),
 ]
