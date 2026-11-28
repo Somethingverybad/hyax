@@ -2579,6 +2579,7 @@ const en: Record<string, string> = {
   "Достигнут лимит аккаунтов ({n})": "Account limit reached ({n})",
   "Добавление аккаунтов доступно с Premium": "Adding accounts is available with Premium",
   "Больше одного аккаунта доступно с Premium": "More than one account is available with Premium",
+  "WYX Premium активирован — мультиаккаунт доступен": "WYX Premium activated — multiple accounts unlocked",
   "Выйти из аккаунта «{name}»? Ключи секретных чатов и локальный кэш этого аккаунта будут удалены.": "Sign out of “{name}”? Secret chat keys and local cache for this account will be deleted.",
   "Добавить ещё один аккаунт на это устройство": "Add another account to this device",
   "Создать дополнительный аккаунт": "Create an additional account",

@@ -58,6 +58,23 @@ export function startUserSocket(userId: string): WebSocketService {
           }
         });
       }
+      // Оплатили WYX Premium (вебхук lava.top) — включаем мультиаккаунт сразу,
+      // без перезапуска: обновляем кеш профиля и запись аккаунта.
+      if (msg?.data?.type === "premium_updated") {
+        const d = msg.data as { is_premium?: boolean; premium_until?: string | null };
+        const forUid = uid;
+        void import("@/lib/session-cache").then(({ readCache, writeCache }) => {
+          if (!forUid || uid !== forUid) return;
+          const cur = readCache<Record<string, unknown>>("user") || { id: forUid };
+          writeCache("user", { ...cur, is_premium: !!d.is_premium, premium_until: d.premium_until ?? null });
+          window.dispatchEvent(new CustomEvent("hyax:premium-updated", { detail: d }));
+          if (d.is_premium) {
+            void Promise.all([import("sonner"), import("@/lib/i18n")]).then(([{ toast }, { t }]) => {
+              toast.success(t("WYX Premium активирован — мультиаккаунт доступен"));
+            });
+          }
+        });
+      }
       handlers.forEach((h) => {
         try { h(msg); } catch (e) { applog.warn(`socket handler: ${String((e as Error)?.message || e)}`); }
       });

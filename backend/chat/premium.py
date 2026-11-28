@@ -207,8 +207,9 @@ def _notify_premium_change(profile: Profile) -> None:
                 },
             },
         )
+        logger.info("premium_updated sent to user_%s (is_premium=%s)", profile.id, is_premium_profile(profile))
     except Exception:
-        pass
+        logger.exception("premium_updated notify failed for %s", profile.id)
 
 
 class PremiumPlansView(APIView):
