@@ -22,16 +22,9 @@
   /* ── Интерактивная голографическая карта WYX Premium Pass ── */
   .pass-stage {
     perspective: 1100px;
-    display: flex; flex-direction: column; align-items: center; gap: 10px;
+    display: flex; justify-content: center;
     margin: 22px auto 30px;
   }
-  .gyro-btn {
-    border: 1px solid var(--divider); background: var(--surface); color: var(--ink);
-    font: inherit; font-size: 12.5px; font-weight: 600; padding: 6px 14px; border-radius: 999px;
-    cursor: pointer; box-shadow: var(--shadow); display: inline-flex; align-items: center; gap: 6px;
-    transition: transform .12s ease, opacity .2s ease;
-  }
-  .gyro-btn:active { transform: scale(.97); }
   .holo-pass {
     --mx: 50%; --my: 50%; --rx: 0deg; --ry: 0deg; --glare: 0;
     position: relative; width: min(420px, 100%); aspect-ratio: 1.62 / 1;
@@ -340,7 +333,6 @@
           <div class="pass-serial">WYX · PASS</div>
         </div>
       </div>
-      <button id="gyro-btn" type="button" class="gyro-btn" hidden>✦ Включить 3D от наклона</button>
     </div>
 
     <div class="prem-perks">
@@ -437,7 +429,6 @@
   // ── 3D-наклон и голографический блик: курсор на десктопе + гироскоп на телефонах ──
   var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   var passCard = document.querySelector(".holo-pass");
-  var gyroBtn = document.getElementById("gyro-btn");
 
   function applyTilt(el, nx, ny, glare) {
     if (!el) return;
@@ -502,21 +493,24 @@
       gyroActive = true;
       baseBeta = null; baseGamma = null;
       window.addEventListener("deviceorientation", onOrientation, { passive: true });
-      if (gyroBtn) gyroBtn.hidden = true;
     }
 
     var isTouch = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
     if (typeof window.DeviceOrientationEvent !== "undefined") {
       if (typeof window.DeviceOrientationEvent.requestPermission === "function") {
-        // iOS 13+ Safari: требуется жест пользователя
-        if (gyroBtn) gyroBtn.hidden = false;
+        // iOS 13+ Safari: запускаем по первому касанию страницы, без отдельных кнопок
+        var askedGyro = false;
         var askIosGyro = function () {
+          if (askedGyro || gyroActive) return;
+          askedGyro = true;
+          document.removeEventListener("touchend", askIosGyro, true);
+          document.removeEventListener("click", askIosGyro, true);
           window.DeviceOrientationEvent.requestPermission()
-            .then(function (res) { if (res === "granted") startGyro(); else if (gyroBtn) gyroBtn.hidden = true; })
-            .catch(function () { if (gyroBtn) gyroBtn.hidden = true; });
+            .then(function (res) { if (res === "granted") startGyro(); })
+            .catch(function () {});
         };
-        if (gyroBtn) gyroBtn.addEventListener("click", askIosGyro);
-        if (passCard) passCard.addEventListener("click", function () { if (!gyroActive) askIosGyro(); }, { once: true });
+        document.addEventListener("touchend", askIosGyro, { capture: true, passive: true });
+        document.addEventListener("click", askIosGyro, { capture: true });
       } else if (isTouch) {
         // Android Chrome / Firefox: работает сразу по HTTPS без диалога
         startGyro();
