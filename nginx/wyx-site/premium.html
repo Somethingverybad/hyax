@@ -73,6 +73,17 @@
     transition: opacity .25s ease;
     will-change: transform;
   }
+  /* Отдельный слой-обрезка: WebKit не обрезает GPU-слои по border-radius у 3D-трансформированного родителя,
+     поэтому маска + clip-path гарантируют скруглённые углы в iOS Safari */
+  .pass-fx {
+    position: absolute; inset: 0; z-index: 1; pointer-events: none;
+    border-radius: inherit; overflow: hidden;
+    -webkit-clip-path: inset(0 round 24px);
+    clip-path: inset(0 round 24px);
+    -webkit-mask-image: -webkit-radial-gradient(white, black);
+    mask-image: radial-gradient(white, black);
+    isolation: isolate;
+  }
   .holo-pass.is-idle .pass-foil {
     animation: foilDrift 7.5s ease-in-out infinite;
   }
@@ -336,9 +347,11 @@
     <!-- Интерактивная голографическая карта пропуска -->
     <div class="pass-stage">
       <div class="holo-pass is-idle" data-holo="10" aria-label="Карта подписки WYX Premium">
-        <div class="pass-foil" aria-hidden="true"></div>
-        <div class="pass-glare" aria-hidden="true"></div>
-        <div class="pass-shine" aria-hidden="true"></div>
+        <div class="pass-fx" aria-hidden="true">
+          <div class="pass-foil"></div>
+          <div class="pass-glare"></div>
+          <div class="pass-shine"></div>
+        </div>
         <div class="pass-row">
           <div class="pass-brand">
             <img src="/mark.svg" alt="" width="32" height="32">
