@@ -11,58 +11,223 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="/style.css">
 <style>
-  .prem-wrap { max-width: 720px; margin: 0 auto; padding: 36px 0 64px; }
-  .prem-hero { text-align: center; margin-bottom: 28px; }
-  .prem-badge {
-    display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 999px;
-    background: var(--accent); color: var(--accent-fg); font-size: 13px; font-weight: 700; letter-spacing: .04em;
+  .prem-wrap { max-width: 780px; margin: 0 auto; padding: 30px 0 72px; }
+  .prem-hero { text-align: center; margin-bottom: 26px; }
+  .prem-hero h1 { margin: 14px 0 8px; font-size: clamp(28px, 4.5vw, 38px); font-weight: 800; color: var(--title); line-height: 1.15; letter-spacing: -.02em; }
+  .prem-hero p { margin: 0 auto; max-width: 520px; color: var(--muted); font-size: 16px; }
+
+  /* ── Интерактивная голографическая карта WYX Premium Pass ── */
+  .pass-stage {
+    perspective: 1100px;
+    display: flex; flex-direction: column; align-items: center; gap: 10px;
+    margin: 22px auto 30px;
   }
-  .prem-hero h1 { margin: 14px 0 8px; font-size: clamp(26px, 4vw, 34px); color: var(--title); line-height: 1.2; }
-  .prem-hero p { margin: 0 auto; max-width: 540px; color: var(--muted); font-size: 16px; }
-  .prem-perks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 24px; }
-  @media (max-width: 680px) { .prem-perks { grid-template-columns: 1fr; } }
-  .prem-perk { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); padding: 18px; }
-  .prem-perk h3 { margin: 0 0 4px; font-size: 15px; color: var(--title); }
-  .prem-perk p { margin: 0; font-size: 13.5px; color: var(--muted); }
-  .prem-card { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); padding: 26px clamp(18px, 4vw, 32px); }
-  .prem-section-label { font-size: 13.5px; font-weight: 600; color: var(--title); margin: 0 0 10px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-  .plans { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 22px; }
-  @media (max-width: 520px) { .plans { grid-template-columns: 1fr; } }
+  .gyro-btn {
+    border: 1px solid var(--divider); background: var(--surface); color: var(--ink);
+    font: inherit; font-size: 12.5px; font-weight: 600; padding: 6px 14px; border-radius: 999px;
+    cursor: pointer; box-shadow: var(--shadow); display: inline-flex; align-items: center; gap: 6px;
+    transition: transform .12s ease, opacity .2s ease;
+  }
+  .gyro-btn:active { transform: scale(.97); }
+  .holo-pass {
+    --mx: 50%; --my: 50%; --rx: 0deg; --ry: 0deg; --glare: 0;
+    position: relative; width: min(420px, 100%); aspect-ratio: 1.62 / 1;
+    border-radius: 24px; padding: 22px 24px;
+    display: flex; flex-direction: column; justify-content: space-between;
+    overflow: hidden; cursor: default; user-select: none;
+    color: #F4FBF2;
+    background:
+      radial-gradient(circle at 18% 15%, rgba(199, 249, 100, .28), transparent 52%),
+      radial-gradient(circle at 86% 82%, rgba(92, 232, 214, .26), transparent 55%),
+      linear-gradient(135deg, #17332D 0%, #244D44 46%, #1B3934 72%, #29414C 100%);
+    box-shadow:
+      0 22px 46px -14px rgba(17, 41, 35, .52),
+      0 0 0 1px rgba(199, 249, 100, .32) inset;
+    transform: rotateX(var(--rx)) rotateY(var(--ry)) translateZ(0);
+    transition: transform .18s cubic-bezier(.22, 1, .36, 1), box-shadow .25s ease;
+    will-change: transform;
+  }
+  .holo-pass:hover {
+    box-shadow:
+      0 28px 58px -12px rgba(17, 41, 35, .62),
+      0 0 28px -4px rgba(199, 249, 100, .28),
+      0 0 0 1px rgba(199, 249, 100, .55) inset;
+  }
+  /* Переливающаяся призматическая фольга */
+  .holo-pass::before {
+    content: ""; position: absolute; inset: -40%; pointer-events: none;
+    background: conic-gradient(
+      from 120deg at var(--mx) var(--my),
+      rgba(199, 249, 100, .38),
+      rgba(90, 242, 224, .34),
+      rgba(128, 178, 255, .30),
+      rgba(216, 148, 255, .32),
+      rgba(255, 224, 130, .30),
+      rgba(199, 249, 100, .38)
+    );
+    mix-blend-mode: color-dodge;
+    opacity: calc(.34 + var(--glare) * .36);
+    animation: holoDrift 9s linear infinite;
+    transition: opacity .25s ease;
+  }
+  /* Точечный световой блик за курсором + тонкая сетка фольги */
+  .holo-pass::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background:
+      radial-gradient(240px circle at var(--mx) var(--my), rgba(255, 255, 255, .42), rgba(199, 249, 100, .12) 40%, transparent 72%),
+      repeating-linear-gradient(115deg, rgba(255, 255, 255, .04) 0 2px, transparent 2px 7px);
+    mix-blend-mode: overlay;
+    opacity: calc(.55 + var(--glare) * .45);
+  }
+  .pass-shine {
+    position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, .22) 48%, rgba(199, 249, 100, .26) 52%, transparent 70%);
+    transform: translateX(-120%);
+    animation: passSweep 5.5s ease-in-out infinite;
+  }
+  .pass-row { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .pass-brand { display: flex; align-items: center; gap: 10px; }
+  .pass-brand img { width: 32px; height: 32px; border-radius: 9px; box-shadow: 0 4px 12px rgba(0, 0, 0, .28); }
+  .pass-word { font-size: 17px; font-weight: 800; letter-spacing: .14em; color: #FFFFFF; }
+  .pass-chip {
+    font-size: 11px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase;
+    padding: 5px 11px; border-radius: 999px;
+    background: rgba(199, 249, 100, .2); color: #D9FF84;
+    border: 1px solid rgba(199, 249, 100, .45);
+    backdrop-filter: blur(8px);
+  }
+  .pass-mid { position: relative; z-index: 2; text-align: left; }
+  .pass-holder-label { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: rgba(244, 251, 242, .62); }
+  .pass-holder {
+    margin-top: 2px; font-size: 22px; font-weight: 700; letter-spacing: -.01em; color: #FFFFFF;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    text-shadow: 0 2px 12px rgba(0, 0, 0, .25);
+  }
+  .pass-foot { position: relative; z-index: 2; display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+  .pass-plan-label { font-size: 12px; color: rgba(244, 251, 242, .74); }
+  .pass-plan-price { font-size: 22px; font-weight: 800; color: #D9FF84; line-height: 1.1; }
+  .pass-serial { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; letter-spacing: .08em; color: rgba(244, 251, 242, .56); }
+
+  /* ── Голографические карточки преимуществ ── */
+  .prem-perks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 26px; }
+  @media (max-width: 700px) { .prem-perks { grid-template-columns: 1fr; } }
+  .holo-tile {
+    --mx: 50%; --my: 50%; --rx: 0deg; --ry: 0deg; --glare: 0;
+    position: relative; overflow: hidden;
+    background: var(--surface); border-radius: var(--radius); padding: 20px;
+    border: 1px solid var(--divider);
+    box-shadow: var(--shadow);
+    transform: perspective(800px) rotateX(var(--rx)) rotateY(var(--ry));
+    transition: transform .18s cubic-bezier(.22, 1, .36, 1), border-color .22s ease, box-shadow .22s ease;
+  }
+  .holo-tile::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background:
+      radial-gradient(220px circle at var(--mx) var(--my), rgba(199, 249, 100, .24), rgba(92, 232, 214, .12) 42%, transparent 72%);
+    opacity: calc(.2 + var(--glare) * .8);
+    transition: opacity .22s ease;
+  }
+  .holo-tile:hover {
+    border-color: rgba(114, 210, 175, .65);
+    box-shadow: 0 14px 28px -10px rgba(35, 70, 63, .26), 0 0 0 1px rgba(199, 249, 100, .3) inset;
+  }
+  .perk-ico {
+    position: relative; z-index: 1;
+    width: 42px; height: 42px; border-radius: 13px; margin-bottom: 12px;
+    display: grid; place-items: center; color: var(--ink);
+    background: linear-gradient(135deg, var(--surface4), rgba(199, 249, 100, .35));
+    border: 1px solid rgba(199, 249, 100, .4);
+  }
+  .holo-tile h3 { position: relative; z-index: 1; margin: 0 0 5px; font-size: 15.5px; font-weight: 700; color: var(--title); }
+  .holo-tile p { position: relative; z-index: 1; margin: 0; font-size: 13.5px; color: var(--muted); line-height: 1.48; }
+
+  /* ── Карточка оформления и голографические тарифы ── */
+  .prem-card {
+    position: relative; background: var(--surface); border-radius: 24px;
+    box-shadow: var(--shadow); padding: 26px clamp(18px, 4vw, 32px);
+    border: 1px solid var(--divider);
+  }
+  .prem-section-label { font-size: 14px; font-weight: 700; color: var(--title); margin: 0 0 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .plans { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 24px; }
+  @media (max-width: 540px) { .plans { grid-template-columns: 1fr; } }
+
   .plan {
-    position: relative; text-align: left; cursor: pointer; font: inherit; color: var(--fg);
-    background: var(--surface3); border: 2px solid transparent; border-radius: 16px; padding: 14px 16px;
-    transition: border-color .15s ease, background .15s ease, transform .1s ease;
+    --mx: 50%; --my: 50%; --rx: 0deg; --ry: 0deg; --glare: 0;
+    position: relative; overflow: hidden; text-align: left; cursor: pointer;
+    font: inherit; color: var(--fg);
+    background: var(--surface3);
+    border: 2px solid transparent; border-radius: 18px; padding: 16px 18px;
+    transform: perspective(760px) rotateX(var(--rx)) rotateY(var(--ry));
+    transition: transform .16s cubic-bezier(.22, 1, .36, 1), border-color .2s ease, background .2s ease, box-shadow .22s ease;
   }
-  .plan:hover { border-color: var(--divider); }
-  .plan[aria-checked="true"] { border-color: var(--primary); background: var(--surface4); }
+  /* Голографический перелив внутри карточки тарифа */
+  .plan::before {
+    content: ""; position: absolute; inset: -30%; pointer-events: none;
+    background: linear-gradient(
+      125deg,
+      transparent 20%,
+      rgba(199, 249, 100, .24) 36%,
+      rgba(86, 232, 214, .22) 48%,
+      rgba(176, 140, 255, .20) 58%,
+      transparent 75%
+    );
+    transform: translateX(-35%);
+    opacity: 0;
+    transition: opacity .25s ease, transform .55s ease;
+  }
+  .plan::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: radial-gradient(190px circle at var(--mx) var(--my), rgba(255, 255, 255, .36), rgba(199, 249, 100, .14) 45%, transparent 72%);
+    opacity: var(--glare);
+    transition: opacity .2s ease;
+  }
+  .plan:hover { border-color: rgba(114, 210, 175, .55); }
+  .plan:hover::before { opacity: .85; transform: translateX(15%); }
+
+  .plan[aria-checked="true"] {
+    background:
+      linear-gradient(var(--surface4), var(--surface4)) padding-box,
+      linear-gradient(130deg, #C7F964, #4CE2C8, #8E9BFF, #D78DFF, #C7F964) border-box;
+    border: 2px solid transparent;
+    background-size: 100% 100%, 260% 260%;
+    animation: borderHolo 4.5s linear infinite;
+    box-shadow: 0 12px 26px -10px rgba(47, 91, 83, .38), 0 0 18px -4px rgba(199, 249, 100, .35);
+  }
+  .plan[aria-checked="true"]::before { opacity: .65; animation: planGlide 4.8s ease-in-out infinite; }
+  .plan-top, .plan-price, .plan-sub { position: relative; z-index: 2; }
   .plan-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .plan-name { font-size: 15px; font-weight: 600; color: var(--title); }
+  .plan-name { font-size: 15.5px; font-weight: 700; color: var(--title); }
   .plan-tag {
-    font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px;
-    background: var(--accent); color: var(--accent-fg);
+    position: relative; overflow: hidden;
+    font-size: 11.5px; font-weight: 800; padding: 3px 9px; border-radius: 999px;
+    background: linear-gradient(110deg, #C7F964, #87F6C6); color: #1C3E37;
+    box-shadow: 0 2px 8px rgba(47, 91, 83, .16);
   }
-  .plan-price { margin-top: 6px; font-size: 21px; font-weight: 700; color: var(--title); }
+  .plan-price { margin-top: 8px; font-size: 23px; font-weight: 800; color: var(--title); letter-spacing: -.01em; }
   .plan-sub { margin-top: 2px; font-size: 12.5px; color: var(--muted); }
+
   .cur-pills { display: inline-flex; background: var(--surface3); padding: 3px; border-radius: 999px; gap: 2px; }
   .cur-pills button {
     border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; font-weight: 600;
-    padding: 4px 10px; border-radius: 999px; cursor: pointer;
+    padding: 4px 10px; border-radius: 999px; cursor: pointer; transition: background .15s ease, color .15s ease;
   }
   .cur-pills button[aria-pressed="true"] { background: var(--primary); color: var(--primary-fg); }
+
   .field { margin-bottom: 16px; }
   .field label { display: block; font-size: 13.5px; font-weight: 600; color: var(--title); margin-bottom: 6px; }
   .field input {
-    width: 100%; height: 46px; padding: 0 14px; border-radius: 12px; border: 1.5px solid var(--divider);
+    width: 100%; height: 48px; padding: 0 14px; border-radius: 14px; border: 1.5px solid var(--divider);
     background: var(--surface3); color: var(--fg); font: inherit; font-size: 15px; outline: none;
-    transition: border-color .15s ease;
+    transition: border-color .15s ease, box-shadow .15s ease;
   }
-  .field input:focus { border-color: var(--primary); }
+  .field input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(199, 249, 100, .25); }
   .field .hint { margin-top: 6px; font-size: 12.5px; color: var(--muted); }
+
   .acct-preview {
-    margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--surface3);
+    margin-top: 10px; padding: 10px 12px; border-radius: 14px; background: var(--surface3);
     display: flex; align-items: center; gap: 10px; font-size: 14px;
   }
   .acct-preview.ok { border: 1.5px solid var(--primary); }
@@ -74,15 +239,24 @@
   .acct-meta { min-width: 0; flex: 1; }
   .acct-meta b { display: block; color: var(--title); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .acct-meta span { display: block; font-size: 12.5px; color: var(--muted); }
+
   .pay-btn {
-    width: 100%; height: 50px; border: 0; border-radius: 999px; cursor: pointer; font: inherit;
+    position: relative; overflow: hidden;
+    width: 100%; height: 52px; border: 0; border-radius: 999px; cursor: pointer; font: inherit;
     font-size: 16px; font-weight: 700; background: var(--primary); color: var(--primary-fg);
-    box-shadow: var(--shadow); transition: opacity .15s ease, transform .1s ease; margin-top: 6px;
+    box-shadow: var(--shadow); transition: opacity .15s ease, transform .12s ease; margin-top: 6px;
+  }
+  .pay-btn::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(110deg, transparent 28%, rgba(255, 255, 255, .28) 50%, transparent 72%);
+    transform: translateX(-120%);
+    animation: passSweep 4.2s ease-in-out infinite;
   }
   .pay-btn:hover:not(:disabled) { transform: translateY(-1px); }
   .pay-btn:disabled { opacity: .5; cursor: not-allowed; }
+
   .msg-box {
-    margin-bottom: 20px; padding: 16px 18px; border-radius: 16px; font-size: 14.5px;
+    margin-bottom: 20px; padding: 16px 18px; border-radius: 18px; font-size: 14.5px;
     background: var(--surface); box-shadow: var(--shadow); border: 2px solid var(--primary);
   }
   .msg-box.warn { border-color: #d9822b; }
@@ -91,6 +265,30 @@
   .msg-box p { margin: 0; color: var(--muted); }
   .form-err { margin: 12px 0 0; font-size: 13.5px; color: #d9534f; font-weight: 500; }
   .foot-note { margin-top: 14px; font-size: 12.5px; color: var(--subtle); text-align: center; }
+
+  @keyframes holoDrift {
+    0% { transform: rotate(0deg) scale(1.06); }
+    100% { transform: rotate(360deg) scale(1.06); }
+  }
+  @keyframes passSweep {
+    0%, 58% { transform: translateX(-130%); }
+    100% { transform: translateX(130%); }
+  }
+  @keyframes planGlide {
+    0%, 100% { transform: translateX(-28%); }
+    50% { transform: translateX(22%); }
+  }
+  @keyframes borderHolo {
+    0% { background-position: 0% 50%, 0% 50%; }
+    50% { background-position: 0% 50%, 100% 50%; }
+    100% { background-position: 0% 50%, 0% 50%; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .holo-pass::before, .pass-shine, .plan[aria-checked="true"], .plan[aria-checked="true"]::before, .pay-btn::after {
+      animation: none !important;
+    }
+    .holo-pass, .holo-tile, .plan { transform: none !important; }
+  }
 </style>
 </head>
 <body>
@@ -113,23 +311,57 @@
 <main class="wrap">
   <div class="prem-wrap">
     <div class="prem-hero">
-      <span class="prem-badge">✦ WYX PREMIUM</span>
-      <h1>Подписка WYX Premium</h1>
+      <h1>WYX Premium</h1>
       <p>Расширенные возможности мессенджера и прямая поддержка независимой разработки WYX.</p>
     </div>
 
     <div id="status-banner" class="msg-box" hidden></div>
 
+    <!-- Интерактивная голографическая карта пропуска -->
+    <div class="pass-stage">
+      <div class="holo-pass" data-holo="10" aria-label="Карта подписки WYX Premium">
+        <div class="pass-shine" aria-hidden="true"></div>
+        <div class="pass-row">
+          <div class="pass-brand">
+            <img src="/mark.svg" alt="" width="32" height="32">
+            <span class="pass-word">WYX</span>
+          </div>
+          <span class="pass-chip">✦ PREMIUM</span>
+        </div>
+        <div class="pass-mid">
+          <div class="pass-holder-label">Владелец подписки</div>
+          <div id="pass-holder" class="pass-holder">@your_account</div>
+        </div>
+        <div class="pass-foot">
+          <div>
+            <div id="pass-plan-label" class="pass-plan-label">Подписка · 1 месяц</div>
+            <div id="pass-plan-price" class="pass-plan-price">149 ₽</div>
+          </div>
+          <div class="pass-serial">WYX · PASS</div>
+        </div>
+      </div>
+      <button id="gyro-btn" type="button" class="gyro-btn" hidden>✦ Включить 3D от наклона</button>
+    </div>
+
     <div class="prem-perks">
-      <div class="prem-perk">
+      <div class="holo-tile" data-holo="6">
+        <div class="perk-ico" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        </div>
         <h3>Мультиаккаунт</h3>
         <p>До 5 аккаунтов на одном устройстве с раздельными чатами, черновиками и секретными чатами.</p>
       </div>
-      <div class="prem-perk">
+      <div class="holo-tile" data-holo="6">
+        <div class="perk-ico" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 10.7l-5 3.6 1.9 5.7L12 16.4 7.1 20 9 14.3l-5-3.6 6.1-1.9z"/></svg>
+        </div>
         <h3>Новые функции раньше</h3>
         <p>Доступ ко всем новым возможностям Premium по мере выхода обновлений.</p>
       </div>
-      <div class="prem-perk">
+      <div class="holo-tile" data-holo="6">
+        <div class="perk-ico" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
+        </div>
         <h3>Поддержка проекта</h3>
         <p>Оплата серверов, звонков, медиа и развития независимого мессенджера.</p>
       </div>
@@ -146,22 +378,22 @@
       </div>
 
       <div class="plans" role="radiogroup" aria-label="Тариф WYX Premium">
-        <button type="button" class="plan" role="radio" data-period="MONTHLY" aria-checked="true">
+        <button type="button" class="plan" data-holo="5" role="radio" data-period="MONTHLY" aria-checked="true">
           <div class="plan-top"><span class="plan-name">1 месяц</span></div>
           <div class="plan-price" data-price="MONTHLY">149 ₽</div>
           <div class="plan-sub">149 ₽ в месяц</div>
         </button>
-        <button type="button" class="plan" role="radio" data-period="PERIOD_90_DAYS" aria-checked="false">
+        <button type="button" class="plan" data-holo="5" role="radio" data-period="PERIOD_90_DAYS" aria-checked="false">
           <div class="plan-top"><span class="plan-name">3 месяца</span><span class="plan-tag">−11%</span></div>
           <div class="plan-price" data-price="PERIOD_90_DAYS">400 ₽</div>
           <div class="plan-sub">133 ₽ в месяц</div>
         </button>
-        <button type="button" class="plan" role="radio" data-period="PERIOD_180_DAYS" aria-checked="false">
+        <button type="button" class="plan" data-holo="5" role="radio" data-period="PERIOD_180_DAYS" aria-checked="false">
           <div class="plan-top"><span class="plan-name">6 месяцев</span><span class="plan-tag">−33%</span></div>
           <div class="plan-price" data-price="PERIOD_180_DAYS">600 ₽</div>
           <div class="plan-sub">100 ₽ в месяц</div>
         </button>
-        <button type="button" class="plan" role="radio" data-period="PERIOD_YEAR" aria-checked="false">
+        <button type="button" class="plan" data-holo="5" role="radio" data-period="PERIOD_YEAR" aria-checked="false">
           <div class="plan-top"><span class="plan-name">1 год</span><span class="plan-tag">−44% · выгодно</span></div>
           <div class="plan-price" data-price="PERIOD_YEAR">1 000 ₽</div>
           <div class="plan-sub">83 ₽ в месяц</div>
@@ -202,9 +434,100 @@
 
 <script>
 (function () {
+  // ── 3D-наклон и голографический блик: курсор на десктопе + гироскоп на телефонах ──
+  var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var passCard = document.querySelector(".holo-pass");
+  var gyroBtn = document.getElementById("gyro-btn");
+
+  function applyTilt(el, nx, ny, glare) {
+    if (!el) return;
+    var maxDeg = parseFloat(el.getAttribute("data-holo") || "7");
+    var cx = Math.max(-1, Math.min(1, nx));
+    var cy = Math.max(-1, Math.min(1, ny));
+    el.style.setProperty("--mx", ((cx * 0.5 + 0.5) * 100).toFixed(1) + "%");
+    el.style.setProperty("--my", ((cy * 0.5 + 0.5) * 100).toFixed(1) + "%");
+    el.style.setProperty("--rx", (-cy * maxDeg).toFixed(2) + "deg");
+    el.style.setProperty("--ry", (cx * maxDeg).toFixed(2) + "deg");
+    el.style.setProperty("--glare", String(glare));
+  }
+
+  if (!reduceMotion) {
+    document.querySelectorAll("[data-holo]").forEach(function (el) {
+      el.addEventListener("pointermove", function (e) {
+        if (e.pointerType === "touch") return;
+        var rect = el.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        var nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        var ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
+        applyTilt(el, nx, ny, 1);
+      });
+      el.addEventListener("pointerleave", function () {
+        applyTilt(el, 0, 0, 0);
+      });
+    });
+
+    // Гироскоп (deviceorientation) с автокалибровкой под естественный угол телефона
+    var gyroActive = false;
+    var baseBeta = null, baseGamma = null;
+    var smoothX = 0, smoothY = 0;
+    var targetX = 0, targetY = 0;
+    var rafId = 0;
+
+    function tickGyro() {
+      if (!gyroActive) { rafId = 0; return; }
+      smoothX += (targetX - smoothX) * 0.16;
+      smoothY += (targetY - smoothY) * 0.16;
+      var glare = Math.min(1, Math.hypot(smoothX, smoothY) * 1.15 + 0.25);
+      applyTilt(passCard, smoothX, smoothY, glare.toFixed(2));
+      var activePlan = document.querySelector('.plan[aria-checked="true"]');
+      if (activePlan) applyTilt(activePlan, smoothX * 0.85, smoothY * 0.85, (glare * 0.85).toFixed(2));
+      rafId = requestAnimationFrame(tickGyro);
+    }
+
+    function onOrientation(e) {
+      if (typeof e.beta !== "number" || typeof e.gamma !== "number") return;
+      if (baseBeta === null) { baseBeta = e.beta; baseGamma = e.gamma; }
+      // Медленно подстраиваем ноль, если человек сменил позу
+      baseBeta += (e.beta - baseBeta) * 0.008;
+      baseGamma += (e.gamma - baseGamma) * 0.008;
+      var dx = (e.gamma - baseGamma) / 24;
+      var dy = (e.beta - baseBeta) / 24;
+      targetX = Math.max(-1, Math.min(1, dx));
+      targetY = Math.max(-1, Math.min(1, dy));
+      if (!rafId) rafId = requestAnimationFrame(tickGyro);
+    }
+
+    function startGyro() {
+      if (gyroActive) return;
+      gyroActive = true;
+      baseBeta = null; baseGamma = null;
+      window.addEventListener("deviceorientation", onOrientation, { passive: true });
+      if (gyroBtn) gyroBtn.hidden = true;
+    }
+
+    var isTouch = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+    if (typeof window.DeviceOrientationEvent !== "undefined") {
+      if (typeof window.DeviceOrientationEvent.requestPermission === "function") {
+        // iOS 13+ Safari: требуется жест пользователя
+        if (gyroBtn) gyroBtn.hidden = false;
+        var askIosGyro = function () {
+          window.DeviceOrientationEvent.requestPermission()
+            .then(function (res) { if (res === "granted") startGyro(); else if (gyroBtn) gyroBtn.hidden = true; })
+            .catch(function () { if (gyroBtn) gyroBtn.hidden = true; });
+        };
+        if (gyroBtn) gyroBtn.addEventListener("click", askIosGyro);
+        if (passCard) passCard.addEventListener("click", function () { if (!gyroActive) askIosGyro(); }, { once: true });
+      } else if (isTouch) {
+        // Android Chrome / Firefox: работает сразу по HTTPS без диалога
+        startGyro();
+      }
+    }
+  }
+
   var API = "/api/premium";
   var state = { period: "MONTHLY", currency: "RUB", profile: null };
   var RUB_PRICES = { MONTHLY: "149 ₽", PERIOD_90_DAYS: "400 ₽", PERIOD_180_DAYS: "600 ₽", PERIOD_YEAR: "1 000 ₽" };
+  var PERIOD_LABELS = { MONTHLY: "1 месяц", PERIOD_90_DAYS: "3 месяца", PERIOD_180_DAYS: "6 месяцев", PERIOD_YEAR: "1 год" };
 
   var form = document.getElementById("checkout-form");
   var userInput = document.getElementById("wyx-username");
@@ -213,6 +536,16 @@
   var payBtn = document.getElementById("pay-btn");
   var formErr = document.getElementById("form-err");
   var banner = document.getElementById("status-banner");
+  var passHolder = document.getElementById("pass-holder");
+  var passPlanLabel = document.getElementById("pass-plan-label");
+  var passPlanPrice = document.getElementById("pass-plan-price");
+
+  function syncPassCard() {
+    var name = (state.profile && state.profile.username) || userInput.value.trim().replace(/^@/, "");
+    passHolder.textContent = name ? "@" + name : "@your_account";
+    passPlanLabel.textContent = "Подписка · " + (PERIOD_LABELS[state.period] || "1 месяц");
+    passPlanPrice.textContent = state.currency === "RUB" ? (RUB_PRICES[state.period] || "") : state.currency;
+  }
 
   function showErr(text) {
     if (!text) { formErr.hidden = true; formErr.textContent = ""; return; }
@@ -235,6 +568,7 @@
         el.textContent = state.currency === "USD" ? "В USD на оплате" : "В EUR на оплате";
       }
     });
+    syncPassCard();
   }
 
   document.querySelectorAll(".plan").forEach(function (btn) {
@@ -242,7 +576,9 @@
       state.period = btn.getAttribute("data-period");
       document.querySelectorAll(".plan").forEach(function (b) {
         b.setAttribute("aria-checked", b === btn ? "true" : "false");
+        if (b !== btn) applyTilt(b, 0, 0, 0);
       });
+      syncPassCard();
     });
   });
 
@@ -295,6 +631,7 @@
   function runLookup() {
     var q = userInput.value.trim().replace(/^@/, "");
     state.profile = null;
+    syncPassCard();
     if (q.length < 2) { preview.hidden = true; return; }
     var seq = ++lookupSeq;
     fetch(API + "/lookup/?q=" + encodeURIComponent(q), { cache: "no-store" })
@@ -304,6 +641,7 @@
         if (res.ok && res.d && res.d.id) {
           state.profile = res.d;
           renderPreview("ok", res.d);
+          syncPassCard();
           showErr("");
         } else {
           renderPreview("err", (res.d && res.d.error) || "Аккаунт не найден");
@@ -316,6 +654,7 @@
   }
 
   userInput.addEventListener("input", function () {
+    syncPassCard();
     clearTimeout(lookupTimer);
     lookupTimer = setTimeout(runLookup, 380);
   });
@@ -402,6 +741,8 @@
         payBtn.textContent = "Перейти к оплате";
       });
   });
+
+  syncPassCard();
 })();
 </script>
 </body>
