@@ -389,7 +389,7 @@ class LavaWebhookView(APIView):
             if not order and buyer_email and contract_id:
                 profile = (
                     Profile.objects.select_related("user")
-                    .filter(is_bot=False, email__iexact=buyer_email, email_verified=True)
+                    .filter(is_bot=False, email__iexact=buyer_email, email_verified_at__isnull=False)
                     .first()
                 ) or (
                     Profile.objects.select_related("user")

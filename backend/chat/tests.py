@@ -4881,7 +4881,7 @@ class PremiumTests(TestCase):
         cache.clear()
         self.client = APIClient()
         u = User.objects.create_user(username="zz_test_prem", password="p")
-        self.p = Profile.objects.create(user=u, username="zz_test_prem", email="prem@example.com", email_verified=True)
+        self.p = Profile.objects.create(user=u, username="zz_test_prem", email="prem@example.com", email_verified_at=timezone.now())
         u_admin = User.objects.create_user(username="zz_test_adm", password="p")
         self.admin = Profile.objects.create(user=u_admin, username="zz_test_adm", role=Profile.ROLE_ADMIN)
         self.env = {
