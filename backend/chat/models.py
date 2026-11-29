@@ -1652,6 +1652,9 @@ class VpnNode(models.Model):
     # Доп. параметры XHTTP как есть в xhttpSettings клиента (packet-up через CDN:
     # {"uplinkHTTPMethod": "OPTIONS", "xPaddingBytes": "100-1000", ...}) — меняются без новой версии.
     xhttp_extra = models.JSONField(default=dict, blank=True)
+    # Узел только для клиентов не старше этой сборки (по X-WYX-App: «ios 0.1.0 (25)» → 25,
+    # «windows 0.1.25» → 25); 0 — всем. Старые клиенты не знают новых параметров XHTTP.
+    min_build = models.PositiveIntegerField(default=0)
     # Чем проверять живость для xhttp: адрес, который должен ответить HTTP (любой код < 500)
     probe_url = models.CharField(max_length=300, blank=True, default="")
     # В каких inbound'ах панели 3x-ui заводить клиента (id через запятую)

@@ -4557,6 +4557,24 @@ class VpnTests(TestCase):
         self.assertEqual(n["extra"], {"uplinkHTTPMethod": "OPTIONS", "xPaddingBytes": "100-1000"})
         self.assertNotIn("extra", next(x for x in nodes if x["id"] == "dead"))
 
+    def test_min_build_hides_node_from_old_clients(self):
+        import json
+        from chat.vpn import app_build
+        self.assertEqual(app_build("ios 0.1.0 (25)"), 25)
+        self.assertEqual(app_build("windows 0.1.25"), 25)
+        self.assertEqual(app_build("android 0.1.24 (24)"), 24)
+        self.assertEqual(app_build(""), 0)
+        self.alive.min_build = 25
+        self.alive.save()
+        def ids(app):
+            c = client_for(self.me)
+            r = c.get("/api/vpn/profile/", HTTP_X_WYX_APP=app) if app else c.get("/api/vpn/profile/")
+            return [n["id"] for n in json.loads(r.data["payload"])["nodes"]]
+        self.assertNotIn("alive", ids("mac 0.1.24 (24)"))
+        self.assertNotIn("alive", ids(""))
+        self.assertIn("alive", ids("mac 0.1.25 (25)"))
+        self.assertIn("alive", ids("linux 0.1.25"))
+
     def test_direct_entries_are_normalized(self):
         from chat.vpn import normalize_entry
         cases = {"Example.COM": "example.com", "*.example.com": "example.com", ".ru": "ru", "ru": "ru",

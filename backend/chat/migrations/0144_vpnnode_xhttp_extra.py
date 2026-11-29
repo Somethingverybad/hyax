@@ -13,4 +13,9 @@ class Migration(migrations.Migration):
             name="xhttp_extra",
             field=models.JSONField(blank=True, default=dict),
         ),
+        migrations.AddField(
+            model_name="vpnnode",
+            name="min_build",
+            field=models.PositiveIntegerField(default=0),
+        ),
     ]

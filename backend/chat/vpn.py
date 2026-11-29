@@ -390,6 +390,14 @@ def access_for(request):
     return acc if acc.enabled else None
 
 
+def app_build(tag):
+    """Номер сборки Бупеня из X-WYX-App: «mac 0.1.24 (24)» → 24, «windows 0.1.24» → 24, иначе 0."""
+    import re
+    s = str(tag or "")
+    m = re.search(r"\((\d+)\)", s) or re.search(r"\d+\.\d+\.(\d+)", s)
+    return int(m.group(1)) if m else 0
+
+
 class VpnProfileView(APIView):
     """Список узлов для этого человека: живые первыми, мёртвые в хвосте
     (клиент попробует их последними — пробник в Москве может ошибаться
@@ -400,9 +408,10 @@ class VpnProfileView(APIView):
         acc = access_for(request)
         if not acc:
             return Response({"detail": "Доступ к сети WYX не выдан"}, status=403)
-        nodes = list(VpnNode.objects.filter(enabled=True))
-        nodes.sort(key=lambda n: (not n.ok, -n.weight, n.rtt_ms if n.rtt_ms is not None else 10**6))
         app = str(request.headers.get("X-WYX-App") or "")[:80]
+        build = app_build(app)
+        nodes = [n for n in VpnNode.objects.filter(enabled=True) if not n.min_build or build >= n.min_build]
+        nodes.sort(key=lambda n: (not n.ok, -n.weight, n.rtt_ms if n.rtt_ms is not None else 10**6))
         VpnAccess.objects.filter(pk=acc.pk).update(last_seen_at=timezone.now(), **({"last_app": app} if app else {}))
         payload = {
             "v": 1,
