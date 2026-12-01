@@ -400,6 +400,21 @@ class PetTrickTests(TestCase):
         self.assertEqual(self.trick().status_code, 409)  # дома
 
 
+class CollectionOfTests(TestCase):
+    """Чужая коллекция в профиле: карточки видны, подпись «за что выдано» — только владельцу."""
+
+    def test_view_others_collection_hides_note(self):
+        from .models import CollectibleSeries, CollectibleCard
+        owner, guest = make_user("coll_owner"), make_user("coll_guest")
+        s = CollectibleSeries.objects.create(creator=owner, title="Тест", artwork_ref="cards/x/a.webp", edition_size=5, issued_count=1)
+        CollectibleCard.objects.create(series=s, owner=owner, serial=1, note="За победу")
+        r = client_for(guest).get(f"/api/collectibles/of/{owner.id}/")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual((len(r.data["cards"]), r.data["cards"][0]["note"], r.data["owner"]["username"]), (1, "", "coll_owner"))
+        mine = client_for(owner).get(f"/api/collectibles/of/{owner.id}/")
+        self.assertEqual(mine.data["cards"][0]["note"], "За победу")
+
+
 class PetDeleteTests(TestCase):
     """Хозяин отпускает питомца: запись удалена, повтор — 404, чужого не тронуть."""
 

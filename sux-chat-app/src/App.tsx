@@ -505,6 +505,7 @@ const App = () => {
                 <Route path="/profile/bugreport" element={<ProfileBugReport />} />
                 <Route path="/profile/aura" element={<ProfileAura />} />
                 <Route path="/profile/cards" element={<ProfileCollectibles />} />
+                <Route path="/profile/cards/:profileId" element={<ProfileCollectibles />} />
                 {/* «Долгий ящик»: идеи, голоса, реализованное (chat/ideabox.py). */}
                 <Route path="/profile/ideas" element={<ProfileIdeas />} />
                 <Route path="/profile/vibe-levels" element={<ProfileVibeLevels />} />

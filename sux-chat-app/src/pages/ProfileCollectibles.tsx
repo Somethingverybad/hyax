@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { useParams } from "react-router-dom";
 import ScreenHeader from "@/components/ScreenHeader";
 import CollectibleCard from "@/components/CollectibleCard";
 import { api, mediaUrl, type CollectibleCardInfo } from "@/api/client";
 import { t } from "@/lib/i18n";
+import { readCache } from "@/lib/session-cache";
 
 /** Колесо: карточки стоят по ободу, ось далеко под экраном. Шаг — угол между
  *  соседями; ORIGIN — где ось, в высотах карточки от её верха. */
@@ -25,8 +27,15 @@ export default function ProfileCollectibles() {
   const swallowClick = useRef(false);
   const timer = useRef(0);
 
+  // /profile/cards/<id> — чужая коллекция из профиля: только смотреть.
+  const { profileId } = useParams<{ profileId?: string }>();
+  const meId = readCache<{ id?: string }>("user")?.id;
+  const foreign = !!profileId && profileId !== meId;
+  const [ownerName, setOwnerName] = useState("");
+
   useEffect(() => {
-    api.listCollectibles().then((items) => setCards(items))
+    (foreign ? api.listCollectiblesOf(profileId!).then((r) => { setOwnerName(r.owner?.username || ""); return r.cards; }) : api.listCollectibles())
+      .then((items) => setCards(items))
       .catch((reason) => setError((reason as Error).message || t("Не удалось загрузить карточки")));
     return () => window.clearTimeout(timer.current);
   }, []);
@@ -115,13 +124,13 @@ export default function ProfileCollectibles() {
 
   return (
     <div className="h-screen flex flex-col bg-background">
-      <ScreenHeader title={t("Коллекция")} />
+      <ScreenHeader title={foreign && ownerName ? t("Коллекция @{name}", { name: ownerName }) : t("Коллекция")} />
       <div className="flex-1 overflow-y-auto px-4 py-5 space-y-6">
         {error && <p className="text-small text-destructive">{error}</p>}
         {cards === null && !error && <p className="text-small text-subtle">{t("Загрузка…")}</p>}
         {cards?.length === 0 && <div className="py-16 text-center text-subtle">
           <p className="text-lg font-semibold text-foreground">{t("Коллекция пока пуста")}</p>
-          <p className="mt-2 text-small">{t("Полученные от авторов карточки появятся здесь.")}</p>
+          {!foreign && <p className="mt-2 text-small">{t("Полученные от авторов карточки появятся здесь.")}</p>}
         </div>}
         {active && <section className="space-y-4 overflow-x-clip">
           <div className="relative mx-auto w-full max-w-[290px] touch-pan-y select-none"
@@ -146,14 +155,15 @@ export default function ProfileCollectibles() {
             <p className="text-small text-subtle truncate">{t("Автор")}: @{active.series.creator || "—"} · №{active.serial}/{active.series.edition_size}</p>
             <p className="mt-3 text-small leading-5 h-10 line-clamp-2">{active.series.description || "\u00a0"}</p>
             <p className="mt-2 text-caption text-subtle h-4">{n > 1 ? `${t("Листайте влево и вправо")} · ${((index % n) + n) % n + 1} / ${n}` : "\u00a0"}</p>
-            <button type="button" className="mt-4 text-small text-primary font-medium"
+            {/* Чужая коллекция — только смотреть: окна получения нет. Место держим, чтобы сетка не прыгала. */}
+            {foreign ? <div className="mt-4 h-5" /> : <button type="button" className="mt-4 text-small text-primary font-medium"
               onClick={() => window.dispatchEvent(new CustomEvent("hyax:collectible-gift-preview", { detail: active }))}>
               {t("Посмотреть получение")}
-            </button>
+            </button>}
           </div>
         </section>}
         {!!cards?.length && <section className="max-w-[520px] mx-auto">
-          <h3 className="mb-3 text-small font-semibold">{t("Моя коллекция")} · {cards.length}</h3>
+          <h3 className="mb-3 text-small font-semibold">{foreign ? t("Карточки") : t("Моя коллекция")} · {cards.length}</h3>
           <div className="grid grid-cols-3 gap-3">
             {cards.map((card, i) => {
               const cur = ((index % n) + n) % n;

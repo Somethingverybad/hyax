@@ -3355,6 +3355,13 @@ export const api = {
     return (await res.json()).packs || [];
   },
 
+  /** Коллекция другого человека (профиль): без подписи «за что выдано», если не своя. */
+  listCollectiblesOf: async (profileId: string): Promise<{ cards: CollectibleCardInfo[]; owner: { id: string; username: string } }> => {
+    const res = await fetchWithAuth(`${API_URL}/collectibles/of/${profileId}/`, { method: "GET", headers: authHeaders() });
+    if (!res.ok) throw new LError("Не удалось загрузить карточки");
+    const d = await res.json();
+    return { cards: d.cards || [], owner: d.owner };
+  },
   listCollectibles: async (): Promise<CollectibleCardInfo[]> => {
     const res = await fetchWithAuth(`${API_URL}/collectibles/`, { method: "GET", headers: authHeaders() });
     if (!res.ok) throw new LError("Не удалось загрузить карточки");

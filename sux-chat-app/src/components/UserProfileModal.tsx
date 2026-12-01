@@ -3,6 +3,7 @@ import { writeClipboard } from "@/lib/clipboard";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 import { useNavigate } from "react-router-dom";
+import ProfileCollectionStrip from "./ProfileCollectionStrip";
 import { X, Phone, Share2, Copy, ChevronRight, Flag, Ban, MessageSquare, LayoutGrid, Bell, BellOff } from "lucide-react";
 import MuteSheet from "@/components/MuteSheet";
 import { applyMute, isMutedNow, CHAT_MUTED_EVENT, type ChatMutedDetail, type MuteState } from "@/lib/chatMute";
@@ -288,6 +289,7 @@ const UserProfileModal = ({
 
               {!isBot && <Vibometer profileId={profile.id} username={profile.username} initial={(profile as { vibe?: number }).vibe} />}
               {!isBot && <PetCard profileId={profile.id} />}
+              {!isBot && <ProfileCollectionStrip profileId={profile.id} onOpen={() => { onClose(); navigate(`/profile/cards/${profile.id}`); }} />}
 
               {saved && saved.count > 0 && (
                 <div className="mint-card overflow-hidden">
@@ -430,6 +432,7 @@ const UserProfileModal = ({
 
             {!(profile as { is_bot?: boolean }).is_bot && <Vibometer profileId={profile.id} username={profile.username} initial={(profile as { vibe?: number }).vibe} />}
             {!(profile as { is_bot?: boolean }).is_bot && <PetCard profileId={profile.id} />}
+            {!(profile as { is_bot?: boolean }).is_bot && <ProfileCollectionStrip profileId={profile.id} onOpen={() => { onClose(); navigate(`/profile/cards/${profile.id}`); }} />}
 
             {profile.bio && (
               <div className="rounded-lg bg-surface-4 p-4">

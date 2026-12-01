@@ -220,3 +220,22 @@ class MyCollectionView(APIView):
         rows = (CollectibleCard.objects.filter(owner=request.user.profile)
                 .select_related('series', 'series__creator')[:500])
         return Response({'cards': [card_data(c) for c in rows]})
+
+
+class CollectionOfView(APIView):
+    """GET /api/collectibles/of/<profile_id>/ — коллекция другого человека (блок
+    «Коллекция» в профиле). Подпись «за что выдано» (note) видит только владелец."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, profile_id):
+        owner = Profile.objects.filter(id=profile_id).first()
+        if not owner:
+            return Response({'error': 'Профиль не найден'}, status=404)
+        mine = owner.id == request.user.profile.id
+        rows = (CollectibleCard.objects.filter(owner=owner)
+                .select_related('series', 'series__creator')[:500])
+        cards = [card_data(c) for c in rows]
+        if not mine:
+            for c in cards:
+                c['note'] = ''
+        return Response({'cards': cards, 'owner': {'id': str(owner.id), 'username': owner.username}})
