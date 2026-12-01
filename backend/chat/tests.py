@@ -315,6 +315,60 @@ class PetEditionTests(TestCase):
         self.assertEqual(c.get("/api/pets/gifts/").data["gifts"][0]["serial"], 1)
 
 
+class VoiceProcessTests(TestCase):
+    """Голосовые на сервере (views._process_voice): пустой второй канал — берём живой,
+    всё в моно, громкость выравнивается (жалоба 01.12: у knopech тихо и только слева)."""
+
+    def setUp(self):
+        import shutil
+        if not shutil.which("ffmpeg"):
+            self.skipTest("нет ffmpeg")
+        import tempfile
+        self.dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(getattr(self, "dir", ""), ignore_errors=True)
+
+    def make(self, name, af, ac):
+        import subprocess, os
+        path = os.path.join(self.dir, name)
+        # «речь»: тон с огибающей, 4 с
+        subprocess.run(["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+                        "sine=frequency=330:duration=4,volume='0.5+0.5*sin(2*PI*t*3)':eval=frame",
+                        "-af", af, "-ac", str(ac), path], check=True)
+        return path
+
+    def probe(self, path):
+        import json, subprocess, re
+        info = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=channels,codec_name",
+                                          "-of", "json", path], capture_output=True, text=True).stdout)["streams"][0]
+        err = subprocess.run(["ffmpeg", "-nostdin", "-i", path, "-af", "volumedetect", "-f", "null", "-"],
+                             capture_output=True, text=True).stderr
+        mean = float(re.search(r"mean_volume: (-?[\d.]+) dB", err).group(1))
+        return info["channels"], info["codec_name"], mean
+
+    def test_left_only_quiet_stereo_becomes_loud_mono(self):
+        from .views import _process_voice
+        # тихо (-30 дБ) и только в левом канале, правый — тишина
+        src = self.make("left.wav", "volume=0.03,pan=stereo|c0=c0|c1=0*c0", 2)
+        _, _, before = self.probe(src)
+        out = _process_voice(src)
+        self.assertTrue(out.endswith(".m4a"))
+        ch, codec, after = self.probe(out)
+        self.assertEqual((ch, codec), (1, "aac"))
+        self.assertGreater(after - before, 12)  # заметно громче
+
+    def test_normal_mono_stays_mono_and_level(self):
+        from .views import _process_voice
+        src = self.make("mono.wav", "volume=0.5", 1)
+        out = _process_voice(src)
+        ch, codec, after = self.probe(out)
+        self.assertEqual((ch, codec), (1, "aac"))
+        self.assertGreater(after, -30)
+        self.assertLess(after, -10)
+
+
 class PetDeleteTests(TestCase):
     """Хозяин отпускает питомца: запись удалена, повтор — 404, чужого не тронуть."""
 

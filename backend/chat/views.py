@@ -3425,7 +3425,7 @@ class StickerUploadView(APIView):
         })
 
 
-#: Голосовые длиннее минуты пережимаем (_compress_long_voice): короткие и так малы.
+#: Голосовые длиннее минуты пережимаем сильнее (_process_voice): короткие и так малы.
 VOICE_COMPRESS_AFTER = 60
 
 
@@ -3451,25 +3451,72 @@ def _audio_seconds(path):
     return None
 
 
-def _compress_long_voice(path):
-    """Голосовое длиннее минуты — в AAC 40 кбит/с моно (m4a): его играют все
-    платформы, включая iPhone, а речи этого хватает; 15 минут — ~4.5 МБ вместо
-    5–15. Берём, только если вышло меньше; не вышло — остаётся исходный файл."""
+#: Громкость голосовых после выравнивания (EBU R128): -16 LUFS — как у
+#: подкастов и голосовых в мессенджерах; пики не выше -1.5 dBTP.
+VOICE_LUFS = -16
+#: Канал тише этого (RMS, дБ) — пустой: микрофон пишет стерео только в один канал.
+VOICE_SILENT_DB = -65
+
+
+def _voice_channels_rms(path):
+    """[(канал, RMS дБ)] — по astats; не вышло — пустой список."""
+    import re, subprocess
+    try:
+        err = subprocess.run(["ffmpeg", "-nostdin", "-v", "info", "-i", path, "-vn", "-af", "astats=metadata=0:reset=0",
+                              "-f", "null", "-"], capture_output=True, text=True, timeout=120).stderr
+    except (OSError, subprocess.SubprocessError):
+        return []
+    out, ch = [], None
+    for line in err.splitlines():
+        m = re.search(r"Channel: (\d+)", line)
+        if m:
+            ch = int(m.group(1))
+            continue
+        m = re.search(r"RMS level dB: (-?inf|-?[\d.]+)", line)
+        if m and ch is not None:
+            v = m.group(1)
+            out.append((ch, -200.0 if "inf" in v else float(v)))
+            ch = None
+    return out
+
+
+def _process_voice(path):
+    """Голосовое — в моно с выровненной громкостью (m4a, AAC):
+    - стерео, где один канал пустой (VOICE_SILENT_DB), — берём живой канал: так
+      пишут некоторые микрофоны на Windows, и голосовое выходило тихим и только
+      слева (жалоба 01.12 про knopech); звук в обоих — сводим в моно;
+    - громкость — loudnorm до VOICE_LUFS;
+    - длиннее минуты — 24 кГц и 40 кбит/с (речи хватает, 15 минут ~4.5 МБ),
+      короче — 48 кГц и 64 кбит/с.
+    m4a играют все платформы, включая iPhone. Не вышло — исходный файл."""
     import subprocess
     dur = _audio_seconds(path)
-    if not dur or dur <= VOICE_COMPRESS_AFTER:
-        return path
+    rms = _voice_channels_rms(path)
+    pan, picked = "", None
+    if len(rms) >= 2:
+        loud = max(rms, key=lambda c: c[1])
+        quiet = min(rms, key=lambda c: c[1])
+        if quiet[1] < VOICE_SILENT_DB and loud[1] > VOICE_SILENT_DB:
+            picked = loud[0]
+            pan = f"pan=mono|c0=c{picked - 1},"
+    long_voice = bool(dur and dur > VOICE_COMPRESS_AFTER)
+    rate, bitrate = ("24000", "40k") if long_voice else ("48000", "64k")
     out = os.path.splitext(path)[0] + ".m4a"
     if out == path:
-        out = os.path.splitext(path)[0] + ".c.m4a"
+        out = os.path.splitext(path)[0] + ".n.m4a"
     try:
-        subprocess.run(["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-i", path, "-vn", "-ac", "1", "-ar", "24000",
-                        "-c:a", "aac", "-b:a", "40k", "-movflags", "+faststart", out], check=True, timeout=180)
-        if os.path.getsize(out) < os.path.getsize(path):
-            os.remove(path)
+        subprocess.run(["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-i", path, "-vn",
+                        "-af", f"{pan}loudnorm=I={VOICE_LUFS}:TP=-1.5:LRA=11",
+                        "-ac", "1", "-ar", rate, "-c:a", "aac", "-b:a", bitrate, "-movflags", "+faststart", out],
+                       check=True, timeout=240)
+        if os.path.getsize(out) > 0:
+            logger.info("voice: %s → моно%s, %s LUFS%s", os.path.basename(path),
+                        f" (только канал {picked})" if picked else "", VOICE_LUFS, ", сжато" if long_voice else "")
+            if out != path:
+                os.remove(path)
             return out
     except (OSError, subprocess.SubprocessError):
-        logger.exception("voice compress %s", path)
+        logger.exception("voice process %s", path)
     try:
         os.remove(out)
     except OSError:
@@ -3519,8 +3566,8 @@ class VoiceUploadView(APIView):
         with open(full_path, 'wb+') as destination:
             for chunk in file.chunks():
                 destination.write(chunk)
-        # Длинное голосовое пережимаем; путь мог смениться (.m4a).
-        full_path = _compress_long_voice(full_path)
+        # Моно, громкость и сжатие длинных (_process_voice); путь меняется на .m4a.
+        full_path = _process_voice(full_path)
         file_path = os.path.relpath(full_path, settings.MEDIA_ROOT)
         
         # Используем относительный путь
