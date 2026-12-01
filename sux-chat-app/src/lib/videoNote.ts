@@ -1,4 +1,6 @@
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { directMediaUrl } from "@/api/client";
+import { applog } from "@/lib/applog";
 
 /**
  * Видео-сообщение («треугольник»), которое сейчас играет: одно на всё
@@ -74,6 +76,52 @@ const ensureParking = () => {
   return parking;
 };
 
+/** Что происходило с роликом: откуда грузится, когда пошёл, сколько и как долго
+ *  ждал данных. Ждёт дольше STUCK_MS и ссылка через CDN — переходим на сервер
+ *  напрямую с той же секунды: CDN Selectel бывает держит хвост загрузки. */
+const STUCK_MS = 5000;
+const diag = (() => {
+  let startedAt = 0, waitAt = 0, waits = 0, waited = 0, first = true, switched = false, timer = 0, src = "";
+  const host = (u: string) => { try { return new URL(u).host; } catch { return u.slice(0, 20); } };
+  return {
+    start(url: string) {
+      startedAt = performance.now(); waitAt = 0; waits = 0; waited = 0; first = true; switched = false; src = url;
+      window.clearTimeout(timer);
+      applog.info(`note: старт, ${url.startsWith("blob:") ? "локальный файл" : host(url)}`);
+    },
+    wait() {
+      if (!startedAt || waitAt) return;
+      waitAt = performance.now(); waits++;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const v = video;
+        const direct = !switched && v ? directMediaUrl(v.currentSrc || src) : null;
+        if (!v || !direct || !waitAt) return;
+        switched = true;
+        const at = v.currentTime;
+        applog.warn(`note: ${Math.round((performance.now() - waitAt) / 1000)} с ждём данных через ${host(src)} — беру с сервера напрямую с ${at.toFixed(1)} с`);
+        v.src = direct;
+        const resume = () => { try { v.currentTime = at; } catch { /* */ } if (wantPlaying) v.play().catch(() => {}); };
+        v.addEventListener("loadedmetadata", resume, { once: true });
+        v.load();
+      }, STUCK_MS);
+    },
+    play() {
+      window.clearTimeout(timer);
+      const now = performance.now();
+      if (waitAt) { waited += now - waitAt; waitAt = 0; }
+      if (first && startedAt) { first = false; applog.info(`note: пошёл через ${Math.round(now - startedAt)} мс`); }
+    },
+    note(what: string) { if (startedAt) applog.info(`note: ${what} на ${video?.currentTime.toFixed(1) ?? "?"} с`); },
+    end(why: string) {
+      window.clearTimeout(timer);
+      if (!startedAt) return;
+      if (waits || why !== "доиграл") applog.info(`note: ${why}; ждал данных ${waits} раз, всего ${Math.round(waited)} мс${switched ? ", переходил на сервер напрямую" : ""}`);
+      startedAt = 0;
+    },
+  };
+})();
+
 const ensureVideo = () => {
   if (video) return video;
   const v = document.createElement("video");
@@ -87,8 +135,12 @@ const ensureVideo = () => {
   v.ondurationchange = () => { if (Number.isFinite(v.duration) && v.duration > 0) set({ duration: v.duration }); };
   v.onplay = () => set({ playing: true });
   v.onpause = () => set({ playing: false });
-  v.onended = () => stopNote();
-  v.onerror = () => stopNote();
+  v.onended = () => { diag.end("доиграл"); stopNote(); };
+  v.onerror = () => { diag.end(`ошибка ${v.error?.code ?? "?"} ${v.error?.message || ""}`.trim()); stopNote(); };
+  // Журнал и обход зависшего CDN (баг-репорт a42cb342, iPhone: «зависают треугольники»).
+  v.onwaiting = () => diag.wait();
+  v.onstalled = () => diag.note("stalled");
+  v.onplaying = () => diag.play();
   ensureParking().appendChild(v);
   video = v;
   return v;
@@ -123,6 +175,7 @@ export function startNote(info: NoteInfo) {
   inlineAvailable = true;
   set({ note: info, mode: "big", playing: false, time: 0, duration: info.seconds });
   if (v.src !== info.src) v.src = info.src;
+  diag.start(info.src);
   if (info.poster) v.poster = info.poster; else v.removeAttribute("poster");
   v.muted = false;
   v.defaultPlaybackRate = state.rate;
@@ -137,6 +190,7 @@ export function setNoteRate(rate: number) {
 }
 
 export function stopNote() {
+  diag.end("остановлен");
   wantPlaying = false;
   if (video) {
     video.pause();

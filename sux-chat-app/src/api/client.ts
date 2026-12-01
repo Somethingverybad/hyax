@@ -14,7 +14,8 @@ class LError extends Error {
 // заблокирован) — откатываемся по цепочке FALLBACK_CHAIN: и при старте
 // (проба /health), и по сетевой ошибке любого запроса.
 const DIRECT_ORIGIN = "https://huyax.e-tree.su";
-const CDN_ORIGIN = "https://cdn.huyax.e-tree.su";
+// cdn.huyax.e-tree.su больше не используется (01.12, «он уже не актуален»): при
+// каждом запуске он не отвечал, и приложение тратило попытку на переключение.
 // Запасные адреса. DNS e-tree.su держит Beget: 2026-11-02 у Beget лёг DNS
 // целиком, оба адреса выше перестали разрешаться, и приложение было мёртвым
 // при живых сервере и CDN. У hyax.ru DNS в Selectel; cdn.hyax.ru — второе имя
@@ -25,8 +26,8 @@ const CDN_RESERVE_ORIGIN = "https://cdn.hyax.ru";
 const RESERVE_ORIGIN = "https://43fb9b03-c74c-45ab-b258-7872345451b3.selcdn.net";
 const DIRECT_RESERVE_ORIGIN = "https://hyax.ru";
 /** Адреса через CDN — у них общие ограничения (403, размер тела, таймаут шлюза). */
-const CDN_ORIGINS = [CDN_ORIGIN, CDN_RESERVE_ORIGIN, RESERVE_ORIGIN];
-/** Порядок отката: CDN под тремя именами → сервер напрямую под двумя. */
+const CDN_ORIGINS = [CDN_RESERVE_ORIGIN, RESERVE_ORIGIN];
+/** Порядок отката: CDN под двумя именами → сервер напрямую под двумя. */
 const FALLBACK_CHAIN = [...CDN_ORIGINS, DIRECT_ORIGIN, DIRECT_RESERVE_ORIGIN];
 const ENV_ORIGIN = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/api\/?$/, "");
 
@@ -39,8 +40,14 @@ function nextOrigin(origin: string): string | null {
 }
 /** Тот же URL на другом адресе цепочки. */
 const retarget = (url: string, from: string, to: string) => to + url.slice(from.length);
+/** Тот же файл с сервера напрямую, если ссылка идёт через CDN (иначе null):
+ *  CDN Selectel бывает держит хвост загрузки десятки секунд — видео встаёт. */
+export function directMediaUrl(url: string): string | null {
+  const from = CDN_ORIGINS.find((o) => url.startsWith(o));
+  return from ? retarget(url, from, DIRECT_ORIGIN) : null;
+}
 
-let apiOrigin = ENV_ORIGIN || CDN_ORIGIN;
+let apiOrigin = ENV_ORIGIN || CDN_RESERVE_ORIGIN;
 let API_URL = `${apiOrigin}/api`;
 
 export const getApiOrigin = () => apiOrigin;
@@ -92,7 +99,7 @@ if (!ENV_ORIGIN && typeof window !== "undefined") {
         if (next && CDN_ORIGINS.includes(next)) return probe(next);
       });
   };
-  void probe(CDN_ORIGIN);
+  void probe(CDN_RESERVE_ORIGIN);
 }
 
 /** fetch с откатом: сетевая ошибка на CDN-адресе → повтор того же запроса напрямую. */

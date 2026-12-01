@@ -11,7 +11,6 @@ import { t } from "./i18n";
 // Манифест: CDN, его запасные имена (на случай, когда не разрешается e-tree.su,
 // см. api/client.ts), потом сервер напрямую.
 const MANIFEST_URLS = [
-  "https://cdn.huyax.e-tree.su",
   "https://cdn.hyax.ru",
   "https://43fb9b03-c74c-45ab-b258-7872345451b3.selcdn.net",
   "https://huyax.e-tree.su",
