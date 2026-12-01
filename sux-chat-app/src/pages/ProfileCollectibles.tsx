@@ -19,6 +19,8 @@ export default function ProfileCollectibles() {
   // Поворот колеса сверх текущей карточки (градусы): тянет палец или докручивает анимация.
   const [turn, setTurn] = useState(0);
   const [spinning, setSpinning] = useState(false);
+  // Сколько соседей рисовать с каждой стороны: при прыжке через несколько карточек — больше.
+  const [reach, setReach] = useState(2);
   const drag = useRef<{ x: number; y: number; moved: boolean; horizontal: boolean | null } | null>(null);
   const swallowClick = useRef(false);
   const timer = useRef(0);
@@ -39,14 +41,17 @@ export default function ProfileCollectibles() {
     if (n < 2 || dir === 0) { settle(); return; }
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (reduce) { setIndex((i) => i + dir); setTurn(0); return; }
+    setReach(Math.max(2, Math.abs(dir) + 1));
     setSpinning(true);
     setTurn(-dir * STEP);
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => {
-      // Без анимации: колесо возвращается в ноль, а в центр встаёт та же карточка.
+      // Без анимации: колесо возвращается в ноль, а в центр встаёт та же карточка —
+      // вид каждой карточки зависит только от её угла (look), поэтому шва не видно.
       setSpinning(false);
       setIndex((i) => i + dir);
       setTurn(0);
+      setReach(2);
     }, SPIN_MS);
   };
   /** Не дотянули — колесо возвращается на место. */
@@ -85,7 +90,24 @@ export default function ProfileCollectibles() {
     transform: `rotate(${turn}deg)`, transformOrigin: ORIGIN,
     transition: spinning ? `transform ${SPIN_MS}ms cubic-bezier(.3,.7,.25,1)` : "none",
   };
-  const slot = (k: number): CSSProperties => ({ transform: `rotate(${k * STEP}deg)`, transformOrigin: ORIGIN });
+  const ease = `${SPIN_MS}ms cubic-bezier(.3,.7,.25,1)`;
+  /** Вид карточки — только от её угла до центра (e, градусы с учётом поворота
+   *  колеса): у центра выбранная крупная и яркая «выплывает» вперёд, уходя от
+   *  центра — уменьшается, тускнеет, уходит назад и чуть разъезжается в сторону.
+   *  Раньше соседка доезжала до центра тусклой и уменьшенной и в конце рывком
+   *  становилась обычной. */
+  const look = (k: number) => {
+    const e = k * STEP + turn;
+    const d = Math.min(2, Math.abs(e) / STEP);
+    const near = Math.min(1, d);
+    const spread = Math.sign(e) * near * 7; // соседи расходятся от выбранной
+    return {
+      slot: { transform: `rotate(${k * STEP + spread}deg)`, transformOrigin: ORIGIN, zIndex: 10 - Math.round(d * 3),
+              transition: spinning ? `transform ${ease}` : "none" } as CSSProperties,
+      face: { transform: `scale(${1 - 0.12 * near - 0.04 * Math.max(0, d - 1)})`, opacity: d <= 1 ? 1 - 0.5 * d : Math.max(0.15, 0.5 - 0.35 * (d - 1)),
+              transition: spinning ? `transform ${ease}, opacity ${ease}` : "none", transformOrigin: "50% 60%" } as CSSProperties,
+    };
+  };
 
   return (
     <div className="h-screen flex flex-col bg-background">
@@ -103,20 +125,23 @@ export default function ProfileCollectibles() {
             onClickCapture={(e) => { if (swallowClick.current) { swallowClick.current = false; e.stopPropagation(); e.preventDefault(); } }}>
             <div style={wheel}>
               {/* Соседи по ободу: видны по краям, приглушены, не нажимаются. */}
-              {n > 1 && [-2, -1, 1, 2].map((k) => {
+              {n > 1 && Array.from({ length: reach * 2 }, (_, i) => (i < reach ? i - reach : i - reach + 1)).map((k) => {
                 const card = at(index + k);
-                return card && <div key={`n${k}`} aria-hidden className="absolute inset-x-0 top-0 pointer-events-none" style={slot(k)}>
-                  <div style={{ opacity: Math.abs(k) === 1 ? 0.5 : 0.25, transform: "scale(.92)" }}><CollectibleCard card={card} /></div>
+                const v = look(k);
+                return card && <div key={`n${k}`} aria-hidden className="absolute inset-x-0 top-0 pointer-events-none" style={v.slot}>
+                  <div style={v.face}><CollectibleCard card={card} /></div>
                 </div>;
               })}
-              <div className="relative" style={slot(0)}><CollectibleCard card={active} /></div>
+              <div className="relative cc-wheel-pop" style={look(0).slot}><div style={look(0).face}><CollectibleCard card={active} /></div></div>
             </div>
           </div>
+          {/* Высота блока не зависит от карточки: название в одну строку, описание —
+              ровно две строки места. Иначе сетка миниатюр ниже прыгала при листании. */}
           <div className="max-w-[360px] mx-auto text-center">
-            <h2 className="text-lg font-semibold">{active.series.title}</h2>
-            <p className="text-small text-subtle">{t("Автор")}: @{active.series.creator || "—"} · №{active.serial}/{active.series.edition_size}</p>
-            {active.series.description && <p className="mt-3 text-small whitespace-pre-wrap">{active.series.description}</p>}
-            {n > 1 && <p className="mt-2 text-caption text-subtle">{t("Листайте влево и вправо")} · {((index % n) + n) % n + 1} / {n}</p>}
+            <h2 className="text-lg font-semibold truncate">{active.series.title}</h2>
+            <p className="text-small text-subtle truncate">{t("Автор")}: @{active.series.creator || "—"} · №{active.serial}/{active.series.edition_size}</p>
+            <p className="mt-3 text-small leading-5 h-10 line-clamp-2">{active.series.description || "\u00a0"}</p>
+            <p className="mt-2 text-caption text-subtle h-4">{n > 1 ? `${t("Листайте влево и вправо")} · ${((index % n) + n) % n + 1} / ${n}` : "\u00a0"}</p>
             <button type="button" className="mt-4 text-small text-primary font-medium"
               onClick={() => window.dispatchEvent(new CustomEvent("hyax:collectible-gift-preview", { detail: active }))}>
               {t("Посмотреть получение")}

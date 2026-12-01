@@ -55,3 +55,7 @@
 @media(max-width:720px){.cc-layout{grid-template-columns:1fr}.cc-preview-column{position:static}.cc-stage{min-height:400px}.cc-editor{order:2}}
 @media(max-width:390px){.cc-pair{grid-template-columns:1fr}.cc-issue-row{flex-direction:column}.cc-issue-row .btn{width:100%}}
 @media(prefers-reduced-motion:reduce){.cc-card,.cc-card__foil,.cc-card__face,.cc-card__rotor{transition:none!important}.cc-card__glint{display:none}}
+/* Коллекция: при открытии выбранная карточка выплывает вперёд, а не появляется рывком. */
+.cc-wheel-pop{animation:cc-wheel-pop .5s cubic-bezier(.2,.8,.2,1) both}
+@keyframes cc-wheel-pop{from{opacity:0;translate:0 18px;scale:.9}to{opacity:1;translate:0 0;scale:1}}
+@media(prefers-reduced-motion:reduce){.cc-wheel-pop{animation:none}}
