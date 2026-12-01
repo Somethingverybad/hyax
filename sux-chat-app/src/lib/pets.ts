@@ -358,11 +358,19 @@ export function resetPets(): void {
   emit();
 }
 
+/** Фокус питомца: { petId, trick } — из сокета (собеседник встряхнул телефон) или свой. */
+export const PET_TRICK_EVENT = "hyax:pet-trick";
+
 let socketBound = false;
 function bindSocket() {
   if (socketBound) return;
   socketBound = true;
-  onUserMessage((msg: { type?: string; data?: { type?: string; pet?: Brief; gone?: boolean } }) => {
+  onUserMessage((msg: { type?: string; data?: { type?: string; pet?: Brief; gone?: boolean; pet_id?: string; trick?: string } }) => {
+    // Фокус питомца (встряхнули телефон) — играет его анимация в ленте (ChatPets).
+    if (msg?.type === "notification" && msg.data?.type === "pet_trick" && msg.data.pet_id) {
+      window.dispatchEvent(new CustomEvent(PET_TRICK_EVENT, { detail: { petId: msg.data.pet_id, trick: msg.data.trick } }));
+      return;
+    }
     if (msg?.type !== "notification" || !msg.data?.pet) return;
     if (msg.data.type === "pet_moved" && msg.data.gone) forgetPet(msg.data.pet.id);
     else if (msg.data.type === "pet" || msg.data.type === "pet_moved") rememberPet(msg.data.pet);

@@ -27,6 +27,10 @@ export function activateCardMotion(): Promise<boolean> {
   if (pending) return pending;
   const Orientation = window.DeviceOrientationEvent as PermissionOrientation;
   // В WKWebView вызов requestPermission должен случиться синхронно внутри тапа.
+  // Датчик движения (встряска питомца) — тем же касанием: у iOS это одно разрешение,
+  // но спрашивать надо у обоих событий.
+  const Motion = (window as unknown as { DeviceMotionEvent?: { requestPermission?: () => Promise<string> } }).DeviceMotionEvent;
+  if (typeof Motion?.requestPermission === "function") void Motion.requestPermission().catch(() => {});
   pending = (Orientation.requestPermission ? Orientation.requestPermission() : Promise.resolve("granted"))
     .then((result) => {
       granted = result === "granted";
@@ -51,7 +55,8 @@ export function installCardMotionAutoGrant(): void {
     if (granted || pending) { if (granted) stop(); return; }
     let known = false;
     try { known = localStorage.getItem(KNOWN_KEY) === "1"; } catch { /* нет хранилища */ }
-    const here = location.pathname.startsWith("/profile/cards") || !!document.querySelector(".cc-gift-backdrop");
+    // Где можно спросить впервые: коллекция, окно подарка, чат с питомцем-фокусником (встряска).
+    const here = location.pathname.startsWith("/profile/cards") || !!document.querySelector(".cc-gift-backdrop, [data-pet-shake]");
     if (!known && !here) return;
     void activateCardMotion().then((ok) => { if (ok) stop(); });
   };

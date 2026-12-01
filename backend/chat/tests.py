@@ -369,6 +369,37 @@ class VoiceProcessTests(TestCase):
         self.assertLess(after, -10)
 
 
+class PetTrickTests(TestCase):
+    """Встряхнул телефон — у премиум-питомца «голова кругом» (chat/pets.py PetTrickView)."""
+
+    def setUp(self):
+        from django.core.cache import cache
+        from .models import Pet, Chat, ChatParticipant
+        cache.clear()
+        self.me, self.friend = make_user("trick_me"), make_user("trick_friend")
+        self.chat = Chat.objects.create(kind="direct")
+        for p in (self.me, self.friend):
+            ChatParticipant.objects.create(chat=self.chat, user=p)
+        self.pet = Pet.objects.create(owner=self.me, species="misa", chat=self.chat)
+
+    def trick(self, who=None, trick="dizzy"):
+        return client_for(who or self.me).post(f"/api/pets/{self.pet.id}/trick/", {"trick": trick}, format="json")
+
+    def test_owner_premium_pet_in_chat_once_per_cooldown(self):
+        r = self.trick()
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertNotIn("throttled", r.data)
+        self.assertTrue(self.trick().data.get("throttled"))
+
+    def test_rules(self):
+        self.assertEqual(self.trick(self.friend).status_code, 404)  # чужой питомец
+        self.assertEqual(self.trick(trick="fly").status_code, 400)
+        self.pet.species = "cat"; self.pet.save()
+        self.assertEqual(self.trick().status_code, 400)  # обычный питомец не умеет
+        self.pet.species = "misa"; self.pet.chat = None; self.pet.save()
+        self.assertEqual(self.trick().status_code, 409)  # дома
+
+
 class PetDeleteTests(TestCase):
     """Хозяин отпускает питомца: запись удалена, повтор — 404, чужого не тронуть."""
 

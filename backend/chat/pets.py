@@ -45,6 +45,9 @@ logger = logging.getLogger(__name__)
 # кому выдан экземпляр (chat/pet_editions.py).
 STARTER_SPECIES = ("cat", "rabbit", "frog", "kitty", "bunny", "dog")
 LIMITED_SPECIES = ("misa",)
+# Фокусы по встряске телефона (премиум-питомцы): у вида должна быть такая поза в паке.
+TRICKS = {"dizzy": ("misa",)}
+TRICK_COOLDOWN = 5  # секунд между фокусами одного питомца
 SPECIES = STARTER_SPECIES + LIMITED_SPECIES
 SEXES = ("m", "f")
 ACC_MAX = 8
@@ -535,6 +538,39 @@ class PetHomeView(APIView):
         if not pet.chat or not is_group_owner(pet.chat, me):
             return Response({"error": "Отправить домой может хозяин или владелец группы"}, status=403)
         return Response({"pet": pet_json(send_home(pet, me, "admin"), me)})
+
+
+class PetTrickView(APIView):
+    """POST /api/pets/<id>/trick/ {trick: "dizzy"} — хозяин встряхнул телефон: у
+    премиум-питомца (вид из TRICKS) «голова кругом». Участникам чата, где питомец
+    сейчас, — событие pet_trick, анимация играет и у собеседников. Не чаще раза в
+    TRICK_COOLDOWN секунд; у обычных питомцев фокусов нет."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, pk):
+        me = _me(request)
+        pet = Pet.objects.filter(id=pk).first()
+        if not me or not pet or pet.owner_id != me.id:
+            return Response({"error": "Питомец не найден"}, status=404)
+        trick = request.data.get("trick")
+        if pet.species not in TRICKS.get(trick, ()):
+            return Response({"error": "Этот питомец так не умеет"}, status=400)
+        if not pet.chat_id:
+            return Response({"error": "Питомец дома"}, status=409)
+        if not cache.add(f"pet_trick:{pet.id}", 1, TRICK_COOLDOWN):
+            return Response({"ok": True, "throttled": True})
+        try:
+            from asgiref.sync import async_to_sync
+            from channels.layers import get_channel_layer
+            layer = get_channel_layer()
+            if layer:
+                ids = set(ChatParticipant.objects.filter(chat_id=pet.chat_id).values_list("user_id", flat=True)[:NOTIFY_MEMBERS_MAX])
+                data = {"type": "pet_trick", "pet_id": str(pet.id), "chat_id": str(pet.chat_id), "trick": trick}
+                for uid in ids:
+                    async_to_sync(layer.group_send)(f"user_{uid}", {"type": "notification", "data": data})
+        except Exception:
+            logger.exception("pet trick: сокет не ответил")
+        return Response({"ok": True})
 
 
 class PetGrantView(APIView):

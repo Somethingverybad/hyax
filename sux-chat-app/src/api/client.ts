@@ -2085,6 +2085,10 @@ export const api = {
     if (!res.ok) throw Object.assign(new LError(data?.error || "Не получилось"), { status: res.status, pet: data?.pet as Pet | undefined, nextCareAt: data?.next_care_at as string | undefined });
     return data;
   },
+  /** Фокус по встряске (премиум-питомцы, chat/pets.py PetTrickView): собеседникам — событие pet_trick. */
+  petTrick: async (petId: string, trick: string): Promise<void> => {
+    await fetchWithAuth(`${API_URL}/pets/${petId}/trick/`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ trick }) }).catch(() => {});
+  },
   /** Свой питомец: кличка; позвать в чат (chat_id) или домой (chat_id: null). */
   /** Отпустить своего питомца насовсем (chat/pets.py MyPetView.delete). */
   deleteMyPet: async (): Promise<void> => {

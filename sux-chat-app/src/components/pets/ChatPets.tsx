@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type MouseEvent, type RefObject } from "re
 import { toast } from "sonner";
 import { api, type PetAction, type PetBrief, type PetMood } from "@/api/client";
 import { getLang, t } from "@/lib/i18n";
-import { bySex, isNight, loadPack, packText, petDisplayName, rememberPet, tapSound, useChatPets, usePetsAvailable, usePetsHidden, warmPurr, type PetAct, type PetPack, type PoseName } from "@/lib/pets";
+import { bySex, isNight, loadPack, packText, petDisplayName, PET_TRICK_EVENT, rememberPet, tapSound, useChatPets, usePetsAvailable, usePetsHidden, warmPurr, type PetAct, type PetPack, type PoseName } from "@/lib/pets";
+import { readCache } from "@/lib/session-cache";
 import PetSprite from "./PetSprite";
 
 /**
@@ -297,6 +298,21 @@ function PetActor({ pet, group, feedRef, scrollRef }: { pet: PetBrief; group: bo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pack, pet.mood, pet.owner_id, group]);
 
+  // Фокус (встряска телефона у хозяина, своя или из сокета у собеседника): поза из
+  // пака на TRICK_MS, затем — что делал. Повтор того же фокуса за это время не перебивает.
+  const trickUntil = useRef(0);
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ petId: string; trick: string }>).detail;
+      if (!pack || d?.petId !== pet.id || !pack.poses[d.trick] || Date.now() < trickUntil.current) return;
+      trickUntil.current = Date.now() + TRICK_MS;
+      setPose(d.trick as PoseName);
+      window.setTimeout(() => setPose((p) => (p === d.trick ? doing.current : p)), TRICK_MS);
+    };
+    window.addEventListener(PET_TRICK_EVENT, on);
+    return () => window.removeEventListener(PET_TRICK_EVENT, on);
+  }, [pack, pet.id]);
+
   // Уход раз в сутки от человека (chat/pets.py); дальше — только анимация.
   const careOnce = (action: PetAction) => {
     const key = `hyax:pet-cared:${pet.id}`;
@@ -363,6 +379,50 @@ function PetActor({ pet, group, feedRef, scrollRef }: { pet: PetBrief; group: bo
   );
 }
 
+/** Сколько играет фокус (поза «голова кругом» — 2 с цикл, показываем почти два цикла). */
+const TRICK_MS = 3600;
+/** Встряска: ускорение (без тяжести) выше SHAKE_G м/с² — SHAKE_HITS раз за SHAKE_WINDOW мс. */
+const SHAKE_G = 14;
+const SHAKE_HITS = 3;
+const SHAKE_WINDOW = 900;
+
+/** Встряхнул телефон в чате, где мой питомец умеет фокус (поза в паке), — он
+ *  крутится у меня сразу и у собеседников по событию сервера (pet_trick). */
+function useShakeTrick(pet: PetBrief | undefined, trick: string) {
+  useEffect(() => {
+    if (!pet || typeof window === "undefined" || !("DeviceMotionEvent" in window)) return;
+    let hits: number[] = [];
+    let last = 0;
+    const on = (e: DeviceMotionEvent) => {
+      const a = e.acceleration;
+      const g = e.accelerationIncludingGravity;
+      // Без тяжести, если есть; иначе — отклонение полного ускорения от 9.8.
+      const m = a && a.x != null ? Math.hypot(a.x || 0, a.y || 0, a.z || 0)
+        : g && g.x != null ? Math.abs(Math.hypot(g.x || 0, g.y || 0, g.z || 0) - 9.81) : 0;
+      if (m < SHAKE_G) return;
+      const now = Date.now();
+      if (hits.length && now - hits[hits.length - 1] < 90) return; // один рывок — одно попадание
+      hits = [...hits.filter((t) => now - t < SHAKE_WINDOW), now];
+      if (hits.length < SHAKE_HITS || now - last < TRICK_MS) return;
+      hits = [];
+      last = now;
+      window.dispatchEvent(new CustomEvent(PET_TRICK_EVENT, { detail: { petId: pet.id, trick } }));
+      void api.petTrick(pet.id, trick);
+    };
+    window.addEventListener("devicemotion", on);
+    return () => window.removeEventListener("devicemotion", on);
+  }, [pet?.id, trick]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+/** Мой питомец в этом чате, если его вид умеет фокус «голова кругом». */
+function ShakeWatcher({ pet }: { pet: PetBrief }) {
+  const [able, setAble] = useState(false);
+  useEffect(() => { void loadPack(pet.species).then((p) => setAble(!!p.poses.dizzy)).catch(() => {}); }, [pet.species]);
+  useShakeTrick(able ? pet : undefined, "dizzy");
+  // Метка для запроса разрешения на датчики по касанию (lib/cardMotion).
+  return able ? <span data-pet-shake hidden /> : null;
+}
+
 export default function ChatPets({ chatId, group = false, feedRef, scrollRef, active }: {
   chatId: string | null | undefined;
   group?: boolean;
@@ -374,5 +434,10 @@ export default function ChatPets({ chatId, group = false, feedRef, scrollRef, ac
   const available = usePetsAvailable();
   const pets = useChatPets(available ? chatId : null).slice(0, MAX_PETS);
   if (hidden || !available || !active || !pets.length) return null;
-  return <>{pets.map((p) => <PetActor key={p.id} pet={p} group={group} feedRef={feedRef} scrollRef={scrollRef} />)}</>;
+  const myId = readCache<{ id?: string }>("user")?.id;
+  const mine = pets.find((p) => p.owner_id === myId);
+  return <>
+    {pets.map((p) => <PetActor key={p.id} pet={p} group={group} feedRef={feedRef} scrollRef={scrollRef} />)}
+    {mine && <ShakeWatcher pet={mine} />}
+  </>;
 }
