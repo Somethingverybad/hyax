@@ -19,18 +19,28 @@
 .cc-gallery-item small{color:var(--muted);font-size:12px;margin-top:3px}
 .cc-gallery-empty{color:var(--muted);padding:14px 0}
 
-.cc-card{--mx:50%;--my:50%;--rx:0deg;--ry:0deg;--flip:0deg;--shine:.45;--accent:#a78bfa;
+.cc-card{perspective:1000px;--mx:50%;--my:50%;--rx:0deg;--ry:0deg;--flip:0deg;--shine:.45;--accent:#a78bfa;
   width:min(100%,290px);aspect-ratio:5/7;position:relative;isolation:isolate;color:#fff;
   border-radius:17px;transform:rotateX(var(--rx)) rotateY(var(--ry));
   transform-style:preserve-3d;box-shadow:0 18px 42px rgba(0,0,0,.4),0 0 0 1px color-mix(in srgb,var(--accent) 56%,white);
   transition:box-shadow .16s ease-out;will-change:transform;user-select:none;-webkit-user-select:none;touch-action:pan-y;cursor:pointer}
 .cc-card.is-flipped{--flip:180deg}
-.cc-card__rotor{position:absolute;inset:0;border-radius:inherit;perspective:900px}
-.cc-card__face{position:absolute;inset:0;overflow:hidden;border-radius:inherit;transition:transform .52s cubic-bezier(.2,.7,.2,1),opacity 0s .26s}
-.cc-card__face--front{transform:rotateY(0deg);opacity:1}
-.cc-card__face--back{transform:rotateY(-180deg);opacity:0;display:flex;flex-direction:column;padding:17px 16px;background:radial-gradient(circle at 50% 25%,color-mix(in srgb,var(--accent) 25%,#101324),#10121d 68%);color:#fff}
-.cc-card.is-flipped .cc-card__face--front{transform:rotateY(180deg);opacity:0}
-.cc-card.is-flipped .cc-card__face--back{transform:rotateY(0deg);opacity:1}
+/* Переворот: вращается один общий слой (rotor) в 3D, у сторон спрятана изнанка,
+   оборот заранее развёрнут на 180°. Раньше каждая сторона крутилась сама и
+   менялась прозрачностью посередине — лицо доворачивалось зеркально, оборот
+   появлялся рывком. */
+.cc-card__rotor{position:absolute;inset:0;border-radius:inherit;transform-style:preserve-3d;-webkit-transform-style:preserve-3d;transform:rotateY(var(--flip));transition:transform .62s cubic-bezier(.45,0,.55,1)}
+.cc-card__face{position:absolute;inset:0;overflow:hidden;border-radius:inherit;backface-visibility:hidden;-webkit-backface-visibility:hidden}
+/* Safari не всегда прячет изнанку (прокручиваемый текст оборота и фольга —
+   отдельные слои), поэтому стороны ещё и меняются видимостью ровно на середине
+   переворота, когда карточка стоит ребром: кривая симметричная, 90° — в
+   половине времени, подмена не видна. */
+.cc-card__face{transition:visibility 0s .31s}
+.cc-card__face--back{visibility:hidden}
+.cc-card.is-flipped .cc-card__face--front{visibility:hidden}
+.cc-card.is-flipped .cc-card__face--back{visibility:visible}
+.cc-card__face--front{transform:rotateY(0deg) translateZ(.5px)}
+.cc-card__face--back{transform:rotateY(180deg) translateZ(.5px);display:flex;flex-direction:column;padding:17px 16px;background:radial-gradient(circle at 50% 25%,color-mix(in srgb,var(--accent) 25%,#101324),#10121d 68%);color:#fff}
 .cc-card__back-top,.cc-card__back-bottom{display:flex;justify-content:space-between;gap:8px;font-size:10px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;opacity:.8}
 .cc-card__back-bottom{margin-top:auto;display:block;text-align:center;letter-spacing:.05em}
 .cc-card__back-body{flex:1;min-height:0;overflow:auto;text-align:left;padding:13px 3px 8px;scrollbar-width:thin}
@@ -61,4 +71,4 @@
 .cc-card__glint{position:absolute;z-index:3;inset:0;pointer-events:none;opacity:.16;background:linear-gradient(125deg,transparent 43%,white 50%,transparent 57%);background-size:190% 190%;background-position:var(--mx) var(--my);mix-blend-mode:screen}
 @media(max-width:720px){.cc-layout{grid-template-columns:1fr}.cc-preview-column{position:static}.cc-stage{min-height:400px}.cc-editor{order:2}}
 @media(max-width:390px){.cc-pair{grid-template-columns:1fr}.cc-issue-row{flex-direction:column}.cc-issue-row .btn{width:100%}}
-@media(prefers-reduced-motion:reduce){.cc-card,.cc-card__foil,.cc-card__face{transition:none!important}.cc-card__glint{display:none}}
+@media(prefers-reduced-motion:reduce){.cc-card,.cc-card__foil,.cc-card__face,.cc-card__rotor{transition:none!important}.cc-card__glint{display:none}}
