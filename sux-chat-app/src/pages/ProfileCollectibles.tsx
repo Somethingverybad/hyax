@@ -86,8 +86,11 @@ export default function ProfileCollectibles() {
     if (Math.abs(dx) > 56) spin(dx < 0 ? 1 : -1); else settle();
   };
 
+  // В покое у родителей карточки никаких трансформаций: iOS Safari при них
+  // «сплющивал» 3D-наклон от гироскопа и не перерисовывал голографию.
+  const still = turn === 0 && !spinning;
   const wheel: CSSProperties = {
-    transform: `rotate(${turn}deg)`, transformOrigin: ORIGIN,
+    transform: still ? undefined : `rotate(${turn}deg)`, transformOrigin: ORIGIN,
     transition: spinning ? `transform ${SPIN_MS}ms cubic-bezier(.3,.7,.25,1)` : "none",
   };
   const ease = `${SPIN_MS}ms cubic-bezier(.3,.7,.25,1)`;
@@ -101,6 +104,7 @@ export default function ProfileCollectibles() {
     const d = Math.min(2, Math.abs(e) / STEP);
     const near = Math.min(1, d);
     const spread = Math.sign(e) * near * 7; // соседи расходятся от выбранной
+    if (k === 0 && still) return { slot: { position: "relative", zIndex: 10 } as CSSProperties, face: {} as CSSProperties };
     return {
       slot: { transform: `rotate(${k * STEP + spread}deg)`, transformOrigin: ORIGIN, zIndex: 10 - Math.round(d * 3),
               transition: spinning ? `transform ${ease}` : "none" } as CSSProperties,
@@ -112,14 +116,14 @@ export default function ProfileCollectibles() {
   return (
     <div className="h-screen flex flex-col bg-background">
       <ScreenHeader title={t("Коллекция")} />
-      <div className="flex-1 overflow-y-auto overflow-x-hidden px-4 py-5 space-y-6">
+      <div className="flex-1 overflow-y-auto px-4 py-5 space-y-6">
         {error && <p className="text-small text-destructive">{error}</p>}
         {cards === null && !error && <p className="text-small text-subtle">{t("Загрузка…")}</p>}
         {cards?.length === 0 && <div className="py-16 text-center text-subtle">
           <p className="text-lg font-semibold text-foreground">{t("Коллекция пока пуста")}</p>
           <p className="mt-2 text-small">{t("Полученные от авторов карточки появятся здесь.")}</p>
         </div>}
-        {active && <section className="space-y-4">
+        {active && <section className="space-y-4 overflow-x-clip">
           <div className="relative mx-auto w-full max-w-[290px] touch-pan-y select-none"
             onDragStart={(e) => e.preventDefault()} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { drag.current = null; settle(); }}
             onClickCapture={(e) => { if (swallowClick.current) { swallowClick.current = false; e.stopPropagation(); e.preventDefault(); } }}>

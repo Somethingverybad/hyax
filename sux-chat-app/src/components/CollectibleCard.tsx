@@ -3,12 +3,15 @@ import { mediaUrl, type CollectibleCardInfo, type CollectibleSeriesInfo } from "
 import { CARD_MOTION_READY, activateCardMotion, cardMotionReady } from "@/lib/cardMotion";
 import { t } from "@/lib/i18n";
 import CardBackText from "./CardBackText";
+import { applog } from "@/lib/applog";
 import "./CollectibleCard.css";
 
 const RARITY: Record<CollectibleSeriesInfo["rarity"], string> = {
   common: "Обычная", rare: "Редкая", epic: "Эпическая", legendary: "Легендарная",
 };
 const clamp = (n: number) => Math.max(-1, Math.min(1, n));
+/** Раз за запуск — в журнал, что гироскоп реально присылает наклоны. */
+let loggedMotion = false;
 
 export default function CollectibleCard({ card }: { card: CollectibleCardInfo }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -57,7 +60,10 @@ export default function CollectibleCard({ card }: { card: CollectibleCardInfo })
     if (!motion) return;
     const onOrientation = (event: DeviceOrientationEvent) => {
       if (event.beta == null || event.gamma == null) return;
-      if (!origin.current) origin.current = { beta: event.beta, gamma: event.gamma };
+      if (!origin.current) {
+        origin.current = { beta: event.beta, gamma: event.gamma };
+        if (!loggedMotion) { loggedMotion = true; applog.info(`cards motion: наклон пришёл (beta ${Math.round(event.beta)}, gamma ${Math.round(event.gamma)})`); }
+      }
       tilt((event.gamma - origin.current.gamma) / 45, (event.beta - origin.current.beta) / 45);
     };
     const reset = () => { origin.current = null; tilt(0, 0); };

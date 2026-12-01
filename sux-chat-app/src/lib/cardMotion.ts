@@ -1,4 +1,6 @@
 /** Разрешение iOS запрашивает только во время жеста пользователя. */
+import { applog } from "@/lib/applog";
+
 export const CARD_MOTION_READY = "hyax:card-motion-ready";
 let granted = false;
 let pending: Promise<boolean> | null = null;
@@ -26,10 +28,11 @@ export function activateCardMotion(): Promise<boolean> {
   pending = (Orientation.requestPermission ? Orientation.requestPermission() : Promise.resolve("granted"))
     .then((result) => {
       granted = result === "granted";
+      applog.info(`cards motion: разрешение ${result}`);
       if (granted) window.dispatchEvent(new Event(CARD_MOTION_READY));
       return granted;
     })
-    .catch(() => false)
+    .catch((e) => { applog.warn(`cards motion: разрешение не получено: ${(e as Error)?.message || e}`); return false; })
     .finally(() => { pending = null; });
   return pending;
 }
