@@ -1838,3 +1838,38 @@ class CollectibleCard(models.Model):
         constraints = [
             models.UniqueConstraint(fields=("series", "serial"), name="unique_collectible_serial"),
         ]
+
+
+class PetEdition(models.Model):
+    """Лимитированный вид питомца (chat/pet_editions.py): тираж и способ выдачи.
+    auto: premium — сам приходит подписчикам WYX Premium, all — всем, manual —
+    только выдачей (админ, позже — достижения). Тираж 0 — без лимита."""
+    species = models.CharField(max_length=24, unique=True)
+    edition_size = models.PositiveIntegerField(default=100)
+    issued_count = models.PositiveIntegerField(default=0)
+    auto = models.CharField(max_length=16, default="manual")
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    def __str__(self):
+        return f"{self.species} {self.issued_count}/{self.edition_size or '∞'} · {self.auto}"
+
+
+class PetUnlock(models.Model):
+    """Экземпляр лимитированного питомца у человека: номер в тираже, откуда и за что.
+    Остаётся навсегда (и после конца премиума). seen_at — окно подарка показано."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    edition = models.ForeignKey(PetEdition, on_delete=models.PROTECT, related_name="copies")
+    owner = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="pet_unlocks")
+    serial = models.PositiveIntegerField()
+    source = models.CharField(max_length=16, default="grant")
+    note = models.CharField(max_length=300, blank=True, default="")
+    issued_at = models.DateTimeField(default=timezone.now)
+    seen_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ("-issued_at",)
+        constraints = [
+            models.UniqueConstraint(fields=("edition", "owner"), name="unique_pet_unlock_owner"),
+            models.UniqueConstraint(fields=("edition", "serial"), name="unique_pet_unlock_serial"),
+        ]

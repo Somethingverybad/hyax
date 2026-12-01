@@ -450,7 +450,23 @@ export interface Pet extends PetBrief {
   cares_total: number;
   /** Только хозяину: где питомец и как чат у него называется. */
   chat?: { id: string; title: string } | null;
+  /** Лимитированный вид: номер экземпляра в тираже («№17 / 100»). */
+  edition?: { serial: number; edition_size: number } | null;
 }
+
+/** Экземпляр лимитированного питомца (chat/pet_editions.py); seen=false — показать окно подарка. */
+export interface PetGift {
+  id: string;
+  species: string;
+  serial: number;
+  edition_size: number;
+  source: "premium" | "all" | "grant" | "achievement";
+  note: string;
+  issued_at: string;
+  seen: boolean;
+}
+/** Лимитированный вид на витрине: тираж, сколько выдано, как выдаётся, есть ли у меня. */
+export interface PetEditionInfo { species: string; edition_size: number; issued: number; auto: "premium" | "all" | "manual"; owned: boolean }
 
 export interface VibeEvent {
   kind: "profile" | "saved" | "idea_like" | "idea_vote" | "report" | "playlist_like" | "admin" | "pet_care";
@@ -2033,6 +2049,19 @@ export const api = {
   getPetOf: async (profileId: string): Promise<Pet | null> => {
     const res = await fetchWithAuth(`${API_URL}/pets/of/${profileId}/`, { method: "GET", headers: authHeaders() });
     if (!res.ok) throw new LError(`HTTP ${res.status}`);
+    return (await res.json()).pet ?? null;
+  },
+  /** Мои лимитированные питомцы и витрина лимиток; сервер заодно выдаёт положенное (премиум). */
+  listPetGifts: async (): Promise<{ gifts: PetGift[]; editions: PetEditionInfo[] }> => {
+    const res = await fetchWithAuth(`${API_URL}/pets/gifts/`, { method: "GET", headers: authHeaders() });
+    if (!res.ok) throw new LError(`HTTP ${res.status}`);
+    const d = await res.json();
+    return { gifts: d.gifts ?? [], editions: d.editions ?? [] };
+  },
+  /** Подарок показан; apply — сделать этот вид моим питомцем. */
+  acceptPetGift: async (id: string, apply = true): Promise<Pet | null> => {
+    const res = await fetchWithAuth(`${API_URL}/pets/gifts/${id}/accept/`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ apply }) });
+    if (!res.ok) throw new LError((await res.json().catch(() => ({})))?.error || "Не удалось принять подарок");
     return (await res.json()).pet ?? null;
   },
   /** Питомцы во всех моих чатах (у каждого — chat_id): кот в ленте и лапка в списке чатов. */

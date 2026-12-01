@@ -8,6 +8,12 @@
 .cc-gift-spark{position:absolute;left:var(--x);top:var(--y);width:4px;height:4px;border-radius:50%;background:hsl(var(--primary));box-shadow:0 0 10px 3px hsl(var(--primary) / .65);animation:cc-gift-twinkle 2s ease-in-out infinite alternate;animation-delay:calc(var(--i) * -.19s)}
 .cc-gift-reveal{position:relative;display:grid;place-items:center;animation:cc-gift-card .75s .1s cubic-bezier(.18,.75,.2,1) both}
 .cc-gift-reveal .cc-card{width:min(100%,230px)}
+/* Питомец в подарке: живая анимация на «подиуме», имя и номер экземпляра. */
+.cc-gift-pet{gap:4px}
+.cc-gift-pet-stage{display:flex;align-items:flex-end;justify-content:center;width:220px;height:230px;border-radius:22px;background:radial-gradient(circle at 50% 70%,hsl(var(--primary) / .22),transparent 66%),hsl(var(--surface-2))}
+.cc-gift-pet-name{font-size:20px;font-weight:900;margin-top:10px}
+.cc-gift-pet-serial{display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:800;letter-spacing:.06em;color:hsl(var(--primary-foreground));background:hsl(var(--primary))}
+.cc-gift-pet-note{font-size:13px;color:hsl(var(--foreground) / .7);margin-top:6px;white-space:pre-wrap}
 .cc-gift-action{position:relative;width:100%;margin-top:17px;padding:13px 18px;border-radius:13px;background:hsl(var(--primary));color:hsl(var(--primary-foreground));font-weight:800}
 @keyframes cc-gift-enter{from{opacity:0;transform:translateY(25px) scale(.92)}to{opacity:1;transform:none}}
 @keyframes cc-gift-card{from{opacity:0;transform:translateY(28px) rotateY(-26deg) scale(.75)}to{opacity:1;transform:none}}

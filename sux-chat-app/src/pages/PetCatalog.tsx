@@ -5,9 +5,9 @@ import { Check } from "lucide-react";
 import ScreenHeader from "@/components/ScreenHeader";
 import PetSprite from "@/components/pets/PetSprite";
 import CoatSwatches from "@/components/pets/CoatSwatches";
-import { api, type Pet } from "@/api/client";
+import { api, type Pet, type PetEditionInfo } from "@/api/client";
 import { getLang, t } from "@/lib/i18n";
-import { cachedPetOf, loadPack, PET_KINDS, rememberMyPet, storePetOf, type PetPack, type PetSex } from "@/lib/pets";
+import { cachedPetOf, LIMITED_KINDS, loadPack, PET_KINDS, rememberMyPet, storePetOf, type PetPack, type PetSex } from "@/lib/pets";
 import { readCache } from "@/lib/session-cache";
 import { cn } from "@/lib/utils";
 
@@ -24,9 +24,12 @@ const PetCatalog = () => {
   const [packs, setPacks] = useState<Record<string, PetPack>>({});
   const [pet, setPet] = useState<Pet | null>(() => (me?.id ? cachedPetOf(me.id, true) ?? null : null));
   const [open, setOpen] = useState<string | null>(null);
+  // Лимитки (chat/pet_editions.py): тираж, сколько выдано, есть ли у меня.
+  const [editions, setEditions] = useState<Record<string, PetEditionInfo>>({});
 
   useEffect(() => {
     for (const sp of PET_KINDS) loadPack(sp).then((p) => setPacks((m) => ({ ...m, [sp]: p }))).catch(() => {});
+    api.listPetGifts().then(({ editions: list }) => setEditions(Object.fromEntries(list.map((e) => [e.species, e])))).catch(() => {});
     if (me?.id) api.getPetOf(me.id).then((p) => { setPet(p); storePetOf(me.id!, p, true); }).catch(() => {});
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -49,6 +52,7 @@ const PetCatalog = () => {
                   mine && "ring-2 ring-primary")}>
                 <span aria-hidden className="absolute inset-x-0 top-0 h-2/3 bg-[radial-gradient(circle_at_50%_60%,hsl(var(--primary)/0.14),transparent_70%)]" />
                 {mine && <span className="absolute top-1.5 right-1.5 px-1.5 h-[18px] rounded-full bg-primary text-primary-foreground text-[10px] font-semibold leading-[18px]">{t("Сейчас")}</span>}
+                {!mine && LIMITED_KINDS.includes(sp) && <span className="absolute z-10 top-1.5 left-1.5 px-1.5 h-[18px] rounded-full bg-[linear-gradient(90deg,#f5c842,#f07c8e)] text-[#2a2230] text-[10px] font-bold leading-[18px]">{t("Лимитка")}</span>}
                 <div className="relative h-[92px] flex items-end justify-center">
                   <PetSprite species={sp} pose="sit" scale={0.38} />
                 </div>
@@ -60,7 +64,7 @@ const PetCatalog = () => {
         </div>
       </div>
       {open && packs[open] && (
-        <PetSheet species={open} pack={packs[open]} pet={pet} onClose={() => setOpen(null)}
+        <PetSheet species={open} pack={packs[open]} pet={pet} edition={editions[open]} onClose={() => setOpen(null)}
           onChosen={(p) => { setPet(p); rememberMyPet(p); if (me?.id) storePetOf(me.id, p, true); setOpen(null); toast.success(t("Теперь у вас {name}", { name: name(packs[open]) })); navigate(-1); }} />
       )}
     </div>
@@ -68,8 +72,8 @@ const PetCatalog = () => {
 };
 
 /** Шторка вида: крупный питомец мурчит, пол и окрас меняют его на глазах. */
-const PetSheet = ({ species, pack, pet, onClose, onChosen }: {
-  species: string; pack: PetPack; pet: Pet | null;
+const PetSheet = ({ species, pack, pet, edition, onClose, onChosen }: {
+  species: string; pack: PetPack; pet: Pet | null; edition?: PetEditionInfo;
   onClose: () => void; onChosen: (p: Pet) => void;
 }) => {
   const lang = getLang();
@@ -123,10 +127,20 @@ const PetSheet = ({ species, pack, pet, onClose, onChosen }: {
         {pack.coats && Object.keys(pack.coats).length > 1 && (
           <CoatSwatches pack={pack} value={coat} onPick={setCoat} />
         )}
+        {LIMITED_KINDS.includes(species) && !edition?.owned ? (
+          <div className="rounded-md bg-surface-2 px-4 py-3 text-center space-y-1">
+            <p className="text-small font-semibold">{edition?.auto === "premium" ? t("Только для WYX Premium — приходит в подарок с подпиской") : t("Выдаётся в подарок")}</p>
+            {edition && edition.edition_size > 0 && (
+              <p className="text-small text-subtle">{edition.issued >= edition.edition_size ? t("Тираж закончился")
+                : t("Осталось {n} из {total}", { n: edition.edition_size - edition.issued, total: edition.edition_size })}</p>
+            )}
+          </div>
+        ) : (
         <button type="button" disabled={busy} onClick={() => void choose()}
           className="w-full h-12 rounded-md bg-primary text-primary-foreground font-semibold flex items-center justify-center gap-2 disabled:opacity-60 active:opacity-90">
           <Check className="w-5 h-5" />{!pet ? t("Завести") : pet.species === species ? t("Сохранить пол и окрас") : t("Выбрать")}
         </button>
+        )}
       </div>
     </div>
   );

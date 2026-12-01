@@ -1,34 +1,47 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { X, Gift } from "lucide-react";
-import { api, type CollectibleCardInfo } from "@/api/client";
-import { t } from "@/lib/i18n";
+import { api, type CollectibleCardInfo, type PetGift } from "@/api/client";
+import { getLang, t } from "@/lib/i18n";
+import { loadPack, rememberMyPet, storePetOf, type PetPack } from "@/lib/pets";
 import CollectibleCard from "./CollectibleCard";
+import PetSprite from "./pets/PetSprite";
 import { activateCardMotion } from "@/lib/cardMotion";
 import "./CollectibleGiftHost.css";
 
 const seenId = (card: CollectibleCardInfo) => card.reveal_revision ? `${card.id}:${card.reveal_revision}` : card.id;
 
-/** Показываем новый экземпляр один раз для каждого аккаунта на этом устройстве. */
+/** Подарок в очереди: коллекционная карточка или лимитированный питомец (chat/pet_editions.py). */
+type Present = { kind: "card"; card: CollectibleCardInfo } | { kind: "pet"; gift: PetGift };
+
+/** Новые подарки показываем по одному. Карточку — один раз для аккаунта на этом
+ *  устройстве (localStorage); питомца — пока сервер не отметит подарок принятым. */
 export default function CollectibleGiftHost() {
   const location = useLocation();
   const navigate = useNavigate();
   const checked = useRef(false);
   const [ownerId, setOwnerId] = useState("");
-  const [queue, setQueue] = useState<CollectibleCardInfo[]>([]);
-  const card = queue[0];
+  const [queue, setQueue] = useState<Present[]>([]);
+  const [packs, setPacks] = useState<Record<string, PetPack>>({});
+  const [busy, setBusy] = useState(false);
+  const present = queue[0];
 
   useEffect(() => {
     if (location.pathname === "/auth" || !localStorage.getItem("access_token") || checked.current) return;
     checked.current = true;
     let active = true;
-    Promise.all([api.getProfile(), api.listCollectibles()]).then(([profile, cards]) => {
+    Promise.all([api.getProfile(), api.listCollectibles(), api.listPetGifts().catch(() => ({ gifts: [] as PetGift[] }))]).then(([profile, cards, pets]) => {
       if (!active) return;
       const key = `hyax:collectibles:seen:${profile.id}`;
       let seen: string[] = [];
       try { seen = JSON.parse(localStorage.getItem(key) || "[]"); } catch { /* пустой список */ }
       setOwnerId(profile.id);
-      setQueue(cards.filter((item) => !seen.includes(seenId(item))).reverse());
+      const newPets = pets.gifts.filter((g) => !g.seen);
+      for (const g of newPets) loadPack(g.species).then((p) => setPacks((m) => ({ ...m, [g.species]: p }))).catch(() => {});
+      setQueue([
+        ...newPets.map((gift): Present => ({ kind: "pet", gift })),
+        ...cards.filter((item) => !seen.includes(seenId(item))).reverse().map((card): Present => ({ kind: "card", card })),
+      ]);
     }).catch(() => { checked.current = false; });
     return () => { active = false; checked.current = false; };
   }, [location.pathname]);
@@ -36,14 +49,13 @@ export default function CollectibleGiftHost() {
   useEffect(() => {
     const preview = (event: Event) => {
       const selected = (event as CustomEvent<CollectibleCardInfo>).detail;
-      if (selected?.id) setQueue([selected]);
+      if (selected?.id) setQueue([{ kind: "card", card: selected }]);
     };
     window.addEventListener("hyax:collectible-gift-preview", preview);
     return () => window.removeEventListener("hyax:collectible-gift-preview", preview);
   }, []);
 
-  const dismiss = (openCollection = false) => {
-    if (!card) return;
+  const dismissCard = (card: CollectibleCardInfo, openCollection = false) => {
     if (ownerId) {
       const key = `hyax:collectibles:seen:${ownerId}`;
       try {
@@ -55,17 +67,48 @@ export default function CollectibleGiftHost() {
     if (openCollection) navigate("/profile/cards");
   };
 
-  if (!card) return null;
-  return <div className="cc-gift-backdrop" role="dialog" aria-modal="true" aria-label={t("Новая карточка в подарок")}>
+  /** Питомец: «Принять» делает его текущим питомцем, крестик — только отмечает подарок. */
+  const dismissPet = async (gift: PetGift, apply: boolean) => {
+    setBusy(true);
+    try {
+      const pet = await api.acceptPetGift(gift.id, apply);
+      if (apply && pet) { rememberMyPet(pet); if (ownerId) storePetOf(ownerId, pet, true); }
+    } catch { /* сеть: покажем снова при следующем входе */ }
+    setBusy(false);
+    setQueue((items) => items.slice(1));
+  };
+
+  if (!present) return null;
+  const lang = getLang();
+  const pack = present.kind === "pet" ? packs[present.gift.species] : undefined;
+  const petName = pack ? pack.name[lang] || pack.name.ru : "";
+  const close = () => (present.kind === "card" ? dismissCard(present.card) : void dismissPet(present.gift, false));
+
+  return <div className="cc-gift-backdrop" role="dialog" aria-modal="true"
+    aria-label={present.kind === "card" ? t("Новая карточка в подарок") : t("Новый питомец в подарок")}>
     <div className="cc-gift-panel">
-      <button type="button" className="cc-gift-close" aria-label={t("Закрыть")} onClick={() => dismiss()}><X size={20} /></button>
+      <button type="button" className="cc-gift-close" aria-label={t("Закрыть")} disabled={busy} onClick={close}><X size={20} /></button>
       <div className="cc-gift-rays" aria-hidden="true" />
       {Array.from({ length: 10 }, (_, i) => <i key={i} className="cc-gift-spark" style={{ "--i": i, "--x": `${(i * 79) % 80 + 10}%`, "--y": `${(i * 43) % 62 + 22}%` } as CSSProperties} aria-hidden="true" />)}
       <div className="cc-gift-kicker"><Gift size={16} /> WYX</div>
-      <h2>{t("Новая карточка в подарок")}</h2>
-      <p>{t("Тебе выдали коллекционную карточку")}</p>
-      <div className="cc-gift-reveal"><CollectibleCard card={card} /></div>
-      <button type="button" className="cc-gift-action" onClick={() => { void activateCardMotion().finally(() => dismiss(true)); }}>{t("Принять подарок")}</button>
+      {present.kind === "card" ? <>
+        <h2>{t("Новая карточка в подарок")}</h2>
+        <p>{t("Тебе выдали коллекционную карточку")}</p>
+        <div className="cc-gift-reveal"><CollectibleCard card={present.card} /></div>
+        <button type="button" className="cc-gift-action" onClick={() => { void activateCardMotion().finally(() => dismissCard(present.card, true)); }}>{t("Принять подарок")}</button>
+      </> : <>
+        <h2>{t("Новый питомец в подарок")}</h2>
+        <p>{present.gift.source === "premium" ? t("Лимитированный питомец для WYX Premium") : t("Тебе подарили лимитированного питомца")}</p>
+        <div className="cc-gift-reveal cc-gift-pet">
+          <div className="cc-gift-pet-stage"><PetSprite species={present.gift.species} pose="purr" sex="f" scale={0.9} /></div>
+          <div className="cc-gift-pet-name">{petName}</div>
+          {present.gift.edition_size > 0 && (
+            <div className="cc-gift-pet-serial">{t("№{n} из {total}", { n: present.gift.serial, total: present.gift.edition_size })}</div>
+          )}
+          {present.gift.note && <div className="cc-gift-pet-note">{present.gift.note}</div>}
+        </div>
+        <button type="button" className="cc-gift-action" disabled={busy} onClick={() => void dismissPet(present.gift, true)}>{t("Принять подарок")}</button>
+      </>}
     </div>
   </div>;
 }

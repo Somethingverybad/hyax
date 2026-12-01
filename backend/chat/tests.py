@@ -245,6 +245,76 @@ class StarterPetTests(TestCase):
         self.assertFalse(Pet.objects.filter(owner=other).exists())
 
 
+class PetEditionTests(TestCase):
+    """Лимитированные питомцы (chat/pet_editions.py): Миса-Миса — 100 номеров,
+    сама приходит подписчикам премиума, остаётся навсегда, выбрать может только владелец."""
+
+    def setUp(self):
+        from .models import PetEdition
+        self.ed = PetEdition.objects.get(species="misa")  # заведена миграцией 0148
+
+    def premium(self, name):
+        return make_user(name, premium_until=timezone.now() + timedelta(days=30))
+
+    def test_premium_gets_numbered_copy_once(self):
+        me = self.premium("misa_prem")
+        r = client_for(me).get("/api/pets/gifts/")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(len(r.data["gifts"]), 1)
+        g = r.data["gifts"][0]
+        self.assertEqual((g["species"], g["serial"], g["edition_size"], g["source"], g["seen"]), ("misa", 1, 100, "premium", False))
+        # Повторный запрос — тот же экземпляр, номер не растёт.
+        again = client_for(me).get("/api/pets/gifts/")
+        self.assertEqual([x["id"] for x in again.data["gifts"]], [g["id"]])
+        self.ed.refresh_from_db()
+        self.assertEqual(self.ed.issued_count, 1)
+        misa = [e for e in again.data["editions"] if e["species"] == "misa"][0]
+        self.assertTrue(misa["owned"])
+        # Второй подписчик — следующий номер.
+        self.assertEqual(client_for(self.premium("misa_prem2")).get("/api/pets/gifts/").data["gifts"][0]["serial"], 2)
+
+    def test_free_user_gets_nothing_and_cannot_pick(self):
+        from .models import Pet
+        me = make_user("misa_free")
+        self.assertEqual(client_for(me).get("/api/pets/gifts/").data["gifts"], [])
+        self.assertEqual(client_for(me).post("/api/pets/grant/", {"profile_id": str(me.id), "species": "misa"}, format="json").status_code, 403)
+        Pet.objects.create(owner=me, species="cat")
+        self.assertEqual(client_for(me).patch("/api/pets/mine/", {"species": "misa"}, format="json").status_code, 403)
+
+    def test_sold_out(self):
+        self.ed.edition_size, self.ed.issued_count = 1, 1
+        self.ed.save()
+        self.assertEqual(client_for(self.premium("misa_late")).get("/api/pets/gifts/").data["gifts"], [])
+
+    def test_accept_applies_and_stays_after_premium(self):
+        from .models import Pet
+        me = self.premium("misa_take")
+        Pet.objects.create(owner=me, species="cat", color="ginger")
+        gift = client_for(me).get("/api/pets/gifts/").data["gifts"][0]
+        r = client_for(me).post(f"/api/pets/gifts/{gift['id']}/accept/", {"apply": True}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        pet = Pet.objects.get(owner=me)
+        self.assertEqual((pet.species, pet.color), ("misa", ""))
+        self.assertTrue(r.data["gift"]["seen"])
+        # Премиум кончился — экземпляр остаётся, выбрать снова можно, номер в карточке.
+        me.premium_until = timezone.now() - timedelta(days=1)
+        me.save(update_fields=["premium_until"])
+        self.assertEqual(client_for(me).patch("/api/pets/mine/", {"species": "cat"}, format="json").status_code, 200)
+        r = client_for(me).patch("/api/pets/mine/", {"species": "misa"}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data["pet"]["edition"], {"serial": 1, "edition_size": 100})
+
+    def test_admin_grant(self):
+        admin = make_user("misa_admin", role="admin")
+        friend = make_user("misa_friend")
+        c = client_for(friend)
+        self.assertEqual(c.post("/api/pets/gifts/grant/", {"profile_id": str(friend.id), "species": "misa"}, format="json").status_code, 403)
+        r = client_for(admin).post("/api/pets/gifts/grant/", {"profile_id": str(friend.id), "species": "misa", "note": "Больше всех сообщений"}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual((r.data["gift"]["source"], r.data["gift"]["note"]), ("grant", "Больше всех сообщений"))
+        self.assertEqual(c.get("/api/pets/gifts/").data["gifts"][0]["serial"], 1)
+
+
 class PetDeleteTests(TestCase):
     """Хозяин отпускает питомца: запись удалена, повтор — 404, чужого не тронуть."""
 

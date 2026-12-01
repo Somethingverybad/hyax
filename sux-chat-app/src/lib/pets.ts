@@ -83,7 +83,9 @@ export interface PetCoat {
 }
 
 /** Все виды по порядку витрины (pages/PetCatalog). Новый вид — пак в public/pets и строка здесь и в SPECIES (chat/pets.py). */
-export const PET_KINDS = ["cat", "kitty", "rabbit", "bunny", "dog", "frog"] as const;
+export const PET_KINDS = ["misa", "cat", "kitty", "rabbit", "bunny", "dog", "frog"] as const;
+/** Лимитированные: выбрать может только владелец экземпляра (chat/pet_editions.py). */
+export const LIMITED_KINDS: readonly string[] = ["misa"];
 
 // От корня приложения, как звуки (/sounds/…): в сборке base: "./", и адрес
 // относительно страницы на /profile/pets уходил в /profile/pets/<вид>/… —

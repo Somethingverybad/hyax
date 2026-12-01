@@ -40,10 +40,12 @@ from .models import Chat, ChatParticipant, Pet, PetCare, Profile
 
 logger = logging.getLogger(__name__)
 
-SPECIES = ("cat", "rabbit", "frog", "kitty", "bunny", "dog")
 # Стартовые — бесплатно всем (решение пользователя 30.10): завести себе и
-# сменить вид своему может каждый. Платные и подарочные — потом, отдельно.
-STARTER_SPECIES = SPECIES
+# сменить вид своему может каждый. Лимитированные (Миса-Миса) — только у тех,
+# кому выдан экземпляр (chat/pet_editions.py).
+STARTER_SPECIES = ("cat", "rabbit", "frog", "kitty", "bunny", "dog")
+LIMITED_SPECIES = ("misa",)
+SPECIES = STARTER_SPECIES + LIMITED_SPECIES
 SEXES = ("m", "f")
 ACC_MAX = 8
 DAY_DECAY = 25.0
@@ -146,6 +148,9 @@ def pet_json(pet: Pet, viewer: Profile | None = None, now=None, brief=False) -> 
         "today": [{"who": _who(c.carer), "action": c.action, "at": c.created_at.isoformat()} for c in today],
         "cares_total": PetCare.objects.filter(pet=pet).count(),
     })
+    if pet.species in LIMITED_SPECIES:
+        from .pet_editions import edition_of
+        out["edition"] = edition_of(pet.owner, pet.species)  # «№17 / 100» в карточке
     return out
 
 
@@ -487,7 +492,9 @@ class MyPetView(APIView):
             if species not in SPECIES:
                 return Response({"error": "Нет такого вида"}, status=400)
             if species not in STARTER_SPECIES and not is_admin_profile(me):
-                return Response({"error": "Этого питомца пока нельзя выбрать"}, status=403)
+                from .pet_editions import owned_species
+                if species not in owned_species(me):
+                    return Response({"error": "Этого питомца пока нельзя выбрать"}, status=403)
             if species != pet.species:
                 pet.species = species
                 pet.accessories = None
@@ -548,6 +555,8 @@ class PetGrantView(APIView):
         if not target or target.is_bot or species not in SPECIES:
             return Response({"error": "Нельзя"}, status=400)
         if species not in STARTER_SPECIES and not admin:
-            return Response({"error": "Этого питомца пока нельзя завести"}, status=403)
+            from .pet_editions import owned_species
+            if species not in owned_species(target):
+                return Response({"error": "Этого питомца пока нельзя завести"}, status=403)
         pet, _ = Pet.objects.get_or_create(owner=target, defaults={"species": species})
         return Response({"pet": pet_json(pet, me)})
