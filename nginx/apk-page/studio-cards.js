@@ -3,6 +3,7 @@
   var authJson, authUpload;
   var series = [], selected = null, artworkRef = "", artworkUrl = "", previewObjectUrl = "";
   var sensorOn = false, sensorOrigin = null;
+  var sensorAsked = false, target = {x:0,y:0}, smooth = {x:0,y:0}, frame = 0;
   var rarityNames = {common:"Обычная",rare:"Редкая",epic:"Эпическая",legendary:"Легендарная"};
   var $ = function (id) { return document.getElementById(id); };
   var escapeHtml = function (value) { return String(value == null ? "" : value).replace(/[&<>"']/g, function (c) {
@@ -13,7 +14,8 @@
   function formData() {
     return {
       title: $("ccTitle").value.trim(), subtitle: $("ccSubtitle").value.trim(),
-      description: $("ccDescription").value.trim(), artwork_ref: artworkRef,
+      description: $("ccDescription").value.trim(), back_content: $("ccBackContent").value.trim(),
+      note: $("ccNote").value.trim(), artwork_ref: artworkRef,
       effect: $("ccEffect").value, rarity: $("ccRarity").value,
       accent: $("ccAccent").value, edition_size: Number($("ccEdition").value)
     };
@@ -22,13 +24,35 @@
     var node = $(id); node.className = "result " + (error ? "err" : "ok"); node.textContent = message;
   }
   function clearNotice(id) { $(id).className = "result"; $(id).textContent = ""; }
-  function tilt(card, x, y) {
-    if (!card || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    card.style.setProperty("--rx", (-y * 14).toFixed(2) + "deg");
-    card.style.setProperty("--ry", (x * 14).toFixed(2) + "deg");
-    card.style.setProperty("--mx", ((x + 1) * 50).toFixed(1) + "%");
-    card.style.setProperty("--my", ((y + 1) * 50).toFixed(1) + "%");
-    card.style.setProperty("--shine", (.48 + (Math.abs(x) + Math.abs(y)) * .16).toFixed(2));
+  function paint() {
+    var card = $("ccPreview").querySelector(".cc-card"); if (!card) return;
+    smooth.x += (target.x - smooth.x) * .16;
+    smooth.y += (target.y - smooth.y) * .16;
+    card.style.setProperty("--rx", (-smooth.y * 6).toFixed(2) + "deg");
+    card.style.setProperty("--ry", (smooth.x * 6).toFixed(2) + "deg");
+    card.style.setProperty("--mx", (50 + smooth.x * 32).toFixed(1) + "%");
+    card.style.setProperty("--my", (50 + smooth.y * 32).toFixed(1) + "%");
+    card.style.setProperty("--shine", (.44 + (Math.abs(smooth.x) + Math.abs(smooth.y)) * .09).toFixed(2));
+    if (Math.abs(target.x - smooth.x) + Math.abs(target.y - smooth.y) > .003) frame = requestAnimationFrame(paint);
+    else frame = 0;
+  }
+  function tilt(x, y) {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    target.x = clamp(x,-1,1); target.y = clamp(y,-1,1);
+    if (!frame) frame = requestAnimationFrame(paint);
+  }
+  function inlineMarkup(value) {
+    return escapeHtml(value).replace(/\*\*([^*]+)\*\*/g,"<strong>$1</strong>")
+      .replace(/\*([^*]+)\*/g,"<em>$1</em>").replace(/`([^`]+)`/g,"<code>$1</code>");
+  }
+  function backMarkup(value) {
+    return String(value || "").split("\n").map(function (line) {
+      var text = line.trim(); if (!text) return '<div class="cc-card__space"></div>';
+      if (/^#{1,2} /.test(text)) return '<h3>' + inlineMarkup(text.replace(/^#{1,2} /,"")) + '</h3>';
+      if (/^[-*] /.test(text)) return '<p class="cc-card__list">' + inlineMarkup(text.slice(2)) + '</p>';
+      if (/^> /.test(text)) return '<blockquote>' + inlineMarkup(text.slice(2)) + '</blockquote>';
+      return '<p>' + inlineMarkup(text) + '</p>';
+    }).join("");
   }
   function cardMarkup(card) {
     var effect = ["prism","foil","cosmos","frost"].indexOf(card.effect) >= 0 ? card.effect : "prism";
@@ -38,23 +62,29 @@
     var rarity = escapeHtml(rarityNames[card.rarity] || rarityNames.rare);
     var image = card.artwork_url ? '<img class="cc-card__art" src="' + escapeHtml(card.artwork_url) + '" alt="">'
       : '<div class="cc-card__placeholder">✦</div>';
-    return '<div class="cc-card cc-card--' + effect + '" style="--accent:' + color + '" role="img" aria-label="Карточка ' + title + '">' +
-      '<div class="cc-card__base"></div>' + image + '<div class="cc-card__foil"></div><div class="cc-card__shade"></div>' +
+    return '<div class="cc-card cc-card--' + effect + '" style="--accent:' + color + '" role="button" tabindex="0" aria-label="Перевернуть карточку ' + title + '">' +
+      '<div class="cc-card__rotor"><div class="cc-card__face cc-card__face--front"><div class="cc-card__base"></div>' + image + '<div class="cc-card__foil"></div><div class="cc-card__shade"></div>' +
       '<div class="cc-card__glint"></div><div class="cc-card__content"><div class="cc-card__top"><span>WYX · ' + rarity + '</span><span>' +
       (card.serial ? '#' + card.serial + ' / ' : '№ / ') + escapeHtml(card.edition_size || 25) +
-      '</span></div><div class="cc-card__title">' + title + '</div><div class="cc-card__subtitle">' + sub + '</div></div></div>';
+      '</span></div><div class="cc-card__title">' + title + '</div><div class="cc-card__subtitle">' + sub + '</div></div></div>' +
+      '<div class="cc-card__face cc-card__face--back"><div class="cc-card__back-top"><b>WYX</b><span>№' + escapeHtml(card.serial || "—") + '/' + escapeHtml(card.edition_size || 25) +
+      '</span></div><div class="cc-card__back-body"><h2>' + title + '</h2><div class="cc-card__markdown">' + backMarkup(card.back_content || card.description || "Коллекционная карточка WYX") +
+      '</div>' + (card.note ? '<div class="cc-card__note"><span>За что выдано</span><p>' + escapeHtml(card.note) + '</p></div>' : '') +
+      '</div><div class="cc-card__back-bottom">' + rarity + '</div></div></div></div>';
   }
   function renderPreview() {
     var data = formData(); data.artwork_url = artworkUrl;
     data.serial = selected && selected.issued_count ? selected.issued_count : null;
     $("ccPreview").innerHTML = cardMarkup(data);
     var card = $("ccPreview").querySelector(".cc-card");
+    card.addEventListener("click", function () { card.classList.toggle("is-flipped"); enableMotion(); });
+    card.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); card.click(); } });
     card.addEventListener("pointermove", function (e) {
-      if (sensorOn) return;
+      if (sensorOn || (e.pointerType !== "mouse" && e.pointerType !== "pen")) return;
       var r = card.getBoundingClientRect();
-      tilt(card, clamp(((e.clientX - r.left) / r.width - .5) * 2, -1, 1), clamp(((e.clientY - r.top) / r.height - .5) * 2, -1, 1));
+      tilt(((e.clientX - r.left) / r.width - .5) * 2, ((e.clientY - r.top) / r.height - .5) * 2);
     });
-    card.addEventListener("pointerleave", function () { if (!sensorOn) tilt(card, 0, 0); });
+    card.addEventListener("pointerleave", function () { if (!sensorOn) tilt(0, 0); });
   }
   function renderGallery() {
     $("ccCount").textContent = series.length;
@@ -77,6 +107,8 @@
     $("ccTitle").value = item ? item.title : "";
     $("ccSubtitle").value = item ? item.subtitle : "";
     $("ccDescription").value = item ? item.description : "";
+    $("ccBackContent").value = item ? (item.back_content || "") : "";
+    $("ccNote").value = "";
     $("ccEffect").value = item ? item.effect : "prism";
     $("ccRarity").value = item ? item.rarity : "rare";
     $("ccAccent").value = item ? item.accent : "#a78bfa";
@@ -84,7 +116,7 @@
     $("ccArtwork").value = "";
     $("ccArtworkName").textContent = item ? "Изображение загружено" : "Вертикальная картинка, минимум 200 × 280 пикселей.";
     var fixed = !!(item && item.issued_count);
-    ["ccTitle","ccSubtitle","ccDescription","ccEffect","ccRarity","ccAccent","ccEdition","ccArtwork"].forEach(function (id) { $(id).disabled = fixed; });
+    ["ccTitle","ccSubtitle","ccDescription","ccBackContent","ccEffect","ccRarity","ccAccent","ccEdition","ccArtwork"].forEach(function (id) { $(id).disabled = fixed; });
     $("ccEditorTitle").textContent = item ? (fixed ? "Серия выпущена" : "Редактировать серию") : "Новая серия";
     $("ccSave").hidden = fixed;
     $("ccSave").textContent = item ? "Сохранить" : "Создать серию";
@@ -106,13 +138,23 @@
   function onOrientation(event) {
     if (!sensorOn || $("cardsView").hidden || event.beta == null || event.gamma == null) return;
     if (!sensorOrigin) sensorOrigin = {beta:event.beta,gamma:event.gamma};
-    tilt($("ccPreview").querySelector(".cc-card"),
-      clamp((event.gamma - sensorOrigin.gamma) / 25, -1, 1),
-      clamp((event.beta - sensorOrigin.beta) / 25, -1, 1));
+    tilt((event.gamma - sensorOrigin.gamma) / 45,
+      (event.beta - sensorOrigin.beta) / 45);
+  }
+  function enableMotion() {
+    if (sensorOn || sensorAsked || !("DeviceOrientationEvent" in window)) return;
+    sensorAsked = true;
+    var Orientation = window.DeviceOrientationEvent;
+    var permission = Orientation && Orientation.requestPermission;
+    Promise.resolve(permission ? permission.call(Orientation) : "granted").then(function (status) {
+      if (status !== "granted") return;
+      sensorOn = true; sensorOrigin = null;
+      $("ccMotionHint").textContent = "Нажмите на карточку, чтобы перевернуть. Наклон телефона двигает карточку и блик.";
+    }).catch(function () { sensorAsked = false; });
   }
   function init(helpers) {
     authJson = helpers.authJson; authUpload = helpers.authUpload;
-    ["ccTitle","ccSubtitle","ccDescription","ccEffect","ccRarity","ccAccent","ccEdition"].forEach(function (id) {
+    ["ccTitle","ccSubtitle","ccDescription","ccBackContent","ccNote","ccEffect","ccRarity","ccAccent","ccEdition"].forEach(function (id) {
       $(id).addEventListener("input", renderPreview);
     });
     $("ccNew").addEventListener("click", function () { select(null); });
@@ -154,25 +196,16 @@
       var name = $("ccRecipient").value.trim().replace(/^@/, "");
       if (!name) { notify("ccIssueResult", "Введите ник получателя", true); return; }
       var button = this; button.disabled = true;
-      authJson("/api/collectibles/series/" + selected.id + "/issue/", "POST", {username:name}).then(function (res) {
+      authJson("/api/collectibles/series/" + selected.id + "/issue/", "POST", {username:name,note:$("ccNote").value.trim()}).then(function (res) {
         if (!res.ok) throw new Error(res.data.error || "Не удалось выдать карточку");
         var pk = selected.id, serial = res.data.serial;
         $("ccRecipient").value = "";
+        $("ccNote").value = "";
         return reload(pk).then(function () { notify("ccIssueResult", "Экземпляр №" + serial + " выдан пользователю @" + name, false); });
       }).catch(function (error) { notify("ccIssueResult", error.message || "Сеть недоступна", true); })
         .finally(function () { button.disabled = false; });
     });
-    if (!("DeviceOrientationEvent" in window)) $("ccMotion").hidden = true;
-    $("ccMotion").addEventListener("click", function () {
-      var Orientation = window.DeviceOrientationEvent;
-      var permission = Orientation && Orientation.requestPermission;
-      Promise.resolve(permission ? permission.call(Orientation) : "granted").then(function (status) {
-        if (status !== "granted") throw new Error("Доступ к датчику движения не разрешён");
-        sensorOn = true; sensorOrigin = null;
-        $("ccMotion").textContent = "Наклон включён";
-        $("ccMotionHint").textContent = "Поворачивайте телефон — карточка и блик следуют за движением.";
-      }).catch(function (error) { $("ccMotionHint").textContent = error.message || "Гироскоп недоступен"; });
-    });
+    if ("DeviceOrientationEvent" in window && !window.DeviceOrientationEvent.requestPermission) enableMotion();
     window.addEventListener("deviceorientation", onOrientation);
     window.addEventListener("orientationchange", function () { sensorOrigin = null; });
     renderPreview();

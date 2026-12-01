@@ -2594,6 +2594,7 @@ const en: Record<string, string> = {
   "Сеанс {old} завершён с другого устройства — переключено на {next}": "Session for {old} was ended from another device — switched to {next}",
   "Сеанс {old} истёк — переключено на {next}": "Session for {old} expired — switched to {next}",
   "Коллекционные карточки": "Collectible cards",
+  "Коллекция": "Collection",
   "Коллекция пока пуста": "Your collection is empty",
   "Полученные от авторов карточки появятся здесь.": "Cards issued to you by creators will appear here.",
   "Моя коллекция": "My collection",
@@ -2608,5 +2609,10 @@ const en: Record<string, string> = {
   "Новая карточка в подарок": "A new card for you",
   "Тебе выдали коллекционную карточку": "You've received a collectible card",
   "Открыть коллекцию": "Open collection",
+  "Принять подарок": "Accept gift",
+  "Нажмите, чтобы перевернуть": "Tap to flip",
+  "Коллекционная карточка WYX": "WYX collectible card",
+  "За что выдано": "Reason for gift",
+  "Посмотреть получение": "Replay gift reveal",
 };
 export default en;

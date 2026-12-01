@@ -1810,6 +1810,7 @@ class CollectibleSeries(models.Model):
     title = models.CharField(max_length=60)
     subtitle = models.CharField(max_length=100, blank=True, default="")
     description = models.CharField(max_length=300, blank=True, default="")
+    back_content = models.TextField(max_length=2000, blank=True, default="")
     artwork_ref = models.CharField(max_length=240)
     effect = models.CharField(max_length=16, default="prism")
     rarity = models.CharField(max_length=16, default="rare")
@@ -1828,6 +1829,8 @@ class CollectibleCard(models.Model):
     series = models.ForeignKey(CollectibleSeries, on_delete=models.PROTECT, related_name="copies")
     owner = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="collectible_cards")
     serial = models.PositiveIntegerField()
+    note = models.CharField(max_length=500, blank=True, default="")
+    reveal_revision = models.PositiveIntegerField(default=0)
     issued_at = models.DateTimeField(default=timezone.now)
 
     class Meta:

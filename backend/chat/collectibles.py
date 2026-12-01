@@ -40,7 +40,8 @@ def artwork_url(ref):
 def series_data(series):
     return {
         'id': str(series.id), 'title': series.title, 'subtitle': series.subtitle,
-        'description': series.description, 'artwork_ref': series.artwork_ref,
+        'description': series.description, 'back_content': series.back_content,
+        'artwork_ref': series.artwork_ref,
         'artwork_url': artwork_url(series.artwork_ref),
         'effect': series.effect, 'rarity': series.rarity, 'accent': series.accent,
         'edition_size': series.edition_size, 'issued_count': series.issued_count,
@@ -51,7 +52,8 @@ def series_data(series):
 
 def card_data(card):
     return {
-        'id': str(card.id), 'serial': card.serial,
+        'id': str(card.id), 'serial': card.serial, 'note': card.note,
+        'reveal_revision': card.reveal_revision,
         'issued_at': card.issued_at.isoformat(), 'series': series_data(card.series),
     }
 
@@ -80,6 +82,7 @@ def clean_series(raw, creator, existing=None):
     return {
         'title': title, 'subtitle': str(raw.get('subtitle') or '').strip()[:100],
         'description': str(raw.get('description') or '').strip()[:300],
+        'back_content': str(raw.get('back_content') or '').strip()[:2000],
         'artwork_ref': ref, 'effect': effect, 'rarity': rarity,
         'accent': accent, 'edition_size': edition_size,
     }, None
@@ -193,6 +196,7 @@ class IssueCardView(APIView):
 
     def post(self, request, pk):
         username = str(request.data.get('username') or '').strip().lstrip('@')
+        note = str(request.data.get('note') or '').strip()[:500]
         recipient = Profile.objects.filter(username__iexact=username, user__is_active=True).first()
         if not recipient:
             return Response({'error': 'Пользователь не найден'}, status=404)
@@ -203,7 +207,7 @@ class IssueCardView(APIView):
                 return Response({'error': 'Карточка не найдена'}, status=404)
             if series.issued_count >= series.edition_size:
                 return Response({'error': 'Тираж закончился'}, status=409)
-            card = CollectibleCard.objects.create(series=series, owner=recipient, serial=series.issued_count + 1)
+            card = CollectibleCard.objects.create(series=series, owner=recipient, serial=series.issued_count + 1, note=note)
             series.issued_count += 1
             series.save(update_fields=['issued_count'])
         return Response(card_data(card), status=201)

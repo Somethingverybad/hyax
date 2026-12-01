@@ -33,6 +33,10 @@ export default function ProfileCollectibles() {
             <h2 className="text-lg font-semibold">{active.series.title}</h2>
             <p className="text-small text-subtle">{t("Автор")}: @{active.series.creator || "—"} · №{active.serial}/{active.series.edition_size}</p>
             {active.series.description && <p className="mt-3 text-small whitespace-pre-wrap">{active.series.description}</p>}
+            <button type="button" className="mt-4 text-small text-primary font-medium"
+              onClick={() => window.dispatchEvent(new CustomEvent("hyax:collectible-gift-preview", { detail: active }))}>
+              {t("Посмотреть получение")}
+            </button>
           </div>
         </section>}
         {!!cards?.length && <section className="max-w-[520px] mx-auto">

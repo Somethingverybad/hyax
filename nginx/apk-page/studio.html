@@ -475,14 +475,16 @@
     <div class="cc-layout">
       <div class="cc-preview-column">
         <div class="cc-stage" id="ccStage"><div id="ccPreview"></div></div>
-        <button class="btn sm" type="button" id="ccMotion">Включить наклон телефона</button>
-        <p class="hint" id="ccMotionHint">На компьютере двигайте курсор по карточке.</p>
+        <p class="hint" id="ccMotionHint">Нажмите на карточку, чтобы перевернуть. На компьютере двигайте курсор.</p>
       </div>
       <div class="cc-editor card">
         <div class="cc-editor-head"><b id="ccEditorTitle">Новая серия</b><span><button type="button" class="btn sm danger" id="ccDelete" hidden>Удалить</button> <button type="button" class="btn sm" id="ccNew">Новая</button></span></div>
         <div class="field"><label class="lbl" for="ccTitle">Название</label><input id="ccTitle" type="text" maxlength="60" placeholder="Название карточки"></div>
         <div class="field"><label class="lbl" for="ccSubtitle">Подпись</label><input id="ccSubtitle" type="text" maxlength="100" placeholder="Серия, персонаж или место"></div>
         <div class="field"><label class="lbl" for="ccDescription">Описание</label><textarea id="ccDescription" maxlength="300" rows="3" placeholder="История этой карточки"></textarea></div>
+        <div class="field"><label class="lbl" for="ccBackContent">Оборот карточки</label><textarea id="ccBackContent" maxlength="2000" rows="7" placeholder="# История питомца&#10;**Имя:** Пень&#10;- Любит музыку&#10;- Подарен за помощь"></textarea>
+          <div class="hint">Разметка: # заголовок, **жирный**, *курсив*, - список, &gt; цитата. Нажмите на предпросмотр, чтобы увидеть оборот.</div>
+        </div>
         <div class="field"><label class="lbl" for="ccArtwork">Изображение</label>
           <label class="btn sm file">Выбрать JPG, PNG или WebP<input id="ccArtwork" type="file" accept="image/jpeg,image/png,image/webp"></label>
           <div class="hint" id="ccArtworkName">Вертикальная картинка, минимум 200 × 280 пикселей.</div>
@@ -501,6 +503,7 @@
           <h2>Выдать экземпляр</h2>
           <p class="hint" id="ccIssueInfo"></p>
           <div class="cc-issue-row"><input id="ccRecipient" type="text" placeholder="Ник пользователя WYX" autocapitalize="off" autocorrect="off"><button class="btn primary" type="button" id="ccIssue">Выдать</button></div>
+          <div class="field"><label class="lbl" for="ccNote">За что выдано (только этот экземпляр)</label><textarea id="ccNote" maxlength="500" rows="2" placeholder="Например: за помощь с запуском"></textarea></div>
           <div class="result" id="ccIssueResult"></div>
         </div>
       </div>

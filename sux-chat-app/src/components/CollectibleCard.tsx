@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { mediaUrl, type CollectibleCardInfo, type CollectibleSeriesInfo } from "@/api/client";
+import { CARD_MOTION_READY, activateCardMotion, cardMotionReady } from "@/lib/cardMotion";
 import { t } from "@/lib/i18n";
+import CardBackText from "./CardBackText";
 import "./CollectibleCard.css";
 
 const RARITY: Record<CollectibleSeriesInfo["rarity"], string> = {
@@ -10,28 +12,54 @@ const clamp = (n: number) => Math.max(-1, Math.min(1, n));
 
 export default function CollectibleCard({ card }: { card: CollectibleCardInfo }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [motion, setMotion] = useState(false);
-  const [motionError, setMotionError] = useState("");
+  const [motion, setMotion] = useState(cardMotionReady);
+  const [flipped, setFlipped] = useState(false);
   const origin = useRef<{ beta: number; gamma: number } | null>(null);
+  const target = useRef({ x: 0, y: 0 });
+  const smooth = useRef({ x: 0, y: 0 });
+  const frame = useRef(0);
+
+  const paint = (x: number, y: number) => {
+    const node = ref.current;
+    if (!node) return;
+    node.style.setProperty("--rx", `${(-y * 6).toFixed(2)}deg`);
+    node.style.setProperty("--ry", `${(x * 6).toFixed(2)}deg`);
+    node.style.setProperty("--mx", `${(50 + x * 32).toFixed(1)}%`);
+    node.style.setProperty("--my", `${(50 + y * 32).toFixed(1)}%`);
+    node.style.setProperty("--shine", `${(.44 + (Math.abs(x) + Math.abs(y)) * .09).toFixed(2)}`);
+  };
+
+  const animate = () => {
+    const nextX = smooth.current.x + (target.current.x - smooth.current.x) * .16;
+    const nextY = smooth.current.y + (target.current.y - smooth.current.y) * .16;
+    smooth.current = { x: nextX, y: nextY };
+    paint(nextX, nextY);
+    if (Math.abs(target.current.x - nextX) + Math.abs(target.current.y - nextY) > .003) {
+      frame.current = requestAnimationFrame(animate);
+    } else frame.current = 0;
+  };
 
   const tilt = (x: number, y: number) => {
-    const node = ref.current;
-    if (!node || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    node.style.setProperty("--rx", `${(-y * 14).toFixed(2)}deg`);
-    node.style.setProperty("--ry", `${(x * 14).toFixed(2)}deg`);
-    node.style.setProperty("--mx", `${((x + 1) * 50).toFixed(1)}%`);
-    node.style.setProperty("--my", `${((y + 1) * 50).toFixed(1)}%`);
-    node.style.setProperty("--shine", `${(.48 + (Math.abs(x) + Math.abs(y)) * .16).toFixed(2)}`);
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    target.current = { x: clamp(x), y: clamp(y) };
+    if (!frame.current) frame.current = requestAnimationFrame(animate);
   };
+
+  useEffect(() => {
+    const onReady = () => setMotion(true);
+    window.addEventListener(CARD_MOTION_READY, onReady);
+    if (cardMotionReady()) setMotion(true);
+    return () => { window.removeEventListener(CARD_MOTION_READY, onReady); cancelAnimationFrame(frame.current); };
+  }, []);
 
   useEffect(() => {
     if (!motion) return;
     const onOrientation = (event: DeviceOrientationEvent) => {
       if (event.beta == null || event.gamma == null) return;
       if (!origin.current) origin.current = { beta: event.beta, gamma: event.gamma };
-      tilt(clamp((event.gamma - origin.current.gamma) / 25), clamp((event.beta - origin.current.beta) / 25));
+      tilt((event.gamma - origin.current.gamma) / 45, (event.beta - origin.current.beta) / 45);
     };
-    const reset = () => { origin.current = null; };
+    const reset = () => { origin.current = null; tilt(0, 0); };
     window.addEventListener("deviceorientation", onOrientation);
     window.addEventListener("orientationchange", reset);
     return () => {
@@ -40,50 +68,46 @@ export default function CollectibleCard({ card }: { card: CollectibleCardInfo })
     };
   }, [motion]);
 
-  useEffect(() => { origin.current = null; tilt(0, 0); }, [card.id]);
-
-  const enableMotion = async () => {
-    type PermissionOrientation = typeof DeviceOrientationEvent & { requestPermission?: () => Promise<string> };
-    const Orientation = window.DeviceOrientationEvent as PermissionOrientation | undefined;
-    try {
-      const state = Orientation?.requestPermission ? await Orientation.requestPermission() : "granted";
-      if (state !== "granted") throw new Error(t("Доступ к гироскопу не разрешён"));
-      origin.current = null;
-      setMotion(true);
-      setMotionError("");
-    } catch (error) {
-      setMotionError((error as Error).message || t("Гироскоп недоступен"));
-    }
-  };
+  useEffect(() => { origin.current = null; setFlipped(false); tilt(0, 0); }, [card.id]);
 
   const series = card.series;
   return (
-    <div className="flex flex-col items-center gap-3">
+    <div className="flex flex-col items-center">
       <div className="w-full max-w-[290px]" style={{ perspective: 900 }}>
-        <div ref={ref} className={`cc-card cc-card--${series.effect}`}
+        <div ref={ref} className={`cc-card cc-card--${series.effect}${flipped ? " is-flipped" : ""}`}
           style={{ "--accent": series.accent } as CSSProperties}
-          role="img" aria-label={`${series.title}, ${t(RARITY[series.rarity])}, №${card.serial} / ${series.edition_size}`}
+          role="button" tabIndex={0} aria-pressed={flipped}
+          aria-label={`${series.title}, ${t(RARITY[series.rarity])}, №${card.serial} / ${series.edition_size}. ${t("Нажмите, чтобы перевернуть")}`}
+          onClick={() => { if (!motion) void activateCardMotion(); setFlipped((value) => !value); }}
+          onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); if (!motion) void activateCardMotion(); setFlipped((value) => !value); } }}
           onPointerMove={(event) => {
-            if (motion) return;
+            if (motion || (event.pointerType !== "mouse" && event.pointerType !== "pen")) return;
             const rect = event.currentTarget.getBoundingClientRect();
-            tilt(clamp(((event.clientX - rect.left) / rect.width - .5) * 2),
-              clamp(((event.clientY - rect.top) / rect.height - .5) * 2));
+            tilt(((event.clientX - rect.left) / rect.width - .5) * 2,
+              ((event.clientY - rect.top) / rect.height - .5) * 2);
           }}
           onPointerLeave={() => { if (!motion) tilt(0, 0); }}>
-          <div className="cc-card__base" />
-          <img className="cc-card__art" src={mediaUrl(series.artwork_url)} alt="" />
-          <div className="cc-card__foil" /><div className="cc-card__shade" /><div className="cc-card__glint" />
-          <div className="cc-card__content">
-            <div className="cc-card__top"><span>WYX · {t(RARITY[series.rarity])}</span><span>#{card.serial} / {series.edition_size}</span></div>
-            <div className="cc-card__title">{series.title}</div>
-            <div className="cc-card__subtitle">{series.subtitle || "WYX Collectibles"}</div>
+          <div className="cc-card__rotor"><div className="cc-card__face cc-card__face--front">
+            <div className="cc-card__base" />
+            <img className="cc-card__art" src={mediaUrl(series.artwork_url)} alt="" />
+            <div className="cc-card__foil" /><div className="cc-card__shade" /><div className="cc-card__glint" />
+            <div className="cc-card__content">
+              <div className="cc-card__top"><span>WYX · {t(RARITY[series.rarity])}</span><span>#{card.serial} / {series.edition_size}</span></div>
+              <div className="cc-card__title">{series.title}</div>
+              <div className="cc-card__subtitle">{series.subtitle || "WYX Collectibles"}</div>
+            </div>
           </div>
+          <div className="cc-card__face cc-card__face--back">
+            <div className="cc-card__back-top"><b>WYX</b><span>№{card.serial}/{series.edition_size}</span></div>
+            <div className="cc-card__back-body">
+              <h2>{series.title}</h2>
+              <CardBackText text={series.back_content || series.description || t("Коллекционная карточка WYX")} />
+              {card.note && <div className="cc-card__note"><span>{t("За что выдано")}</span><p>{card.note}</p></div>}
+            </div>
+            <div className="cc-card__back-bottom">{series.creator ? `@${series.creator}` : "WYX"} · {t(RARITY[series.rarity])}</div>
+          </div></div>
         </div>
       </div>
-      {typeof window !== "undefined" && "DeviceOrientationEvent" in window && !motion && (
-        <button type="button" className="text-small text-primary" onClick={enableMotion}>{t("Включить наклон телефона")}</button>
-      )}
-      {motionError && <p className="text-caption text-subtle">{motionError}</p>}
     </div>
   );
 }

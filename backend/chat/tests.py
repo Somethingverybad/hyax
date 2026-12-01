@@ -5089,15 +5089,18 @@ class CollectibleCardTests(TestCase):
         created = author.post('/api/collectibles/series/', {
             'title': 'First Light', 'artwork_ref': ref, 'effect': 'prism',
             'rarity': 'rare', 'accent': '#a78bfa', 'edition_size': 1,
+            'back_content': '# Gift\n- For helping',
         }, format='json')
         self.assertEqual(created.status_code, 201)
         pk = created.data['id']
         issue_url = f'/api/collectibles/series/{pk}/issue/'
         self.assertEqual(client_for(outsider).post(issue_url, {'username': recipient.username}, format='json').status_code, 404)
-        issued = author.post(issue_url, {'username': recipient.username}, format='json')
+        issued = author.post(issue_url, {'username': recipient.username, 'note': 'For the launch'}, format='json')
         self.assertEqual((issued.status_code, issued.data['serial']), (201, 1))
         self.assertEqual(author.post(issue_url, {'username': outsider.username}, format='json').status_code, 409)
         self.assertEqual(author.patch(f'/api/collectibles/series/{pk}/', {'title': 'Changed'}, format='json').status_code, 409)
         cards = client_for(recipient).get('/api/collectibles/').data['cards']
         self.assertEqual((len(cards), cards[0]['series']['title'], cards[0]['serial']), (1, 'First Light', 1))
+        self.assertEqual((cards[0]['series']['back_content'], cards[0]['note']), ('# Gift\n- For helping', 'For the launch'))
+        self.assertEqual(cards[0]['reveal_revision'], 0)
         self.assertEqual(client_for(outsider).get('/api/collectibles/').data['cards'], [])

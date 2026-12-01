@@ -450,7 +450,7 @@ const ProfilePage = () => {
             />
             <SettingsRow
               icon={LayoutGrid}
-              label={t("Коллекционные карточки")}
+              label={t("Коллекция")}
               onClick={() => navigate("/profile/cards")}
             />
             <SettingsRow

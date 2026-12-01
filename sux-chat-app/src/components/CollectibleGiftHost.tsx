@@ -4,7 +4,10 @@ import { X, Gift } from "lucide-react";
 import { api, type CollectibleCardInfo } from "@/api/client";
 import { t } from "@/lib/i18n";
 import CollectibleCard from "./CollectibleCard";
+import { activateCardMotion } from "@/lib/cardMotion";
 import "./CollectibleGiftHost.css";
+
+const seenId = (card: CollectibleCardInfo) => card.reveal_revision ? `${card.id}:${card.reveal_revision}` : card.id;
 
 /** Показываем новый экземпляр один раз для каждого аккаунта на этом устройстве. */
 export default function CollectibleGiftHost() {
@@ -25,18 +28,29 @@ export default function CollectibleGiftHost() {
       let seen: string[] = [];
       try { seen = JSON.parse(localStorage.getItem(key) || "[]"); } catch { /* пустой список */ }
       setOwnerId(profile.id);
-      setQueue(cards.filter((item) => !seen.includes(item.id)).reverse());
+      setQueue(cards.filter((item) => !seen.includes(seenId(item))).reverse());
     }).catch(() => { checked.current = false; });
     return () => { active = false; checked.current = false; };
   }, [location.pathname]);
 
+  useEffect(() => {
+    const preview = (event: Event) => {
+      const selected = (event as CustomEvent<CollectibleCardInfo>).detail;
+      if (selected?.id) setQueue([selected]);
+    };
+    window.addEventListener("hyax:collectible-gift-preview", preview);
+    return () => window.removeEventListener("hyax:collectible-gift-preview", preview);
+  }, []);
+
   const dismiss = (openCollection = false) => {
-    if (!card || !ownerId) return;
-    const key = `hyax:collectibles:seen:${ownerId}`;
-    try {
-      const seen = JSON.parse(localStorage.getItem(key) || "[]") as string[];
-      localStorage.setItem(key, JSON.stringify([...new Set([...seen, card.id])].slice(-500)));
-    } catch { /* Показ подарка не должен зависеть от хранилища */ }
+    if (!card) return;
+    if (ownerId) {
+      const key = `hyax:collectibles:seen:${ownerId}`;
+      try {
+        const seen = JSON.parse(localStorage.getItem(key) || "[]") as string[];
+        localStorage.setItem(key, JSON.stringify([...new Set([...seen, seenId(card)])].slice(-500)));
+      } catch { /* Показ подарка не должен зависеть от хранилища */ }
+    }
     setQueue((items) => openCollection ? [] : items.slice(1));
     if (openCollection) navigate("/profile/cards");
   };
@@ -51,7 +65,7 @@ export default function CollectibleGiftHost() {
       <h2>{t("Новая карточка в подарок")}</h2>
       <p>{t("Тебе выдали коллекционную карточку")}</p>
       <div className="cc-gift-reveal"><CollectibleCard card={card} /></div>
-      <button type="button" className="cc-gift-action" onClick={() => dismiss(true)}>{t("Открыть коллекцию")}</button>
+      <button type="button" className="cc-gift-action" onClick={() => { void activateCardMotion().finally(() => dismiss(true)); }}>{t("Принять подарок")}</button>
     </div>
   </div>;
 }
