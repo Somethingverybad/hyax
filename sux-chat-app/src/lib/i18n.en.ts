@@ -2610,6 +2610,7 @@ const en: Record<string, string> = {
   "Тебе выдали коллекционную карточку": "You've received a collectible card",
   "Открыть коллекцию": "Open collection",
   "Принять подарок": "Accept gift",
+  "Листайте влево и вправо": "Swipe left and right",
   "Новый питомец в подарок": "A new pet for you",
   "Лимитированный питомец для WYX Premium": "A limited pet for WYX Premium",
   "Тебе подарили лимитированного питомца": "You've been given a limited pet",

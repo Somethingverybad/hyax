@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { mediaUrl, type CollectibleCardInfo, type CollectibleSeriesInfo } from "@/api/client";
 import { CARD_MOTION_READY, activateCardMotion, cardMotionReady } from "@/lib/cardMotion";
 import { t } from "@/lib/i18n";
@@ -14,6 +14,7 @@ export default function CollectibleCard({ card }: { card: CollectibleCardInfo })
   const ref = useRef<HTMLDivElement>(null);
   const [motion, setMotion] = useState(cardMotionReady);
   const [flipped, setFlipped] = useState(false);
+  const [instant, setInstant] = useState(false);
   const origin = useRef<{ beta: number; gamma: number } | null>(null);
   const target = useRef({ x: 0, y: 0 });
   const smooth = useRef({ x: 0, y: 0 });
@@ -68,13 +69,24 @@ export default function CollectibleCard({ card }: { card: CollectibleCardInfo })
     };
   }, [motion]);
 
-  useEffect(() => { origin.current = null; setFlipped(false); tilt(0, 0); }, [card.id]);
+  // Другая карточка (колесо в коллекции) — лицом сразу, без обратного переворота:
+  // иначе только что вставшая в центр карточка крутилась ребром.
+  // Класс — через состояние и до отрисовки кадра: React перезаписывает className,
+  // и добавленный напрямую в DOM класс пропадал раньше, чем срабатывал.
+  useLayoutEffect(() => {
+    origin.current = null;
+    setInstant(true);
+    setFlipped(false);
+    tilt(0, 0);
+    const f = requestAnimationFrame(() => requestAnimationFrame(() => setInstant(false)));
+    return () => cancelAnimationFrame(f);
+  }, [card.id]);
 
   const series = card.series;
   return (
     <div className="flex flex-col items-center">
       <div className="w-full max-w-[290px]" style={{ perspective: 900 }}>
-        <div ref={ref} className={`cc-card cc-card--${series.effect}${flipped ? " is-flipped" : ""}`}
+        <div ref={ref} className={`cc-card cc-card--${series.effect}${flipped ? " is-flipped" : ""}${instant ? " cc-card--instant" : ""}`}
           style={{ "--accent": series.accent } as CSSProperties}
           role="button" tabIndex={0} aria-pressed={flipped}
           aria-label={`${series.title}, ${t(RARITY[series.rarity])}, №${card.serial} / ${series.edition_size}. ${t("Нажмите, чтобы перевернуть")}`}
@@ -89,7 +101,7 @@ export default function CollectibleCard({ card }: { card: CollectibleCardInfo })
           onPointerLeave={() => { if (!motion) tilt(0, 0); }}>
           <div className="cc-card__rotor"><div className="cc-card__face cc-card__face--front">
             <div className="cc-card__base" />
-            <img className="cc-card__art" src={mediaUrl(series.artwork_url)} alt="" />
+            <img className="cc-card__art" src={mediaUrl(series.artwork_url)} alt="" draggable={false} />
             <div className="cc-card__foil" /><div className="cc-card__shade" /><div className="cc-card__glint" />
             <div className="cc-card__content">
               <div className="cc-card__top"><span>WYX · {t(RARITY[series.rarity])}</span><span>#{card.serial} / {series.edition_size}</span></div>

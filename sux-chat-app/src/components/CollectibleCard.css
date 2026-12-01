@@ -1,4 +1,4 @@
-.cc-card{perspective:1000px;--mx:50%;--my:50%;--rx:0deg;--ry:0deg;--flip:0deg;--shine:.45;--accent:#a78bfa;
+.cc-card{perspective:1400px;--mx:50%;--my:50%;--rx:0deg;--ry:0deg;--flip:0deg;--shine:.45;--accent:#a78bfa;
   width:min(100%,290px);aspect-ratio:5/7;position:relative;isolation:isolate;color:#fff;
   border-radius:17px;transform:rotateX(var(--rx)) rotateY(var(--ry));
   transform-style:preserve-3d;
@@ -17,6 +17,7 @@
    переворота, когда карточка стоит ребром: кривая симметричная, 90° — в
    половине времени, подмена не видна. */
 .cc-card__face{transition:visibility 0s .31s}
+.cc-card--instant .cc-card__rotor,.cc-card--instant .cc-card__face{transition:none!important}
 .cc-card__face--back{visibility:hidden}
 .cc-card.is-flipped .cc-card__face--front{visibility:hidden}
 .cc-card.is-flipped .cc-card__face--back{visibility:visible}
