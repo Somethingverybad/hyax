@@ -1,6 +1,6 @@
 .cc-card{perspective:1400px;--mx:50%;--my:50%;--rx:0deg;--ry:0deg;--flip:0deg;--shine:.45;--accent:#a78bfa;
   width:min(100%,290px);aspect-ratio:5/7;position:relative;isolation:isolate;color:#fff;
-  border-radius:17px;transform:rotateX(var(--rx)) rotateY(var(--ry));
+  border-radius:17px;transform:perspective(800px) rotateX(var(--rx)) rotateY(var(--ry));
   transform-style:preserve-3d;
   will-change:transform;user-select:none;-webkit-user-select:none;touch-action:pan-y;cursor:pointer}
 .cc-card.is-flipped{--flip:180deg}

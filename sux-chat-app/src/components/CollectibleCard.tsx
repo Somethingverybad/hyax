@@ -26,8 +26,10 @@ export default function CollectibleCard({ card }: { card: CollectibleCardInfo })
   const paint = (x: number, y: number) => {
     const node = ref.current;
     if (!node) return;
-    node.style.setProperty("--rx", `${(-y * 6).toFixed(2)}deg`);
-    node.style.setProperty("--ry", `${(x * 6).toFixed(2)}deg`);
+    // Перспектива — внутри transform карточки (CSS): iOS терял перспективу
+    // родителя за плоскими слоями, и наклон от гироскопа не был виден.
+    node.style.setProperty("--rx", `${(-y * 8).toFixed(2)}deg`);
+    node.style.setProperty("--ry", `${(x * 8).toFixed(2)}deg`);
     node.style.setProperty("--mx", `${(50 + x * 32).toFixed(1)}%`);
     node.style.setProperty("--my", `${(50 + y * 32).toFixed(1)}%`);
     node.style.setProperty("--shine", `${(.44 + (Math.abs(x) + Math.abs(y)) * .09).toFixed(2)}`);

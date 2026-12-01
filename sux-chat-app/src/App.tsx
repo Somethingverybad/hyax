@@ -12,6 +12,8 @@ import { readCache } from "@/lib/session-cache";
 import EscapeKey from "./components/EscapeKey";
 import SettingsFrame from "./components/SettingsFrame";
 import CollectibleGiftHost from "./components/CollectibleGiftHost";
+import { installCardMotionAutoGrant } from "./lib/cardMotion";
+
 import { DesktopNavRail } from "@/components/BottomNav";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { applog } from "@/lib/applog";
@@ -37,6 +39,9 @@ import { takeSharedItems, setPendingShare, type SharedPayload } from "@/lib/shar
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { getTheme } from "@/lib/theme";
 import { MINI_APPS_ON } from "@/lib/miniapp";
+
+// Гироскоп для коллекционных карточек — от касания в приложении, а не только по карточке.
+installCardMotionAutoGrant();
 
 // Звонки — не в стартовом наборе (~100 КБ): хост монтируется сразу после
 // первого кадра (DeferredCallHost), до этого lib/calls ждёт его регистрации.

@@ -2,6 +2,8 @@
 import { applog } from "@/lib/applog";
 
 export const CARD_MOTION_READY = "hyax:card-motion-ready";
+/** Разрешение уже давали: в следующие запуски включаем молча от любого касания. */
+const KNOWN_KEY = "hyax:card-motion-granted";
 let granted = false;
 let pending: Promise<boolean> | null = null;
 
@@ -28,6 +30,7 @@ export function activateCardMotion(): Promise<boolean> {
   pending = (Orientation.requestPermission ? Orientation.requestPermission() : Promise.resolve("granted"))
     .then((result) => {
       granted = result === "granted";
+      if (granted) { try { localStorage.setItem(KNOWN_KEY, "1"); } catch { /* без хранилища — спросим снова */ } }
       applog.info(`cards motion: разрешение ${result}`);
       if (granted) window.dispatchEvent(new Event(CARD_MOTION_READY));
       return granted;
@@ -35,4 +38,27 @@ export function activateCardMotion(): Promise<boolean> {
     .catch((e) => { applog.warn(`cards motion: разрешение не получено: ${(e as Error)?.message || e}`); return false; })
     .finally(() => { pending = null; });
   return pending;
+}
+
+/** Гироскоп без тапа по карточке. iOS разрешает запрос только в ответ на касание,
+ *  но подходит любое: первый раз — касание на экране коллекции или в окне подарка
+ *  (чтобы системный вопрос не всплыл посреди переписки), а если разрешение уже
+ *  давали — первое касание где угодно, молча. Android и компьютер разрешения не
+ *  спрашивают — там ничего не делаем. */
+export function installCardMotionAutoGrant(): void {
+  if (!cardMotionAvailable() || cardMotionReady()) return;
+  const onTap = () => {
+    if (granted || pending) { if (granted) stop(); return; }
+    let known = false;
+    try { known = localStorage.getItem(KNOWN_KEY) === "1"; } catch { /* нет хранилища */ }
+    const here = location.pathname.startsWith("/profile/cards") || !!document.querySelector(".cc-gift-backdrop");
+    if (!known && !here) return;
+    void activateCardMotion().then((ok) => { if (ok) stop(); });
+  };
+  const stop = () => {
+    document.removeEventListener("touchend", onTap, true);
+    document.removeEventListener("click", onTap, true);
+  };
+  document.addEventListener("touchend", onTap, true);
+  document.addEventListener("click", onTap, true);
 }
