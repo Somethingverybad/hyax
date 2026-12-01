@@ -374,6 +374,7 @@ export interface CollectibleSeriesInfo {
   title: string;
   subtitle: string;
   description: string;
+  back_content: string;
   artwork_url: string;
   effect: "prism" | "foil" | "cosmos" | "frost";
   rarity: "common" | "rare" | "epic" | "legendary";
@@ -387,6 +388,8 @@ export interface CollectibleSeriesInfo {
 export interface CollectibleCardInfo {
   id: string;
   serial: number;
+  note: string;
+  reveal_revision: number;
   issued_at: string;
   series: CollectibleSeriesInfo;
 }
