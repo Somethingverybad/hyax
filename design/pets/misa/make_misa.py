@@ -241,7 +241,8 @@ def figure(n, eye_kind="open", mouth_kind="w", head_r=None, head_p=None, body_t=
     return [
         tail(tail_pts or TAIL_UP, rot=tail_rot, piv=(112, 178)),
         hair_back(t=ht()),
-        *(legs or [leg(89), leg(111)]),
+        # legs=[] — без стоячих ног (сидит на краю — свои, свешенные); `or` подставлял бы стоячие.
+        *(legs if legs is not None else [leg(89), leg(111)]),
         body(t=body_t or pivot(100, BASE, s=breathe(n, 1.6))),
         *(arms if arms is not None else [arm(-1), arm(1)]),
         head_front(eye_kind, mouth_kind, blink, spin, ears_r, blush, t=ht(), face_extra=face_extra),
@@ -508,7 +509,7 @@ def pose_lie():
     ладошки упираются в пузырь по бокам, хвост висит, смотрит по сторонам."""
     n = 90
     def dangle(x, ph):
-        sw_ = loop(n, (0, 22 * ph), (0.5, -22 * ph), (1, 22 * ph))
+        sw_ = loop(n, (0, 13 * ph), (0.5, -13 * ph), (1, 13 * ph))  # больше — ножки заходят одна за другую
         return stack("leg", [
             gr("leg-out", [sh(poly([(x, 204), (x, 226)]))], stc=INK, sw=12),
             gr("leg", [sh(poly([(x, 204), (x, 226)]))], stc=SKIN, sw=12 - 2 * SW + 1.4),
@@ -516,13 +517,13 @@ def pose_lie():
             gr("shoe", [sh(smooth([(x - 9, 230), (x - 7, 223), (x, 221.5), (x + 7, 223), (x + 9, 230), (x, 236)], tension=0.35))], fl=ACC, stc=INK, sw=SW3 + 0.6),
             gr("sole", [sh(smooth([(x - 8, 231.5), (x, 235.5), (x + 8, 231.5)], closed=False, tension=0.5))], stc=GLINT, sw=2.4),
         ], t=pivot(x, 204, r=sw_))
-    knees = gr("knees", [el(89, 204, 17, 12), el(111, 204, 17, 12)], fl=SKIN, stc=INK, sw=SW3 + 0.4)
+    knees = gr("knees", [el(88, 204, 17, 12), el(112, 204, 17, 12)], fl=SKIN, stc=INK, sw=SW3 + 0.4)
     look = loop(n, (0, 0), (0.3, 9), (0.55, 9), (0.8, -8), (1, 0))
     hands = [arm(-1, raise_to=[(78, 145), (66, 165), (62, 178)]), arm(1, raise_to=[(122, 145), (134, 165), (138, 178)])]
     torso = stack("seated", figure(n, head_r=look, legs=[], arms=hands, ears_r=(None, kf([(0, 0), (40, 0), (43, 14), (47, 0), (n, 0)], LIN)),
                                    tail_pts=[(112, 178), (132, 182), (142, 194), (144, 210)],
                                    tail_rot=loop(n, (0, -6), (0.5, 8), (1, -6))), t=tr(p=[0, 18]))
-    return doc("misa-lie", n, [dangle(90, 1), dangle(110, -1), torso, knees])
+    return doc("misa-lie", n, [dangle(88, 1), dangle(112, -1), torso, knees])
 
 
 def note_shape(s=1.0):
@@ -572,7 +573,7 @@ POSES = {
 MANIFEST = {
     "format": 2,
     "species": "misa",
-    "rev": 1,
+    "rev": 2,
     # Лимитка: тираж и выдача — на сервере (chat/pet_editions.py); здесь — для витрины.
     "limited": {"edition": 100, "premium": True},
     "name": {"ru": "Миса-Миса", "en": "Misa-Misa", "ko": "미사미사"},
