@@ -6,11 +6,13 @@
 """
 import re
 import uuid
+import json
+import subprocess
+import tempfile
 from pathlib import Path
 
 from django.conf import settings
 from django.db import transaction
-from PIL import Image, ImageOps, UnidentifiedImageError
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -22,6 +24,11 @@ from .s3 import presigned_get_cached, s3_enabled, upload_file
 EFFECTS = {'prism', 'foil', 'cosmos', 'frost'}
 RARITIES = {'common', 'rare', 'epic', 'legendary'}
 HEX = re.compile(r'^#[0-9a-fA-F]{6}$')
+FORMATS = {
+    'jpg': (b'\xff\xd8\xff', 'mjpeg', 'image/jpeg'),
+    'png': (b'\x89PNG\r\n\x1a\n', 'png', 'image/png'),
+    'webp': (b'RIFF', 'webp', 'image/webp'),
+}
 
 
 def artwork_url(ref):
@@ -66,7 +73,7 @@ def clean_series(raw, creator, existing=None):
         return None, 'Тираж: от 1 до 1000 и не меньше уже выданного'
     ref = str(raw.get('artwork_ref') or '').strip()
     allowed = (f'cards/{creator.id}/', f's3://cards/{creator.id}/')
-    if not ref.startswith(allowed) or not re.fullmatch(r'(?:s3://)?cards/[0-9a-f-]+/[0-9a-f-]+\.webp', ref):
+    if not ref.startswith(allowed) or not re.fullmatch(r'(?:s3://)?cards/[0-9a-f-]+/[0-9a-f-]+\.(?:jpg|png|webp)', ref):
         return None, 'Загрузите изображение карточки'
     if not ref.startswith('s3://') and not (Path(settings.MEDIA_ROOT) / ref).is_file():
         return None, 'Сначала загрузите изображение карточки'
@@ -86,24 +93,42 @@ class ArtworkUploadView(APIView):
         file = request.FILES.get('file')
         if not file or file.size > 10 * 1024 * 1024:
             return Response({'error': 'Нужна картинка до 10 МБ'}, status=400)
-        try:
-            image = Image.open(file)
-            if image.format not in ('JPEG', 'PNG', 'WEBP') or image.width * image.height > 16_000_000:
-                return Response({'error': 'Нужен JPG, PNG или WebP до 16 Мп'}, status=400)
-            if image.width < 200 or image.height < 280:
-                return Response({'error': 'Картинка слишком маленькая: минимум 200 × 280'}, status=400)
-            image = ImageOps.exif_transpose(image)
-            image.thumbnail((1400, 2000), Image.Resampling.LANCZOS)
-            image = image.convert('RGBA')
-        except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
-            return Response({'error': 'Не удалось прочитать картинку'}, status=400)
-        ref = f'cards/{request.user.profile.id}/{uuid.uuid4()}.webp'
+        header = file.read(16)
+        file.seek(0)
+        fmt = next((name for name, (magic, _, _) in FORMATS.items()
+                    if header.startswith(magic) and (name != 'webp' or header[8:12] == b'WEBP')), None)
+        if not fmt:
+            return Response({'error': 'Нужен JPG, PNG или WebP'}, status=400)
+        ref = f'cards/{request.user.profile.id}/{uuid.uuid4()}.{fmt}'
         path = Path(settings.MEDIA_ROOT) / ref
         path.parent.mkdir(parents=True, exist_ok=True)
-        image.save(path, 'WEBP', quality=88, method=5)
+        temp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=path.parent, suffix='.' + fmt, delete=False) as out:
+                temp_path = Path(out.name)
+                for chunk in file.chunks():
+                    out.write(chunk)
+            probe = subprocess.run(
+                ['ffprobe', '-v', 'error', '-select_streams', 'v:0',
+                 '-show_entries', 'stream=codec_name,width,height', '-of', 'json', str(temp_path)],
+                capture_output=True, text=True, timeout=12, check=True,
+            )
+            streams = json.loads(probe.stdout).get('streams') or []
+            meta = streams[0] if streams else {}
+            width, height = int(meta.get('width') or 0), int(meta.get('height') or 0)
+            if meta.get('codec_name') != FORMATS[fmt][1] or width * height > 16_000_000:
+                return Response({'error': 'Нужен JPG, PNG или WebP до 16 Мп'}, status=400)
+            if width < 200 or height < 280:
+                return Response({'error': 'Картинка слишком маленькая: минимум 200 × 280'}, status=400)
+            temp_path.replace(path)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError, json.JSONDecodeError):
+            return Response({'error': 'Не удалось прочитать картинку'}, status=400)
+        finally:
+            if temp_path:
+                temp_path.unlink(missing_ok=True)
         if s3_enabled():
             try:
-                ref = upload_file(str(path), ref, 'image/webp')
+                ref = upload_file(str(path), ref, FORMATS[fmt][2])
             except Exception:
                 return Response({'error': 'Хранилище недоступно, повторите загрузку'}, status=503)
         return Response({'artwork_ref': ref, 'artwork_url': artwork_url(ref)})
