@@ -6,6 +6,7 @@ import { getLang, t } from "@/lib/i18n";
 import { loadPack, rememberMyPet, storePetOf, type PetPack } from "@/lib/pets";
 import CollectibleCard from "./CollectibleCard";
 import PetSprite from "./pets/PetSprite";
+import GiftFireworks from "./GiftFireworks";
 import { activateCardMotion } from "@/lib/cardMotion";
 import "./CollectibleGiftHost.css";
 
@@ -86,6 +87,8 @@ export default function CollectibleGiftHost() {
 
   return <div className="cc-gift-backdrop" role="dialog" aria-modal="true"
     aria-label={present.kind === "card" ? t("Новая карточка в подарок") : t("Новый питомец в подарок")}>
+    {/* Салют с виброоткликом — заново на каждый подарок в очереди. */}
+    <GiftFireworks runKey={present.kind === "card" ? `c:${present.card.id}` : `p:${present.gift.id}`} />
     <div className="cc-gift-panel">
       <button type="button" className="cc-gift-close" aria-label={t("Закрыть")} disabled={busy} onClick={close}><X size={20} /></button>
       <div className="cc-gift-rays" aria-hidden="true" />
