@@ -1458,7 +1458,8 @@ html.theme-switch, html.theme-switch * {
    core      — ровное свечение вплотную к краю аватара.
    Анимируются только transform/opacity: размытие считается один раз. */
 .aura-wrap { position: relative; display: inline-flex; flex-shrink: 0; isolation: isolate; height: max-content; align-self: center; }
-.aura-wrap > :not(.aura-flame) { position: relative; z-index: 1; }
+.aura-wrap > :not(.aura-flame):not(.aura-pixel-fire):not(.aura-doom-fire) { position: relative; z-index: 1; }
+.aura-wrap--pixel > :not(.aura-pixel-fire):not(.aura-doom-fire) { border-radius: 50% !important; overflow: hidden; }
 .aura-flame { position: absolute; inset: -30%; z-index: 0; pointer-events: none; }
 .aura-flame > span { position: absolute; border-radius: 50%; will-change: transform, opacity; }
 .aura-tongues {
@@ -1504,6 +1505,15 @@ html.theme-switch, html.theme-switch * {
   animation: none; inset: 14%;
   box-shadow: 0 0 calc(var(--aura-blur, 2px) * 5) calc(var(--aura-blur, 2px) * 2.2) var(--aura);
   opacity: .8;
+}
+/* PixelFx-атлас рисуется за аватаром: лицо остаётся поверх пламени. */
+.aura-pixel-fire {
+  position: absolute; left: -100%; top: -55%; width: 300%; height: 200%;
+  z-index: 0; pointer-events: none; image-rendering: pixelated;
+}
+.aura-doom-fire {
+  position: absolute; left: -15%; top: -35%; width: 130%; height: 145%;
+  z-index: 0; pointer-events: none; image-rendering: pixelated;
 }
 @keyframes aura-spin { to { transform: rotate(360deg); } }
 @keyframes aura-spin-rev { to { transform: rotate(-360deg); } }

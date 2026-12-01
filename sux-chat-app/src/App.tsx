@@ -11,6 +11,7 @@ import { readCache } from "@/lib/session-cache";
 
 import EscapeKey from "./components/EscapeKey";
 import SettingsFrame from "./components/SettingsFrame";
+import CollectibleGiftHost from "./components/CollectibleGiftHost";
 import { DesktopNavRail } from "@/components/BottomNav";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { applog } from "@/lib/applog";
@@ -69,6 +70,7 @@ const ProfileActions = lazy(() => import("./pages/ProfileActions"));
 const ProfileQuickReaction = lazy(() => import("./pages/ProfileQuickReaction"));
 const MiniApps = lazy(() => import("./pages/MiniApps"));
 const ProfileAura = lazy(() => import("./pages/ProfileAura"));
+const ProfileCollectibles = lazy(() => import("./pages/ProfileCollectibles"));
 const ProfileSoundPacks = lazy(() => import("./pages/ProfileSoundPacks"));
 const ProfileDeleteAccount = lazy(() => import("./pages/ProfileDeleteAccount"));
 const ProfileEmail = lazy(() => import("./pages/ProfileEmail"));
@@ -444,6 +446,7 @@ const App = () => {
             <ShareInboxSheet />
             <ConfirmHost />
             <AccountSwitcherSheet />
+            <CollectibleGiftHost />
             <ThemeTryBar />
             {/* Плеер живёт выше экранов: музыка не обрывается при переходе. */}
             <MiniPlayer />
@@ -496,6 +499,7 @@ const App = () => {
                 <Route path="/profile/appearance" element={<ProfileAppearance />} />
                 <Route path="/profile/bugreport" element={<ProfileBugReport />} />
                 <Route path="/profile/aura" element={<ProfileAura />} />
+                <Route path="/profile/cards" element={<ProfileCollectibles />} />
                 {/* «Долгий ящик»: идеи, голоса, реализованное (chat/ideabox.py). */}
                 <Route path="/profile/ideas" element={<ProfileIdeas />} />
                 <Route path="/profile/vibe-levels" element={<ProfileVibeLevels />} />

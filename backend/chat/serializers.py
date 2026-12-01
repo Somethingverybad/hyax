@@ -56,7 +56,10 @@ class ProfileSerializer(serializers.ModelSerializer):
     bot_owner = serializers.SerializerMethodField()
 
     def to_representation(self, instance):
-        return _hide_webapp(super().to_representation(instance))
+        data = _hide_webapp(super().to_representation(instance))
+        if not is_premium_profile(instance):
+            data['aura_style'] = 'classic'
+        return data
 
     def get_bot_owner(self, obj):
         return str(obj.bot_owner_id) if getattr(obj, "is_bot", False) and obj.bot_owner_id else None
@@ -112,7 +115,7 @@ class ProfileSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Profile
-        fields = ['id', 'username', 'avatar_url', 'cover_url', 'status', 'call_status', 'bio', 'created_at', 'is_bot', 'readonly_bot', 'bot_owner', 'push_preview', 'notify_silent', 'rov_enabled', 'notify_sound', 'notify_sound_id', 'is_online', 'saved_visible', 'last_seen', 'aura_color', 'aura_text', 'vibe', 'language', 'webapp_url', 'webapp_title']
+        fields = ['id', 'username', 'avatar_url', 'cover_url', 'status', 'call_status', 'bio', 'created_at', 'is_bot', 'readonly_bot', 'bot_owner', 'push_preview', 'notify_silent', 'rov_enabled', 'notify_sound', 'notify_sound_id', 'is_online', 'saved_visible', 'last_seen', 'aura_color', 'aura_text', 'aura_style', 'vibe', 'language', 'webapp_url', 'webapp_title']
         # username редактируем: это отображаемое имя (никнейм), логин остаётся
         # в User.username и не меняется. Уникальность проверяет DRF по unique
         # на поле модели.
@@ -127,6 +130,13 @@ class ProfileSerializer(serializers.ModelSerializer):
 
     def validate_aura_text(self, value):
         return " ".join((value or "").split())[:60]
+
+    def validate_aura_style(self, value):
+        if value not in ('classic', 'pixel', 'pixel_spark'):
+            raise serializers.ValidationError('Неизвестный стиль ауры')
+        if value != 'classic' and not is_premium_profile(self.instance):
+            raise serializers.ValidationError('Пиксельные ауры доступны с Premium')
+        return value
 
     def validate_username(self, value):
         value = (value or "").strip()
@@ -200,7 +210,7 @@ class OwnProfileSerializer(ProfileSerializer):
         was_hidden = instance.hide_online
         # Аура — тоже часть «подписи» у сообщений: сменил на одном устройстве —
         # у собеседников и на других своих устройствах подтянется через authors.
-        was_identity = (instance.username, instance.avatar_url, instance.aura_color, instance.aura_text)
+        was_identity = (instance.username, instance.avatar_url, instance.aura_color, instance.aura_text, instance.aura_style)
         # Звук входящих выключили — вайб в VIBE_SILENT (настоящий — в
         # vibe_saved), включили — возвращаем его вместе с тем, что набежало.
         if 'notify_silent' in validated_data and bool(validated_data['notify_silent']) != bool(instance.notify_silent):
@@ -213,7 +223,7 @@ class OwnProfileSerializer(ProfileSerializer):
                 instance.vibe = base + (instance.vibe - VIBE_SILENT)
                 instance.vibe_saved = None
         instance = super().update(instance, validated_data)
-        if (instance.username, instance.avatar_url, instance.aura_color, instance.aura_text) != was_identity:
+        if (instance.username, instance.avatar_url, instance.aura_color, instance.aura_text, instance.aura_style) != was_identity:
             # Ник или аватар сменились — клиенты обновят подписи у старых сообщений.
             from django.utils import timezone as _tz
             instance.identity_updated_at = _tz.now()
@@ -266,7 +276,10 @@ class PublicProfileSerializer(serializers.ModelSerializer):
     saved_visible = serializers.SerializerMethodField()
 
     def to_representation(self, instance):
-        return _hide_webapp(super().to_representation(instance))
+        data = _hide_webapp(super().to_representation(instance))
+        if not is_premium_profile(instance):
+            data['aura_style'] = 'classic'
+        return data
 
     def get_saved_visible(self, obj):
         from .moderation import can_see_saved
@@ -276,7 +289,7 @@ class PublicProfileSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Profile
-        fields = ['id', 'username', 'avatar_url', 'cover_url', 'bio', 'is_bot', 'created_at', 'saved_visible', 'aura_color', 'aura_text', 'webapp_url', 'webapp_title']
+        fields = ['id', 'username', 'avatar_url', 'cover_url', 'bio', 'is_bot', 'created_at', 'saved_visible', 'aura_color', 'aura_text', 'aura_style', 'webapp_url', 'webapp_title']
         read_only_fields = fields
 
 

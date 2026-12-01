@@ -36,6 +36,8 @@ class Profile(models.Model):
     # быстрого выбора, видны только владельцу: [{"color": "#ff6a00", "text": "…"}].
     aura_color = models.CharField(max_length=7, blank=True, default="")
     aura_text = models.CharField(max_length=60, blank=True, default="")
+    # Рисунок ауры: обычный для всех, пиксельные варианты — Premium.
+    aura_style = models.CharField(max_length=16, default="classic")
     aura_presets = models.JSONField(default=list, blank=True)
     # Анимация ауры (пламя / статичный ореол) — настройка аккаунта, а не
     # устройства: выключил на телефоне — на компьютере тоже выключено.
@@ -1798,3 +1800,38 @@ class PremiumOrder(models.Model):
 
     def __str__(self):
         return f"Premium {self.profile.username} · {self.periodicity} · {self.status}"
+
+
+class CollectibleSeries(models.Model):
+    """Авторская карточка и конечный тираж. После первой выдачи рисунок и
+    параметры не меняются, чтобы экземпляр #1 и #N были одной серией."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    creator = models.ForeignKey(Profile, on_delete=models.SET_NULL, null=True, related_name="created_card_series")
+    title = models.CharField(max_length=60)
+    subtitle = models.CharField(max_length=100, blank=True, default="")
+    description = models.CharField(max_length=300, blank=True, default="")
+    artwork_ref = models.CharField(max_length=240)
+    effect = models.CharField(max_length=16, default="prism")
+    rarity = models.CharField(max_length=16, default="rare")
+    accent = models.CharField(max_length=7, default="#a78bfa")
+    edition_size = models.PositiveIntegerField(default=25)
+    issued_count = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ("-created_at",)
+
+
+class CollectibleCard(models.Model):
+    """Один пронумерованный экземпляр серии, принадлежащий получателю."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    series = models.ForeignKey(CollectibleSeries, on_delete=models.PROTECT, related_name="copies")
+    owner = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="collectible_cards")
+    serial = models.PositiveIntegerField()
+    issued_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ("-issued_at",)
+        constraints = [
+            models.UniqueConstraint(fields=("series", "serial"), name="unique_collectible_serial"),
+        ]

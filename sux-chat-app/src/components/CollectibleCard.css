@@ -1,0 +1,26 @@
+.cc-card{--mx:50%;--my:50%;--rx:0deg;--ry:0deg;--shine:.45;--accent:#a78bfa;
+  width:min(100%,290px);aspect-ratio:5/7;position:relative;isolation:isolate;color:#fff;
+  border-radius:17px;overflow:hidden;transform:rotateX(var(--rx)) rotateY(var(--ry));
+  transform-style:preserve-3d;box-shadow:0 18px 42px rgba(0,0,0,.4),0 0 0 1px color-mix(in srgb,var(--accent) 56%,white);
+  transition:transform .16s ease-out,box-shadow .16s ease-out;will-change:transform;user-select:none;-webkit-user-select:none;touch-action:pan-y}
+.cc-card::before{content:"";position:absolute;inset:0;z-index:3;pointer-events:none;border-radius:inherit;
+  border:2px solid color-mix(in srgb,var(--accent) 65%,white);box-shadow:inset 0 0 0 2px rgba(0,0,0,.55),inset 0 0 24px rgba(255,255,255,.07)}
+.cc-card__base{position:absolute;inset:0;background:linear-gradient(155deg,color-mix(in srgb,var(--accent) 52%,#11121d),#11131e 55%,#090a10)}
+.cc-card__art{position:absolute;inset:8px 8px 60px;width:calc(100% - 16px);height:calc(100% - 68px);object-fit:cover;border-radius:11px;filter:saturate(1.05);z-index:1}
+.cc-card__placeholder{position:absolute;inset:8px 8px 60px;display:grid;place-items:center;border-radius:11px;
+  background:radial-gradient(circle at 50% 38%,color-mix(in srgb,var(--accent) 42%,transparent),transparent 35%),linear-gradient(145deg,#22273b,#0d101b);color:rgba(255,255,255,.6);font-size:66px;z-index:1}
+.cc-card__foil{position:absolute;inset:0;z-index:2;pointer-events:none;opacity:var(--shine);mix-blend-mode:screen;
+  background-position:var(--mx) var(--my);background-size:190% 190%;transition:background-position .12s,opacity .12s}
+.cc-card--prism .cc-card__foil{background-image:linear-gradient(110deg,transparent 4%,rgba(255,45,144,.52) 20%,rgba(255,227,75,.38) 36%,rgba(60,237,230,.58) 52%,rgba(96,90,255,.45) 70%,transparent 92%),radial-gradient(circle at var(--mx) var(--my),rgba(255,255,255,.7),transparent 46%)}
+.cc-card--foil .cc-card__foil{background-image:repeating-linear-gradient(124deg,transparent 0 7px,rgba(255,232,158,.2) 8px 9px,transparent 10px 15px),linear-gradient(115deg,transparent 8%,rgba(245,190,78,.28) 30%,rgba(255,249,210,.85) 48%,rgba(176,107,17,.32) 68%,transparent 90%)}
+.cc-card--cosmos .cc-card__foil{background-image:radial-gradient(circle at var(--mx) var(--my),rgba(205,179,255,.8),transparent 34%),radial-gradient(circle at 26% 36%,rgba(105,65,255,.55),transparent 34%),radial-gradient(circle at 76% 74%,rgba(68,229,255,.5),transparent 34%),repeating-linear-gradient(135deg,transparent 0 13px,rgba(255,255,255,.12) 14px,transparent 15px 26px)}
+.cc-card--frost .cc-card__foil{background-image:repeating-linear-gradient(145deg,transparent 0 12px,rgba(211,250,255,.35) 13px 15px,transparent 16px 27px),linear-gradient(110deg,transparent 4%,rgba(55,204,238,.46) 34%,rgba(245,255,255,.88) 51%,rgba(90,144,238,.35) 72%,transparent 92%)}
+.cc-card__shade{position:absolute;inset:55% 0 0;background:linear-gradient(transparent,rgba(4,5,12,.82) 52%,rgba(4,5,12,.98));z-index:2;pointer-events:none}
+.cc-card__content{position:absolute;z-index:4;bottom:15px;left:16px;right:16px;text-align:left;text-shadow:0 1px 5px #000}
+.cc-card__top{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:10px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:#fff;opacity:.92}
+.cc-card__title{font-size:24px;line-height:1.04;font-weight:900;letter-spacing:-.03em;margin-top:8px;overflow-wrap:anywhere}
+.cc-card__subtitle{font-size:12px;color:#e5e5ee;margin-top:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cc-card__glint{position:absolute;z-index:3;inset:0;pointer-events:none;opacity:.16;background:linear-gradient(125deg,transparent 43%,white 50%,transparent 57%);background-size:190% 190%;background-position:var(--mx) var(--my);mix-blend-mode:screen}
+@media(max-width:720px){.cc-layout{grid-template-columns:1fr}.cc-preview-column{position:static}.cc-stage{min-height:400px}.cc-editor{order:2}}
+@media(max-width:390px){.cc-pair{grid-template-columns:1fr}.cc-issue-row{flex-direction:column}.cc-issue-row .btn{width:100%}}
+@media(prefers-reduced-motion:reduce){.cc-card,.cc-card__foil{transition:none!important;transform:none!important}.cc-card__glint{display:none}}

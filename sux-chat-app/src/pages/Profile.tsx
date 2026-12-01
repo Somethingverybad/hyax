@@ -449,6 +449,11 @@ const ProfilePage = () => {
               onClick={() => navigate("/profile/aura")}
             />
             <SettingsRow
+              icon={LayoutGrid}
+              label={t("Коллекционные карточки")}
+              onClick={() => navigate("/profile/cards")}
+            />
+            <SettingsRow
               icon={AtSign}
               label={t("Имя пользователя")}
               value={profile?.username ? "@" + profile.username : "…"}

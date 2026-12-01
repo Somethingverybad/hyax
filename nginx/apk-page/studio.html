@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>WYX · Creative Space</title>
+<link rel="stylesheet" href="studio-cards.css">
 <style>
   :root{
     --bg:#0d0d0f; --card:#17171b; --card2:#1e1e24; --card3:#26262e; --line:#2a2a31;
@@ -198,6 +199,8 @@
         <div class="d">Любой эмодзи из ваших наборов — реакцией на сообщение и пост</div><span class="badge">доступно</span></div>
       <a class="tile active" href="#/pets"><div class="ico">🐾</div><div class="t">Питомцы</div>
         <div class="d">Исходники кота, просмотрщик и гайд — как нарисовать своего зверя</div><span class="badge">доступно</span></a>
+      <a class="tile active" href="#/cards"><div class="ico">✦</div><div class="t">Коллекционные карточки</div>
+        <div class="d">Конструктор голографии и выдача тиража по нику</div><span class="badge">доступно</span></a>
     </div>
 
     <div class="card who mt">
@@ -464,6 +467,48 @@
     </div>
   </div>
 
+  <!-- КОЛЛЕКЦИОННЫЕ КАРТОЧКИ -->
+  <div id="cardsView" hidden>
+    <button class="back" type="button" data-back>← Инструменты</button>
+    <h2>Коллекционные карточки <span class="sp"></span><span class="cnt" id="ccCount">0</span></h2>
+    <p class="muted" style="margin:0 4px 18px">Создайте серию, задайте тираж и выдавайте пронумерованные экземпляры пользователям WYX.</p>
+    <div class="cc-layout">
+      <div class="cc-preview-column">
+        <div class="cc-stage" id="ccStage"><div id="ccPreview"></div></div>
+        <button class="btn sm" type="button" id="ccMotion">Включить наклон телефона</button>
+        <p class="hint" id="ccMotionHint">На компьютере двигайте курсор по карточке.</p>
+      </div>
+      <div class="cc-editor card">
+        <div class="cc-editor-head"><b id="ccEditorTitle">Новая серия</b><span><button type="button" class="btn sm danger" id="ccDelete" hidden>Удалить</button> <button type="button" class="btn sm" id="ccNew">Новая</button></span></div>
+        <div class="field"><label class="lbl" for="ccTitle">Название</label><input id="ccTitle" type="text" maxlength="60" placeholder="Название карточки"></div>
+        <div class="field"><label class="lbl" for="ccSubtitle">Подпись</label><input id="ccSubtitle" type="text" maxlength="100" placeholder="Серия, персонаж или место"></div>
+        <div class="field"><label class="lbl" for="ccDescription">Описание</label><textarea id="ccDescription" maxlength="300" rows="3" placeholder="История этой карточки"></textarea></div>
+        <div class="field"><label class="lbl" for="ccArtwork">Изображение</label>
+          <label class="btn sm file">Выбрать JPG, PNG или WebP<input id="ccArtwork" type="file" accept="image/jpeg,image/png,image/webp"></label>
+          <div class="hint" id="ccArtworkName">Вертикальная картинка, минимум 200 × 280 пикселей.</div>
+        </div>
+        <div class="cc-pair">
+          <div class="field"><label class="lbl" for="ccEffect">Голография</label><select id="ccEffect"><option value="prism">Призма</option><option value="foil">Золотая фольга</option><option value="cosmos">Космос</option><option value="frost">Иней</option></select></div>
+          <div class="field"><label class="lbl" for="ccRarity">Редкость</label><select id="ccRarity"><option value="common">Обычная</option><option value="rare" selected>Редкая</option><option value="epic">Эпическая</option><option value="legendary">Легендарная</option></select></div>
+        </div>
+        <div class="cc-pair">
+          <div class="field"><label class="lbl" for="ccAccent">Цвет рамки</label><input id="ccAccent" type="color" value="#a78bfa"></div>
+          <div class="field"><label class="lbl" for="ccEdition">Тираж</label><input id="ccEdition" type="number" min="1" max="1000" value="25"></div>
+        </div>
+        <button class="btn primary wide" type="button" id="ccSave">Создать серию</button>
+        <div class="result" id="ccResult"></div>
+        <div id="ccIssueBox" hidden>
+          <h2>Выдать экземпляр</h2>
+          <p class="hint" id="ccIssueInfo"></p>
+          <div class="cc-issue-row"><input id="ccRecipient" type="text" placeholder="Ник пользователя WYX" autocapitalize="off" autocorrect="off"><button class="btn primary" type="button" id="ccIssue">Выдать</button></div>
+          <div class="result" id="ccIssueResult"></div>
+        </div>
+      </div>
+    </div>
+    <h2>Мои серии</h2>
+    <div class="cc-gallery" id="ccGallery"></div>
+  </div>
+
   <div class="foot">WYX Creative Space</div>
 </div>
 
@@ -504,6 +549,7 @@
   </div>
 </div>
 
+<script src="studio-cards.js"></script>
 <script>
 (function(){
   var TOKEN_URL="/api/token/", REFRESH_URL="/api/token/refresh/";
@@ -605,7 +651,7 @@
   function isMine(pack){ var a=pack.author; return !!meId && (a===meId || (a&&a.id===meId)); }
 
   // ── маршруты: #/sp/<id>, #/stp/<id>, #/new, #/import ──
-  var VIEWS=["loginBlock","homeView","soundView","newView","stickerView","importView","botsView","newBotView","botView","petsView"];
+  var VIEWS=["loginBlock","homeView","soundView","newView","stickerView","importView","botsView","newBotView","botView","petsView","cardsView"];
   function show(id){ VIEWS.forEach(function(v){ el(v).hidden = v!==id; }); window.scrollTo(0,0); }
   function go(h){ if(location.hash===h) route(); else location.hash=h; }
   Array.prototype.forEach.call(document.querySelectorAll("[data-back]"), function(b){ b.addEventListener("click", function(){ stopAudio(); go("#/"); }); });
@@ -624,6 +670,7 @@
       if(parts[0]==="new") return openNew();
       if(parts[0]==="import") { show("importView"); return; }
       if(parts[0]==="bots") return openBots();
+      if(parts[0]==="cards") { show("cardsView"); return window.StudioCards.open(); }
       if(parts[0]==="newbot") return openNewBot();
       if(parts[0]==="bot" && parts[1]) return openBot(parts[1]);
       openHome();
@@ -1434,6 +1481,7 @@
     });
   });
 
+  window.StudioCards.init({authJson:authJson,authUpload:authUpload});
   route();
 })();
 </script>

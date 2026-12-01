@@ -4,7 +4,7 @@ import { Check, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import ScreenHeader from "@/components/ScreenHeader";
 import Identicon from "@/components/Identicon";
-import { Aura, AURA_SWATCHES, DEFAULT_AURA } from "@/components/Aura";
+import { Aura, AURA_SWATCHES, DEFAULT_AURA, type AuraStyle } from "@/components/Aura";
 import { api } from "@/api/client";
 import { readCache, writeCache } from "@/lib/session-cache";
 import { getSetting, setSetting } from "@/lib/settings";
@@ -20,6 +20,7 @@ type Preset = { color: string; text: string };
 type Me = {
   id: string; username: string; avatar_url?: string | null; hide_online?: boolean;
   aura_color?: string | null; aura_text?: string | null; aura_presets?: Preset[];
+  aura_style?: AuraStyle; is_premium?: boolean;
 };
 
 const MAX_TEXT = 60;
@@ -31,6 +32,8 @@ export default function ProfileAura() {
   const [me, setMe] = useState<Me | null>(() => readCache<Me>("user"));
   const [color, setColor] = useState(() => me?.aura_color || "");
   const [text, setText] = useState(() => me?.aura_text || "");
+  const [auraStyle, setAuraStyle] = useState<AuraStyle>(() => me?.aura_style || "classic");
+  const [styleSupported, setStyleSupported] = useState(() => !!me && "aura_style" in me);
   const [presets, setPresets] = useState<Preset[]>(() => me?.aura_presets || []);
   const [busy, setBusy] = useState(false);
   // Анимация ауры — настройка аккаунта: сохраняем на сервере, локально — зеркало.
@@ -51,6 +54,8 @@ export default function ProfileAura() {
       setMe(m);
       setColor((c) => c || m.aura_color || "");
       setText((t) => t || m.aura_text || "");
+      setAuraStyle(m.aura_style || "classic");
+      setStyleSupported("aura_style" in m);
       setPresets(m.aura_presets || []);
       if (typeof (m as { aura_anim?: boolean }).aura_anim === "boolean") {
         const v = (m as { aura_anim?: boolean }).aura_anim!;
@@ -74,7 +79,7 @@ export default function ProfileAura() {
     }
     setBusy(true);
     try {
-      const upd = await api.updateProfile(me.id, { aura_color: c, aura_text: t, aura_presets: list });
+      const upd = await api.updateProfile(me.id, { aura_color: c, aura_text: t, ...(styleSupported ? { aura_style: auraStyle } : {}), aura_presets: list });
       writeCache("user", { ...(readCache<object>("user") || {}), ...upd });
       setPresets(list);
       toast.success(c || t ? tr("Аура сохранена") : tr("Аура по умолчанию"));
@@ -98,7 +103,7 @@ export default function ProfileAura() {
       <ScreenHeader
         title={tr("Аура")}
         right={
-          <button type="button" onClick={() => save()} disabled={busy || !me}
+          <button type="button" onClick={() => save()} disabled={busy || !me || (auraStyle !== "classic" && (!me.is_premium || !styleSupported))}
             className="px-2 h-10 text-body font-medium text-primary active:opacity-60 disabled:opacity-40">
             {busy ? tr("Сохраняю…") : tr("Готово")}
           </button>
@@ -109,9 +114,9 @@ export default function ProfileAura() {
         <div className="max-w-xl mx-auto px-4 py-4 space-y-3">
           {/* Предпросмотр: так аватар выглядит у собеседников, пока вы в сети. */}
           <section className="ui-card rounded-lg bg-surface-2 border border-border p-6 flex flex-col items-center gap-4">
-            <div className="py-3">
-              <Aura active owner={{ aura_color: shown, aura_text: text }} size={104}>
-                <Identicon id={me?.id || "?"} avatarUrl={me?.avatar_url} className="w-[104px] h-[104px] rounded-lg" />
+            <div className="pt-12 pb-4">
+              <Aura active owner={{ aura_color: shown, aura_text: text, aura_style: auraStyle }} size={104}>
+                <Identicon id={me?.id || "?"} avatarUrl={me?.avatar_url} className="w-[104px] h-[104px] rounded-full" />
               </Aura>
             </div>
             <div className="text-center min-w-0 max-w-full">
@@ -122,6 +127,35 @@ export default function ProfileAura() {
               <p className="text-caption text-subtle text-center">
                 {tr("Включён статус «Скрыт» — собеседники не видят, что вы в сети, и ауру тоже.")}
               </p>
+            )}
+          </section>
+
+          <section className="ui-card rounded-lg bg-surface-2 border border-border p-4">
+            <div className="flex items-center justify-between gap-3 mb-3">
+              <h2 className="text-small text-subtle">{tr("Стиль ауры")}</h2>
+              <span className="text-caption text-subtle">{tr("Пиксельные стили — Premium")}</span>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {(["classic", "pixel", "pixel_spark"] as const).map((option) => {
+                const locked = option !== "classic" && !me?.is_premium;
+                const label = option === "classic" ? tr("Пламя") : option === "pixel" ? tr("Пиксельный огонь") : tr("Огонь снизу");
+                return (
+                  <button key={option} type="button" aria-label={label} aria-pressed={auraStyle === option}
+                    onClick={() => setAuraStyle(option)}
+                    className={`min-h-28 rounded-md border flex flex-col items-center justify-center gap-3 transition-colors ${auraStyle === option ? "border-primary bg-primary/10" : "border-border hover:bg-surface-3"}`}>
+                    <Aura active owner={{ aura_color: shown, aura_style: option }} size={42}>
+                      <Identicon id={me?.id || "?"} avatarUrl={me?.avatar_url} className="w-[42px] h-[42px] rounded-full" />
+                    </Aura>
+                    <span className="text-small text-foreground">{label}{locked ? " · Premium" : ""}</span>
+                  </button>
+                );
+              })}
+            </div>
+            {auraStyle !== "classic" && !me?.is_premium && (
+              <p className="text-caption text-subtle mt-3">{tr("Можно примерить. Для сохранения нужен Premium.")}</p>
+            )}
+            {auraStyle !== "classic" && me?.is_premium && !styleSupported && (
+              <p className="text-caption text-subtle mt-3">{tr("Пока доступен предпросмотр. Сохранение появится после обновления сервера.")}</p>
             )}
           </section>
 

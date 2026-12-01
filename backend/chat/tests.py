@@ -62,6 +62,21 @@ class RegisterTermsTests(TestCase):
 
 
 class OwnProfileFieldsTests(TestCase):
+    def test_pixel_aura_requires_premium_and_expires_to_classic(self):
+        me = make_user("zz_test_a")
+        c = client_for(me)
+        url = f"/api/profiles/{me.id}/"
+        self.assertEqual(c.patch(url, {"aura_style": "pixel"}, format="json").status_code, 400)
+        me.premium_until = timezone.now() + timedelta(days=1)
+        me.save(update_fields=["premium_until"])
+        r = client_for(me).patch(url, {"aura_style": "pixel_spark"}, format="json")
+        self.assertEqual((r.status_code, r.data["aura_style"]), (200, "pixel_spark"))
+        self.assertEqual(Profile.objects.get(pk=me.pk).aura_style, "pixel_spark")
+        me.premium_until = timezone.now() - timedelta(days=1)
+        me.save(update_fields=["premium_until"])
+        self.assertEqual(client_for(me).get(url).data["aura_style"], "classic")
+        self.assertEqual(client_for(me).get("/api/profiles/current/").data["aura_style"], "classic")
+
     def test_private_settings_only_in_own_profile(self):
         me, other = make_user("me"), make_user("other", allow_adult=True)
         c = client_for(me)
@@ -5056,3 +5071,33 @@ class PremiumTests(TestCase):
             self.assertEqual(self.admin.role, Profile.ROLE_ADMIN)
             self.assertTrue(is_admin_profile(self.admin))
             self.assertTrue(is_premium_profile(self.admin))
+
+
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp())
+class CollectibleCardTests(TestCase):
+    def test_create_issue_and_collect_limited_series(self):
+        from pathlib import Path
+        from django.conf import settings
+        creator = make_user('zz_test_card_author')
+        recipient = make_user('zz_test_card_recipient')
+        outsider = make_user('zz_test_card_outsider')
+        ref = f'cards/{creator.id}/00000000-0000-4000-8000-000000000001.webp'
+        path = Path(settings.MEDIA_ROOT) / ref
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'uploaded image')
+        author = client_for(creator)
+        created = author.post('/api/collectibles/series/', {
+            'title': 'First Light', 'artwork_ref': ref, 'effect': 'prism',
+            'rarity': 'rare', 'accent': '#a78bfa', 'edition_size': 1,
+        }, format='json')
+        self.assertEqual(created.status_code, 201)
+        pk = created.data['id']
+        issue_url = f'/api/collectibles/series/{pk}/issue/'
+        self.assertEqual(client_for(outsider).post(issue_url, {'username': recipient.username}, format='json').status_code, 404)
+        issued = author.post(issue_url, {'username': recipient.username}, format='json')
+        self.assertEqual((issued.status_code, issued.data['serial']), (201, 1))
+        self.assertEqual(author.post(issue_url, {'username': outsider.username}, format='json').status_code, 409)
+        self.assertEqual(author.patch(f'/api/collectibles/series/{pk}/', {'title': 'Changed'}, format='json').status_code, 409)
+        cards = client_for(recipient).get('/api/collectibles/').data['cards']
+        self.assertEqual((len(cards), cards[0]['series']['title'], cards[0]['serial']), (1, 'First Light', 1))
+        self.assertEqual(client_for(outsider).get('/api/collectibles/').data['cards'], [])

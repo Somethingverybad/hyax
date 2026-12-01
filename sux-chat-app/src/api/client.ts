@@ -348,6 +348,7 @@ export interface Profile {
   terms_accepted_at?: string | null;
   /** Анимация ауры — настройка аккаунта, зеркалится в локальную aura_anim. */
   aura_anim?: boolean;
+  aura_style?: "classic" | "pixel" | "pixel_spark";
   /** Быстрая реакция (двойной тап) — настройка аккаунта, см. lib/reactions. */
   quick_reaction?: { key: string; emoji?: string; custom?: { url: string; repaint?: boolean } } | null;
   /** Язык интерфейса и переводов: ru | en | ko. */
@@ -366,6 +367,28 @@ export interface Profile {
   is_admin?: boolean;
   /** Только в своём профиле: доступ к функциям Premium (мультиаккаунт и др.). */
   is_premium?: boolean;
+}
+
+export interface CollectibleSeriesInfo {
+  id: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  artwork_url: string;
+  effect: "prism" | "foil" | "cosmos" | "frost";
+  rarity: "common" | "rare" | "epic" | "legendary";
+  accent: string;
+  edition_size: number;
+  issued_count: number;
+  creator: string | null;
+  created_at: string;
+}
+
+export interface CollectibleCardInfo {
+  id: string;
+  serial: number;
+  issued_at: string;
+  series: CollectibleSeriesInfo;
 }
 
 /** Пак звуков — карточка по ссылке /sp/<id> и список добавленных. */
@@ -2958,7 +2981,7 @@ export const api = {
   },
 
   // ===== ПРОФИЛЬ =====
-  updateProfile: async (profileId: string, data: { username?: string; bio?: string; push_preview?: boolean; notify_silent?: boolean; notify_wall?: boolean; notify_pet?: boolean; rov_enabled?: boolean; allow_adult?: boolean; ringtone?: string; hide_online?: boolean; show_last_seen?: boolean; confirm_chats?: boolean; hide_from_search?: boolean; wall_enabled?: boolean; ideabox_enabled?: boolean; saved_visibility?: "all" | "selected" | "none"; notify_sound_id?: string | null; aura_color?: string; aura_text?: string; aura_presets?: { color: string; text: string }[]; aura_anim?: boolean; quick_reaction?: { key: string; emoji?: string; custom?: { url: string; repaint?: boolean } } | null; language?: string; translate_in_default?: boolean; translate_out_default?: boolean; nav_tabs?: string[] | null; email_prompt_off?: boolean }): Promise<any> => {
+  updateProfile: async (profileId: string, data: { username?: string; bio?: string; push_preview?: boolean; notify_silent?: boolean; notify_wall?: boolean; notify_pet?: boolean; rov_enabled?: boolean; allow_adult?: boolean; ringtone?: string; hide_online?: boolean; show_last_seen?: boolean; confirm_chats?: boolean; hide_from_search?: boolean; wall_enabled?: boolean; ideabox_enabled?: boolean; saved_visibility?: "all" | "selected" | "none"; notify_sound_id?: string | null; aura_color?: string; aura_text?: string; aura_style?: "classic" | "pixel" | "pixel_spark"; aura_presets?: { color: string; text: string }[]; aura_anim?: boolean; quick_reaction?: { key: string; emoji?: string; custom?: { url: string; repaint?: boolean } } | null; language?: string; translate_in_default?: boolean; translate_out_default?: boolean; nav_tabs?: string[] | null; email_prompt_off?: boolean }): Promise<any> => {
     const res = await fetchWithAuth(`${API_URL}/profiles/${profileId}/`, {
       method: "PATCH",
       headers: authHeaders(),
@@ -2968,7 +2991,7 @@ export const api = {
       let msg = "Не удалось сохранить профиль";
       try {
         const body = await res.json();
-        msg = body.username?.[0] || body.bio?.[0] || body.aura_color?.[0] || body.error || msg;
+        msg = body.username?.[0] || body.bio?.[0] || body.aura_color?.[0] || body.aura_style?.[0] || body.error || msg;
       } catch { /* тело не JSON */ }
       throw new LError(msg);
     }
@@ -3294,6 +3317,12 @@ export const api = {
     const res = await fetchWithAuth(`${API_URL}/sounds/added/`, { method: "GET", headers: authHeaders() });
     if (!res.ok) throw new LError("Не удалось загрузить паки");
     return (await res.json()).packs || [];
+  },
+
+  listCollectibles: async (): Promise<CollectibleCardInfo[]> => {
+    const res = await fetchWithAuth(`${API_URL}/collectibles/`, { method: "GET", headers: authHeaders() });
+    if (!res.ok) throw new LError("Не удалось загрузить карточки");
+    return (await res.json()).cards || [];
   },
 
   /** Баг-репорт: multipart с описанием, скриншотом, логом и meta. */

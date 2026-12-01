@@ -1,0 +1,17 @@
+.cc-gift-backdrop{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;padding:calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));background:rgba(5,7,17,.76);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
+.cc-gift-panel{position:relative;isolation:isolate;width:min(100%,390px);max-height:100%;overflow:auto;padding:28px 20px 24px;text-align:center;border-radius:26px;color:#fff;background:radial-gradient(circle at 50% 35%,#26305a 0,#121625 48%,#0d101c 100%);border:1px solid rgba(198,213,255,.25);box-shadow:0 28px 80px rgba(0,0,0,.65);animation:cc-gift-enter .48s cubic-bezier(.2,.8,.2,1) both}
+.cc-gift-panel h2{position:relative;font-size:23px;font-weight:800;line-height:1.13;margin:9px 28px 6px}
+.cc-gift-panel p{position:relative;color:#c5c9db;font-size:13px;margin:0 0 16px}
+.cc-gift-kicker{position:relative;display:flex;align-items:center;justify-content:center;gap:6px;color:#b9dfff;font-size:12px;font-weight:900;letter-spacing:.18em}
+.cc-gift-close{position:absolute;right:13px;top:13px;z-index:5;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:rgba(255,255,255,.1);color:#fff}
+.cc-gift-rays{position:absolute;z-index:-1;inset:5% -20%;background:conic-gradient(from 0deg,transparent 0 12deg,rgba(97,180,255,.15) 16deg,transparent 27deg 43deg,rgba(185,118,255,.13) 49deg,transparent 60deg);filter:blur(13px);animation:cc-gift-spin 14s linear infinite}
+.cc-gift-spark{position:absolute;left:var(--x);top:var(--y);width:4px;height:4px;border-radius:50%;background:#c9f8ff;box-shadow:0 0 10px 3px #8bdcff;animation:cc-gift-twinkle 2s ease-in-out infinite alternate;animation-delay:calc(var(--i) * -.19s)}
+.cc-gift-reveal{position:relative;display:grid;place-items:center;animation:cc-gift-card .75s .1s cubic-bezier(.18,.75,.2,1) both}
+.cc-gift-reveal .cc-card{width:min(100%,230px)}
+.cc-gift-reveal button{font-size:12px;color:#b9dfff}
+.cc-gift-action{position:relative;width:100%;margin-top:17px;padding:13px 18px;border-radius:13px;background:linear-gradient(110deg,#83ddff,#bdadff);color:#0a1224;font-weight:800}
+@keyframes cc-gift-enter{from{opacity:0;transform:translateY(25px) scale(.92)}to{opacity:1;transform:none}}
+@keyframes cc-gift-card{from{opacity:0;transform:translateY(28px) rotateY(-26deg) scale(.75)}to{opacity:1;transform:none}}
+@keyframes cc-gift-spin{to{transform:rotate(360deg)}}
+@keyframes cc-gift-twinkle{to{opacity:.15;transform:scale(.3)}}
+@media(prefers-reduced-motion:reduce){.cc-gift-panel,.cc-gift-reveal,.cc-gift-rays,.cc-gift-spark{animation:none}}
