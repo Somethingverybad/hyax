@@ -19,7 +19,7 @@ export default function ProfileCollectibles() {
   const active = cards?.find((card) => card.id === selected);
   return (
     <div className="h-screen flex flex-col bg-background">
-      <ScreenHeader title={t("Коллекционные карточки")} />
+      <ScreenHeader title={t("Коллекция")} />
       <div className="flex-1 overflow-y-auto px-4 py-5 space-y-6">
         {error && <p className="text-small text-destructive">{error}</p>}
         {cards === null && !error && <p className="text-small text-subtle">{t("Загрузка…")}</p>}
