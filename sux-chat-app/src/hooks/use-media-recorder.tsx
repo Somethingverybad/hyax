@@ -18,6 +18,9 @@ export interface VoiceRecording {
   file: File;
   seconds: number;
   kind: RecordKind;
+  /** Видео: отзеркалить при показе (video_mirror). Запись через холст уже
+   *  отзеркалена по кускам — false; камера напрямую — фронтальная. */
+  mirror?: boolean;
 }
 
 type Facing = "user" | "environment";
@@ -92,11 +95,15 @@ async function waitMicLive(stream: MediaStream, maxMs = MIC_WAIT_MS): Promise<nu
  */
 interface CameraMix {
   stream: MediaStream;
-  setSource: (cam: MediaStream) => void;
+  setSource: (cam: MediaStream, mirror: boolean) => void;
   stop: () => void;
 }
 
-async function mixCamera(cam: MediaStream): Promise<CameraMix | null> {
+/** mirror — фронтальная камера: её кадры зеркалим прямо на холсте, как в
+ *  превью. Флаг зеркала у сообщения один на весь ролик, и при смене камеры
+ *  посреди записи один из кусков выходил отзеркаленным неправильно: начали на
+ *  фронталку и сменили на заднюю — фронтальный кусок «как с камеры», и наоборот. */
+async function mixCamera(cam: MediaStream, mirrorFirst: boolean): Promise<CameraMix | null> {
   const canvas = document.createElement("canvas");
   if (typeof canvas.captureStream !== "function") return null;
   const ctx = canvas.getContext("2d");
@@ -119,13 +126,17 @@ async function mixCamera(cam: MediaStream): Promise<CameraMix | null> {
   canvas.height = (st.height || video.videoHeight || 360) & ~1;
   let alive = true;
   let timer = 0;
+  let mirror = mirrorFirst;
   const draw = () => {
     if (!alive) return;
     const vw = video.videoWidth, vh = video.videoHeight;
     if (vw && vh && video.readyState >= 2) {
       const k = Math.max(canvas.width / vw, canvas.height / vh);
       const sw = canvas.width / k, sh = canvas.height / k;
+      ctx.save();
+      if (mirror) { ctx.translate(canvas.width, 0); ctx.scale(-1, 1); }
       ctx.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, canvas.width, canvas.height);
+      ctx.restore();
     }
     timer = window.setTimeout(draw, 1000 / 24);
   };
@@ -133,7 +144,9 @@ async function mixCamera(cam: MediaStream): Promise<CameraMix | null> {
   const out = canvas.captureStream(24);
   return {
     stream: new MediaStream([...out.getVideoTracks(), ...cam.getAudioTracks()]),
-    setSource: (s) => { void show(s); },
+    // Зеркало меняем, когда новая камера уже показывает кадры: до этого холст
+    // держит последний кадр прежней — и он не должен перевернуться.
+    setSource: (s, m) => { void show(s).then(() => { mirror = m; }); },
     stop: () => {
       alive = false;
       window.clearTimeout(timer);
@@ -238,7 +251,7 @@ export function useMediaRecorder() {
       // ходу. Не вышло собрать — пишем камеру напрямую, как раньше, без смены.
       let mix: CameraMix | null = null;
       if (kind === "video") {
-        try { mix = await mixCamera(media); } catch { mix = null; }
+        try { mix = await mixCamera(media, facing === "user"); } catch { mix = null; }
       }
       const make = (src: MediaStream) => {
         try { return new MediaRecorder(src, options); }
@@ -281,7 +294,9 @@ export function useMediaRecorder() {
           return;
         }
         const name = kindNow === "video" ? `video.${ext}` : `voice.${ext}`;
-        done?.({ file: new File([blob], name, { type }), seconds: elapsed, kind: kindNow });
+        done?.({ file: new File([blob], name, { type }), seconds: elapsed, kind: kindNow,
+          // Через холст кадры уже отзеркалены по кускам; напрямую — как раньше, по камере.
+          mirror: kindNow === "video" ? (mix ? false : facingRef.current === "user") : undefined });
       };
 
       streamRef.current = stream;
@@ -354,7 +369,7 @@ export function useMediaRecorder() {
       // Запись успела закончиться, пока камера просыпалась, — она не нужна.
       if (mixRef.current !== mix) { cam.getTracks().forEach((t) => t.stop()); return false; }
       camRef.current = cam;
-      mix.setSource(cam);
+      mix.setSource(cam, f === "user");
       facingRef.current = f;
       setFacing(f);
       setStream(cam);

@@ -688,7 +688,7 @@ const ChannelView = ({ channelId, userId, onBack, onDeleted, wall = false, onOpe
       const result = await stopRec(false);
       if (!result) return;
       setSending(true);
-      const mirror = facing === "user";
+      const mirror = result.mirror ?? facing === "user";
       temp = addPending({ video_url: URL.createObjectURL(result.file), video_duration: result.seconds, video_mirror: mirror, video_flip: noteFlip, _progress: 0 });
       await publishNote(temp, result.file, result.seconds, mirror, noteFlip);
     } catch {

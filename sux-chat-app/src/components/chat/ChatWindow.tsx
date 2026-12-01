@@ -3815,7 +3815,7 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
     // ничего не было, и голосовое выглядело неотправленным.
     const tempId = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const localUrl = URL.createObjectURL(result.file);
-    const mirror = facing === "user";
+    const mirror = result.mirror ?? facing === "user";
     const flip = noteFlipRef.current;
     // Ответ голосовым или кружком: цитата из панели ответа уходит вместе с
     // записью — раньше она просто терялась, и запись улетала обычным сообщением.
