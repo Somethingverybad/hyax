@@ -1,0 +1,205 @@
+{
+  "format": 2,
+  "species": "misa",
+  "rev": 1,
+  "limited": {
+    "edition": 100,
+    "premium": true
+  },
+  "name": {
+    "ru": "Миса-Миса",
+    "en": "Misa-Misa",
+    "ko": "미사미사"
+  },
+  "defaultName": {
+    "ru": "Миса-Миса",
+    "en": "Misa-Misa",
+    "ko": "미사미사"
+  },
+  "texts": {
+    "tap": {
+      "ru": "{name} довольна — +1 к вайбу",
+      "en": "{name} is happy — +1 vibe",
+      "ko": "{name}이(가) 기뻐해요 — 바이브 +1"
+    }
+  },
+  "canvas": [
+    200,
+    240
+  ],
+  "anchor": [
+    100,
+    200
+  ],
+  "scale": 0.3,
+  "author": "WYX",
+  "sounds": {
+    "purr": "synth:purr",
+    "tap": "synth:purr"
+  },
+  "extras": {
+    "happy": [
+      {
+        "pose": "dizzy",
+        "min": 3,
+        "max": 5,
+        "target": "any",
+        "w": 1
+      }
+    ],
+    "bored": [
+      {
+        "pose": "dizzy",
+        "min": 3,
+        "max": 5,
+        "target": "any",
+        "w": 1
+      },
+      {
+        "pose": "bury",
+        "min": 2,
+        "max": 4,
+        "target": "any",
+        "w": 1
+      }
+    ]
+  },
+  "palette": {
+    "ink": "#2A2230",
+    "hair": "#86D9BE",
+    "hair_hi": "#B4ECD9",
+    "hair_dk": "#5DB79B",
+    "skin": "#FCE3D3",
+    "blush": "#F7A8B1",
+    "ear": "#F8BCC4",
+    "hoodie": "#FFF5E8",
+    "hoodie_dk": "#EBDAC6",
+    "accent": "#2F7A63",
+    "eye": "#2A2231",
+    "glint": "#FFFFFE",
+    "mouth": "#2A2330"
+  },
+  "defaultCoat": "mint",
+  "coats": {
+    "mint": {
+      "name": {
+        "ru": "Мята",
+        "en": "Mint",
+        "ko": "민트"
+      },
+      "colors": {}
+    },
+    "cocoa": {
+      "name": {
+        "ru": "Какао",
+        "en": "Cocoa",
+        "ko": "코코아"
+      },
+      "colors": {
+        "hair": "#A9765A",
+        "hair_hi": "#C99A7E",
+        "hair_dk": "#7E5541",
+        "accent": "#C0392B",
+        "ear": "#F2B3A8"
+      }
+    },
+    "sakura": {
+      "name": {
+        "ru": "Сакура",
+        "en": "Sakura",
+        "ko": "벚꽃"
+      },
+      "colors": {
+        "hair": "#F6B3C8",
+        "hair_hi": "#FBD3DF",
+        "hair_dk": "#DD8CA6",
+        "accent": "#B3476A",
+        "hoodie": "#FFFFFF",
+        "hoodie_dk": "#EADDE3"
+      }
+    },
+    "night": {
+      "name": {
+        "ru": "Ночь",
+        "en": "Night",
+        "ko": "밤"
+      },
+      "colors": {
+        "hair": "#3E3F5C",
+        "hair_hi": "#5B5D82",
+        "hair_dk": "#2A2B40",
+        "hoodie": "#2F3045",
+        "hoodie_dk": "#24253A",
+        "accent": "#F5C842",
+        "ink": "#121218",
+        "ear": "#C98A9A"
+      }
+    },
+    "lemon": {
+      "name": {
+        "ru": "Лимон",
+        "en": "Lemon",
+        "ko": "레몬"
+      },
+      "colors": {
+        "hair": "#F7DC6F",
+        "hair_hi": "#FBEBA8",
+        "hair_dk": "#D9B941",
+        "accent": "#3D6FB6"
+      }
+    }
+  },
+  "poses": {
+    "sit": {
+      "file": "sit.json",
+      "loop": true
+    },
+    "purr": {
+      "file": "purr.json",
+      "loop": true,
+      "sound": "purr"
+    },
+    "walk": {
+      "file": "walk.json",
+      "loop": true,
+      "speed": 30,
+      "facing": "right"
+    },
+    "scratch": {
+      "file": "scratch.json",
+      "loop": true
+    },
+    "eat": {
+      "file": "eat.json",
+      "loop": true
+    },
+    "sick": {
+      "file": "sick.json",
+      "loop": true
+    },
+    "bury": {
+      "file": "bury.json",
+      "loop": true
+    },
+    "lie": {
+      "file": "lie.json",
+      "loop": true
+    },
+    "belly": {
+      "file": "belly.json",
+      "loop": true
+    },
+    "sleep": {
+      "file": "sleep.json",
+      "loop": true
+    },
+    "sad": {
+      "file": "sad.json",
+      "loop": true
+    },
+    "dizzy": {
+      "file": "dizzy.json",
+      "loop": true
+    }
+  }
+}
