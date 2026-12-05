@@ -1,6 +1,6 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, EyeOff, Loader2, Lock, Plus, X } from "lucide-react";
+import { EyeOff, Loader2, Lock, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, type StoryEdits, type StoryInfo } from "@/api/client";
 import Identicon from "@/components/Identicon";
@@ -12,6 +12,8 @@ import StoryViewer from "./StoryViewer";
 const StoryEditor = lazy(() => import("./StoryEditor"));
 const MINUTE = 60_000;
 const DEFAULT_LIFETIME = 24 * 60 * MINUTE;
+const STORY_TILE = "group flex min-w-[62px] shrink-0 touch-manipulation flex-col items-center gap-1.5 rounded-xl text-[11px] font-medium leading-4 text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary";
+const STORY_CIRCLE = "relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full transition-transform duration-150 group-active:scale-95 motion-reduce:transition-none";
 type HiddenAuthor = { id: string; username: string };
 
 function readHidden(key: string): HiddenAuthor[] {
@@ -24,13 +26,10 @@ function readHidden(key: string): HiddenAuthor[] {
 }
 
 /** Истории видны над чатами. Несколько публикаций одного автора листаются подряд. */
-export default function StoriesBar({ userId, premium, chatListRef }: {
-  userId: string; premium: boolean; chatListRef?: RefObject<HTMLElement>;
-}) {
+export default function StoriesBar({ userId, premium }: { userId: string; premium: boolean }) {
   const [stories, setStories] = useState<StoryInfo[]>([]);
   const [now, setNow] = useState(Date.now);
   const [activeStory, setActiveStory] = useState<string | null>(null);
-  const [collapsed, setCollapsed] = useState(false);
   const hiddenKey = accountKey("hidden-story-authors", userId);
   const [hidden, setHidden] = useState(() => readHidden(hiddenKey));
   const [menu, setMenu] = useState<{ kind: "hide"; author: HiddenAuthor } | { kind: "hidden" } | null>(null);
@@ -76,44 +75,6 @@ export default function StoriesBar({ userId, premium, chatListRef }: {
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
   }, [menu]);
-  useEffect(() => {
-    const viewport = chatListRef?.current?.querySelector("[data-radix-scroll-area-viewport]");
-    if (!viewport) return;
-    let touch: { x: number; y: number } | null = null;
-    let wheelDelta = 0;
-    let lastWheel = 0;
-    const onTouchStart = (event: TouchEvent) => {
-      touch = event.touches.length === 1 ? { x: event.touches[0].clientX, y: event.touches[0].clientY } : null;
-    };
-    const onTouchMove = (event: TouchEvent) => {
-      if (!touch || event.touches.length !== 1) return;
-      const { clientX: x, clientY: y } = event.touches[0];
-      const dy = y - touch.y;
-      if (Math.abs(x - touch.x) > 24 && Math.abs(x - touch.x) > Math.abs(dy)) { touch = null; return; }
-      if (Math.abs(dy) < 24) return;
-      setCollapsed(dy < 0);
-      touch = { x, y };
-    };
-    const onWheel = (event: WheelEvent) => {
-      if (event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
-      const now = performance.now();
-      const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1);
-      if (now - lastWheel > 150 || Math.sign(wheelDelta) !== Math.sign(delta)) wheelDelta = 0;
-      lastWheel = now;
-      wheelDelta += delta;
-      if (Math.abs(wheelDelta) < 24) return;
-      setCollapsed(wheelDelta > 0);
-      wheelDelta = 0;
-    };
-    viewport.addEventListener("touchstart", onTouchStart, { passive: true });
-    viewport.addEventListener("touchmove", onTouchMove, { passive: true });
-    viewport.addEventListener("wheel", onWheel, { passive: true });
-    return () => {
-      viewport.removeEventListener("touchstart", onTouchStart);
-      viewport.removeEventListener("touchmove", onTouchMove);
-      viewport.removeEventListener("wheel", onWheel);
-    };
-  }, [chatListRef]);
   const visible = useMemo(() => {
     const hiddenIds = new Set(hidden.map((item) => item.id));
     return stories.filter((item) => !hiddenIds.has(item.author_id) && Date.parse(item.expires_at) > now);
@@ -157,87 +118,74 @@ export default function StoriesBar({ userId, premium, chatListRef }: {
     catch (e) { toast.error((e as Error).message); }
   };
   return <>
-    <section aria-label={t("Истории")} className="mt-2 border-b border-border">
-      <div className="flex min-h-8 items-center justify-between gap-3">
-        <button type="button" aria-expanded={!collapsed} aria-controls="story-tray"
-          className="flex min-h-8 items-center gap-1.5 text-xs font-medium text-foreground"
-          onClick={() => setCollapsed((previous) => !previous)}>
-          {t("Истории")}
-          {collapsed && unread.size > 0 && <span className="rounded-full bg-primary/15 px-1.5 text-primary">{unread.size}</span>}
-          <ChevronDown size={15} className={`transition-transform motion-reduce:transition-none ${collapsed ? "" : "rotate-180"}`} aria-hidden />
-        </button>
-        {hidden.length > 0 && <button type="button" className="flex min-h-8 items-center gap-1.5 text-xs text-subtle" onClick={() => setMenu({ kind: "hidden" })}>
-          <EyeOff size={14} aria-hidden />{t("Скрытые")}
-        </button>}
-      </div>
-      <div id="story-tray" aria-hidden={collapsed}
-        className={`grid transition-[grid-template-rows] duration-200 motion-reduce:transition-none ${collapsed ? "grid-rows-[0fr] pointer-events-none" : "grid-rows-[1fr]"}`}>
-        <div className="min-h-0 overflow-hidden">
-          <div className="flex gap-3 overflow-x-auto px-1 py-2.5">
-            <button type="button" disabled={busy} tabIndex={collapsed ? -1 : undefined} onClick={() => {
-              if (premium) input.current?.click();
-              else toast.info(t("Доступно для премиум"));
-            }} className="min-w-[62px] shrink-0 flex flex-col items-center gap-1 text-xs text-foreground">
-              <span className="w-14 h-14 rounded-full border border-dashed border-primary flex items-center justify-center text-primary">
-                {!premium ? <Lock size={18} /> : busy ? <Loader2 className="animate-spin" /> : <Plus />}
-              </span>
-              <span>{busy ? progress === 100 ? t("Обработка…") : progress === null ? t("Загрузка…") : `${progress}%` : t("Моя история")}</span>
-              {!premium && <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[11px] text-subtle">{t("Доступно для премиум")}</span>}
-            </button>
-            {authors.map((author) => {
-              const owner = author.author_id === userId;
-              const expires = Date.parse(author.expires_at);
-              const duration = expires - Date.parse(author.created_at);
-              const remaining = expires - now;
-              const angle = 360 * Math.min(1, Math.max(0, remaining / (duration > 0 ? duration : DEFAULT_LIFETIME)));
-              const color = unread.has(author.author_id) ? "hsl(var(--primary))" : "hsl(var(--foreground) / 0.35)";
-              const minutes = Math.ceil(remaining / MINUTE);
-              const hours = Math.floor(minutes / 60);
-              const description = t("История исчезнет через {time}", {
-                time: hours > 0
-                  ? `${tn(hours, "{n} час", "{n} часа", "{n} часов")} ${minutes % 60} ${t("мин")}`
-                  : tn(minutes, "{n} минута", "{n} минуты", "{n} минут"),
-              });
-              const openMenu = () => {
-                stopPress();
-                suppressClick.current = author.author_id;
-                setMenu({ kind: "hide", author: { id: author.author_id, username: author.username } });
-              };
-              return <button key={author.author_id} type="button" tabIndex={collapsed ? -1 : undefined}
-                aria-haspopup={owner ? undefined : "dialog"}
-                aria-description={description} title={description}
-                onContextMenu={(event) => { event.preventDefault(); if (!owner) openMenu(); }}
-                onPointerDown={(event) => {
-                  suppressClick.current = null;
-                  if (owner || event.pointerType === "mouse" || !event.isPrimary || event.button !== 0) return;
-                  stopPress();
-                  press.current = { id: event.pointerId, x: event.clientX, y: event.clientY, timer: window.setTimeout(openMenu, 450) };
-                }}
-                onPointerMove={(event) => {
-                  const current = press.current;
-                  if (current?.id === event.pointerId && Math.hypot(event.clientX - current.x, event.clientY - current.y) > 10) stopPress();
-                }}
-                onPointerCancel={stopPress} onPointerUp={stopPress} onPointerLeave={stopPress}
-                onClick={() => {
-                  if (suppressClick.current === author.author_id) { suppressClick.current = null; return; }
-                  const firstUnread = visible.find((item) => item.author_id === author.author_id && !item.seen);
-                  setActiveStory(firstUnread?.id ?? visible.find((item) => item.author_id === author.author_id)?.id ?? null);
-                }}
-                className="w-[62px] shrink-0 flex flex-col items-center gap-1 text-xs text-foreground [-webkit-touch-callout:none]">
-                  <span className="relative w-14 h-14 rounded-full overflow-hidden p-[3px] flex items-center justify-center">
-                    <span aria-hidden className="absolute inset-0 pointer-events-none" style={{
-                      backgroundImage: `conic-gradient(${color} 0deg ${angle}deg, transparent ${angle}deg 360deg)`,
-                      maskImage: "radial-gradient(circle closest-side, transparent calc(100% - 2px), black calc(100% - 1.5px))",
-                      WebkitMaskImage: "radial-gradient(circle closest-side, transparent calc(100% - 2px), black calc(100% - 1.5px))",
-                    }} />
-                    <Identicon id={author.author_id} avatarUrl={author.avatar_url || undefined} className="w-full h-full !rounded-full object-cover" />
-                  </span>
-                  <span className="w-full truncate text-center">{owner ? t("Вы") : author.username}</span>
-              </button>;
-            })}
-          </div>
-        </div>
-      </div>
+    {/* Полоска занимает место обычной строки и скрывается за счёт прокрутки. */}
+    <section aria-label={t("Истории")} className="flex items-start gap-3 overflow-x-auto px-4 pb-3 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <button type="button" disabled={busy} onClick={() => {
+        if (premium) input.current?.click();
+        else toast.info(t("Доступно для премиум"));
+      }} className={STORY_TILE}>
+        <span className={`${STORY_CIRCLE} ${premium ? "bg-primary/10 text-primary" : "bg-surface-3 text-subtle"}`}>
+          {!premium ? <Lock size={18} /> : busy ? <Loader2 size={21} className="animate-spin" /> : <Plus size={23} />}
+        </span>
+        <span>{busy ? progress === 100 ? t("Обработка…") : progress === null ? t("Загрузка…") : `${progress}%` : t("Моя история")}</span>
+        {!premium && <span className="rounded-full bg-surface-3 px-2 text-[10px] text-subtle">{t("Доступно для премиум")}</span>}
+      </button>
+      {authors.map((author) => {
+        const owner = author.author_id === userId;
+        const expires = Date.parse(author.expires_at);
+        const duration = expires - Date.parse(author.created_at);
+        const remaining = expires - now;
+        const angle = 360 * Math.min(1, Math.max(0, remaining / (duration > 0 ? duration : DEFAULT_LIFETIME)));
+        const color = unread.has(author.author_id) ? "hsl(var(--primary))" : "hsl(var(--foreground) / 0.35)";
+        const minutes = Math.ceil(remaining / MINUTE);
+        const hours = Math.floor(minutes / 60);
+        const description = t("История исчезнет через {time}", {
+          time: hours > 0
+            ? `${tn(hours, "{n} час", "{n} часа", "{n} часов")} ${minutes % 60} ${t("мин")}`
+            : tn(minutes, "{n} минута", "{n} минуты", "{n} минут"),
+        });
+        const openMenu = () => {
+          stopPress();
+          suppressClick.current = author.author_id;
+          setMenu({ kind: "hide", author: { id: author.author_id, username: author.username } });
+        };
+        return <button key={author.author_id} type="button"
+          aria-haspopup={owner ? undefined : "dialog"}
+          aria-description={description} title={description}
+          onContextMenu={(event) => { event.preventDefault(); if (!owner) openMenu(); }}
+          onPointerDown={(event) => {
+            suppressClick.current = null;
+            if (owner || event.pointerType === "mouse" || !event.isPrimary || event.button !== 0) return;
+            stopPress();
+            press.current = { id: event.pointerId, x: event.clientX, y: event.clientY, timer: window.setTimeout(openMenu, 450) };
+          }}
+          onPointerMove={(event) => {
+            const current = press.current;
+            if (current?.id === event.pointerId && Math.hypot(event.clientX - current.x, event.clientY - current.y) > 10) stopPress();
+          }}
+          onPointerCancel={stopPress} onPointerUp={stopPress} onPointerLeave={stopPress}
+          onClick={() => {
+            if (suppressClick.current === author.author_id) { suppressClick.current = null; return; }
+            const firstUnread = visible.find((item) => item.author_id === author.author_id && !item.seen);
+            setActiveStory(firstUnread?.id ?? visible.find((item) => item.author_id === author.author_id)?.id ?? null);
+          }}
+          className={`${STORY_TILE} w-[62px] [-webkit-touch-callout:none]`}>
+            <span className={`${STORY_CIRCLE} p-[3px]`}>
+              <span aria-hidden className="absolute inset-0 pointer-events-none" style={{
+                backgroundImage: `conic-gradient(${color} 0deg ${angle}deg, transparent ${angle}deg 360deg)`,
+                maskImage: "radial-gradient(circle closest-side, transparent calc(100% - 2px), black calc(100% - 1.5px))",
+                WebkitMaskImage: "radial-gradient(circle closest-side, transparent calc(100% - 2px), black calc(100% - 1.5px))",
+              }} />
+              <Identicon id={author.author_id} avatarUrl={author.avatar_url || undefined} className="w-full h-full !rounded-full object-cover" />
+            </span>
+            <span className="w-full truncate text-center">{owner ? t("Вы") : author.username}</span>
+        </button>;
+      })}
+      {hidden.length > 0 && <button type="button" onClick={() => setMenu({ kind: "hidden" })}
+        className={`${STORY_TILE} w-[62px]`}>
+        <span className={`${STORY_CIRCLE} bg-surface-3 text-subtle`}><EyeOff size={19} aria-hidden /></span>
+        <span className="text-subtle">{t("Скрытые")}</span>
+      </button>}
     </section>
     {menu && createPortal(
       <div className="fixed inset-0 z-[195] flex items-end justify-center bg-black/50 md:items-center"

@@ -1082,7 +1082,6 @@ const ChatSidebar = ({
             ))}
           </div>
         )}
-        {currentUser?.allow_adult && <StoriesBar key={userId} userId={userId} premium={!!currentUser.is_premium} chatListRef={listRef} />}
         {/* Плашка обновления — под фильтрами, где до неё точно дотянуться
             (на телефоне; на компьютере она сверху окна, см. pages/Chat). */}
         {isMobileLayout && <div className="px-3 pt-2"><UpdateBanner rounded /></div>}
@@ -1109,6 +1108,7 @@ const ChatSidebar = ({
         {/* Под мини-плеер отступаем только на телефоне: на десктопе он висит
             справа над перепиской, а список от него зря уезжал вниз. */}
         <div className={mint ? "ui-chat-list" : undefined} style={{ paddingTop: mint ? `calc(${isMobileLayout ? "var(--player-h, 0px) + var(--call-h, 0px)" : "0px"} + var(--glass-h, 0px))` : isMobileLayout ? "calc(var(--player-h, 0px) + var(--call-h, 0px))" : "0px", transition: "padding-top 220ms cubic-bezier(0.32,0.72,0,1)" }}>
+          {currentUser?.allow_adult && <StoriesBar key={userId} userId={userId} premium={!!currentUser.is_premium} />}
           {/* «Долгий ящик» — идеи разработчику; доступен всем, всегда первым. */}
           {onOpenIdeabox && sections.ideabox && rowMatches(t("Долгий ящик")) && (
             <div className="relative overflow-hidden">
