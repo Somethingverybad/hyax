@@ -85,6 +85,7 @@ interface Chat {
 }
 
 interface ChatSidebarProps {
+  desktopCollapsed?: boolean;
   userId: string;
   /** Свой ник — для кнопки «Поделиться профилем» в диалоге нового чата. */
   username?: string;
@@ -169,7 +170,8 @@ if (typeof window !== "undefined") {
 }
 
 const ChatSidebar = ({ 
-  userId, 
+  userId,
+  desktopCollapsed = false,
   username,
   chats,
   onSelectChat,
@@ -199,13 +201,19 @@ const ChatSidebar = ({
   const navigateTo = useNavigate();
   const location = useLocation();
   const searchField = useRef<HTMLInputElement>(null);
+  const focusedSearchRequest = useRef<string>();
   const [composeChat, setComposeChat] = useState(false);
+  const desktopAction = desktopMint && location.pathname === "/chat"
+    ? location.state as { composeChat?: boolean; focusChatSearch?: boolean } | null
+    : null;
   useEffect(() => {
-    if (!desktopMint || location.pathname !== "/chat") return;
-    const state = location.state as { composeChat?: boolean; focusChatSearch?: boolean } | null;
-    if (state?.composeChat) setComposeChat(true);
-    if (state?.focusChatSearch) searchField.current?.focus();
-  }, [desktopMint, location.key, location.pathname, location.state]);
+    if (desktopAction?.composeChat) setComposeChat(true);
+  }, [desktopAction, location.key]);
+  useEffect(() => {
+    if (!desktopAction?.focusChatSearch || desktopCollapsed || focusedSearchRequest.current === location.key) return;
+    focusedSearchRequest.current = location.key;
+    searchField.current?.focus();
+  }, [desktopAction, desktopCollapsed, location.key]);
   const listRef = useRef<HTMLDivElement>(null);
   const storiesSlotRef = useRef<HTMLDivElement>(null);
   const storiesContentRef = useRef<HTMLDivElement>(null);

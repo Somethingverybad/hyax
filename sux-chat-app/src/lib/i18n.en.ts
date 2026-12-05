@@ -9,6 +9,8 @@ const en: Record<string, string> = {
   "Не удалось загрузить стикеры": "Could not load stickers",
   "Здесь пока нет стикеров": "No stickers here yet",
   "До {count} анимированных стикеров на историю": "Up to {count} animated stickers per story",
+  "Показать список чатов": "Show chat list",
+  "Свернуть список чатов": "Collapse chat list",
   "Развернуть истории": "Expand stories",
   "История исчезнет через {time}": "Story expires in {time}",
   "{n} час|{n} часа|{n} часов": "{n} hour|{n} hours",

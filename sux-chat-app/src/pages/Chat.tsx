@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, memo, lazy, Suspense } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, memo, lazy, Suspense } from "react";
 import { navAnim, NAV_ANIM_EVENT, NAV_STYLES, restFrame, UNDER_SHIFT, EDGE_PX, FEED_READY_EVENT, NAV_WAIT_MS, type NavAnim } from "@/lib/navAnim";
 import { ESC_BACK } from "@/lib/escape";
 import { appOnScreen, onScreenChange } from "@/lib/onScreen";
@@ -33,6 +33,7 @@ import { rovOn, rovOff, onRovState } from "@/lib/rov";
 import { ensureNotifyPermission, showDesktopNotification } from "@/lib/desktopNotify";
 import { isMutedNow, CHAT_MUTED_EVENT, type ChatMutedDetail } from "@/lib/chatMute";
 import { toast } from "sonner";
+import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { FirebaseMessaging } from '@capacitor-firebase/messaging';
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
@@ -96,9 +97,21 @@ const ChannelView = lazy(() => import("@/components/chat/ChannelView"));
 const MemoChannelView = memo(ChannelView);
 const prefetchChatChunks = () => { void import("@/components/chat/ChatWindow"); void import("@/components/chat/ChannelView"); };
 
+const SIDEBAR_COLLAPSED_KEY = "hyax:desktop-chat-sidebar-collapsed";
+function readSidebarCollapsed() {
+  try { return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1"; }
+  catch { return false; }
+}
+
 const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { savedMode?: boolean; wallMode?: boolean; screenActive?: boolean } = {}) => {
   const isMobile = useIsMobile();
   const mintDesktop = useMint() && isMobile === false;
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
+  const sidebarId = useId();
+  useEffect(() => {
+    try { localStorage.setItem(SIDEBAR_COLLAPSED_KEY, sidebarCollapsed ? "1" : "0"); }
+    catch { /* storage unavailable */ }
+  }, [sidebarCollapsed]);
   const [user, setUser] = useState<ProfileType | null>(() => readCache<ProfileType>("user"));
   useEffect(() => { prefetchChatChunks(); }, []);
   // Разделы скрыли/вернули (lib/sections) — держим свою копию профиля в
@@ -512,6 +525,11 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
   // открываем его сразу, не заставляя искать в списке. Состояние навигации
   // читаем один раз: при следующих перерисовках оно не должно перебивать выбор.
   const location = useLocation();
+  useLayoutEffect(() => {
+    if (!mintDesktop || location.pathname !== "/chat") return;
+    const action = location.state as { composeChat?: boolean; focusChatSearch?: boolean } | null;
+    if (action?.composeChat || action?.focusChatSearch) setSidebarCollapsed(false);
+  }, [mintDesktop, location.key, location.pathname, location.state]);
   const openChatFromStateRef = useRef<{ chatId: string; kind?: string; title?: string } | null>(
     (location.state as any)?.chatId ? { chatId: (location.state as any).chatId, kind: (location.state as any).kind, title: (location.state as any).title } : null);
 
@@ -1251,34 +1269,54 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
     );
   }
 
+  const desktopSidebar = (
+    <MemoSidebar
+      ideabox={ideaboxChat ? { id: ideaboxChat.id, unread: (ideaboxChat as any).unread_count || 0, avatar_url: ideaboxChat.participants?.find((p) => (p as { is_bot?: boolean }).is_bot)?.avatar_url } : null}
+      onOpenIdeabox={openIdeabox}
+      userId={user.id}
+      desktopCollapsed={mintDesktop && sidebarCollapsed && !wallMode}
+      chats={listChats}
+      onOpenWall={openWall}
+      wallSelected={isWallOpen}
+      wallNew={wall?.new_count || 0}
+      savedChatId={savedChat?.id}
+      onOpenSaved={() => { if (savedChat) { setSelectedChatId(savedChat.id); setSelectedKind("saved"); } }}
+      onSelectChat={(id, title, kind) => {
+        setSelectedChatId(id);
+        if (title) setSelectedChatTitle(title);
+        setSelectedKind(kind);
+      }}
+      selectedChatId={selectedChatId}
+      onLogout={handleLogout}
+      onOpenProfile={() => navigate("/profile")}
+      onChatDeleted={handleChatDeleted}
+      onChatCreated={handleChatCreated}
+    />
+  );
+  const toggleLabel = tr(sidebarCollapsed ? "Показать список чатов" : "Свернуть список чатов");
+
   return (
     <div className={`h-screen flex flex-col bg-background nav-rail-pad ${mintDesktop ? "wyx-desktop" : ""} ${mintDesktop && wallMode ? "wyx-desktop-wall" : ""}`}>
       <UpdateBanner />
       {termsGate}
       <div className="flex-1 flex min-h-0">
-      <MemoSidebar
-            ideabox={ideaboxChat ? { id: ideaboxChat.id, unread: (ideaboxChat as any).unread_count || 0, avatar_url: ideaboxChat.participants?.find((p) => (p as { is_bot?: boolean }).is_bot)?.avatar_url } : null}
-            onOpenIdeabox={openIdeabox}
-        userId={user.id}
-        chats={listChats}
-        onOpenWall={openWall}
-        wallSelected={isWallOpen}
-        wallNew={wall?.new_count || 0}
-        savedChatId={savedChat?.id}
-        onOpenSaved={() => { if (savedChat) { setSelectedChatId(savedChat.id); setSelectedKind("saved"); } }}
-        onSelectChat={(id, title, kind) => {
-          setSelectedChatId(id);
-          if (title) setSelectedChatTitle(title);
-          setSelectedKind(kind);
-        }}
-        selectedChatId={selectedChatId}
-        onLogout={handleLogout}
-        onOpenProfile={() => navigate("/profile")}
-        onChatDeleted={handleChatDeleted}
-        onChatCreated={handleChatCreated}
-      />
+        {mintDesktop ? (
+          <div id={sidebarId} className="wyx-chat-sidebar-panel"
+            data-collapsed={sidebarCollapsed && !wallMode}
+            aria-hidden={sidebarCollapsed && !wallMode}
+            {...(sidebarCollapsed && !wallMode ? { inert: "" as unknown as boolean } : {})}>
+            {desktopSidebar}
+          </div>
+        ) : desktopSidebar}
 
       <div className="flex-1 min-w-0 min-h-0 relative flex">
+        {mintDesktop && !wallMode && (
+          <button type="button" className="mint-pill wyx-chat-sidebar-toggle"
+            title={toggleLabel} aria-label={toggleLabel} aria-controls={sidebarId}
+            aria-expanded={!sidebarCollapsed} onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}>
+            {sidebarCollapsed ? <PanelLeftOpen size={19} aria-hidden /> : <PanelLeftClose size={19} aria-hidden />}
+          </button>
+        )}
         {/* Пул недавних чатов на десктопе: переключение между частыми чатами
             мгновенное, без пересборки DOM и перезапуска эффектов; неактивные
             видео-обои автоматически ставятся на паузу через active={false}. */}
