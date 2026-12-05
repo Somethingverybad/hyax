@@ -25,10 +25,14 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
   const videoRef = useRef<HTMLVideoElement>(null);
   const progressRef = useRef(0);
   const nextRef = useRef<() => void>(() => {});
+  const pendingTap = useRef<{ storyId: string; at: number; x: number; y: number; timer: number } | null>(null);
+  const burstTimer = useRef<number | null>(null);
   const [progress, setProgress] = useState(0);
-  const [muted, setMuted] = useState(true);
+  const [muted, setMuted] = useState(false);
   const [loading, setLoading] = useState(false);
   const [playbackError, setPlaybackError] = useState(false);
+  const [gestureRequired, setGestureRequired] = useState(false);
+  const [heartBurst, setHeartBurst] = useState<{ x: number; y: number; key: number } | null>(null);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [comments, setComments] = useState<StoryCommentInfo[]>([]);
   const [commentText, setCommentText] = useState("");
@@ -64,16 +68,27 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
   }, [commentsOpen, shareOpen, next, previous, onClose]);
 
   useEffect(() => {
+    if (pendingTap.current) window.clearTimeout(pendingTap.current.timer);
+    pendingTap.current = null;
     progressRef.current = 0;
     setProgress(0);
-    setMuted(true);
     setPlaybackError(false);
+    setGestureRequired(false);
     setLoading(story?.kind === "video");
     setCommentsOpen(false);
     setShareOpen(false);
     setComments([]);
     setCommentText("");
   }, [story?.id]);
+  useEffect(() => () => {
+    if (pendingTap.current) window.clearTimeout(pendingTap.current.timer);
+    if (burstTimer.current !== null) window.clearTimeout(burstTimer.current);
+  }, []);
+  useEffect(() => {
+    if (!commentsOpen && !shareOpen && !gestureRequired && !playbackError) return;
+    if (pendingTap.current) window.clearTimeout(pendingTap.current.timer);
+    pendingTap.current = null;
+  }, [commentsOpen, shareOpen, gestureRequired, playbackError]);
 
   useEffect(() => {
     if (!story || story.kind !== "image") return;
@@ -96,9 +111,11 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
     const video = videoRef.current;
     if (!video || story?.kind !== "video") return;
     if (paused) video.pause();
-    else video.play().catch((error) => {
+    else video.play().catch((error: DOMException) => {
+      if (videoRef.current !== video || error.name === "AbortError") return;
       applog.warn(`story video play failed id=${story.id} reason=${String(error)}`);
-      setPlaybackError(true);
+      if (error.name === "NotAllowedError") setGestureRequired(true);
+      else setPlaybackError(true);
       setLoading(false);
     });
   }, [story?.id, story?.kind, paused]);
@@ -120,14 +137,41 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
   const sequence = stories.filter((item) => item.author_id === story.author_id);
   const position = sequence.findIndex((item) => item.id === story.id);
 
-  const toggleLike = async () => {
+  const setStoryLike = async (liked: boolean) => {
+    if (pendingTap.current) window.clearTimeout(pendingTap.current.timer);
+    pendingTap.current = null;
     if (likeBusy) return;
     setLikeBusy(true);
     try {
-      const result = await api.likeStory(story.id, !story.liked_by_me);
+      const result = await api.likeStory(story.id, liked);
       onStoryChange(story.id, result);
     } catch (error) { toast.error((error as Error).message); }
     finally { setLikeBusy(false); }
+  };
+  const showHeart = (x: number, y: number) => {
+    setHeartBurst({ x, y, key: Date.now() });
+    if (burstTimer.current !== null) window.clearTimeout(burstTimer.current);
+    burstTimer.current = window.setTimeout(() => setHeartBurst(null), 650);
+  };
+  const handleTap = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (commentsOpen || shareOpen || playbackError || gestureRequired) return;
+    const now = Date.now();
+    const old = pendingTap.current;
+    if (old && old.storyId === story.id && now - old.at < 320 &&
+        Math.hypot(event.clientX - old.x, event.clientY - old.y) < 80) {
+      window.clearTimeout(old.timer);
+      pendingTap.current = null;
+      showHeart(event.clientX, event.clientY);
+      if (!story.liked_by_me) void setStoryLike(true);
+      return;
+    }
+    if (old) { window.clearTimeout(old.timer); pendingTap.current = null; }
+    const side = event.clientX < event.currentTarget.getBoundingClientRect().left + event.currentTarget.clientWidth / 2;
+    const timer = window.setTimeout(() => {
+      pendingTap.current = null;
+      if (side) previous(); else nextRef.current();
+    }, 320);
+    pendingTap.current = { storyId: story.id, at: now, x: event.clientX, y: event.clientY, timer };
   };
   const showComments = async () => {
     setCommentsOpen(true);
@@ -178,15 +222,18 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
       style={{ height: "100dvh" }}>
       {story.kind === "image" ? <img key={story.id} src={mediaUrl(story.media_url)} alt="" className="absolute inset-0 w-full h-full object-contain" />
         : <video key={story.id} ref={videoRef} src={mediaUrl(story.media_url)} autoPlay muted={muted} playsInline preload="auto"
-          onLoadedMetadata={() => setLoading(false)} onPlaying={() => { setLoading(false); setPlaybackError(false); }}
+          onLoadedMetadata={() => setLoading(false)} onPlaying={() => { setLoading(false); setPlaybackError(false); setGestureRequired(false); }}
           onWaiting={() => setLoading(true)} onEnded={next}
           onError={() => { applog.warn(`story video load failed id=${story.id} url=${story.media_url}`); setLoading(false); setPlaybackError(true); }}
           className="absolute inset-0 w-full h-full object-contain" />}
 
-      <div className="absolute inset-0 z-10 flex" aria-hidden={commentsOpen || shareOpen}>
-        <button type="button" className="w-1/2 h-full" onClick={previous} aria-label={t("Предыдущая история")} />
-        <button type="button" className="w-1/2 h-full" onClick={next} aria-label={t("Следующая история")} />
+      <div className="absolute inset-0 z-10 touch-manipulation" onClick={handleTap} role="group" aria-label={t("Тапните для перехода, дважды — для лайка")}>
+        <button type="button" className="absolute inset-y-0 left-0 w-1/2" aria-label={t("Предыдущая история")} />
+        <button type="button" className="absolute inset-y-0 right-0 w-1/2" aria-label={t("Следующая история")} />
       </div>
+      {heartBurst && <Heart key={heartBurst.key} aria-hidden fill="currentColor" strokeWidth={0}
+        className="absolute z-20 w-24 h-24 pointer-events-none text-white animate-ping drop-shadow-lg"
+        style={{ left: heartBurst.x - 48, top: heartBurst.y - 48 }} />}
 
       <header className="absolute inset-x-0 top-0 z-20 px-3 pt-[max(12px,env(safe-area-inset-top))] pb-10 bg-gradient-to-b from-black/75 to-transparent pointer-events-none">
         <div className="flex gap-1 mb-3" aria-label={t("Прогресс истории")}>
@@ -198,7 +245,8 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
           <Identicon id={story.author_id} avatarUrl={story.avatar_url || undefined} className="w-9 h-9 rounded-full object-cover" />
           <span className="font-semibold truncate flex-1 drop-shadow-sm">{story.username}</span>
           {story.kind === "video" && <button type="button" className="pointer-events-auto p-2 rounded-full bg-black/35" aria-label={muted ? t("Включить звук") : t("Выключить звук")}
-            onClick={() => setMuted((value) => !value)}>{muted ? <VolumeX size={21} /> : <Volume2 size={21} />}</button>}
+            onClick={() => { const nextMuted = !muted; if (videoRef.current) videoRef.current.muted = nextMuted; setMuted(nextMuted); }}>
+            {muted ? <VolumeX size={21} /> : <Volume2 size={21} />}</button>}
           {story.author_id === userId && <button type="button" disabled={deleting} className="pointer-events-auto p-2 rounded-full bg-black/35" aria-label={t("Удалить историю")}
             onClick={() => { setDeleting(true); void onDelete(story.id).finally(() => setDeleting(false)); }}><Trash2 size={21} /></button>}
           <button type="button" className="pointer-events-auto p-2 rounded-full bg-black/35" aria-label={t("Закрыть")} onClick={onClose}><X size={24} /></button>
@@ -206,18 +254,27 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
       </header>
 
       {loading && <div className="absolute z-20 inset-0 flex items-center justify-center pointer-events-none"><Loader2 className="w-8 h-8 animate-spin drop-shadow" /></div>}
-      {playbackError && <div className="absolute z-20 inset-0 flex flex-col items-center justify-center gap-3 bg-black/50">
+      {gestureRequired && <div className="absolute z-[15] inset-0 flex items-center justify-center bg-black/45">
+        <button type="button" className="px-5 py-3 rounded-full bg-white text-black font-medium" onClick={() => {
+          const video = videoRef.current;
+          if (!video) return;
+          video.muted = false;
+          setMuted(false);
+          void video.play().catch(() => { setGestureRequired(false); setPlaybackError(true); });
+        }}>{t("Нажмите, чтобы включить видео со звуком")}</button>
+      </div>}
+      {playbackError && <div className="absolute z-[15] inset-0 flex flex-col items-center justify-center gap-3 bg-black/50">
         <span>{t("Не удалось воспроизвести видео")}</span>
         <button type="button" className="px-4 py-2 rounded-full bg-white text-black" onClick={() => {
           const video = videoRef.current;
           if (!video) return;
-          setPlaybackError(false); setMuted(true); video.load();
+          setPlaybackError(false); video.load();
           void video.play().catch(() => setPlaybackError(true));
         }}>{t("Повторить")}</button>
       </div>}
 
       <footer className="absolute inset-x-0 bottom-0 z-20 flex items-center justify-end gap-5 px-5 pt-12 pb-[max(18px,env(safe-area-inset-bottom))] bg-gradient-to-t from-black/80 to-transparent">
-        <button type="button" disabled={likeBusy} onClick={() => void toggleLike()} aria-label={story.liked_by_me ? t("Убрать лайк") : t("Нравится")}
+        <button type="button" disabled={likeBusy} onClick={() => void setStoryLike(!story.liked_by_me)} aria-label={story.liked_by_me ? t("Убрать лайк") : t("Нравится")}
           className="min-w-11 flex flex-col items-center gap-0.5 active:scale-95"><Heart size={27} fill={story.liked_by_me ? "currentColor" : "none"} className={story.liked_by_me ? "text-rose-500" : ""} /><span className="text-xs tabular-nums">{story.likes_count || ""}</span></button>
         <button type="button" onClick={() => void showComments()} aria-label={t("Комментарии")}
           className="min-w-11 flex flex-col items-center gap-0.5 active:scale-95"><MessageCircle size={27} /><span className="text-xs tabular-nums">{story.comments_count || ""}</span></button>
