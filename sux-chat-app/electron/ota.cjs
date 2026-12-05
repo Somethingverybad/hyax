@@ -71,7 +71,7 @@ function init(opts) {
   state = readJson(stateFile()) || {};
   if (state.builtin !== builtin.build) {
     if (state.current) log('ota: новый установщик — встроенный бандл', builtin);
-    state = { builtin: builtin.build, current: null, previous: null, pending: null, trial: false, failed: [] };
+    state = { builtin: builtin.build, current: null, previous: null, pending: null, trial: false, failed: [], test: state.test === true };
   }
   state.failed = Array.isArray(state.failed) ? state.failed : [];
   if (state.trial && state.current) {
@@ -92,7 +92,10 @@ function init(opts) {
 
 /** Текущий бандл сломан: вернуться к прежнему и больше его не ставить. */
 function fail() {
-  if (state.current) state.failed = [...state.failed.filter((v) => v !== state.current.version), state.current.version].slice(-10);
+  if (state.current) {
+    const key = bundleKey(state.current);
+    state.failed = [...state.failed.filter((value) => value !== key), key].slice(-10);
+  }
   state.current = okDir(state.previous) ? state.previous : null;
   state.previous = null;
   state.trial = false;
@@ -163,49 +166,100 @@ function unzip(buf, dir) {
   }
 }
 
-let checking = false;
+const bundleKey = (bundle) => bundle.sha256 ? `${bundle.version}:${bundle.sha256}` : bundle.version;
+const sameBundle = (stored, manifest) =>
+  !!stored && stored.version === manifest.version && (!stored.sha256 || stored.sha256 === manifest.sha256);
 
-/** Есть ли новый бандл — скачать и поставить «ждёт запуска». */
-async function check() {
-  if (checking) return;
-  checking = true;
+let channelRevision = 0;
+let checking;
+
+async function manifestAt(test) {
   try {
-    const res = await net.fetch(`${BASE}manifest.json?t=${Date.now()}`, { cache: 'no-store' });
-    if (!res.ok) return;
+    const name = test ? "manifest-test.json" : "manifest.json";
+    const res = await net.fetch(`${BASE}${name}?t=${Date.now()}`, {
+      cache: "no-store", signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return null;
     const m = await res.json();
-    if (!m || typeof m.version !== 'string' || typeof m.build !== 'number' || typeof m.url !== 'string'
-        || !m.url.startsWith(BASE) || !/^[0-9a-f]{64}$/.test(m.sha256 || '')) return;
-    const cur = state.current;
-    if ((cur ? cur.version : `${builtin.version}-${builtin.build}`) === m.version) return;
-    if (state.failed.includes(m.version)) return;
-    if ((m.min_native && m.min_native.desktop || 0) > builtin.build) { log('ota: бандлу нужна сборка', m.min_native.desktop); return; }
-    if (m.build <= builtin.build) {
-      // Манифест откатили на встроенный (или установщик новее) — вернуться к нему.
-      if (cur && cur.build > m.build && !(state.pending && state.pending.builtin)) {
-        state.pending = { builtin: true, version: `${builtin.version}-${builtin.build}`, build: builtin.build, dir: DIST };
-        save();
-        log('ota: при следующем запуске — встроенный бандл');
-      }
-      return;
-    }
-    if (state.pending && state.pending.version === m.version) return;
-    const zipRes = await net.fetch(m.url);
-    if (!zipRes.ok) return;
-    const buf = Buffer.from(await zipRes.arrayBuffer());
-    if (crypto.createHash('sha256').update(buf).digest('hex') !== m.sha256) { log('ota: не сошлась sha256', m.version); return; }
-    const dir = path.join(ROOT, `${m.build}-${m.sha256.slice(0, 8)}`);
-    fs.rmSync(dir, { recursive: true, force: true });
-    unzip(buf, dir);
-    if (!fs.existsSync(path.join(dir, 'index.html'))) { fs.rmSync(dir, { recursive: true, force: true }); return; }
-    state.pending = { version: m.version, build: m.build, dir };
-    save();
-    prune();
-    log('ota: скачан', m.version, '— применится при следующем запуске');
-  } catch (e) {
-    log('ota: проверка не удалась', e);
-  } finally {
-    checking = false;
+    if (!m || typeof m.version !== "string" || !Number.isSafeInteger(m.build) || typeof m.url !== "string"
+        || !m.url.startsWith(BASE) || !/^[0-9a-f]{64}$/.test(m.sha256 || "")) return null;
+    return m;
+  } catch {
+    return null;
   }
+}
+
+/** Получить манифест выбранного канала и подготовить обновление. */
+function check() {
+  if (!state) return Promise.resolve({ ok: false, test: false, pending: false });
+  const revision = channelRevision;
+  if (checking?.revision === revision) return checking.promise;
+  const done = (ok) => ({ ok, test: state.test === true, pending: okDir(state.pending) });
+  const promise = (async () => {
+    try {
+      const [main, test] = await Promise.all([manifestAt(false), state.test === true ? manifestAt(true) : null]);
+      const m = test && (!main || test.build > main.build) ? test : main;
+      if (!m || revision !== channelRevision) return done(false);
+      const cur = state.current;
+      if (sameBundle(cur, m) || (!cur && `${builtin.version}-${builtin.build}` === m.version)) return done(true);
+      if (state.failed.includes(bundleKey(m)) || state.failed.includes(m.version)) return done(true);
+      if ((m.min_native && m.min_native.desktop || 0) > builtin.build) {
+        log("ota: бандлу нужна сборка", m.min_native.desktop);
+        return done(true);
+      }
+      if (m.build <= builtin.build) {
+        if (cur && cur.build >= m.build && !state.pending?.builtin) {
+          state.pending = { builtin: true, version: `${builtin.version}-${builtin.build}`, build: builtin.build, dir: DIST };
+          save();
+          log("ota: при следующем запуске — встроенный бандл");
+        }
+        return done(true);
+      }
+      if (sameBundle(state.pending, m)) return done(true);
+      const zipRes = await net.fetch(m.url, { signal: AbortSignal.timeout(120000) });
+      if (!zipRes.ok) return done(false);
+      const buf = Buffer.from(await zipRes.arrayBuffer());
+      if (revision !== channelRevision) return done(false);
+      if (crypto.createHash("sha256").update(buf).digest("hex") !== m.sha256) {
+        log("ota: не сошлась sha256", m.version);
+        return done(false);
+      }
+      const dir = path.join(ROOT, `${m.build}-${m.sha256.slice(0, 8)}`);
+      if (!okDir({ dir })) {
+        fs.rmSync(dir, { recursive: true, force: true });
+        try {
+          unzip(buf, dir);
+          if (!okDir({ dir })) throw new Error("нет index.html");
+        } catch (error) {
+          fs.rmSync(dir, { recursive: true, force: true });
+          throw error;
+        }
+      }
+      state.pending = { version: m.version, build: m.build, sha256: m.sha256, dir };
+      save();
+      prune();
+      log("ota: скачан", m.version, "— применится при следующем запуске");
+      return done(true);
+    } catch (error) {
+      log("ota: проверка не удалась", error);
+      return done(false);
+    } finally {
+      if (checking?.revision === revision) checking = undefined;
+    }
+  })();
+  checking = { revision, promise };
+  return promise;
+}
+
+function setTestChannel(enabled) {
+  if (!state || typeof enabled !== "boolean") return Promise.resolve({ ok: false, test: state?.test === true, pending: okDir(state?.pending) });
+  if ((state.test === true) !== enabled) {
+    state.test = enabled;
+    state.pending = null;
+    channelRevision++;
+    save();
+  }
+  return check();
 }
 
 function startChecks() {
@@ -232,8 +286,8 @@ function applyNow(win) {
  *  новый и какой встроенный. */
 function info() {
   return { ota: !!(state && okDir(state.current)), version: state && state.current ? state.current.version : null,
-           pending: !!(state && state.pending && okDir(state.pending)),
-           builtinVersion: builtin.version, builtinBuild: builtin.build };
+           pending: !!(state && state.pending && okDir(state.pending)), test: state?.test === true,
+           builtinVersion: app.getVersion(), builtinBuild: builtin.build };
 }
 
-module.exports = { init, root, watch, ready, startChecks, info, check, applyNow };
+module.exports = { init, root, watch, ready, startChecks, info, check, setTestChannel, applyNow };

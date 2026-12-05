@@ -10,7 +10,7 @@ import { useStable } from "@/lib/useStable";
 import { startCall as startCallGlobal } from "@/lib/calls";
 import { dismissChatNotifications, sweepReadNotifications } from "@/lib/chatNotifications";
 import { readCache, writeCache, clearSessionCache } from "@/lib/session-cache";
-import BottomNav from "@/components/BottomNav";
+import BottomNav, { QuickChats } from "@/components/BottomNav";
 import { useMint } from "@/themes/mint";
 import EmailPrompt from "@/components/EmailPrompt";
 import { applog } from "@/lib/applog";
@@ -42,6 +42,8 @@ import logo from "@/assets/logo.png";
 interface ChatType {
   id: string;
   name?: string;
+  kind?: string;
+  avatar_url?: string | null;
   is_group?: boolean;
   // Даты чата из API бывают не у всех видов (Стена, «Избранное») — необязательные.
   created_at?: string;
@@ -1301,11 +1303,19 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
       {termsGate}
       <div className="flex-1 flex min-h-0">
         {mintDesktop ? (
-          <div id={sidebarId} className="wyx-chat-sidebar-panel"
-            data-collapsed={sidebarCollapsed && !wallMode}
-            aria-hidden={sidebarCollapsed && !wallMode}
-            {...(sidebarCollapsed && !wallMode ? { inert: "" as unknown as boolean } : {})}>
-            {desktopSidebar}
+          <div className="wyx-chat-sidebar-panel" data-collapsed={sidebarCollapsed && !wallMode}>
+            {sidebarCollapsed && !wallMode && <QuickChats compact
+              chats={sortChats(listChats)} userId={user.id} selectedId={selectedChatId}
+              onSelect={(chatId, title, kind) => {
+                if (savedMode) navigate("/chat", { state: { chatId, title, kind } });
+                else selectChat(chatId, title, kind);
+              }}
+              onSearch={() => navigate("/chat", { state: { focusChatSearch: true } })} />}
+            <div id={sidebarId} className="wyx-chat-sidebar-full"
+              aria-hidden={sidebarCollapsed && !wallMode}
+              {...(sidebarCollapsed && !wallMode ? { inert: "" as unknown as boolean } : {})}>
+              {desktopSidebar}
+            </div>
           </div>
         ) : desktopSidebar}
 

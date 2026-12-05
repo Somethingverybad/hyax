@@ -3,7 +3,7 @@ import { Capacitor } from "@capacitor/core";
 import { writeClipboard } from "@/lib/clipboard";
 import { App } from "@capacitor/app";
 import { APP_VERSION, APP_BUILD } from "@/lib/appVersion";
-import { otaApplyNow, otaCheck, otaEnabled, otaInfo, otaPending, otaTestChannel, setOtaTestChannel } from "@/lib/ota";
+import { canChooseOtaChannel, otaApplyNow, otaCheck, otaCheckNow, otaEnabled, otaInfo, otaPending, otaReadTestChannel, otaTestChannel, setOtaTestChannel } from "@/lib/ota";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, mediaUrl, type NotificationSoundInfo } from "@/api/client";
@@ -201,8 +201,33 @@ const ProfilePage = () => {
   // Скачан новый интерфейс, ещё не применён — «Обновить сейчас».
   const [otaReady, setOtaReady] = useState(false);
   const [otaApplying, setOtaApplying] = useState(false);
-  // Админ: получать новый интерфейс раньше всех (тестовый канал по воздуху).
   const [otaTest, setOtaTest] = useState(otaTestChannel);
+  const [otaChecking, setOtaChecking] = useState(false);
+  const otaCheckingRef = useRef(false);
+  const chooseOtaChannel = canChooseOtaChannel();
+  const checkBuild = async (nextChannel?: boolean) => {
+    if (otaCheckingRef.current || checking) return;
+    if (!otaEnabled() && !window.electronAPI) {
+      await checkUpdates();
+      return;
+    }
+    otaCheckingRef.current = true;
+    setOtaChecking(true);
+    try {
+      const result = typeof nextChannel === "boolean" ? await setOtaTestChannel(nextChannel) : await otaCheckNow();
+      setOtaTest(result.test);
+      setOtaReady(result.pending);
+      if (!result.ok) toast.error(t("Не удалось проверить обновления"));
+      else if (result.pending) toast.success(t("Обновление скачано. Можно установить сейчас"));
+      else if (result.needsDesktopUpdate) toast(t("Доступно обновление. Перезапустите приложение, чтобы начать загрузку"));
+      else toast.success(t("Установлена последняя версия"));
+    } catch {
+      toast.error(t("Не удалось проверить обновления"));
+    } finally {
+      otaCheckingRef.current = false;
+      setOtaChecking(false);
+    }
+  };
   useEffect(() => {
     const check = () => void otaPending().then(setOtaReady);
     check();
@@ -218,6 +243,7 @@ const ProfilePage = () => {
   useEffect(() => {
     // «По воздуху» — и на компьютере (electron/ota.cjs), не только на телефоне.
     void otaInfo().then((i) => setViaOta(!!i?.ota));
+    void otaReadTestChannel().then(setOtaTest);
     if (!Capacitor.isNativePlatform()) return;
     App.getInfo().then((i) => setNativeBuild(i.build)).catch(() => {});
   }, []);
@@ -597,6 +623,16 @@ const ProfilePage = () => {
               value={checking ? t("Проверяю…") : APP_VERSION}
               onClick={checkUpdates}
             />
+            {chooseOtaChannel && (
+              <SettingsRow
+                icon={CloudDownload}
+                label={t("Тестовый канал обновлений")}
+                hint={otaTest ? t("Новый интерфейс приходит сюда раньше, чем остальным") : t("Обновления — вместе со всеми")}
+                trailing={<input type="checkbox" className="w-5 h-5 accent-primary shrink-0"
+                  aria-label={t("Тестовый канал обновлений")} checked={otaTest} disabled={otaChecking}
+                  onChange={(event) => void checkBuild(event.target.checked)} />}
+              />
+            )}
             <SettingsRow
               icon={Bug}
               label={t("Сообщить о проблеме")}
@@ -642,27 +678,6 @@ const ProfilePage = () => {
                 hint={t("«Подмигнуть», «обнять»… — добавить, поправить, 18+")}
                 onClick={() => navigate("/profile/actions")}
               />
-              {/* Только телефон: компьютер берёт обновления своим main-процессом. */}
-              {otaEnabled() && (
-                <SettingsRow
-                  icon={CloudDownload}
-                  label={t("Тестовый канал обновлений")}
-                  hint={otaTest ? t("Новый интерфейс приходит сюда раньше, чем остальным") : t("Обновления — вместе со всеми")}
-                  trailing={
-                    <input
-                      type="checkbox"
-                      className="w-5 h-5 accent-primary shrink-0"
-                      aria-label={t("Тестовый канал обновлений")}
-                      checked={otaTest}
-                      onChange={(e) => {
-                        const on = e.target.checked;
-                        setOtaTest(on);
-                        void setOtaTestChannel(on).then(() => otaPending().then(setOtaReady));
-                      }}
-                    />
-                  }
-                />
-              )}
             </SettingsCard>
           )}
 
@@ -677,8 +692,12 @@ const ProfilePage = () => {
               всех платформах (число коммитов); у iOS свой счётчик в TestFlight,
               его показываем рядом, если он отличается. */}
           <div className="shrink-0 mt-auto pt-4 text-center text-caption text-subtle select-text">
-            {t("WYX {version} · сборка {build}", { version: APP_VERSION, build: APP_BUILD })}
-            {nativeBuild && nativeBuild !== APP_BUILD ? ` · ${platformLabel} ${nativeBuild}` : ""}
+            <button type="button" onClick={() => void checkBuild()} disabled={otaChecking || checking}
+              aria-label={t("Проверить обновления")} title={t("Проверить обновления")}
+              className="min-h-8 rounded-md px-2 underline decoration-dotted underline-offset-4 active:text-primary disabled:opacity-60">
+              {otaChecking ? t("Проверяю…") : t("WYX {version} · сборка {build}", { version: APP_VERSION, build: APP_BUILD })}
+              {!otaChecking && nativeBuild && nativeBuild !== APP_BUILD ? ` · ${platformLabel} ${nativeBuild}` : ""}
+            </button>
             {/* Интерфейс пришёл по воздуху (OTA) — облачко, подпись — при наведении. */}
             {viaOta && !otaReady && (
               <span className="inline-flex align-[-2px] ml-1.5" title={t("Обновлено по воздуху (OTA)")} aria-label={t("Обновлено по воздуху (OTA)")} role="img">

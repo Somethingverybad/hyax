@@ -172,7 +172,37 @@ const prefetchTab = (to: string) => {
 
 const RAIL_ROUTES = new Set(["/chat", "/saved", "/wall", "/music", "/profile"]);
 
-/** Широкое окно: те же вкладки столбиком у левого края, сверху вниз. */
+type QuickChat = Pick<Chat, "id" | "kind" | "name" | "is_group" | "avatar_url"> & {
+  participants?: Pick<Profile, "id" | "username" | "avatar_url">[];
+  unread_count?: number;
+};
+
+export function QuickChats({ chats, userId, selectedId, onSelect, onSearch, compact = false }: {
+  chats: QuickChat[];
+  userId?: string;
+  selectedId?: string | null;
+  onSelect: (id: string, title: string, kind?: string) => void;
+  onSearch: () => void;
+  compact?: boolean;
+}) {
+  const available = chats.filter((chat) => !["system", "ideabox", "saved", "wall"].includes(chat.kind || ""));
+  return <nav className={cn("wyx-quick-chats", compact && "wyx-quick-chats-inline")} aria-label={t("Чаты")}>
+    <button type="button" className="mint-lime wyx-quick-search" title={t("Поиск чатов")} aria-label={t("Поиск чатов")}
+      onClick={onSearch}><Search size={20} /></button>
+    {(compact ? available : available.slice(0, 5)).map((chat) => {
+      const peer = chat.is_group ? undefined : chat.participants?.find((profile) => profile.id !== userId);
+      const name = chat.name || peer?.username || t("Чат");
+      return <button key={chat.id} type="button" title={name} aria-label={name}
+        aria-current={selectedId === chat.id ? "true" : undefined}
+        onClick={() => onSelect(chat.id, name, chat.kind)}>
+        <Identicon id={peer?.id || chat.id} avatarUrl={peer?.avatar_url || chat.avatar_url} className="size-full object-cover" />
+        {!!chat.unread_count && chat.id !== selectedId && <span className="wyx-quick-unread"
+          aria-label={t("Непрочитанные")}>{chat.unread_count > 99 ? "99+" : chat.unread_count}</span>}
+      </button>;
+    })}
+  </nav>;
+}
+
 const DesktopQuickChats = () => {
   const navigate = useNavigate();
   const [chats, setChats] = useState(() => readCache<Chat[]>("chats") || []);
@@ -187,19 +217,9 @@ const DesktopQuickChats = () => {
       window.removeEventListener("hyax:sections", refresh);
     };
   }, []);
-  const recent = chats.filter((chat) => chat.kind !== "system" && chat.kind !== "saved").slice(0, 5);
-  return <nav className="wyx-quick-chats" aria-label={t("Чаты")}>
-    <button type="button" className="mint-lime wyx-quick-search" title={t("Поиск чатов")} aria-label={t("Поиск чатов")}
-      onClick={() => navigate("/chat", { state: { focusChatSearch: true } })}><Search size={20} /></button>
-    {recent.map((chat) => {
-      const peer = chat.is_group ? undefined : chat.participants?.find((profile) => profile.id !== me);
-      const name = chat.name || peer?.username || t("Чат");
-      return <button key={chat.id} type="button" title={name} aria-label={name}
-        onClick={() => navigate("/chat", { state: { chatId: chat.id, kind: chat.kind, title: name } })}>
-        <Identicon id={peer?.id || chat.id} avatarUrl={peer?.avatar_url || chat.avatar_url} className="size-full object-cover" />
-      </button>;
-    })}
-  </nav>;
+  return <QuickChats chats={chats} userId={me}
+    onSearch={() => navigate("/chat", { state: { focusChatSearch: true } })}
+    onSelect={(chatId, title, kind) => navigate("/chat", { state: { chatId, kind, title } })} />;
 };
 
 const NavRail = ({ mint }: { mint: boolean }) => {

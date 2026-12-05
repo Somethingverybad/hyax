@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Обновление веб-части по воздуху (electron/ota.cjs): «жив» и сведения.
   otaReady: () => ipcRenderer.send('ota-ready'),
   otaInfo: () => ipcRenderer.invoke('ota-info'),
+  otaCheck: () => ipcRenderer.invoke('ota-check'),
+  otaSetTestChannel: (enabled) => ipcRenderer.invoke('ota-test-channel', enabled),
   // Применить скачанный бандл сейчас (перезагрузка окна, без перезапуска).
   otaApply: () => ipcRenderer.invoke('ota-apply'),
   // Аварийный отчёт из меню оболочки (electron/report.cjs): журнал оболочки и

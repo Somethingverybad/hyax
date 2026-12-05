@@ -11,6 +11,8 @@ const en: Record<string, string> = {
   "До {count} анимированных стикеров на историю": "Up to {count} animated stickers per story",
   "Показать список чатов": "Show chat list",
   "Свернуть список чатов": "Collapse chat list",
+  "Обновление скачано. Можно установить сейчас": "Update downloaded. You can install it now",
+  "Доступно обновление. Перезапустите приложение, чтобы начать загрузку": "An update is available. Restart the app to start downloading",
   "Развернуть истории": "Expand stories",
   "История исчезнет через {time}": "Story expires in {time}",
   "{n} час|{n} часа|{n} часов": "{n} hour|{n} hours",

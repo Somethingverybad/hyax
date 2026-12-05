@@ -38,9 +38,9 @@ import { playerState } from "@/lib/player";
 const BASE = "https://storage.yandexcloud.net/hyax-public/ota/";
 /** Канал, зашитый в сборку: отладочные (VITE_OTA_CHANNEL=test) читают свой манифест. */
 const BUILT_CHANNEL = (import.meta.env.VITE_OTA_CHANNEL as string | undefined) || "";
-/** Тестовый канал на обычной сборке (TestFlight, APK) — флажок админа в
- *  профиле: новый интерфейс приходит ему раньше всех (ota-publish --channel test). */
+/** Тестовый канал на телефоне выбирается в профиле. */
 const TEST_CHANNEL_KEY = "hyax:ota-test-channel";
+let mobileChannelRevision = 0;
 const manifestUrl = (channel: string) => `${BASE}${channel ? `manifest-${channel}` : "manifest"}.json`;
 
 /** Версия этого бандла — так он зовётся у плагина и в манифесте. */
@@ -79,10 +79,19 @@ export const otaTestChannel = () => {
 };
 /** Флажок «Тестовый канал обновлений»: сразу проверить. Выключили — при
  *  проверке вернётся общий бандл, даже если он старее тестового. */
-export function setOtaTestChannel(on: boolean): Promise<void> {
+export async function setOtaTestChannel(on: boolean): Promise<OtaCheckResult> {
+  const desktop = desktopOta();
+  if (desktop?.otaSetTestChannel) {
+    const result = await desktop.otaSetTestChannel(on).catch(() => null);
+    return result || { ok: false, pending: await otaPending(), test: await otaReadTestChannel() };
+  }
+  if (otaTestChannel() !== on) {
+    mobileChannelRevision++;
+    write(PENDING_KEY, null);
+  }
   write(TEST_CHANNEL_KEY, on);
   applog.info(`ota: тестовый канал ${on ? "включён" : "выключен"}`);
-  return otaCheck(true);
+  return otaCheckNow();
 }
 
 const read = <T,>(key: string): T | null => {
@@ -171,7 +180,7 @@ async function builtinBuild(native: number): Promise<number> {
 async function fetchManifest(): Promise<Manifest | null> {
   if (!otaTestChannel()) return fetchManifestAt(manifestUrl(""));
   const [test, main] = await Promise.all([fetchManifestAt(manifestUrl("test")), fetchManifestAt(manifestUrl(""))]);
-  if (test && main) return test.build >= main.build ? test : main;
+  if (test && main) return test.build > main.build ? test : main;
   return test || main;
 }
 
@@ -192,52 +201,59 @@ async function fetchManifestAt(url: string): Promise<Manifest | null> {
   }
 }
 
-let checking = false;
+let checking: { revision: number; result: Promise<boolean> } | undefined;
 
 /** Есть ли новый бандл — скачать; применится при следующем запуске. */
-export async function otaCheck(force = false): Promise<void> {
-  if (!otaEnabled() || checking) return;
+export function otaCheck(force = false): Promise<boolean> {
+  if (!otaEnabled()) return Promise.resolve(false);
+  const revision = mobileChannelRevision;
+  if (checking?.revision === revision) return checking.result;
   const last = read<number>(CHECKED_KEY) || 0;
-  if (!force && Date.now() - last < CHECK_EVERY) return;
-  checking = true;
-  try {
-    write(CHECKED_KEY, Date.now());
-    const m = await fetchManifest();
-    if (!m || m.version === BUNDLE_VERSION) return;
-    if ((read<string[]>(FAILED_KEY) || []).includes(m.version)) return;
-    const platform = Capacitor.getPlatform() as "ios" | "android";
-    const native = await nativeBuild();
-    const need = m.min_native?.[platform] || 0;
-    if (!native || native < need) {
-      applog.info(`ota: ${m.version} ждёт сборку ${need}, у нас ${native}`);
-      return;
-    }
-    // Встроенный бандл не старее манифеста — значит, сборку обновили из
-    // магазина, а манифест ещё старый, или манифест откатили на встроенный.
-    // Откат на прошлый бандл (манифест указал на него) — можно, если он новее
-    // встроенного.
-    const builtin = await builtinBuild(native);
-    if (m.build <= builtin) {
-      const running = parseInt(APP_BUILD, 10) || 0;
-      if (running > builtin && running > m.build && read<Pending>(PENDING_KEY)?.id !== "builtin") {
-        write(PENDING_KEY, { id: "builtin", version: m.version, build: builtin });
-        applog.info(`ota: манифест откатили — при следующем запуске встроенный бандл ${builtin}`);
+  if (!force && Date.now() - last < CHECK_EVERY) return Promise.resolve(true);
+
+  const result = (async () => {
+    try {
+      write(CHECKED_KEY, Date.now());
+      const m = await fetchManifest();
+      if (!m || revision !== mobileChannelRevision) return false;
+      if (m.version === BUNDLE_VERSION || (read<string[]>(FAILED_KEY) || []).includes(m.version)) return true;
+      const platform = Capacitor.getPlatform() as "ios" | "android";
+      const native = await nativeBuild();
+      const need = m.min_native?.[platform] || 0;
+      if (!native || native < need) {
+        applog.info(`ota: ${m.version} ждёт сборку ${need}, у нас ${native}`);
+        return true;
       }
-      return;
+      const builtin = await builtinBuild(native);
+      if (revision !== mobileChannelRevision) return false;
+      if (m.build <= builtin) {
+        const running = parseInt(APP_BUILD, 10) || 0;
+        if (running > builtin && running > m.build && read<Pending>(PENDING_KEY)?.id !== "builtin") {
+          write(PENDING_KEY, { id: "builtin", version: m.version, build: builtin });
+          window.dispatchEvent(new Event("hyax:ota-pending"));
+          applog.info(`ota: манифест откатили — при следующем запуске встроенный бандл ${builtin}`);
+        }
+        return true;
+      }
+      if (read<Pending>(PENDING_KEY)?.version === m.version) return true;
+      const have = (await CapacitorUpdater.list().catch(() => ({ bundles: [] }))).bundles
+        .find((b) => b.version === m.version && b.checksum === m.sha256 && b.status !== "error" && b.status !== "deleted");
+      if (revision !== mobileChannelRevision) return false;
+      const bundle = have || await CapacitorUpdater.download({ url: m.url, version: m.version, checksum: m.sha256 });
+      if (revision !== mobileChannelRevision) return false;
+      write(PENDING_KEY, { id: bundle.id, version: m.version, build: m.build });
+      applog.info(`ota: скачан ${m.version}`);
+      window.dispatchEvent(new Event("hyax:ota-pending"));
+      return true;
+    } catch (error) {
+      applog.warn(`ota: проверка не удалась: ${(error as Error)?.message || error}`);
+      return false;
+    } finally {
+      if (checking?.revision === revision) checking = undefined;
     }
-    if (read<Pending>(PENDING_KEY)?.version === m.version) return;
-    // Уже скачан раньше (например, проверка оборвалась после загрузки).
-    const have = (await CapacitorUpdater.list().catch(() => ({ bundles: [] }))).bundles
-      .find((b) => b.version === m.version && b.status !== "error" && b.status !== "deleted");
-    const bundle = have || await CapacitorUpdater.download({ url: m.url, version: m.version, checksum: m.sha256 });
-    write(PENDING_KEY, { id: bundle.id, version: m.version, build: m.build });
-    applog.info(`ota: скачан ${m.version}`);
-    window.dispatchEvent(new Event("hyax:ota-pending"));
-  } catch (e) {
-    applog.warn(`ota: проверка не удалась: ${(e as Error)?.message || e}`);
-  } finally {
-    checking = false;
-  }
+  })();
+  checking = { revision, result };
+  return result;
 }
 
 /** Проверять после каждого запуска и при возврате в приложение (не чаще
@@ -266,11 +282,40 @@ export async function otaInfo(): Promise<{ ota: boolean; native: string } | null
 
 // ---- Применить на лету ----
 
+type OtaCheckResult = { ok: boolean; pending: boolean; test: boolean; needsDesktopUpdate?: boolean };
 type DesktopOta = {
-  otaInfo?: () => Promise<{ ota: boolean; pending?: boolean; builtinBuild: number } | null>;
+  otaInfo?: () => Promise<{ ota: boolean; pending?: boolean; builtinBuild: number; test?: boolean } | null>;
   otaApply?: () => Promise<boolean>;
+  otaCheck?: () => Promise<OtaCheckResult | null>;
+  otaSetTestChannel?: (on: boolean) => Promise<OtaCheckResult | null>;
 };
 const desktopOta = () => (window as { electronAPI?: DesktopOta }).electronAPI;
+
+export const canChooseOtaChannel = () => otaEnabled() || !!desktopOta()?.otaSetTestChannel;
+
+export async function otaReadTestChannel() {
+  const desktop = desktopOta();
+  return desktop?.otaSetTestChannel ? !!(await desktop.otaInfo?.().catch(() => null))?.test : otaTestChannel();
+}
+
+export async function otaCheckNow(): Promise<OtaCheckResult> {
+  const desktop = desktopOta();
+  if (desktop?.otaCheck) {
+    const result = await desktop.otaCheck().catch(() => null);
+    return result || { ok: false, pending: await otaPending(), test: await otaReadTestChannel() };
+  }
+  if (desktop?.otaInfo) {
+    const pending = await otaPending();
+    if (pending) return { ok: true, pending, test: false };
+    const manifest = await fetchManifestAt(manifestUrl(""));
+    return {
+      ok: !!manifest, pending: false, test: false,
+      needsDesktopUpdate: !!manifest && manifest.build > (Number(APP_BUILD) || 0),
+    };
+  }
+  const ok = await otaCheck(true);
+  return { ok, pending: await otaPending(), test: otaTestChannel() };
+}
 
 /** Скачан ли новый бандл, который ещё не применён. */
 export async function otaPending(): Promise<boolean> {
