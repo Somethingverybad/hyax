@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Search } from "lucide-react";
 import { api, type Chat, type Profile } from "@/api/client";
@@ -21,6 +21,17 @@ type QuickChat = Pick<Chat, "id" | "kind" | "name" | "is_group" | "avatar_url"> 
   created_at?: string;
 };
 type QuickPeer = NonNullable<QuickChat["participants"]>[number];
+const railScroll = new Map<string, number>();
+
+export const updateQuickChatPresence = <T extends QuickChat>(chats: T[], id: string, online: boolean): T[] => {
+  let changed = false;
+  const updated = chats.map((chat) => {
+    if (!chat.participants?.some((peer) => peer.id === id && peer.is_online !== online)) return chat;
+    changed = true;
+    return { ...chat, participants: chat.participants.map((peer) => peer.id === id ? { ...peer, is_online: online } : peer) } as T;
+  });
+  return changed ? updated : chats;
+};
 
 export const sortQuickChats = <T extends QuickChat>(chats: T[]): T[] => {
   const time = (value?: string | null) => value ? Date.parse(value) || 0 : 0;
@@ -49,7 +60,17 @@ export function QuickChats({ chats, userId, selectedId, onSelect, onSearch, comp
   compact?: boolean;
 }) {
   const available = chats.filter((chat) => !["saved", "wall"].includes(chat.kind || ""));
-  return <nav className={cn("wyx-quick-chats", compact && "wyx-quick-chats-inline")} aria-label={t("Чаты")}>
+  const rail = useRef<HTMLElement>(null);
+  const restored = useRef<{ userId?: string; done: boolean }>({ userId, done: false });
+  useLayoutEffect(() => {
+    if (restored.current.userId !== userId) restored.current = { userId, done: false };
+    if (!restored.current.done && available.length && rail.current) {
+      rail.current.scrollTop = railScroll.get(userId ?? "") ?? 0;
+      restored.current.done = true;
+    }
+  }, [userId, available.length]);
+  return <nav ref={rail} onScroll={(event) => railScroll.set(userId ?? "", event.currentTarget.scrollTop)}
+    className={cn("wyx-quick-chats", compact && "wyx-quick-chats-inline")} aria-label={t("Чаты")}>
     <button type="button" className="mint-lime wyx-quick-search" title={t("Поиск чатов")} aria-label={t("Поиск чатов")}
       onClick={onSearch}><Search size={20} /></button>
     {available.map((chat) => {
@@ -87,14 +108,12 @@ export function DesktopQuickChats() {
       })));
     }).catch(() => {});
     fromCache();
-    refresh();
+    if (!readCache<Chat[]>("chats")?.length) refresh();
     const offSocket = onUserMessage((message) => {
       if (message?.data?.type === "presence") {
         const id = String(message.data.profile_id);
         const online = !!message.data.online;
-        setChats((old) => old.map((chat) => chat.participants?.some((peer) => peer.id === id)
-          ? { ...chat, participants: chat.participants.map((peer) => peer.id === id ? { ...peer, is_online: online } : peer) }
-          : chat));
+        setChats((old) => updateQuickChatPresence(old, id, online));
       } else if (["new_message", "chat_request"].includes(message?.data?.type || "")) {
         window.clearTimeout(refreshTimer);
         refreshTimer = window.setTimeout(refresh, 200);

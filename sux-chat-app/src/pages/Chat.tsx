@@ -13,7 +13,7 @@ import { dismissChatNotifications, sweepReadNotifications } from "@/lib/chatNoti
 import { readCache, writeCache, clearSessionCache } from "@/lib/session-cache";
 import { hasPremiumProfile } from "@/lib/accounts";
 import BottomNav from "@/components/BottomNav";
-import { QuickChats, sortQuickChats } from "@/components/chat/QuickChatRail";
+import { QuickChats, sortQuickChats, updateQuickChatPresence } from "@/components/chat/QuickChatRail";
 import { useMint } from "@/themes/mint";
 import EmailPrompt from "@/components/EmailPrompt";
 import { applog } from "@/lib/applog";
@@ -882,10 +882,12 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
         // статус читают и список, и шапка переписки.
         const pid = String(msg.data.profile_id);
         const online = !!msg.data.online;
-        setChats((prev) => prev.map((c) =>
-          c.participants?.some((p) => p.id === pid && p.is_online !== online)
-            ? { ...c, participants: c.participants.map((p) => (p.id === pid ? { ...p, is_online: online } : p)) }
-            : c));
+        const cached = readCache<ChatType[]>("chats");
+        if (cached) {
+          const next = updateQuickChatPresence(cached, pid, online);
+          if (next !== cached) writeCache("chats", next);
+        }
+        setChats((prev) => updateQuickChatPresence(prev, pid, online));
       } else if (msg?.data?.type === "wall_ban") {
         // Админ запретил (или снова разрешил) писать на Стену — экран
         // Стены переключается сразу, без перезахода.
