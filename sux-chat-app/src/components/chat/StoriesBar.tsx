@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { api, mediaUrl, type StoryInfo } from "@/api/client";
 import Identicon from "@/components/Identicon";
 import { t } from "@/lib/i18n";
+import { applog } from "@/lib/applog";
 
 /** Истории видны над чатами. Несколько публикаций одного автора листаются подряд. */
 export default function StoriesBar({ userId, premium }: { userId: string; premium: boolean }) {
@@ -14,7 +15,10 @@ export default function StoriesBar({ userId, premium }: { userId: string; premiu
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
 
-  const refresh = () => { void api.getStories().then(setStories).catch(() => {}); };
+  const refresh = () => { void api.getStories().then((items) => {
+    setStories(items);
+    applog.info(`stories loaded count=${items.length}`);
+  }).catch((error) => applog.warn(`stories load failed: ${(error as Error).message}`)); };
   useEffect(() => {
     refresh();
     const timer = window.setInterval(refresh, 60_000);

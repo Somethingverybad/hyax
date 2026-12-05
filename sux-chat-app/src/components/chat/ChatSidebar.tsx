@@ -1075,7 +1075,6 @@ const ChatSidebar = ({
       </div>
 
       {/* Индикатор жеста «потянуть вниз»: следует за пальцем, страницу не двигает */}
-      <StoriesBar userId={userId} premium={!!currentUser?.is_premium} />
       <div
         className="relative z-10 flex items-center justify-center overflow-hidden shrink-0"
         style={{
@@ -1096,6 +1095,7 @@ const ChatSidebar = ({
         {/* Под мини-плеер отступаем только на телефоне: на десктопе он висит
             справа над перепиской, а список от него зря уезжал вниз. */}
         <div className={mint ? "ui-chat-list" : undefined} style={{ paddingTop: mint ? `calc(${isMobileLayout ? "var(--player-h, 0px) + var(--call-h, 0px)" : "0px"} + var(--glass-h, 0px))` : isMobileLayout ? "calc(var(--player-h, 0px) + var(--call-h, 0px))" : "0px", transition: "padding-top 220ms cubic-bezier(0.32,0.72,0,1)" }}>
+          <StoriesBar userId={userId} premium={!!currentUser?.is_premium} />
           {/* «Долгий ящик» — идеи разработчику; доступен всем, всегда первым. */}
           {onOpenIdeabox && sections.ideabox && rowMatches(t("Долгий ящик")) && (
             <div className="relative overflow-hidden">
