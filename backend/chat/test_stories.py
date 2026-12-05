@@ -10,7 +10,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from .models import Block, Chat, ChatParticipant, Profile, Story, StoryComment, StoryLike
+from .models import Block, Chat, ChatParticipant, Message, Profile, Story, StoryComment, StoryLike
 
 
 def user(name, premium=False, allow_adult=True):
@@ -32,6 +32,7 @@ class StoriesTests(TestCase):
         chat = Chat.objects.create(kind="direct")
         ChatParticipant.objects.create(chat=chat, user=author)
         ChatParticipant.objects.create(chat=chat, user=contact)
+        Message.objects.create(chat=chat, sender=author, content="Привет")
         story = Story.objects.create(author=author, media_url="/media/stories/test.jpg", kind="image",
                                      expires_at=timezone.now() + timedelta(hours=1))
         like_url = f"/api/stories/{story.id}/like/"
@@ -78,13 +79,26 @@ class StoriesTests(TestCase):
                 if expected == 400:
                     self.assertIn("2 минут", response.data["error"])
 
-    def test_adults_can_view_without_a_chat_but_only_premium_can_publish(self):
+    def test_adult_contacts_can_view_without_premium(self):
         author = user("author", True)
         reader = user("reader")
         unconfirmed = user("unconfirmed", True, allow_adult=False)
         now = timezone.now()
         live = Story.objects.create(author=author, media_url="/media/stories/test.jpg", kind="image", expires_at=now + timedelta(hours=1))
         Story.objects.create(author=author, media_url="/media/stories/old.jpg", kind="image", expires_at=now - timedelta(seconds=1))
+        url = f"/api/stories/{live.id}/"
+        self.assertEqual(client(reader).get("/api/stories/").data, [])
+        self.assertEqual(client(reader).post(f"{url}like/").status_code, 404)
+        self.assertEqual(client(reader).get(f"{url}comments/").status_code, 404)
+        chat = Chat.objects.create(kind="direct")
+        ChatParticipant.objects.create(chat=chat, user=author)
+        ChatParticipant.objects.create(chat=chat, user=reader)
+        self.assertEqual(client(reader).get("/api/stories/").data, [])
+        Message.objects.create(chat=chat, sender=author, content="Привет")
+        unconfirmed_chat = Chat.objects.create(kind="direct")
+        ChatParticipant.objects.create(chat=unconfirmed_chat, user=author)
+        ChatParticipant.objects.create(chat=unconfirmed_chat, user=unconfirmed)
+        Message.objects.create(chat=unconfirmed_chat, sender=author, content="Привет")
         self.assertEqual([s["id"] for s in client(reader).get("/api/stories/").data], [str(live.id)])
         self.assertEqual(client(unconfirmed).get("/api/stories/").data, [])
         self.assertEqual(client(unconfirmed).post("/api/stories/", {}).status_code, 403)

@@ -1,4 +1,4 @@
-"""Суточные истории Premium для пользователей, подтвердивших 18+."""
+"""Суточные истории Premium для собеседников, подтвердивших 18+."""
 import os
 import json
 import subprocess
@@ -14,7 +14,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import Block, Story, StoryComment, StoryLike
+from .models import Block, ChatParticipant, Message, Story, StoryComment, StoryLike
 from .serializers import is_premium_profile
 
 
@@ -22,11 +22,18 @@ def visible_stories(profile):
     if not profile.allow_adult:
         return Story.objects.none()
 
+    messages = Message.objects.filter(chat_id=OuterRef("chat_id"), deleted_for_all=False)
+    contacts = ChatParticipant.objects.filter(
+        chat__kind="direct", chat__pending_for__isnull=True, chat__participants=profile,
+    ).exclude(user=profile).filter(Exists(messages)).values("user_id")
+
     blocked = Block.objects.filter(Q(blocker=profile) | Q(blocked=profile)).values_list("blocker_id", "blocked_id")
     excluded = set()
     for blocker, blocked_id in blocked:
         excluded.add(blocked_id if blocker == profile.id else blocker)
-    return Story.objects.filter(expires_at__gt=timezone.now()).exclude(
+    return Story.objects.filter(expires_at__gt=timezone.now()).filter(
+        Q(author=profile) | Q(author_id__in=contacts)
+    ).exclude(
         author_id__in=excluded
     ).select_related("author")
 
