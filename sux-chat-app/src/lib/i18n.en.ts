@@ -1,5 +1,10 @@
 /** English. Keys are the Russian source strings. */
 const en: Record<string, string> = {
+  "Кисть": "Brush",
+  "Обрезка": "Trim",
+  "Загрузка медиа…": "Loading media…",
+  "Позиция видео": "Video position",
+  "Не удалось воспроизвести видео. Нажмите «Воспроизвести» ещё раз.": "Could not play the video. Tap Play to try again.",
   "Развернуть истории": "Expand stories",
   "История исчезнет через {time}": "Story expires in {time}",
   "{n} час|{n} часа|{n} часов": "{n} hour|{n} hours",
