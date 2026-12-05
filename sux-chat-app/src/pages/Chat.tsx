@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, memo, lazy, Suspense } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, memo, lazy, Suspense, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { navAnim, NAV_ANIM_EVENT, NAV_STYLES, restFrame, UNDER_SHIFT, EDGE_PX, FEED_READY_EVENT, NAV_WAIT_MS, type NavAnim } from "@/lib/navAnim";
 import { ESC_BACK } from "@/lib/escape";
 import { appOnScreen, onScreenChange } from "@/lib/onScreen";
@@ -33,7 +33,6 @@ import { rovOn, rovOff, onRovState } from "@/lib/rov";
 import { ensureNotifyPermission, showDesktopNotification } from "@/lib/desktopNotify";
 import { isMutedNow, CHAT_MUTED_EVENT, type ChatMutedDetail } from "@/lib/chatMute";
 import { toast } from "sonner";
-import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { FirebaseMessaging } from '@capacitor-firebase/messaging';
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
@@ -100,6 +99,17 @@ const MemoChannelView = memo(ChannelView);
 const prefetchChatChunks = () => { void import("@/components/chat/ChatWindow"); void import("@/components/chat/ChannelView"); };
 
 const SIDEBAR_COLLAPSED_KEY = "hyax:desktop-chat-sidebar-collapsed";
+const SIDEBAR_WIDTH_KEY = "hyax:desktop-chat-sidebar-width";
+const SIDEBAR_MIN_WIDTH = 248;
+const SIDEBAR_MAX_WIDTH = 640;
+const SIDEBAR_COMPACT_THRESHOLD = 224;
+
+function readSidebarWidth() {
+  try {
+    const width = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
+    return width >= SIDEBAR_MIN_WIDTH && width <= SIDEBAR_MAX_WIDTH ? width : null;
+  } catch { return null; }
+}
 function readSidebarCollapsed() {
   try { return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1"; }
   catch { return false; }
@@ -109,11 +119,69 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
   const isMobile = useIsMobile();
   const mintDesktop = useMint() && isMobile === false;
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
+  const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth);
+  const [sidebarPreviewCollapsed, setSidebarPreviewCollapsed] = useState<boolean | null>(null);
+  const sidebarCompact = (sidebarPreviewCollapsed ?? sidebarCollapsed) && !wallMode;
+  const sidebar = useRef<HTMLDivElement>(null);
+  const sidebarDrag = useRef<{ pointerId: number; startX: number; startWidth: number; width: number } | null>(null);
   const sidebarId = useId();
+  const limitSidebarWidth = (panel: HTMLDivElement, width: number) =>
+    Math.round(Math.max(64, Math.min(width, SIDEBAR_MAX_WIDTH, (panel.parentElement?.clientWidth ?? window.innerWidth) * .58)));
+  const saveSidebarWidth = (width: number) => {
+    const collapsed = width < SIDEBAR_COMPACT_THRESHOLD;
+    if (!collapsed) setSidebarWidth(Math.max(width, SIDEBAR_MIN_WIDTH));
+    setSidebarCollapsed(collapsed);
+  };
+  const startSidebarDrag = (event: PointerEvent<HTMLDivElement>) => {
+    const panel = sidebar.current;
+    if (!panel || event.button !== 0 || sidebarDrag.current) return;
+    const width = panel.getBoundingClientRect().width;
+    event.preventDefault();
+    event.currentTarget.focus({ preventScroll: true });
+    event.currentTarget.setPointerCapture(event.pointerId);
+    sidebarDrag.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: width, width };
+    setSidebarPreviewCollapsed(sidebarCollapsed);
+  };
+  const moveSidebarDrag = (event: PointerEvent<HTMLDivElement>) => {
+    const panel = sidebar.current;
+    const drag = sidebarDrag.current;
+    if (!panel || !drag || event.pointerId !== drag.pointerId) return;
+    drag.width = limitSidebarWidth(panel, drag.startWidth + event.clientX - drag.startX);
+    panel.style.setProperty("--wyx-sidebar-drag-width", `${drag.width}px`);
+    setSidebarPreviewCollapsed(drag.width < SIDEBAR_COMPACT_THRESHOLD);
+  };
+  const finishSidebarDrag = (event: PointerEvent<HTMLDivElement>) => {
+    const panel = sidebar.current;
+    const drag = sidebarDrag.current;
+    if (!panel || !drag || event.pointerId !== drag.pointerId) return;
+    sidebarDrag.current = null;
+    if (event.type === "pointerup" && Math.abs(drag.startX - event.clientX) >= 2) {
+      saveSidebarWidth(limitSidebarWidth(panel, drag.startWidth + event.clientX - drag.startX));
+    }
+    panel.style.removeProperty("--wyx-sidebar-drag-width");
+    setSidebarPreviewCollapsed(null);
+  };
+  const resizeSidebarWithKeyboard = (event: KeyboardEvent<HTMLDivElement>) => {
+    const panel = sidebar.current;
+    if (!panel || sidebarDrag.current) return;
+    const width = panel.getBoundingClientRect().width;
+    const step = 32;
+    switch (event.key) {
+      case "ArrowLeft": saveSidebarWidth(width <= SIDEBAR_MIN_WIDTH ? 64 : width - step); break;
+      case "ArrowRight": saveSidebarWidth(limitSidebarWidth(panel, sidebarCollapsed ? SIDEBAR_MIN_WIDTH : width + step)); break;
+      case "Home": setSidebarCollapsed(true); break;
+      case "End": saveSidebarWidth(limitSidebarWidth(panel, SIDEBAR_MAX_WIDTH)); break;
+      default: return;
+    }
+    event.preventDefault();
+  };
   useEffect(() => {
-    try { localStorage.setItem(SIDEBAR_COLLAPSED_KEY, sidebarCollapsed ? "1" : "0"); }
+    try {
+      localStorage.setItem(SIDEBAR_COLLAPSED_KEY, sidebarCollapsed ? "1" : "0");
+      if (sidebarWidth !== null) localStorage.setItem(SIDEBAR_WIDTH_KEY, String(sidebarWidth));
+    }
     catch { /* storage unavailable */ }
-  }, [sidebarCollapsed]);
+  }, [sidebarCollapsed, sidebarWidth]);
   const [user, setUser] = useState<ProfileType | null>(() => readCache<ProfileType>("user"));
   useEffect(() => { prefetchChatChunks(); }, []);
   // Разделы скрыли/вернули (lib/sections) — держим свою копию профиля в
@@ -1276,7 +1344,7 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
       ideabox={ideaboxChat ? { id: ideaboxChat.id, unread: (ideaboxChat as any).unread_count || 0, avatar_url: ideaboxChat.participants?.find((p) => (p as { is_bot?: boolean }).is_bot)?.avatar_url } : null}
       onOpenIdeabox={openIdeabox}
       userId={user.id}
-      desktopCollapsed={mintDesktop && sidebarCollapsed && !wallMode}
+      desktopCollapsed={mintDesktop && sidebarCompact}
       chats={listChats}
       onOpenWall={openWall}
       wallSelected={isWallOpen}
@@ -1295,7 +1363,7 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
       onChatCreated={handleChatCreated}
     />
   );
-  const toggleLabel = tr(sidebarCollapsed ? "Показать список чатов" : "Свернуть список чатов");
+  const resizeLabel = tr("Изменить ширину списка чатов");
 
   return (
     <div className={`h-screen flex flex-col bg-background nav-rail-pad ${mintDesktop ? "wyx-desktop" : ""} ${mintDesktop && wallMode ? "wyx-desktop-wall" : ""}`}>
@@ -1303,8 +1371,10 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
       {termsGate}
       <div className="flex-1 flex min-h-0">
         {mintDesktop ? (
-          <div className="wyx-chat-sidebar-panel" data-collapsed={sidebarCollapsed && !wallMode}>
-            {sidebarCollapsed && !wallMode && <QuickChats compact
+          <div ref={sidebar} className="wyx-chat-sidebar-panel" data-collapsed={sidebarCompact}
+            data-resizing={sidebarPreviewCollapsed !== null}
+            style={sidebarWidth === null ? undefined : { "--wyx-sidebar-preferred-width": `${sidebarWidth}px` } as CSSProperties}>
+            {sidebarCompact && <QuickChats compact
               chats={sortChats(listChats)} userId={user.id} selectedId={selectedChatId}
               onSelect={(chatId, title, kind) => {
                 if (savedMode) navigate("/chat", { state: { chatId, title, kind } });
@@ -1312,8 +1382,8 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
               }}
               onSearch={() => navigate("/chat", { state: { focusChatSearch: true } })} />}
             <div id={sidebarId} className="wyx-chat-sidebar-full"
-              aria-hidden={sidebarCollapsed && !wallMode}
-              {...(sidebarCollapsed && !wallMode ? { inert: "" as unknown as boolean } : {})}>
+              aria-hidden={sidebarCompact}
+              {...(sidebarCompact ? { inert: "" as unknown as boolean } : {})}>
               {desktopSidebar}
             </div>
           </div>
@@ -1321,11 +1391,14 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
 
       <div className="flex-1 min-w-0 min-h-0 relative flex">
         {mintDesktop && !wallMode && (
-          <button type="button" className="mint-pill wyx-chat-sidebar-toggle"
-            title={toggleLabel} aria-label={toggleLabel} aria-controls={sidebarId}
-            aria-expanded={!sidebarCollapsed} onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}>
-            {sidebarCollapsed ? <PanelLeftOpen size={19} aria-hidden /> : <PanelLeftClose size={19} aria-hidden />}
-          </button>
+          <div className="wyx-chat-sidebar-resizer" role="separator" tabIndex={0}
+            title={resizeLabel} aria-label={resizeLabel} aria-controls={sidebarId}
+            aria-orientation="vertical" aria-valuemin={0} aria-valuemax={SIDEBAR_MAX_WIDTH}
+            aria-valuenow={sidebarCompact ? 0 : (sidebarWidth ?? Math.round(Math.min(480, Math.max(284, window.innerWidth * .3965))))}
+            data-active={sidebarPreviewCollapsed !== null}
+            onPointerDown={startSidebarDrag} onPointerMove={moveSidebarDrag} onPointerUp={finishSidebarDrag}
+            onPointerCancel={finishSidebarDrag} onLostPointerCapture={finishSidebarDrag}
+            onKeyDown={resizeSidebarWithKeyboard} />
         )}
         {/* Пул недавних чатов на десктопе: переключение между частыми чатами
             мгновенное, без пересборки DOM и перезапуска эффектов; неактивные
