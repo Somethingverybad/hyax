@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { applog } from "@/lib/applog";
 import { directMediaUrl } from "@/api/client";
+import { useCachedImage } from "@/lib/imageCache";
 
 /** Анимированный WebP рядом с видео: «….mp4» → «….mp4.webp» (chat/views.py: anim_webp). */
 const webpOf = (src: string) => src.replace(/\.mp4(\?.*)?$/i, ".mp4.webp$1");
@@ -68,12 +69,15 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
     return () => { alive = false; v.removeEventListener("loadeddata", tryPlay); };
   }, [visible, src, denied, preferWebp, noWebp]);
   const showWebp = (preferWebp || denied) && !noWebp;
+  // Постер и анимация имеют разные URL. Кэш кадра не сохранял движение;
+  // сам WebP теперь хранится в том же IndexedDB-кэше, пока аватар на экране.
+  const cachedWebp = useCachedImage(showWebp && visible ? webpSrc : null);
   return (
     <span ref={box} className={className} style={{ display: "inline-block", overflow: "hidden", position: "relative" }} aria-label={alt}>
       {poster && <img src={poster} alt="" draggable={false} className="absolute inset-0 w-full h-full object-cover" style={{ objectFit: "inherit" }} />}
       {/* В компактном списке сначала используем WebP, затем видео. */}
       {showWebp && visible && (
-        <img src={webpSrc} alt="" draggable={false} onError={() => {
+        <img src={cachedWebp || webpSrc} alt="" draggable={false} onError={() => {
           const alternate = directMediaUrl(webpSrc);
           if (alternate && alternate !== webpSrc) setWebpSrc(alternate);
           else { setNoWebp(true); applog.warn(`loop webp: не загрузился ${webpSrc.split("/")[2] || "?"}`); }

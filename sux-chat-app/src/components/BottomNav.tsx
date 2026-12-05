@@ -215,7 +215,7 @@ export function QuickChats({ chats, userId, selectedId, onSelect, onSearch, comp
         aria-current={selectedId === chat.id ? "true" : undefined}
         onClick={() => onSelect(chat.id, name, chat.kind)}>
         {compact && peer ? (
-          <Aura active={!!peer.is_online} owner={peer} size={48} className="size-full">
+          <Aura active={!!peer.is_online} owner={peer} size={48} className="wyx-quick-aura">
             <Identicon id={peer.id} avatarUrl={peer.avatar_url || chat.avatar_url} preferAnimatedImage className="size-full object-cover" />
           </Aura>
         ) : (
