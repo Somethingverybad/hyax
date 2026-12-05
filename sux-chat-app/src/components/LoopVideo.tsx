@@ -23,7 +23,7 @@ let deniedLogged = false;
  * Запускать видео по касанию экрана нельзя: так первое касание поля ввода
  * уходило на видео, и печатать получалось только со второго.
  */
-const LoopVideo = ({ src, poster, className, alt, loop = true }: { src: string; poster?: string; className?: string; alt?: string; loop?: boolean }) => {
+const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = false }: { src: string; poster?: string; className?: string; alt?: string; loop?: boolean; preferWebp?: boolean }) => {
   const box = useRef<HTMLSpanElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const [visible, setVisible] = useState(false);
@@ -40,7 +40,7 @@ const LoopVideo = ({ src, poster, className, alt, loop = true }: { src: string; 
   }, []);
   useEffect(() => {
     const v = video.current;
-    if (!visible || !v) { setPlaying(false); return; }
+    if (!visible || !v || (preferWebp && !noWebp)) { setPlaying(false); return; }
     // iOS запускает автовоспроизведение только у беззвучного видео — и
     // проверяет атрибуты, а React ставит лишь свойства.
     v.muted = true;
@@ -58,8 +58,8 @@ const LoopVideo = ({ src, poster, className, alt, loop = true }: { src: string; 
     };
     if (v.readyState >= 2) tryPlay(); else v.addEventListener("loadeddata", tryPlay, { once: true });
     return () => { alive = false; v.removeEventListener("loadeddata", tryPlay); };
-  }, [visible, src, denied]);
-  const showWebp = denied && !noWebp;
+  }, [visible, src, denied, preferWebp, noWebp]);
+  const showWebp = (preferWebp || denied) && !noWebp;
   return (
     <span ref={box} className={className} style={{ display: "inline-block", overflow: "hidden", position: "relative" }} aria-label={alt}>
       {poster && <img src={poster} alt="" draggable={false} className="absolute inset-0 w-full h-full object-cover" style={{ objectFit: "inherit" }} />}
@@ -69,7 +69,7 @@ const LoopVideo = ({ src, poster, className, alt, loop = true }: { src: string; 
         <img src={webpOf(src)} alt="" draggable={false} onError={() => setNoWebp(true)}
           className="absolute inset-0 w-full h-full object-cover" style={{ objectFit: "inherit" }} />
       )}
-      {visible && !denied && (
+      {visible && !denied && (!preferWebp || noWebp) && (
         <video
           ref={video}
           src={src}

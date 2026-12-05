@@ -60,9 +60,10 @@ interface IdenticonProps {
   id: string;
   avatarUrl?: string | null;
   className?: string;
+  preferAnimatedImage?: boolean;
 }
 
-const Identicon = ({ id, avatarUrl, className = "w-10 h-10" }: IdenticonProps) => {
+const Identicon = ({ id, avatarUrl, className = "w-10 h-10", preferAnimatedImage = false }: IdenticonProps) => {
   const cached = useCachedImage(avatarUrl ? mediaUrl(avatarUrl) : null);
   // Ждали загрузку — проявляем плавно; из памяти — сразу, без мигания.
   const waited = useRef(false);
@@ -72,7 +73,7 @@ const Identicon = ({ id, avatarUrl, className = "w-10 h-10" }: IdenticonProps) =
     // Видео-аватар (GIF или видео до 5 с): кадр из кэша, видео — пока на экране.
     const vid = animVideo(avatarUrl);
     if (vid) {
-      return <LoopVideo src={mediaUrl(vid)} poster={cached} className={`ui-avatar ${className} rounded-md object-cover shrink-0 select-none`} />;
+      return <LoopVideo src={mediaUrl(vid)} poster={cached} preferWebp={preferAnimatedImage} className={`ui-avatar ${className} rounded-md object-cover shrink-0 select-none`} />;
     }
     return (
       <img

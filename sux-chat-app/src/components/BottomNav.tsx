@@ -180,6 +180,18 @@ type QuickChat = Pick<Chat, "id" | "kind" | "name" | "is_group" | "avatar_url"> 
     aura_text?: string | null;
   })[];
   unread_count?: number;
+  pinned_at?: string | null;
+  last_message_at?: string | null;
+  created_at?: string;
+};
+
+export const sortQuickChats = <T extends QuickChat>(chats: T[]): T[] => {
+  const time = (value?: string | null) => value ? Date.parse(value) || 0 : 0;
+  return [...chats].sort((a, b) => {
+    const aPinned = time(a.pinned_at), bPinned = time(b.pinned_at);
+    if (aPinned || bPinned) return bPinned - aPinned;
+    return time(b.last_message_at || b.created_at) - time(a.last_message_at || a.created_at);
+  });
 };
 
 export function QuickChats({ chats, userId, selectedId, onSelect, onSearch, compact = false }: {
@@ -194,7 +206,7 @@ export function QuickChats({ chats, userId, selectedId, onSelect, onSearch, comp
   return <nav className={cn("wyx-quick-chats", compact && "wyx-quick-chats-inline")} aria-label={t("Чаты")}>
     <button type="button" className="mint-lime wyx-quick-search" title={t("Поиск чатов")} aria-label={t("Поиск чатов")}
       onClick={onSearch}><Search size={20} /></button>
-    {(compact ? available : available.slice(0, 5)).map((chat) => {
+    {available.map((chat) => {
       const peer = chat.is_group || chat.kind === "channel"
         ? undefined
         : chat.participants?.find((profile) => profile.id !== userId);
@@ -204,10 +216,10 @@ export function QuickChats({ chats, userId, selectedId, onSelect, onSearch, comp
         onClick={() => onSelect(chat.id, name, chat.kind)}>
         {compact && peer ? (
           <Aura active={!!peer.is_online} owner={peer} size={48} className="size-full">
-            <Identicon id={peer.id} avatarUrl={peer.avatar_url || chat.avatar_url} className="size-full object-cover" />
+            <Identicon id={peer.id} avatarUrl={peer.avatar_url || chat.avatar_url} preferAnimatedImage className="size-full object-cover" />
           </Aura>
         ) : (
-          <Identicon id={peer?.id || chat.id} avatarUrl={peer?.avatar_url || chat.avatar_url} className="size-full object-cover" />
+          <Identicon id={peer?.id || chat.id} avatarUrl={peer?.avatar_url || chat.avatar_url} preferAnimatedImage className="size-full object-cover" />
         )}
         {!!chat.unread_count && chat.id !== selectedId && <span className="wyx-quick-unread"
           aria-label={t("Непрочитанные")}>{chat.unread_count > 99 ? "99+" : chat.unread_count}</span>}
@@ -230,7 +242,7 @@ const DesktopQuickChats = () => {
       window.removeEventListener("hyax:sections", refresh);
     };
   }, []);
-  return <QuickChats chats={chats} userId={me}
+  return <QuickChats chats={sortQuickChats(chats)} userId={me}
     onSearch={() => navigate("/chat", { state: { focusChatSearch: true } })}
     onSelect={(chatId, title, kind) => navigate("/chat", { state: { chatId, kind, title } })} />;
 };

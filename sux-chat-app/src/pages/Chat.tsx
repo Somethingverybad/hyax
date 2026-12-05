@@ -11,7 +11,7 @@ import { useStable } from "@/lib/useStable";
 import { startCall as startCallGlobal } from "@/lib/calls";
 import { dismissChatNotifications, sweepReadNotifications } from "@/lib/chatNotifications";
 import { readCache, writeCache, clearSessionCache } from "@/lib/session-cache";
-import BottomNav, { QuickChats } from "@/components/BottomNav";
+import BottomNav, { QuickChats, sortQuickChats } from "@/components/BottomNav";
 import { useMint } from "@/themes/mint";
 import EmailPrompt from "@/components/EmailPrompt";
 import { applog } from "@/lib/applog";
@@ -1107,11 +1107,7 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
     };
   });
 
-  const sortChats = (list: ChatType[]) => [...list].sort((x, y) => {
-    const px = ts(x.pinned_at), py = ts(y.pinned_at);
-    if (px || py) return py - px;
-    return ts(y.last_message_at || y.created_at) - ts(x.last_message_at || x.created_at);
-  });
+  const sortChats = sortQuickChats;
 
   const handleLatest = useStable((chatId: string, latest: LatestMessage) => {
     latestRef.current[chatId] = latest;
