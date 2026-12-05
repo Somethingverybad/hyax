@@ -29,7 +29,7 @@ import { ReactionBar, ReactionPicker, applyReaction, sendReaction } from "@/comp
 import type { ViewerItem } from "@/components/ImageViewer";
 const ImageViewer = lazy(() => import("@/components/ImageViewer"));
 import { toast } from "sonner";
-import { Flag, X, Send, Radio, Users, Eye, MessageCircle, Music2, Check, Settings, Trash2, ChevronLeft, UserPlus, Paperclip, Image as ImageIcon, Video, FileText, SwitchCamera, Triangle, Bookmark, Download, Share2, ChevronRight, Bell, BellOff, Pencil, Triangle as TriangleIcon, Newspaper, MoreHorizontal, EyeOff, Ban, ShieldCheck, Plus, SlidersHorizontal, Languages, ArrowDown, ListChecks, Brush, Play, Pause, Loader2, Copy, Smile, Clapperboard, LayoutList } from "lucide-react";
+import { Flag, X, Send, Radio, Users, Eye, MessageCircle, Music2, Check, Settings, Trash2, ChevronLeft, UserPlus, Paperclip, Image as ImageIcon, Video, FileText, SwitchCamera, Triangle, Bookmark, Download, Share2, ChevronRight, Bell, BellOff, Pencil, Newspaper, MoreHorizontal, EyeOff, Ban, ShieldCheck, Plus, SlidersHorizontal, Languages, ArrowDown, ListChecks, Brush, Play, Pause, Loader2, Copy, Smile, Clapperboard, LayoutList } from "lucide-react";
 import { writeClipboard } from "@/lib/clipboard";
 import { playSfx } from "@/lib/sfx";
 import { shareChannel, sharePost, channelLink } from "@/lib/share";
@@ -55,7 +55,8 @@ import { SHARE_PENDING_EVENT, takePendingShare, type SharedPayload } from "@/lib
 import { readCache, writeCache } from "@/lib/session-cache";
 import { scriptLang } from "@/lib/textLang";
 import { useMediaRecorder } from "@/hooks/use-media-recorder";
-import { LivePreview, MessageFile, MessageAudioFile, AudioAddAll, MessageVideoFile, VideoNote, MediaSkeleton, AlbumMosaic, postMediaBox, AttachVideoPreview, isImageFile, isAudioFile, isVideoFile, dimsOf, Micro } from "@/components/chat/media";
+import { LivePreview, VideoNoteShapeIcon, MessageFile, MessageAudioFile, AudioAddAll, MessageVideoFile, VideoNote, MediaSkeleton, AlbumMosaic, postMediaBox, AttachVideoPreview, isImageFile, isAudioFile, isVideoFile, dimsOf, Micro } from "@/components/chat/media";
+import { nextVideoNoteShape, type VideoNoteShape } from "@/lib/videoNoteShape";
 import CachedImg from "@/components/CachedImg";
 import { isAnimatedFile } from "@/lib/animMedia";
 import WallpaperSheet from "./WallpaperSheet";
@@ -82,7 +83,7 @@ interface Channel {
 interface Post {
   id: string; content?: string; created_at: string; file_url?: string; file_name?: string | null; poster_url?: string | null; file_preview?: string | null;
   file_width?: number | null; file_height?: number | null; album_id?: string | null;
-  video_url?: string; video_duration?: number | null; video_mirror?: boolean; video_flip?: boolean;
+  video_url?: string; video_duration?: number | null; video_mirror?: boolean; video_flip?: boolean; video_parallelogram?: boolean;
   download_only?: boolean; sender?: { id: string; username: string; avatar_url?: string | null };
   /** Репост из канала (Стена): по тапу на отправителя открывается канал. */
   forwarded_chat?: { id: string; name: string; username?: string | null; avatar_url?: string | null } | null;
@@ -202,7 +203,7 @@ const PostMedia = ({ post, album, onOpenImage, onPlayAudio, onAddAudio }: {
   if (post.video_url) {
     return (
       <div className="mt-2">
-        <VideoNote id={post.id} url={post.video_url} seconds={post.video_duration || 0} own={false} mirror={post.video_mirror} flip={post.video_flip} />
+        <VideoNote id={post.id} url={post.video_url} seconds={post.video_duration || 0} own={false} mirror={post.video_mirror} flip={post.video_flip} parallelogram={post.video_parallelogram} />
       </div>
     );
   }
@@ -233,6 +234,7 @@ const PostMedia = ({ post, album, onOpenImage, onPlayAudio, onAddAudio }: {
 interface ChannelViewProps {
   channelId: string;
   userId: string;
+  premium: boolean;
   onBack?: () => void;
   onDeleted?: () => void;
   /** Стена (chat/wall.py): общая лента, пишут все, свои правила видимости. */
@@ -252,7 +254,7 @@ const fmtUntil = (iso: string | null) => iso ? new Date(iso).toLocaleString(getL
  *  на вкладку рисуется сразу, сеть потом досинхронизирует (см. эффект загрузки). */
 const postsMemo = new Map<string, { posts: Post[]; syncedAt: string | null; hasMore: boolean }>();
 
-const ChannelView = ({ channelId, userId, onBack, onDeleted, wall = false, onOpenChannel, onWallChanged, active = true }: ChannelViewProps) => {
+const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = false, onOpenChannel, onWallChanged, active = true }: ChannelViewProps) => {
   // «Мята»: стеклянная шапка с островком по центру (макет «Стена»), лента уходит под неё.
   const mint = useMint();
   const headRef = useRef<HTMLDivElement>(null);
@@ -604,18 +606,18 @@ const ChannelView = ({ channelId, userId, onBack, onDeleted, wall = false, onOpe
   };
 
   /** Загрузка + публикация видео-«треугольника»; при ошибке пост остаётся с повтором. */
-  const publishNote = async (temp: ReturnType<typeof addPending>, file: File, seconds: number, mirror: boolean, flip = false) => {
+  const publishNote = async (temp: ReturnType<typeof addPending>, file: File, seconds: number, mirror: boolean, shape: VideoNoteShape) => {
     try {
       temp.restart();
       const uploaded = await api.uploadFile(file, undefined, (p) => temp.progress(p));
       temp.progress(100);
-      temp.confirm(await api.sendMessageWithVideo(channelId, uploaded.file_url, seconds, mirror, undefined, flip, wall ? { wall_safe: safe } : undefined));
+      temp.confirm(await api.sendMessageWithVideo(channelId, uploaded.file_url, seconds, mirror, undefined, shape, wall ? { wall_safe: safe } : undefined));
       await sync();
       setTimeout(() => feedRef.current?.scrollTo({ top: feedRef.current.scrollHeight, behavior: "smooth" }), 60);
     } catch (e) {
       if (catchBan(e)) { temp.drop(); return; }
       toast.error(tr("Не удалось опубликовать видео — нажми «Повторить»"));
-      temp.fail(() => void publishNote(temp, file, seconds, mirror, flip));
+      temp.fail(() => void publishNote(temp, file, seconds, mirror, shape));
     }
   };
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -626,8 +628,10 @@ const ChannelView = ({ channelId, userId, onBack, onDeleted, wall = false, onOpe
   // Видео-«треугольник»: тап — начать запись, тап — закончить и опубликовать.
   const { recording, seconds: recSeconds, stream: recStream, start: startRec, stop: stopRec } = useMediaRecorder();
   const [facing, setFacing] = useState<"user" | "environment">("user");
-  // Треугольник вершиной вниз — переключается прямо во время записи.
-  const [noteFlip, setNoteFlip] = useState(false);
+  const [noteShape, setNoteShape] = useState<VideoNoteShape>(() => premium ? "parallelogram" : "up");
+  const shapeTouched = useRef(false);
+  useEffect(() => { if (!shapeTouched.current) setNoteShape(premium ? "parallelogram" : "up"); }, [premium]);
+  const cycleNoteShape = () => { shapeTouched.current = true; setNoteShape((shape) => nextVideoNoteShape(shape, premium)); };
   const [recBusy, setRecBusy] = useState(false);
 
   // Граффити в пост — картинкой: PNG как есть, без сжатия в JPEG (иначе
@@ -697,8 +701,9 @@ const ChannelView = ({ channelId, userId, onBack, onDeleted, wall = false, onOpe
       if (!result) return;
       setSending(true);
       const mirror = result.mirror ?? facing === "user";
-      temp = addPending({ video_url: URL.createObjectURL(result.file), video_duration: result.seconds, video_mirror: mirror, video_flip: noteFlip, _progress: 0 });
-      await publishNote(temp, result.file, result.seconds, mirror, noteFlip);
+      const shape = noteShape;
+      temp = addPending({ video_url: URL.createObjectURL(result.file), video_duration: result.seconds, video_mirror: mirror, video_flip: shape === "down", video_parallelogram: shape === "parallelogram", _progress: 0 });
+      await publishNote(temp, result.file, result.seconds, mirror, shape);
     } catch {
       temp?.drop();
       toast.error(tr("Не удалось записать видео"));
@@ -1879,7 +1884,7 @@ const ChannelView = ({ channelId, userId, onBack, onDeleted, wall = false, onOpe
           )}
           {recording && (
             <div className="flex items-center gap-3 mb-2">
-              <LivePreview stream={recStream} dimmed={false} facing={facing} flip={noteFlip} onToggleFlip={() => setNoteFlip((v) => !v)} />
+              <LivePreview stream={recStream} dimmed={false} facing={facing} shape={noteShape} onToggleFlip={cycleNoteShape} />
               <div className="flex-1 text-sm">
                 <p className="font-semibold text-primary">{tr("Запись")} · {String(Math.floor(recSeconds / 60)).padStart(2, "0")}:{String(recSeconds % 60).padStart(2, "0")}</p>
                 <p className="text-muted-foreground text-xs">{tr("Тап по треугольнику — опубликовать")}</p>
@@ -1946,9 +1951,9 @@ const ChannelView = ({ channelId, userId, onBack, onDeleted, wall = false, onOpe
             ) : (
               <>
                 {recording && (
-                  <button type="button" onClick={() => setNoteFlip((v) => !v)} className="w-11 h-11 shrink-0 rounded-md bg-surface-2 border border-border flex items-center justify-center"
-                    aria-label={noteFlip ? tr("Треугольник вершиной вверх") : tr("Треугольник вершиной вниз")} aria-pressed={noteFlip}>
-                    <TriangleIcon className={`w-5 h-5 transition-transform duration-300${noteFlip ? " rotate-180" : ""}`} />
+                  <button type="button" onClick={cycleNoteShape} className="w-11 h-11 shrink-0 rounded-md bg-surface-2 border border-border flex items-center justify-center"
+                    aria-label={noteShape === "parallelogram" ? tr("Параллелограмм") : noteShape === "down" ? tr("Треугольник вершиной вниз") : tr("Треугольник вершиной вверх")}>
+                    <VideoNoteShapeIcon shape={noteShape} />
                   </button>
                 )}
                 {recording && (

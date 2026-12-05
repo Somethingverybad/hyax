@@ -202,7 +202,7 @@ export function QuickChats({ chats, userId, selectedId, onSelect, onSearch, comp
   onSearch: () => void;
   compact?: boolean;
 }) {
-  const available = chats.filter((chat) => !["system", "ideabox", "saved", "wall"].includes(chat.kind || ""));
+  const available = chats.filter((chat) => !["saved", "wall"].includes(chat.kind || ""));
   return <nav className={cn("wyx-quick-chats", compact && "wyx-quick-chats-inline")} aria-label={t("Чаты")}>
     <button type="button" className="mint-lime wyx-quick-search" title={t("Поиск чатов")} aria-label={t("Поиск чатов")}
       onClick={onSearch}><Search size={20} /></button>

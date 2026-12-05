@@ -460,6 +460,8 @@ class Message(models.Model):
     video_mirror = models.BooleanField(default=False)
     # Видео-сообщение — перевёрнутый треугольник (вершиной вниз).
     video_flip = models.BooleanField(default=False)
+    # Третий вариант формы видео-сообщения, доступный автору с Premium.
+    video_parallelogram = models.BooleanField(default=False)
     # Пересылка: от кого пришло сообщение изначально. Заголовок хранится
     # строкой отдельно — у поста канала без подписи автора «от кого» — это
     # сам канал, а профиль там ни при чём.

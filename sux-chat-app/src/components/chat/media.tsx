@@ -9,6 +9,7 @@ import { markMediaSeen, mediaSeen } from "@/lib/mediaSeen";
 import { currentTrack, fmtTime, usePlayer } from "@/lib/player";
 import { fmtNoteTime, inlineNote, noteCurrentTime, openNoteBig, seekNote, startNote, toggleNote, useNoteHost, useVideoNoteSlice } from "@/lib/videoNote";
 import { t as tr } from "@/lib/i18n";
+import { videoNoteShape, type VideoNoteShape } from "@/lib/videoNoteShape";
 
 /**
  * Медиа сообщений, общие для переписки (ChatWindow) и ленты канала
@@ -192,42 +193,77 @@ export function triMask(w: number, h: number, flip = false) {
   return `url("data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='${w}' height='${h}' viewBox='0 0 ${w} ${h}'><path d='${d}' fill='black'/></svg>`)}")`;
 }
 
+/** Скруглённый параллелограмм той же квадратной видео-заметки. */
+export function parallelogramClip(w: number, h: number, d = Math.min(w, h) * 0.07) {
+  const points = [[w * 0.26, 0], [w, 0], [w * 0.74, h], [0, h]];
+  const toward = (a: number[], b: number[]) => {
+    const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+    return [a[0] + dx * d / len, a[1] + dy * d / len];
+  };
+  const f = (p: number[]) => `${p[0].toFixed(2)} ${p[1].toFixed(2)}`;
+  return `path('M ${f(toward(points[0], points[1]))} ` + points.map((p, i) =>
+    `L ${f(toward(points[(i + 1) % 4], p))} Q ${f(points[(i + 1) % 4])} ${f(toward(points[(i + 1) % 4], points[(i + 2) % 4]))}`
+  ).join(" ") + " Z')";
+}
+
+export const noteClip = (w: number, h: number, shape: VideoNoteShape) =>
+  shape === "parallelogram" ? parallelogramClip(w, h) : triClip(w, h, shape === "down");
+
+export const VideoNoteShapeIcon = ({ shape, size = 20 }: { shape: VideoNoteShape; size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden>
+    {shape === "parallelogram"
+      ? <path d="M7 4h14l-4 16H3L7 4Z" />
+      : shape === "down" ? <path d="M2.5 5h19L12 21 2.5 5Z" /> : <path d="M12 3 21.5 19h-19L12 3Z" />}
+  </svg>
+);
+
+const noteMask = (w: number, h: number, shape: VideoNoteShape) => {
+  const d = noteClip(w, h, shape).replace(/^path\('/, "").replace(/'\)$/, "");
+  return `url("data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='${w}' height='${h}' viewBox='0 0 ${w} ${h}'><path d='${d}' fill='black'/></svg>`)}")`;
+};
+
 /** Стеклянно-мятная рамка видео-сообщения: кромка — градиент как у палочек
  *  «X», мягкая тень, блик стекла поверх видео. Внутренний треугольник
  *  отступает от кромки на rim по нормали к каждой стороне (вершина у
  *  треугольника острая, поэтому сверху отступ больше — иначе боковая кромка
  *  выходила вдвое тоньше нижней). */
-export const GlassTriangle = ({ size, rim = 3, flip = false, className, innerClassName, onClick, children }: {
-  size: number; rim?: number; flip?: boolean; className?: string; innerClassName?: string; onClick?: () => void; children?: React.ReactNode;
+export const GlassTriangle = ({ size, rim = 3, flip = false, shape, className, innerClassName, onClick, children }: {
+  size: number; rim?: number; flip?: boolean; shape?: VideoNoteShape; className?: string; innerClassName?: string; onClick?: () => void; children?: React.ReactNode;
 }) => {
   const apex = rim * Math.sqrt(5);             // rim / sin(угла при вершине / 2), tg = 1/2
   const h = size - rim - apex;
   // Переворот — как карточка вокруг горизонтальной оси: форма меняется в
   // середине, когда треугольник стоит ребром и подмены не видно.
-  const [shown, setShown] = useState(flip);
+  const chosen = shape ?? videoNoteShape(flip);
+  const [shown, setShown] = useState<VideoNoteShape>(chosen);
   const [turning, setTurning] = useState(false);
   useEffect(() => {
-    if (flip === shown) { setTurning(false); return; }
+    if (chosen === shown) { setTurning(false); return; }
     setTurning(true);
-    const half = window.setTimeout(() => setShown(flip), 180);
+    const half = window.setTimeout(() => setShown(chosen), 180);
     const end = window.setTimeout(() => setTurning(false), 380);
     return () => { window.clearTimeout(half); window.clearTimeout(end); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [flip]);
+  }, [chosen]);
   return (
-    <div className={cn("relative shrink-0", turning && "tri-turn", className)} data-flip={shown ? "1" : undefined}
+    <div className={cn("relative shrink-0", turning && "tri-turn", className)} data-flip={shown === "down" ? "1" : undefined}
       style={{ width: size, height: size, transition: "width .3s cubic-bezier(.2,.8,.2,1), height .3s cubic-bezier(.2,.8,.2,1)" }} onClick={onClick}>
       {/* Тень — отдельный размытый треугольник позади, а не filter: drop-shadow
           на всей рамке: тот перерисовывался с каждым кадром видео и скелетона,
           и в WebKit лента при прокрутке дёргалась. */}
       <div className="absolute inset-0 tri-shadow-layer" aria-hidden>
-        <div className="absolute inset-0 bg-black/25" style={{ clipPath: triClip(size, size, shown) }} />
+        <div className="absolute inset-0 bg-black/25" style={{ clipPath: noteClip(size, size, shown) }} />
       </div>
-      <div className="absolute inset-0 tri-rim" style={{ clipPath: triClip(size, size, shown) }} />
+      <div className="absolute inset-0 tri-rim" style={{ clipPath: noteClip(size, size, shown) }} />
       <div className={cn("absolute overflow-hidden", innerClassName ?? "bg-black")}
         style={{
-          top: shown ? rim : apex, left: (size - h) / 2, width: h, height: h, clipPath: triClip(h, h, shown),
-          WebkitMaskImage: triMask(h, h, shown), maskImage: triMask(h, h, shown),
+          top: shown === "parallelogram" ? rim : shown === "down" ? rim : apex,
+          left: shown === "parallelogram" ? rim : (size - h) / 2,
+          width: shown === "parallelogram" ? size - 2 * rim : h,
+          height: shown === "parallelogram" ? size - 2 * rim : h,
+          clipPath: noteClip(shown === "parallelogram" ? size - 2 * rim : h, shown === "parallelogram" ? size - 2 * rim : h, shown),
+          WebkitMaskImage: noteMask(shown === "parallelogram" ? size - 2 * rim : h, shown === "parallelogram" ? size - 2 * rim : h, shown),
+          maskImage: noteMask(shown === "parallelogram" ? size - 2 * rim : h, shown === "parallelogram" ? size - 2 * rim : h, shown),
           WebkitMaskSize: "100% 100%", maskSize: "100% 100%", WebkitMaskRepeat: "no-repeat", maskRepeat: "no-repeat",
           isolation: "isolate", willChange: "transform",
           // Увеличение треугольника на месте (VideoNote big): геометрия едет плавно.
@@ -241,7 +277,7 @@ export const GlassTriangle = ({ size, rim = 3, flip = false, className, innerCla
 };
 
 /** Живое изображение с камеры во время записи. */
-export const LivePreview = ({ stream, dimmed, facing, flip, onToggleFlip, size = 160 }: { stream: MediaStream | null; dimmed: boolean; facing: "user" | "environment"; flip?: boolean; onToggleFlip?: () => void; size?: number }) => {
+export const LivePreview = ({ stream, dimmed, facing, flip, shape, onToggleFlip, size = 160 }: { stream: MediaStream | null; dimmed: boolean; facing: "user" | "environment"; flip?: boolean; shape?: VideoNoteShape; onToggleFlip?: () => void; size?: number }) => {
   const ref = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     if (ref.current && stream) {
@@ -250,7 +286,7 @@ export const LivePreview = ({ stream, dimmed, facing, flip, onToggleFlip, size =
     }
   }, [stream]);
   return (
-    <GlassTriangle size={size} flip={flip} onClick={onToggleFlip}>
+    <GlassTriangle size={size} flip={flip} shape={shape} onClick={onToggleFlip}>
       <video
         ref={ref}
         muted
@@ -501,11 +537,12 @@ const bigSize = (box: HTMLElement | null) => {
   return Math.round(Math.max(NOTE_SIZE, Math.min(avail, 420)));
 };
 
-export const VideoNote = ({ id, url, seconds, mirror, flip, poster, chatId, sender, at }: {
-  id?: string; url: string; seconds: number; own?: boolean; mirror?: boolean; flip?: boolean; poster?: string | null;
+export const VideoNote = ({ id, url, seconds, mirror, flip, parallelogram, poster, chatId, sender, at }: {
+  id?: string; url: string; seconds: number; own?: boolean; mirror?: boolean; flip?: boolean; parallelogram?: boolean; poster?: string | null;
   chatId?: string; sender?: { id: string; username: string; avatar_url?: string | null } | null; at?: string;
 }) => {
   const noteId = id || url;
+  const shape = videoNoteShape(flip, parallelogram);
   const [nearRef, near] = useNearView<HTMLVideoElement>();
   const src = useMediaUrl(near ? url : null);
   const ref = useRef<HTMLVideoElement | null>(null);
@@ -537,8 +574,8 @@ export const VideoNote = ({ id, url, seconds, mirror, flip, poster, chatId, send
     if (!big || !boxRef.current) return;
     window.dispatchEvent(new CustomEvent("hyax:reveal", { detail: boxRef.current }));
   }, [big]);
-  const innerH = size - 3 - 3 * Math.sqrt(5);
-  const clip = triClip(innerH, innerH, !!flip);
+  const innerH = shape === "parallelogram" ? size - 6 : size - 3 - 3 * Math.sqrt(5);
+  const clip = noteClip(innerH, innerH, shape);
   const hostRef = useNoteHost(mode === "inline" || mode === "big", { fit: "cover", clip });
   // Треугольник на экране? Уехал за край ленты — ролик продолжает виджетом,
   // вернулся — снова здесь. Следим только пока играет это сообщение.
@@ -576,14 +613,14 @@ export const VideoNote = ({ id, url, seconds, mirror, flip, poster, chatId, send
   const samplesRef = useRef<{ x: number; y: number }[]>([]);
   const [drag, setDrag] = useState<number | null>(null);
   const dragRef = useRef<number | null>(null);
-  const outline = triClip(size, size, !!flip).replace(/^path\('/, "").replace(/'\)$/, "");
+  const outline = noteClip(size, size, shape).replace(/^path\('/, "").replace(/'\)$/, "");
   useEffect(() => {
     const path = ringRef.current;
     if (!path || !big) { samplesRef.current = []; return; }
     const total = path.getTotalLength();
     const n = 240;
     samplesRef.current = Array.from({ length: n }, (_, i) => { const q = path.getPointAtLength((i / n) * total); return { x: q.x, y: q.y }; });
-  }, [big, size, flip]);
+  }, [big, size, shape]);
   // Кольцо и ручка рисуются каждый кадр прямо из <video> (requestAnimationFrame),
   // а не по timeupdate четыре раза в секунду — иначе ручка шла скачками.
   useEffect(() => {
@@ -645,7 +682,7 @@ export const VideoNote = ({ id, url, seconds, mirror, flip, poster, chatId, send
   // увеличенный — пауза/играть (крестик в плашке сверху — остановить).
   const tap = () => {
     if (suppressTap.current) return;
-    if (!active) { if (src) startNote({ id: noteId, src, poster, mirror, flip, seconds, chatId, sender, at }); return; }
+    if (!active) { if (src) startNote({ id: noteId, src, poster, mirror, flip, parallelogram, seconds, chatId, sender, at }); return; }
     if (mode === "inline") { openNoteBig(); return; }
     toggleNote();
   };
@@ -657,7 +694,7 @@ export const VideoNote = ({ id, url, seconds, mirror, flip, poster, chatId, send
   return (
     <div ref={boxRef} className="relative shrink-0" style={{ width: size, height: size, transition: "width .3s cubic-bezier(.2,.8,.2,1), height .3s cubic-bezier(.2,.8,.2,1)", touchAction: big ? "none" : undefined }}
       onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => setDragBoth(null)}>
-    <GlassTriangle size={size} flip={flip} onClick={tap} innerClassName={ready ? "bg-black" : "bg-transparent"}>
+    <GlassTriangle size={size} shape={shape} onClick={tap} innerClassName={ready ? "bg-black" : "bg-transparent"}>
       {!ready && <LoadingSkeleton className="absolute inset-0" />}
       {/* Превью (первый кадр, без звука); пока играет — его место занимает общий <video>. */}
       <video

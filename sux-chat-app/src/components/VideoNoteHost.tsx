@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
 import { Play, X } from "lucide-react";
 import { t as tr } from "@/lib/i18n";
-import { GlassTriangle, triClip } from "@/components/chat/media";
+import { GlassTriangle, noteClip } from "@/components/chat/media";
+import { videoNoteShape } from "@/lib/videoNoteShape";
 import {
   fmtNoteTime, stopNote, toggleNote, useNoteHost, useVideoNote,
 } from "@/lib/videoNote";
@@ -18,8 +19,9 @@ const FLOAT_SIZE = 112;
 const FloatNote = () => {
   const s = useVideoNote();
   const rim = 3;
-  const innerH = FLOAT_SIZE - rim - rim * Math.sqrt(5);
-  const clip = triClip(innerH, innerH, !!s.note?.flip);
+  const shape = videoNoteShape(s.note?.flip, s.note?.parallelogram);
+  const innerH = shape === "parallelogram" ? FLOAT_SIZE - 2 * rim : FLOAT_SIZE - rim - rim * Math.sqrt(5);
+  const clip = noteClip(innerH, innerH, shape);
   const hostRef = useNoteHost(s.mode === "float", { fit: "cover", clip });
   const [shift, setShift] = useState<{ x: number; y: number } | null>(null);
   const pan = useRef<{ id: number; x: number; y: number; at: number; moved: boolean } | null>(null);
@@ -67,7 +69,7 @@ const FloatNote = () => {
       role="button"
       aria-label={tr("Видео-сообщение")}
     >
-      <GlassTriangle size={FLOAT_SIZE} flip={s.note?.flip}>
+      <GlassTriangle size={FLOAT_SIZE} shape={shape}>
         <div ref={hostRef} className="absolute inset-0" />
         {!s.playing && (
           <span className="tri-play-pos" style={{ paddingBottom: 20 }}>

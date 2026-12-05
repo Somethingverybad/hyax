@@ -11,6 +11,7 @@ import { useStable } from "@/lib/useStable";
 import { startCall as startCallGlobal } from "@/lib/calls";
 import { dismissChatNotifications, sweepReadNotifications } from "@/lib/chatNotifications";
 import { readCache, writeCache, clearSessionCache } from "@/lib/session-cache";
+import { hasPremiumProfile } from "@/lib/accounts";
 import BottomNav, { QuickChats, sortQuickChats } from "@/components/BottomNav";
 import { useMint } from "@/themes/mint";
 import EmailPrompt from "@/components/EmailPrompt";
@@ -68,6 +69,7 @@ const ts = (s?: string | null) => (s ? Date.parse(s) || 0 : 0);
 interface ProfileType {
   id: string;
   username: string;
+  is_premium?: boolean;
   avatar_url?: string;
   status?: string;
   /** «В сети» — живой статус, обновляется по сокету (событие presence). */
@@ -1225,6 +1227,7 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
                   key="wall-tab"
                   channelId={wall.id}
                   userId={user.id}
+                  premium={hasPremiumProfile(user)}
                   wall
                   active={tab === "wall"}
                   onOpenChannel={openChannelFromWallNav}
@@ -1242,6 +1245,7 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
                   chatId={savedChat.id}
                   active={tab === "saved"}
                   userId={user.id}
+                  premium={hasPremiumProfile(user)}
                   peer={null}
                   group={null}
                   saved
@@ -1291,6 +1295,7 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
               key={isWallOpen ? "wall" : selectedChatId}
               channelId={selectedChatId}
               userId={user.id}
+              premium={hasPremiumProfile(user)}
               wall={isWallOpen}
               onOpenChannel={openChannelFromWall}
               onWallChanged={() => { void refreshWall(); }}
@@ -1314,6 +1319,7 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
                       chatId={id}
                       active={activeChat}
                       userId={user.id}
+                      premium={hasPremiumProfile(user)}
                       onRov={sendRov}
                       peer={p}
                       group={c?.is_group ? c : null}
@@ -1376,7 +1382,7 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
             data-resizing={sidebarPreviewCollapsed !== null}
             style={sidebarWidth === null ? undefined : { "--wyx-sidebar-preferred-width": `${sidebarWidth}px` } as CSSProperties}>
             {sidebarCompact && <QuickChats compact
-              chats={sortChats(listChats)} userId={user.id} selectedId={selectedChatId}
+              chats={sortChats(chats)} userId={user.id} selectedId={selectedChatId}
               onSelect={(chatId, title, kind) => {
                 if (savedMode) navigate("/chat", { state: { chatId, title, kind } });
                 else selectChat(chatId, title, kind);
@@ -1429,6 +1435,7 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
                   chatId={id}
                   active={screenActive && activeChat}
                   userId={user.id}
+                  premium={hasPremiumProfile(user)}
                   onRov={sendRov}
                   peer={p}
                   group={c?.is_group ? c : null}
@@ -1451,6 +1458,7 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
               key={isWallOpen ? "wall" : selectedChatId}
               channelId={selectedChatId}
               userId={user.id}
+              premium={hasPremiumProfile(user)}
               wall={isWallOpen}
               active={screenActive}
               onOpenChannel={openChannelFromWall}

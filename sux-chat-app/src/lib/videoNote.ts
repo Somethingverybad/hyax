@@ -31,6 +31,8 @@ export interface NoteInfo {
   mirror?: boolean;
   /** Треугольник вершиной вниз. */
   flip?: boolean;
+  /** Premium: параллелограмм вместо любого из треугольников. */
+  parallelogram?: boolean;
   seconds: number;
 }
 

@@ -2,6 +2,7 @@ import { applog, safePath } from "@/lib/applog";
 import { keepScreenAwake } from "@/lib/screenAwake";
 import { t as tr } from "@/lib/i18n";
 import { syncActiveTokens } from "@/lib/accounts";
+import type { VideoNoteShape } from "@/lib/videoNoteShape";
 
 /** Ошибка API на языке интерфейса: и свои подписи, и русские тексты сервера
  *  переводятся по словарю (ключ — русская строка), остальное как есть. */
@@ -2809,11 +2810,11 @@ export const api = {
     return res.json();
   },
 
-  sendMessageWithVideo: async (chatId: string, videoUrl: string, duration: number, mirror?: boolean, replyToId?: string, flip?: boolean, extra?: Record<string, unknown>): Promise<any> => {
+  sendMessageWithVideo: async (chatId: string, videoUrl: string, duration: number, mirror?: boolean, replyToId?: string, shape: VideoNoteShape = "up", extra?: Record<string, unknown>): Promise<any> => {
     const res = await fetchWithAuth(`${API_URL}/messages/`, {
       method: "POST",
       headers: authHeaders(),
-      body: JSON.stringify({ chat: chatId, video_url: videoUrl, video_duration: duration, video_mirror: mirror ? "1" : undefined, video_flip: flip ? "1" : undefined, reply_to_id: replyToId || undefined, ...(extra || {}) }),
+      body: JSON.stringify({ chat: chatId, video_url: videoUrl, video_duration: duration, video_mirror: mirror ? "1" : undefined, video_flip: shape === "down" ? "1" : undefined, video_parallelogram: shape === "parallelogram" ? "1" : undefined, reply_to_id: replyToId || undefined, ...(extra || {}) }),
     });
     if (!res.ok) throw new LError("Не удалось отправить видео-сообщение");
     return res.json();

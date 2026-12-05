@@ -993,6 +993,7 @@ def _forward_copy(src, target, profile, album_id=None):
         video_duration=src.video_duration,
         video_mirror=src.video_mirror,
         video_flip=src.video_flip,
+        video_parallelogram=src.video_parallelogram,
         download_only=src.download_only,
         album_id=album_id,
         forwarded_from=origin,
@@ -2317,11 +2318,15 @@ class MessageViewSet(viewsets.ModelViewSet):
             })
 
         if video_url:
+            parallelogram = str(request.data.get('video_parallelogram') or '').lower() in ('1', 'true', 'yes')
+            if parallelogram and not is_premium_profile(profile):
+                return Response({"error": "Параллелограмм доступен с WYX Premium"}, status=403)
             save_kwargs.update({
                 'video_url': video_url,
                 'video_duration': video_duration,
                 'video_mirror': str(request.data.get('video_mirror') or '').lower() in ('1', 'true', 'yes'),
                 'video_flip': str(request.data.get('video_flip') or '').lower() in ('1', 'true', 'yes'),
+                'video_parallelogram': parallelogram,
             })
         
         # Стена: отметка «Контент 4+» — только от автора и только здесь.

@@ -16,7 +16,7 @@ import { actionName, actionPhrase } from "@/api/client";
 import { actionTemplate, type ActionView } from "@/lib/actionText";
 import ActionEffect, { type ActionPlay } from "@/components/chat/ActionEffect";
 import type { ChatTranslate } from "@/api/client";
-import { Brush, Languages, Quote, TextSelect, Send, Paperclip, X, Check, CheckCheck, Clock, Download, Image as ImageIcon, Smile, MoreVertical, Music2, Phone, Mic, Trash2, Play, Pause, Video, UserPlus, ChevronLeft, SwitchCamera, Reply, FileText, Pin, Forward, Bookmark, Radio, Users, Copy, Vibrate, ArrowDown, Loader2, Pencil, Flag, ListMusic, CheckCircle2, Bot, Eye, Lock, ChevronUp, Square, LockOpen, Bold, Italic, Underline, Strikethrough, Code, EyeOff, Shuffle, KeyRound, MapPin, Triangle as TriangleIcon, Braces, Sparkles, Images, LayoutGrid, PawPrint, BellOff } from "lucide-react";
+import { Brush, Languages, Quote, TextSelect, Send, Paperclip, X, Check, CheckCheck, Clock, Download, Image as ImageIcon, Smile, MoreVertical, Music2, Phone, Mic, Trash2, Play, Pause, Video, UserPlus, ChevronLeft, SwitchCamera, Reply, FileText, Pin, Forward, Bookmark, Radio, Users, Copy, Vibrate, ArrowDown, Loader2, Pencil, Flag, ListMusic, CheckCircle2, Bot, Eye, Lock, ChevronUp, Square, LockOpen, Bold, Italic, Underline, Strikethrough, Code, EyeOff, Shuffle, KeyRound, MapPin, Braces, Sparkles, Images, LayoutGrid, PawPrint, BellOff } from "lucide-react";
 import { LocationSheet, GeoCard } from "./LocationSheet";
 import type { GeoFix } from "@/lib/geo";
 import ViewersSheet from "./ViewersSheet";
@@ -101,7 +101,8 @@ import type { ChatActionInfo } from "@/api/client";
 import { loadStickerIndex, matchStickers, lastToken, noteStickerUsed, loadCustomEmojiIndex, matchCustomEmoji, trailingEmoji, type IndexedSticker, type IndexedEmoji } from "@/lib/stickerIndex";
 import GroupSettingsModal from "@/components/chat/GroupSettingsModal";
 import type { ChatInfo } from "@/api/client";
-import { LivePreview, GlassTriangle, MessageImage, MessageVideoFile, MessageAudioFile, AudioAddAll, MessageFile, VideoNote, AlbumGrid, AttachVideoPreview, isImageFile, isAudioFile, isVideoFile, previewSize, dimsOf } from "@/components/chat/media";
+import { LivePreview, GlassTriangle, VideoNoteShapeIcon, MessageImage, MessageVideoFile, MessageAudioFile, AudioAddAll, MessageFile, VideoNote, AlbumGrid, AttachVideoPreview, isImageFile, isAudioFile, isVideoFile, previewSize, dimsOf } from "@/components/chat/media";
+import { nextVideoNoteShape, type VideoNoteShape } from "@/lib/videoNoteShape";
 import { readMessages, writeMessages } from "@/lib/messageCache";
 import { appOnScreen, onScreenChange } from "@/lib/onScreen";
 import type { ViewerItem } from "@/components/ImageViewer";
@@ -173,6 +174,7 @@ interface Message {
   /** Видео-заметка снята фронталкой — воспроизводить зеркально (как в превью). */
   video_mirror?: boolean;
   video_flip?: boolean;
+  video_parallelogram?: boolean;
   video_poster?: string | null; // первый кадр кружка (data: из секретного описания)
   /** Переводы текста по языкам (chat/translate.py): {"en": "...", "ko": "..."}. */
   translations?: Record<string, string> | null;
@@ -221,7 +223,7 @@ interface Message {
   _cancelled?: boolean;
   /** Отправлено «без звука»: у получателя не звенит (и приложенный звук тоже). */
   silent?: boolean;
-  _rec?: VoiceRecording & { mirror: boolean; flip?: boolean; replyToId?: string; replyQuote?: string };
+  _rec?: VoiceRecording & { mirror: boolean; shape?: VideoNoteShape; replyToId?: string; replyQuote?: string };
   /** Вложение, которое не доехало, — для кнопки «Повторить». */
   _att?: Attach;
   /** Ответ на выделенный кусок («Выделить текст» → «Цитировать»): цитата —
@@ -271,6 +273,7 @@ const imageDims = (url: string) =>
 interface ChatWindowProps {
   chatId: string | null;
   userId: string;
+  premium: boolean;
   /** Собеседник (для звонка) и запуск звонка — приходят из Chat.tsx. */
   peer?: { id: string; username: string; avatar_url?: string | null; is_online?: boolean; aura_color?: string | null; aura_text?: string | null; is_bot?: boolean; readonly_bot?: boolean; last_seen?: string | null; webapp_url?: string; webapp_title?: string } | null;
   onCall?: () => void;
@@ -347,7 +350,7 @@ function removeMessages(ids: string[], scope: "me" | "all") {
 /** Вторая галочка: сообщение прочитал кто-то кроме автора (в группе — хоть один). */
 const readByOthers = (m: Message) => (m.read_by || []).some((r) => r.id !== (m.sender?.id || m.sender_id));
 
-const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGroupUpdated, messagePing, pingChatId, active = true, reactionEvent, onRov, saved, chats, savedChatId, onLatest, unreadAtOpen }: ChatWindowProps) => {
+const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, group, onGroupUpdated, messagePing, pingChatId, active = true, reactionEvent, onRov, saved, chats, savedChatId, onLatest, unreadAtOpen }: ChatWindowProps) => {
   const activeRef = useRef(active);
   activeRef.current = active;
   // Возврат к списку — жестом от левого края. Кнопку в шапке убрали:
@@ -731,10 +734,21 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
   // Фронтальная/задняя камера для видео-сообщений (выбор до записи: удержание
   // занимает единственный палец, переключать во время съёмки нечем).
   const [facing, setFacing] = useState<"user" | "environment">("user");
-  // Видео-сообщение вершиной вниз; переключается и до записи, и во время неё.
-  const [noteFlip, setNoteFlip] = useState(false);
-  const noteFlipRef = useRef(false);
-  const toggleNoteFlip = () => { noteFlipRef.current = !noteFlipRef.current; setNoteFlip(noteFlipRef.current); recHaptic(false); };
+  // Premium по умолчанию снимает параллелограмм. Кнопка циклически проходит
+  // через два треугольника и затем параллелограмм, в том числе во время записи.
+  const [noteShape, setNoteShape] = useState<VideoNoteShape>(() => premium ? "parallelogram" : "up");
+  const noteShapeRef = useRef<VideoNoteShape>(noteShape);
+  const shapeTouched = useRef(false);
+  useEffect(() => {
+    if (!shapeTouched.current) { const next = premium ? "parallelogram" : "up"; noteShapeRef.current = next; setNoteShape(next); }
+  }, [premium]);
+  const toggleNoteFlip = () => {
+    const next = nextVideoNoteShape(noteShapeRef.current, premium);
+    shapeTouched.current = true;
+    noteShapeRef.current = next;
+    setNoteShape(next);
+    recHaptic(false);
+  };
   const pressStartedAtRef = useRef(0);
   // Жест записи: удержание захватывает устройство, тап только переключает режим.
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1119,7 +1133,7 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
       case "video": return { file_url: url, file_name: /\.(mp4|mov|m4v|webm)$/i.test(m.name) ? m.name : "video.mp4", download_only: false, poster_url: m.th ? `data:image/jpeg;base64,${m.th}` : null };
       case "audio": return { file_url: url, file_name: m.name || "audio.mp3", download_only: false };
       case "voice": return { voice_url: url, voice_duration: m.dur ?? null, file_url: null };
-      case "round": return { video_url: url, video_duration: m.dur ?? null, video_mirror: !!m.mi, video_flip: !!m.fl, file_url: null, video_poster: m.th ? `data:image/jpeg;base64,${m.th}` : null };
+      case "round": return { video_url: url, video_duration: m.dur ?? null, video_mirror: !!m.mi, video_flip: !!m.fl, video_parallelogram: !!m.pg, file_url: null, video_poster: m.th ? `data:image/jpeg;base64,${m.th}` : null };
       default: return { file_url: url, file_name: m.name || "file", file_size: m.size, download_only: true };
     }
   };
@@ -3816,7 +3830,7 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
     const tempId = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const localUrl = URL.createObjectURL(result.file);
     const mirror = result.mirror ?? facing === "user";
-    const flip = noteFlipRef.current;
+    const shape = noteShapeRef.current;
     // Ответ голосовым или кружком: цитата из панели ответа уходит вместе с
     // записью — раньше она просто терялась, и запись улетала обычным сообщением.
     const reply = replyTo;
@@ -3830,13 +3844,13 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
       sender: { id: userId } as Profile,
       created_at: new Date().toISOString(),
       ...(result.kind === "video"
-        ? { video_url: localUrl, video_duration: result.seconds, video_mirror: mirror, video_flip: flip }
+        ? { video_url: localUrl, video_duration: result.seconds, video_mirror: mirror, video_flip: shape === "down", video_parallelogram: shape === "parallelogram" }
         : { voice_url: localUrl, voice_duration: result.seconds }),
       reply_to: optimisticReply(reply, true),
       pending: true,
       _key: tempId,
       _progress: 0,
-      _rec: { ...result, mirror, flip, replyToId: reply?.id, replyQuote: reply?._quote },
+      _rec: { ...result, mirror, shape, replyToId: reply?.id, replyQuote: reply?._quote },
     };
     setMessages(prev => [...prev, optimistic]);
     lastSendTimeRef.current = Date.now();
@@ -3844,11 +3858,11 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
     void playSfx("/sounds/send.mp3", { volume: 0.3 });
     // Ответ — и в первую отправку (раньше только в повтор после ошибки: в ленте
     // запись была ответом, а с сервера приходила обычной).
-    await sendRecording(tempId, { ...result, mirror, flip, replyToId: reply?.id, replyQuote: reply?._quote });
+    await sendRecording(tempId, { ...result, mirror, shape, replyToId: reply?.id, replyQuote: reply?._quote });
   };
 
   /** Отправка записи из пузыря tempId; повтор после ошибки — та же функция. */
-  const sendRecording = async (tempId: string, result: VoiceRecording & { mirror: boolean; flip?: boolean; replyToId?: string; replyQuote?: string }) => {
+  const sendRecording = async (tempId: string, result: VoiceRecording & { mirror: boolean; shape?: VideoNoteShape; replyToId?: string; replyQuote?: string }) => {
     if (!chatId) return;
     setUploading(true);
     const isVideo = result.kind === "video";
@@ -3861,12 +3875,12 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
         const th = isVideo ? await videoThumb(result.file) : null;
         sent = await sendSecretFile(result.file, {
           k: isVideo ? "round" : "voice", mime: result.file.type || (isVideo ? "video/mp4" : "audio/webm"),
-          name: isVideo ? "round.mp4" : "voice", dur: result.seconds, mi: mirror, fl: !!result.flip, th: th || undefined,
+          name: isVideo ? "round.mp4" : "voice", dur: result.seconds, mi: mirror, fl: result.shape === "down", pg: result.shape === "parallelogram", th: th || undefined,
         }, result.replyQuote ? { t: "", e: [], q: result.replyQuote } : null, result.replyToId, (p) => setProgressFor(tempId, p));
         setMessages(prev => {
           const local = prev.find((m) => m.id === tempId);
           const keep: Partial<Message> = isVideo
-            ? { video_url: local?.video_url, video_duration: local?.video_duration, video_mirror: local?.video_mirror, video_flip: local?.video_flip, file_url: null }
+            ? { video_url: local?.video_url, video_duration: local?.video_duration, video_mirror: local?.video_mirror, video_flip: local?.video_flip, video_parallelogram: local?.video_parallelogram, file_url: null }
             : { voice_url: local?.voice_url, voice_duration: local?.voice_duration, file_url: null };
           blobRef.current.set(sent.id, keep);
           return prev.some(m => m.id === sent.id)
@@ -3882,7 +3896,7 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
         setProgressFor(tempId, 100);
         // Фронтальная камера снимается в зеркальном (селфи) виде — помечаем,
         // чтобы воспроизведение в чате отразилось так же. Сам файл не меняем.
-        sent = await api.sendMessageWithVideo(chatId, uploaded.file_url, result.seconds, mirror, result.replyToId, !!result.flip,
+        sent = await api.sendMessageWithVideo(chatId, uploaded.file_url, result.seconds, mirror, result.replyToId, result.shape ?? "up",
           result.replyToId && result.replyQuote ? { reply_quote: result.replyQuote } : undefined);
       } else {
         const uploaded = await api.uploadVoice(result.file, (p) => setProgressFor(tempId, p));
@@ -4698,10 +4712,10 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
           <div ref={recStageRef}
             className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-5 px-4 pt-[calc(var(--glass-h,0px)+12px)] pb-[calc(var(--compose-h,0px)+12px)] bg-background/70 backdrop-blur-md animate-in fade-in duration-200">
             {recording ? (
-              <LivePreview size={recSize} stream={recStream} dimmed={cancelArmed || recPhase === "finishing"} facing={recFacing} flip={noteFlip} onToggleFlip={toggleNoteFlip} />
+              <LivePreview size={recSize} stream={recStream} dimmed={cancelArmed || recPhase === "finishing"} facing={recFacing} shape={noteShape} onToggleFlip={toggleNoteFlip} />
             ) : (
               // Камера ещё просыпается — рамка треугольника на месте сразу.
-              <GlassTriangle size={recSize} flip={noteFlip} onClick={toggleNoteFlip} innerClassName="bg-transparent">
+              <GlassTriangle size={recSize} shape={noteShape} onClick={toggleNoteFlip} innerClassName="bg-transparent">
                 <LoadingSkeleton className="absolute inset-0" />
               </GlassTriangle>
             )}
@@ -4716,8 +4730,8 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
               )}
               <button type="button" onClick={toggleNoteFlip} onPointerDown={(e) => e.stopPropagation()}
                 className="tri-glass w-11 h-11 shrink-0 rounded-full flex items-center justify-center"
-                aria-label={noteFlip ? tr("Треугольник вершиной вверх") : tr("Треугольник вершиной вниз")} aria-pressed={noteFlip}>
-                <TriangleIcon className={cn("w-5 h-5 transition-transform duration-300", noteFlip && "rotate-180")} />
+                aria-label={noteShape === "parallelogram" ? tr("Параллелограмм") : noteShape === "down" ? tr("Треугольник вершиной вниз") : tr("Треугольник вершиной вверх")}>
+                <VideoNoteShapeIcon shape={noteShape} />
               </button>
             </div>
           </div>
@@ -5270,6 +5284,7 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
                               own={isOwn}
                               mirror={message.video_mirror}
                               flip={message.video_flip}
+                              parallelogram={message.video_parallelogram}
                               poster={(message as { video_poster?: string | null }).video_poster}
                               chatId={chatId}
                               sender={message.sender ? { id: message.sender.id, username: message.sender.username, avatar_url: message.sender.avatar_url } : null}
@@ -6264,9 +6279,9 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
                           </button>
                           <button type="button" onClick={toggleNoteFlip} disabled={uploading}
                             className="w-9 h-9 rounded-full border bg-surface-2 text-foreground border-border shadow-md flex items-center justify-center"
-                            title={noteFlip ? tr("Треугольник вершиной вниз (нажми — вверх)") : tr("Треугольник вершиной вверх (нажми — вниз)")}
-                            aria-label={noteFlip ? tr("Треугольник вершиной вверх") : tr("Треугольник вершиной вниз")} aria-pressed={noteFlip}>
-                            <TriangleIcon className={cn("w-4 h-4 transition-transform duration-300", noteFlip && "rotate-180")} />
+                            title={tr("Сменить форму видео")}
+                            aria-label={noteShape === "parallelogram" ? tr("Параллелограмм") : noteShape === "down" ? tr("Треугольник вершиной вниз") : tr("Треугольник вершиной вверх")}>
+                            <VideoNoteShapeIcon shape={noteShape} size={16} />
                           </button>
                         </span>
                       )}

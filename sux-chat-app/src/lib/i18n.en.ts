@@ -337,6 +337,8 @@ const en: Record<string, string> = {
   "Местоположение определяется слишком долго — попробуйте ещё раз": "Finding your location is taking too long — try again",
   "Треугольник вершиной вверх": "Triangle pointing up",
   "Треугольник вершиной вниз": "Triangle pointing down",
+  "Параллелограмм": "Parallelogram",
+  "Сменить форму видео": "Change video shape",
   "Вам запретили писать на Стену": "You've been banned from posting on the Wall",
   "навсегда": "permanently",
   "Не удалось удалить пост": "Couldn't delete the post",

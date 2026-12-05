@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { applog } from "@/lib/applog";
+import { directMediaUrl } from "@/api/client";
 
 /** Анимированный WebP рядом с видео: «….mp4» → «….mp4.webp» (chat/views.py: anim_webp). */
 const webpOf = (src: string) => src.replace(/\.mp4(\?.*)?$/i, ".mp4.webp$1");
@@ -30,7 +31,8 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
   const [playing, setPlaying] = useState(false);
   const [denied, setDenied] = useState(false);
   const [noWebp, setNoWebp] = useState(false);
-  useEffect(() => { setDenied(false); setNoWebp(false); }, [src]);
+  const [webpSrc, setWebpSrc] = useState(() => webpOf(src));
+  useEffect(() => { setDenied(false); setNoWebp(false); setWebpSrc(webpOf(src)); }, [src]);
   useEffect(() => {
     const el = box.current;
     if (!el || typeof IntersectionObserver === "undefined") { setVisible(true); return; }
@@ -66,7 +68,11 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
       {/* В компактном списке всегда используем WebP. Если картинка не
           загрузилась, остаётся кадр без загрузки исходного видео. */}
       {showWebp && visible && (
-        <img src={webpOf(src)} alt="" draggable={false} onError={() => setNoWebp(true)}
+        <img src={webpSrc} alt="" draggable={false} onError={() => {
+          const direct = directMediaUrl(webpSrc);
+          if (direct && direct !== webpSrc) setWebpSrc(direct);
+          else { setNoWebp(true); applog.warn(`loop webp: не загрузился ${webpSrc.split("/")[2] || "?"}`); }
+        }}
           className="absolute inset-0 w-full h-full object-cover" style={{ objectFit: "inherit" }} />
       )}
       {visible && !denied && !preferWebp && (

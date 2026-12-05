@@ -321,6 +321,7 @@ export interface SecretMedia {
   dur?: number | null;
   mi?: boolean;       // кружок с фронтальной камеры — зеркалить
   fl?: boolean;       // треугольник вершиной вниз
+  pg?: boolean;       // Premium: параллелограмм
   th?: string | null; // миниатюра JPEG, base64 — пока файл качается
 }
 /** Шифротекст сообщения: t — текст, e — оформление, m — вложение, q — цитата

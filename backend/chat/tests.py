@@ -30,6 +30,36 @@ def client_for(profile):
     return c
 
 
+class VideoNoteShapeTests(TestCase):
+    def setUp(self):
+        self.premium = make_user("shape_premium", premium_until=timezone.now() + timedelta(days=2))
+        self.regular = make_user("shape_regular")
+        self.chat = Chat.objects.create(kind="direct")
+        for profile in (self.premium, self.regular):
+            ChatParticipant.objects.create(chat=self.chat, user=profile)
+
+    def test_parallelogram_requires_premium_and_is_returned_to_recipient(self):
+        from unittest import mock
+        data = {"chat": str(self.chat.id), "video_url": "/media/video/n.mp4",
+                "video_duration": 7, "video_parallelogram": "1"}
+        with mock.patch("chat.transcribe.transcribe_async"):
+            denied = client_for(self.regular).post("/api/messages/", data, format="json")
+            sent = client_for(self.premium).post("/api/messages/", data, format="json")
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(sent.status_code, 201, sent.data)
+        self.assertTrue(sent.data["video_parallelogram"])
+        self.assertTrue(Message.objects.get(id=sent.data["id"]).video_parallelogram)
+        received = client_for(self.regular).get(f"/api/messages/{sent.data['id']}/")
+        self.assertTrue(received.data["video_parallelogram"])
+
+    def test_old_flipped_triangle_remains_triangle(self):
+        msg = Message.objects.create(chat=self.chat, sender=self.regular,
+                                     video_url="/media/video/old.mp4", video_flip=True)
+        data = client_for(self.premium).get(f"/api/messages/{msg.id}/").data
+        self.assertTrue(data["video_flip"])
+        self.assertFalse(data["video_parallelogram"])
+
+
 class RegisterTermsTests(TestCase):
     def test_accept_terms_is_recorded(self):
         r = APIClient().post("/api/auth/register/", {"username": "neo", "password": "pass-12345", "accept_terms": True}, format="json")
