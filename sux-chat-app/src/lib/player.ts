@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { api, mediaUrl } from "@/api/client";
+import { applog } from "@/lib/applog";
 
 /**
  * Проигрыватель музыки: один на всё приложение, с очередью — как в Telegram.
@@ -168,6 +169,7 @@ const attach = (el: HTMLAudioElement) => {
 // Номер запуска: подпись ссылки идёт по сети, и пока она идёт, могли
 // включить другой трек. В эфире индекс всегда 0 — сверяем по номеру.
 let startSeq = 0;
+let clearPendingSeek: (() => void) | null = null;
 
 /** Музыка, которую прервало голосовое: когда цепочка голосовых доиграет,
  *  вернёмся к ней на то же место (как в мессенджерах). Закрыли плеер или
@@ -188,14 +190,29 @@ async function start(index: number, at?: () => number) {
   if (!t) return;
   const seq = ++startSeq;
   state.index = index;
+  state.playing = false;
   state.time = 0;
   state.duration = 0;
+  clearPendingSeek?.();
+  clearPendingSeek = null;
+  audio?.pause();
   emit();
-  const src = await resolve(t);
+  applog.info(`player start seq=${seq} kind=${t.kind || "music"}`);
+  let src: string;
+  try { src = await resolve(t); }
+  catch {
+    if (seq !== startSeq) return;
+    applog.warn(`player resolve failed seq=${seq}`);
+    stop();
+    return;
+  }
   if (state.index !== index || seq !== startSeq) return; // успели переключить
   if (!audio) { audio = new Audio(); attach(audio); audio.volume = state.volume; }
   audio.muted = !!(state.live && state.liveMuted);
   audio.src = src;
+  // Явно сбрасываем предыдущий ресурс и pending play() перед новым запуском.
+  // Один элемент сохраняем: он уже разрешён пользовательским жестом на iOS.
+  audio.load();
   // Скорость — только у голосовых (как в пузыре); музыка всегда 1×.
   audio.defaultPlaybackRate = t.rate || 1;
   audio.playbackRate = t.rate || 1;
@@ -203,17 +220,25 @@ async function start(index: number, at?: () => number) {
   // считаем в этот момент, с учётом того, сколько он грузился.
   if (at) {
     const el = audio;
-    el.addEventListener("loadedmetadata", () => {
+    const seekWhenReady = () => {
+      clearPendingSeek = null;
+      if (seq !== startSeq) return;
       const pos = at();
       if (pos > 0.3 && isFinite(pos)) el.currentTime = Math.min(pos, (el.duration || pos + 1) - 0.2);
-    }, { once: true });
+    };
+    el.addEventListener("loadedmetadata", seekWhenReady, { once: true });
+    clearPendingSeek = () => el.removeEventListener("loadedmetadata", seekWhenReady);
   }
   try {
     await audio.play();
   } catch {
-    state.playing = false;
-    emit();
+    if (seq !== startSeq) return;
+    applog.warn(`player play failed seq=${seq} ready=${audio.readyState} network=${audio.networkState} error=${audio.error?.code || 0}`);
+    stop();
+    return;
   }
+  if (seq !== startSeq) return;
+  applog.info(`player playing seq=${seq}`);
   updateSession();
 }
 
@@ -370,11 +395,14 @@ export function seek(sec: number) {
 }
 
 export function stop() {
+  ++startSeq;
+  clearPendingSeek?.();
+  clearPendingSeek = null;
   dropLive();
   parked = null;
   source = null;
   audio?.pause();
-  if (audio) audio.src = "";
+  if (audio) { audio.removeAttribute("src"); audio.load(); }
   // Перемешивание и повтор — настройки человека, они переживают остановку.
   state = { queue: [], index: -1, playing: false, time: 0, duration: 0,
             shuffle: state.shuffle, repeat: state.repeat, volume: state.volume, live: null, liveMuted: false, openChat: state.openChat };
