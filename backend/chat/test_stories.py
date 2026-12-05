@@ -68,6 +68,35 @@ class StoriesTests(TestCase):
                         self.assertAlmostEqual(float(info["format"]["duration"]), 1.5, delta=0.1)
                         self.assertTrue(any(s["codec_type"] == "audio" for s in info["streams"]))
 
+    def test_animated_sticker_on_photo_is_published_as_motion_video(self):
+        author = user("premium_motion", True)
+
+        def ffmpeg(*args):
+            return subprocess.check_output(["ffmpeg", "-v", "error", *args])
+
+        with tempfile.TemporaryDirectory() as root, override_settings(MEDIA_ROOT=root):
+            photo = ffmpeg("-f", "lavfi", "-i", "color=black:s=360x640", "-frames:v", "1",
+                           "-f", "image2pipe", "-c:v", "png", "-")
+            atlas = ffmpeg("-f", "lavfi", "-i", "color=red:s=64x64",
+                           "-f", "lavfi", "-i", "color=lime:s=64x64", "-filter_complex", "hstack",
+                           "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-")
+            motion = {"tileWidth": 64, "tileHeight": 64, "frames": 2, "columns": 2,
+                      "width": 130, "height": 130, "x": 360, "y": 640, "angle": .35}
+            response = client(author).post("/api/stories/", {
+                "file": SimpleUploadedFile("photo.png", photo),
+                "frame": "fit",
+                "motion": json.dumps([motion]),
+                "motion_layer": SimpleUploadedFile("layer.png", atlas),
+            }, format="multipart")
+            self.assertEqual(response.status_code, 201, response.data)
+            self.assertEqual(response.data["kind"], "video")
+            published = os.path.join(root, response.data["media_url"].removeprefix("/media/"))
+            pixels = ffmpeg("-i", published, "-t", "0.5", "-vf", "crop=2:2:360:640,format=rgb24",
+                            "-f", "rawvideo", "-")
+            colors = list(zip(pixels[::12], pixels[1::12], pixels[2::12]))
+            self.assertTrue(any(red > 200 and green < 50 for red, green, _ in colors))
+            self.assertTrue(any(red < 50 and green > 200 for red, green, _ in colors))
+
     def test_likes_and_comments_follow_story_visibility_and_permissions(self):
         author, contact = user("author", True), user("contact")
         stranger = user("stranger", allow_adult=False)

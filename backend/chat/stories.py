@@ -17,15 +17,21 @@ from rest_framework.views import APIView
 
 from .models import Block, ChatParticipant, Message, Profile, Story, StoryComment, StoryLike, StorySeen
 from .serializers import is_premium_profile
+from .story_motion import MOTION_ERROR, PHOTO_MOTION_SECONDS, STICKER_FPS, motion_filters, read_motion
 
 
-def render_story(source, target, kind, frame, overlay_path, start, end):
+def render_story(source, target, kind, frame, overlay_path, start, end, motion=()):
     command = ["ffmpeg", "-nostdin", "-y", "-v", "error"]
     if start:
         command += ["-ss", str(start)]
     command += ["-i", source]
     if overlay_path:
         command += ["-i", overlay_path]
+    for path, _ in motion:
+        command += ["-framerate", str(STICKER_FPS), "-f", "image2", "-i", path]
+    image_motion = bool(motion) and kind == "image"
+    if image_motion:
+        end = PHOTO_MOTION_SECONDS
     if end is not None:
         command += ["-t", str(end - start)]
 
@@ -35,14 +41,17 @@ def render_story(source, target, kind, frame, overlay_path, start, end):
         else:
             framing = "scale=720:1280:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=720:1280:(ow-iw)/2:(oh-ih)/2"
         framing += ",setsar=1"
-        if overlay_path:
+        if motion:
+            filters, result = motion_filters(framing, image_motion, motion)
+            command += ["-filter_complex_threads", "1", "-filter_complex", filters, "-map", result]
+        elif overlay_path:
             command += ["-filter_complex_threads", "1", "-filter_complex",
                         f"[0:v:0]{framing}[base];[base][1:v:0]overlay[out]", "-map", "[out]"]
         else:
             command += ["-map", "0:v:0", "-vf", framing]
     else:
         command += ["-map", "0:v:0"]
-    if kind == "video":
+    if kind == "video" or image_motion:
         command += ["-map", "0:a:0?", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast",
                     "-crf", "25", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart"]
     else:
@@ -170,6 +179,12 @@ class StoriesView(APIView):
             if (overlay.size > 4 * 1024 * 1024 or header[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
                     or header[16:24] != b"\x00\x00\x02\xd0\x00\x00\x05\x00"):
                 return Response({"error": "Не удалось прочитать оформление истории"}, status=400)
+        try:
+            motion = read_motion(request.data.get("motion"), request.FILES.getlist("motion_layer"))
+            if motion and (not frame or overlay):
+                raise ValueError(MOTION_ERROR)
+        except ValueError:
+            return Response({"error": MOTION_ERROR}, status=400)
         trim = kind == "video" and "end" in request.data
         start, end = 0, None
         if trim:
@@ -215,11 +230,20 @@ class StoriesView(APIView):
                         paths.append(overlay_path)
                         for chunk in overlay.chunks():
                             tmp.write(chunk)
-                ext = ".mp4" if kind == "video" else ".jpg"
+                motion_paths = []
+                for upload, animation in motion:
+                    with tempfile.NamedTemporaryFile(dir=directory, suffix=".png", delete=False) as tmp:
+                        paths.append(tmp.name)
+                        for chunk in upload.chunks():
+                            tmp.write(chunk)
+                        motion_paths.append((tmp.name, animation))
+                ext = ".mp4" if kind == "video" or motion else ".jpg"
                 converted = path + ext
                 paths.append(converted)
-                render_story(path, converted, kind, frame, overlay_path, start, end)
+                render_story(path, converted, kind, frame, overlay_path, start, end, motion_paths)
                 path = converted
+                if motion:
+                    kind = "video"
             rel = f"stories/{profile.id}/{uuid.uuid4().hex}{ext}"
             published = os.path.join(settings.MEDIA_ROOT, rel)
             os.replace(path, published)

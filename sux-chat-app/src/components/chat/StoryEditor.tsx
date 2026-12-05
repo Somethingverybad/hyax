@@ -7,7 +7,8 @@ import { t } from "@/lib/i18n";
 import { applog } from "@/lib/applog";
 import StoryAudience from "./StoryAudience";
 import StoryStickerPicker from "./StoryStickerPicker";
-import { HEIGHT, WIDTH, clamp, hitOverlay, paintLayers, touchPair, transformOverlay, type Layer, type Overlay, type OverlayContent } from "./storyLayers";
+import { HEIGHT, WIDTH, clamp, exportStoryLayers, hitOverlay, isAnimatedLayer, paintLayers, touchPair, transformOverlay, type Layer, type Overlay, type OverlayContent } from "./storyLayers";
+import { MAX_ANIMATED_STICKERS, PHOTO_MOTION_SECONDS, STICKER_FPS, type StoryStickerMedia } from "./storyStickerMedia";
 
 type Tool = "text" | "draw" | "emoji" | "sticker" | "frame" | "trim";
 type OverlayGesture = {
@@ -47,6 +48,7 @@ export default function StoryEditor({ file, onClose, onPublish, busy, progress, 
   const [ready, setReady] = useState(false);
   const [mediaError, setMediaError] = useState(false);
   const [playing, setPlaying] = useState(false);
+  const [stickerLimit, setStickerLimit] = useState(false);
   const [position, setPosition] = useState(0);
   const [playbackError, setPlaybackError] = useState(false);
   const [nativeKeyboard, setNativeKeyboard] = useState(0);
@@ -72,6 +74,8 @@ export default function StoryEditor({ file, onClose, onPublish, busy, progress, 
   // portrait frame in the preview and in the rendered media.
   const styled = layers.length > 0 || frame === "cover";
   const locked = busy || preparing;
+  const animated = layers.some(isAnimatedLayer);
+  const photoTime = useRef(0);
 
   useEffect(() => {
     const objectUrl = URL.createObjectURL(file);
@@ -89,8 +93,32 @@ export default function StoryEditor({ file, onClose, onPublish, busy, progress, 
   }, []);
 
   useLayoutEffect(() => {
-    if (canvas.current) paintLayers(canvas.current, layers, activeOverlay, stroke, preview ? undefined : selection);
-  }, [layers, activeOverlay, stroke, selection, preview]);
+    const target = canvas.current;
+    if (!target) return;
+    const currentTime = () => isVideo && preview ? Math.max(0, (video.current?.currentTime ?? start) - start) : photoTime.current;
+    const selected = preview ? undefined : selection;
+    paintLayers(target, layers, activeOverlay, stroke, selected, currentTime());
+    if (!animated || locked || stroke || activeOverlay || (isVideo && preview && !playing)) return;
+    let raf: number;
+    let lastFrame = -1;
+    let lastTick = performance.now();
+    function animate(now: number) {
+      if (!(isVideo && preview)) {
+        photoTime.current += (now - lastTick) / 1000;
+        if (preview) photoTime.current %= PHOTO_MOTION_SECONDS;
+      }
+      lastTick = now;
+      const time = currentTime();
+      const frame = Math.floor(time * STICKER_FPS);
+      if (frame !== lastFrame) {
+        paintLayers(target, layers, undefined, undefined, selected, time);
+        lastFrame = frame;
+      }
+      raf = requestAnimationFrame(animate);
+    }
+    raf = requestAnimationFrame(animate);
+    return () => cancelAnimationFrame(raf);
+  }, [layers, activeOverlay, stroke, selection, preview, animated, isVideo, playing, locked, start, position]);
 
   const commit = (update: (previous: Layer[]) => Layer[]) => {
     setComposition((previous) => ({
@@ -193,9 +221,14 @@ export default function StoryEditor({ file, onClose, onPublish, busy, progress, 
     setText("");
   };
 
-  const addSticker = (image: HTMLCanvasElement) => {
-    const scale = 236 / Math.max(image.width, image.height);
-    addOverlay({ kind: "sticker", image, width: image.width * scale, height: image.height * scale });
+  const addSticker = (media: StoryStickerMedia) => {
+    if (media.frames > 1 && layers.filter(isAnimatedLayer).length >= MAX_ANIMATED_STICKERS) {
+      setStickerLimit(true);
+      return;
+    }
+    setStickerLimit(false);
+    const scale = 236 / Math.max(media.width, media.height);
+    addOverlay({ kind: "sticker", media, width: media.width * scale, height: media.height * scale });
   };
 
   const seek = (time: number) => {
@@ -232,6 +265,7 @@ export default function StoryEditor({ file, onClose, onPublish, busy, progress, 
   const openPreview = () => {
     if (tool === "text" && text.trim()) addLabel(text, 58);
     setTool(undefined);
+    photoTime.current = 0;
     setPreview(true);
     if (isVideo && duration && !mediaError) play(true, start);
   };
@@ -253,18 +287,10 @@ export default function StoryEditor({ file, onClose, onPublish, busy, progress, 
     setExportError(false);
     setPreparing(true);
     try {
-      let overlay: Blob | null = null;
-      if (layers.length) {
-        const exportCanvas = document.createElement("canvas");
-        exportCanvas.width = WIDTH;
-        exportCanvas.height = HEIGHT;
-        paintLayers(exportCanvas, layers);
-        overlay = await new Promise<Blob | null>((resolve) => exportCanvas.toBlob(resolve, "image/png"));
-        if (!overlay) throw new Error("empty overlay");
-      }
+      const exported = await exportStoryLayers(layers);
       onPublish({
         frame: styled ? frame : undefined,
-        overlay: overlay ?? undefined,
+        ...exported,
         trim: trim ? { start, end } : undefined,
         caption,
         hours,
@@ -431,12 +457,14 @@ export default function StoryEditor({ file, onClose, onPublish, busy, progress, 
             onClick={() => {
               video.current?.pause();
               setSelection(undefined);
+              setStickerLimit(false);
               setTool((current) => current === id ? undefined : id);
             }}>
             <Icon size={19} aria-hidden />
             <span className="max-w-full truncate">{t(label ?? title)}</span>
           </button>)}
         </div>}
+        {stickerLimit && tool === "sticker" && <p role="status" className="text-center text-sm text-white/75">{t("До {count} анимированных стикеров на историю", { count: MAX_ANIMATED_STICKERS })}</p>}
         {busy && <progress className="mx-auto h-1 w-full max-w-md accent-white"
           aria-label={t(progress === 100 ? "Обработка истории" : "Загрузка истории")}
           value={progress === null || progress === 100 ? undefined : progress} max={100} />}

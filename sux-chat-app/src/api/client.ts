@@ -1314,9 +1314,17 @@ export interface StoryCommentInfo {
   created_at: string;
 }
 
+export type StoryMotionPart = {
+  png: Blob;
+  animation?: {
+    tileWidth: number; tileHeight: number; frames: number; columns: number;
+    width: number; height: number; x: number; y: number; angle: number;
+  };
+};
 export type StoryEdits = {
   frame?: "fit" | "cover";
   overlay?: Blob;
+  motion?: StoryMotionPart[];
   trim?: { start: number; end: number };
   caption?: string;
   hours?: 6 | 12 | 24 | 48;
@@ -1337,6 +1345,10 @@ export const api = {
     data.append("file", file);
     if (edits?.frame) data.append("frame", edits.frame);
     if (edits?.overlay) data.append("overlay", edits.overlay, "overlay.png");
+    if (edits?.motion?.length) {
+      data.append("motion", JSON.stringify(edits.motion.map(({ animation }) => animation ?? null)));
+      edits.motion.forEach(({ png }) => data.append("motion_layer", png, "layer.png"));
+    }
     if (edits?.caption) data.append("caption", edits.caption);
     if (edits?.hours) data.append("hours", String(edits.hours));
     if (edits?.audience) data.append("audience", JSON.stringify(edits.audience));

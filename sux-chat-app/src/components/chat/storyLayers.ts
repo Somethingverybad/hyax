@@ -1,3 +1,5 @@
+import type { StoryMotionPart } from "@/api/client";
+import { STICKER_FPS, type StoryStickerMedia } from "./storyStickerMedia";
 import { drawStroke, type Pt, type Stroke } from "@/components/PhotoEditor";
 
 export const WIDTH = 720;
@@ -5,7 +7,7 @@ export const HEIGHT = 1280;
 
 export type OverlayContent =
   | { kind: "text"; text: string; color: string; size: number }
-  | { kind: "sticker"; image: HTMLCanvasElement; width: number; height: number };
+  | { kind: "sticker"; media: StoryStickerMedia; width: number; height: number };
 export type Overlay = Pt & { id: number; scale: number; angle: number } & OverlayContent;
 export type Layer = { kind: "stroke"; stroke: Stroke } | Overlay;
 type TouchPair = { center: Pt; distance: number; angle: number };
@@ -63,6 +65,7 @@ export function paintLayers(
   active?: Overlay,
   stroke?: Stroke,
   selected?: number,
+  seconds = 0,
 ) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
@@ -87,7 +90,10 @@ export function paintLayers(
       ctx.fillStyle = item.color;
       ctx.fillText(item.text, 0, 0, WIDTH - 52);
     } else {
-      ctx.drawImage(item.image, -item.width / 2, -item.height / 2, item.width, item.height);
+      const { image, width, height, frames, columns } = item.media;
+      const index = Math.floor(Math.max(0, seconds) * STICKER_FPS) % frames;
+      ctx.drawImage(image, (index % columns) * width, Math.floor(index / columns) * height,
+        width, height, -item.width / 2, -item.height / 2, item.width, item.height);
     }
     ctx.restore();
   }
@@ -110,4 +116,57 @@ export function paintLayers(
   ctx.strokeStyle = "rgba(255,255,255,0.9)";
   ctx.stroke();
   ctx.restore();
+}
+
+
+export function isAnimatedLayer(layer: Layer): layer is Overlay & { kind: "sticker" } {
+  return layer.kind === "sticker" && layer.media.frames > 1;
+}
+
+function png(canvas: HTMLCanvasElement) {
+  return new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("Missing story layer")), "image/png");
+  });
+}
+
+export async function exportStoryLayers(layers: Layer[]) {
+  if (!layers.length) return {};
+  const canvas = document.createElement("canvas");
+  canvas.width = WIDTH;
+  canvas.height = HEIGHT;
+  if (!layers.some(isAnimatedLayer)) {
+    paintLayers(canvas, layers);
+    return { overlay: await png(canvas) };
+  }
+
+  const motion: StoryMotionPart[] = [];
+  const staticLayers: Layer[] = [];
+  const atlases = new Map<HTMLCanvasElement, Blob>();
+  const flush = async () => {
+    if (!staticLayers.length) return;
+    paintLayers(canvas, staticLayers);
+    motion.push({ png: await png(canvas) });
+    staticLayers.length = 0;
+  };
+  for (const layer of layers) {
+    if (!isAnimatedLayer(layer)) {
+      staticLayers.push(layer);
+      continue;
+    }
+    await flush();
+    const { media, width, height, x, y, angle, scale } = layer;
+    let blob = atlases.get(media.image);
+    if (!blob) {
+      blob = await png(media.image);
+      atlases.set(media.image, blob);
+    }
+    motion.push({
+      png: blob,
+      animation: { tileWidth: media.width, tileHeight: media.height, frames: media.frames, columns: media.columns,
+        width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)),
+        x: Math.round(x), y: Math.round(y), angle: angle % (2 * Math.PI) },
+    });
+  }
+  await flush();
+  return { motion };
 }

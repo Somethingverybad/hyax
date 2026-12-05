@@ -1,67 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { api, mediaUrl, type StickerPackInfo } from "@/api/client";
+import { api, type StickerPackInfo } from "@/api/client";
 import { t } from "@/lib/i18n";
-import { tgsSource } from "@/lib/tgsPlayer";
-import StickerView, { isMp4, isTgs, isWebm } from "./StickerView";
+import StickerView from "./StickerView";
+import { loadStorySticker, type StoryStickerMedia } from "./storyStickerMedia";
 
 type Sticker = { id: string; file_url: string; emoji?: string };
 
-function snapshot(source: CanvasImageSource, width: number, height: number) {
-  if (!width || !height) throw new Error("Missing sticker frame");
-  const canvas = document.createElement("canvas");
-  const scale = Math.min(1, 640 / Math.max(width, height));
-  canvas.width = Math.max(1, Math.round(width * scale));
-  canvas.height = Math.max(1, Math.round(height * scale));
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Missing canvas");
-  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
-  ctx.getImageData(0, 0, 1, 1); // Reject a protected source before it enters the editable composition.
-  return canvas;
-}
-
-async function loadStickerFrame(url: string) {
-  const src = mediaUrl(url);
-  if (isTgs(src)) {
-    const source = await tgsSource(src, 512);
-    try {
-      return snapshot(source.canvas, source.canvas.width, source.canvas.height);
-    } finally {
-      source.destroy();
-    }
-  }
-  if (isWebm(src) || isMp4(src)) {
-    const video = document.createElement("video");
-    video.crossOrigin = "anonymous";
-    video.playsInline = true;
-    video.muted = true;
-    video.preload = "auto";
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const timer = window.setTimeout(() => reject(new Error("Sticker frame timed out")), 8000);
-        video.onloadeddata = () => { window.clearTimeout(timer); resolve(); };
-        video.onerror = () => { window.clearTimeout(timer); reject(new Error("Could not decode sticker video")); };
-        video.src = src;
-      });
-      return snapshot(video, video.videoWidth, video.videoHeight);
-    } finally {
-      video.onloadeddata = video.onerror = null;
-      video.removeAttribute("src");
-      video.load();
-    }
-  }
-  // Animated .mp4.jpg stickers already have a server-generated poster.
-  const image = new Image();
-  image.crossOrigin = "anonymous";
-  await new Promise<void>((resolve, reject) => {
-    image.onload = () => resolve();
-    image.onerror = () => reject(new Error("Could not decode sticker image"));
-    image.src = src;
-  });
-  return snapshot(image, image.naturalWidth, image.naturalHeight);
-}
-
-export default function StoryStickerPicker({ onAdd }: { onAdd: (image: HTMLCanvasElement) => void }) {
+export default function StoryStickerPicker({ onAdd }: { onAdd: (image: StoryStickerMedia) => void }) {
   const [packs, setPacks] = useState<StickerPackInfo[]>([]);
   const [pack, setPack] = useState("");
   const [stickers, setStickers] = useState<Sticker[]>([]);
@@ -101,7 +47,7 @@ export default function StoryStickerPicker({ onAdd }: { onAdd: (image: HTMLCanva
     setPending(sticker.id);
     setError("");
     try {
-      const image = await loadStickerFrame(sticker.file_url);
+      const image = await loadStorySticker(sticker.file_url);
       if (version === lifecycle.current) onAdd(image);
     } catch {
       if (version === lifecycle.current) setError(t("Не удалось добавить стикер"));
