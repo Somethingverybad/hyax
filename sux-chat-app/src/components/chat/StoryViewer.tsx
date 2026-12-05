@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Heart, Loader2, MessageCircle, Send, Trash2, Volume2, VolumeX, X } from "lucide-react";
+import { Eye, Heart, Loader2, MessageCircle, Pencil, Send, Trash2, Users, Volume2, VolumeX, X } from "lucide-react";
 import { toast } from "sonner";
-import { api, mediaUrl, type StoryCommentInfo, type StoryInfo } from "@/api/client";
+import { api, mediaUrl, type StoryCommentInfo, type StoryInfo, type StoryViews } from "@/api/client";
 import Identicon from "@/components/Identicon";
 import ShareToChat from "@/components/ShareToChat";
 import type { ShareTarget } from "@/lib/forward";
 import { applog } from "@/lib/applog";
 import { t } from "@/lib/i18n";
+import StoryAudience from "./StoryAudience";
 
 type Props = {
   stories: StoryInfo[];
@@ -43,7 +44,16 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
   const [likeBusy, setLikeBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [hidden, setHidden] = useState(document.hidden);
-  const paused = commentsOpen || shareOpen || hidden;
+  const reportedViews = useRef(new Set<string>());
+  const [viewsOpen, setViewsOpen] = useState(false);
+  const [views, setViews] = useState<StoryViews>();
+  const [viewsFailed, setViewsFailed] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [audienceOpen, setAudienceOpen] = useState(false);
+  const [editBusy, setEditBusy] = useState(false);
+  const [draftCaption, setDraftCaption] = useState("");
+  const [draftAudience, setDraftAudience] = useState<string[] | null>(null);
+  const paused = commentsOpen || shareOpen || viewsOpen || editing || hidden;
 
   useEffect(() => {
     if (!commentsOpen) return;
@@ -86,14 +96,20 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
   }, []);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { if (commentsOpen) setCommentsOpen(false); else if (!shareOpen) onClose(); }
-      if (commentsOpen || shareOpen) return;
+      if (event.key === "Escape") {
+        if (audienceOpen) setAudienceOpen(false);
+        else if (editing) setEditing(false);
+        else if (viewsOpen) setViewsOpen(false);
+        else if (commentsOpen) setCommentsOpen(false);
+        else if (!shareOpen) onClose();
+      }
+      if (commentsOpen || shareOpen || editing || viewsOpen) return;
       if (event.key === "ArrowRight") next();
       if (event.key === "ArrowLeft") previous();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [commentsOpen, shareOpen, next, previous, onClose]);
+  }, [commentsOpen, shareOpen, editing, audienceOpen, viewsOpen, next, previous, onClose]);
 
   useEffect(() => {
     if (pendingTap.current) window.clearTimeout(pendingTap.current.timer);
@@ -105,6 +121,9 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
     setLoading(story?.kind === "video");
     setCommentsOpen(false);
     setShareOpen(false);
+    setViewsOpen(false);
+    setEditing(false);
+    setAudienceOpen(false);
     setComments([]);
     setCommentText("");
   }, [story?.id]);
@@ -113,10 +132,10 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
     if (burstTimer.current !== null) window.clearTimeout(burstTimer.current);
   }, []);
   useEffect(() => {
-    if (!commentsOpen && !shareOpen && !gestureRequired && !playbackError) return;
+    if (!paused && !gestureRequired && !playbackError) return;
     if (pendingTap.current) window.clearTimeout(pendingTap.current.timer);
     pendingTap.current = null;
-  }, [commentsOpen, shareOpen, gestureRequired, playbackError]);
+  }, [paused, gestureRequired, playbackError]);
 
   useEffect(() => {
     if (!story || story.kind !== "image") return;
@@ -165,6 +184,30 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
   const sequence = stories.filter((item) => item.author_id === story.author_id);
   const position = sequence.findIndex((item) => item.id === story.id);
 
+  const markSeen = () => {
+    if (story.author_id === userId || story.seen || reportedViews.current.has(story.id)) return;
+    const id = story.id;
+    reportedViews.current.add(id);
+    void api.markStorySeen(id).then(() => onStoryChange(id, { seen: true })).catch(() => reportedViews.current.delete(id));
+  };
+  const showViews = async () => {
+    setViewsOpen(true);
+    setViews(undefined);
+    setViewsFailed(false);
+    try { setViews(await api.getStoryViews(story.id)); }
+    catch { setViewsFailed(true); }
+  };
+  const saveDetails = async () => {
+    if (editBusy) return;
+    setEditBusy(true);
+    try {
+      const patch = await api.updateStory(story.id, { caption: draftCaption, audience: draftAudience });
+      onStoryChange(story.id, patch);
+      setEditing(false);
+    } catch (error) { toast.error((error as Error).message); }
+    finally { setEditBusy(false); }
+  };
+
   const setStoryLike = async (liked: boolean) => {
     if (pendingTap.current) window.clearTimeout(pendingTap.current.timer);
     pendingTap.current = null;
@@ -182,7 +225,7 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
     burstTimer.current = window.setTimeout(() => setHeartBurst(null), 650);
   };
   const handleTap = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (commentsOpen || shareOpen || playbackError || gestureRequired) return;
+    if (paused || playbackError || gestureRequired) return;
     const now = Date.now();
     const old = pendingTap.current;
     if (old && old.storyId === story.id && now - old.at < 320 &&
@@ -248,9 +291,9 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
   return createPortal(<>
     <div className="fixed inset-0 z-[200] bg-black text-white overflow-hidden" role="dialog" aria-modal="true" aria-label={t("История")}
       style={{ height: "100dvh" }}>
-      {story.kind === "image" ? <img key={story.id} src={mediaUrl(story.media_url)} alt="" className="absolute inset-0 w-full h-full object-contain" />
+      {story.kind === "image" ? <img key={story.id} src={mediaUrl(story.media_url)} onLoad={markSeen} alt="" className="absolute inset-0 w-full h-full object-contain" />
         : <video key={story.id} ref={videoRef} src={mediaUrl(story.media_url)} autoPlay muted={muted} playsInline preload="auto"
-          onLoadedMetadata={() => setLoading(false)} onPlaying={() => { setLoading(false); setPlaybackError(false); setGestureRequired(false); }}
+          onLoadedMetadata={() => setLoading(false)} onPlaying={() => { setLoading(false); setPlaybackError(false); setGestureRequired(false); markSeen(); }}
           onWaiting={() => setLoading(true)} onEnded={next}
           onError={() => { applog.warn(`story video load failed id=${story.id} url=${story.media_url}`); setLoading(false); setPlaybackError(true); }}
           className="absolute inset-0 w-full h-full object-contain" />}
@@ -277,6 +320,12 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
             {muted ? <VolumeX size={21} /> : <Volume2 size={21} />}</button>}
           {story.author_id === userId && <button type="button" disabled={deleting} className="pointer-events-auto p-2 rounded-full bg-black/35" aria-label={t("Удалить историю")}
             onClick={() => { setDeleting(true); void onDelete(story.id).finally(() => setDeleting(false)); }}><Trash2 size={21} /></button>}
+          {story.author_id === userId && <button type="button" className="pointer-events-auto p-2 rounded-full bg-black/35"
+            aria-label={t("Изменить историю")} onClick={() => {
+              setDraftCaption(story.caption ?? "");
+              setDraftAudience(story.audience ?? null);
+              setEditing(true);
+            }}><Pencil size={19} /></button>}
           <button type="button" className="pointer-events-auto p-2 rounded-full bg-black/35" aria-label={t("Закрыть")} onClick={onClose}><X size={24} /></button>
         </div>
       </header>
@@ -301,14 +350,57 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
         }}>{t("Повторить")}</button>
       </div>}
 
-      <footer className="absolute inset-x-0 bottom-0 z-20 flex items-center justify-end gap-5 px-5 pt-12 pb-[max(18px,env(safe-area-inset-bottom))] bg-gradient-to-t from-black/80 to-transparent">
+      <footer className="absolute inset-x-0 bottom-0 z-20 px-5 pt-12 pb-[max(18px,env(safe-area-inset-bottom))] bg-gradient-to-t from-black/80 to-transparent">
+        {story.caption && <p className="mb-3 max-h-[24dvh] overflow-y-auto whitespace-pre-wrap break-words text-sm drop-shadow-sm">{story.caption}</p>}
+        <div className="flex items-center justify-end gap-4">
+        {story.author_id === userId && <button type="button" onClick={() => void showViews()} aria-label={t("Просмотры")}
+          className="mr-auto flex min-h-11 items-center gap-2 text-xs"><Eye size={21} />{t("Просмотры")}</button>}
         <button type="button" disabled={likeBusy} onClick={() => void setStoryLike(!story.liked_by_me)} aria-label={story.liked_by_me ? t("Убрать лайк") : t("Нравится")}
           className="min-w-11 flex flex-col items-center gap-0.5 active:scale-95"><Heart size={27} fill={story.liked_by_me ? "currentColor" : "none"} className={story.liked_by_me ? "text-rose-500" : ""} /><span className="text-xs tabular-nums">{story.likes_count || ""}</span></button>
         <button type="button" onClick={() => void showComments()} aria-label={t("Комментарии")}
           className="min-w-11 flex flex-col items-center gap-0.5 active:scale-95"><MessageCircle size={27} /><span className="text-xs tabular-nums">{story.comments_count || ""}</span></button>
-        <button type="button" onClick={() => setShareOpen(true)} aria-label={t("Переслать историю")}
-          className="min-w-11 flex flex-col items-center gap-0.5 active:scale-95"><Send size={27} /><span className="text-xs">{t("Переслать")}</span></button>
+        {!story.restricted_audience && <button type="button" onClick={() => setShareOpen(true)} aria-label={t("Переслать историю")}
+          className="min-w-11 flex flex-col items-center gap-0.5 active:scale-95"><Send size={27} /><span className="text-xs">{t("Переслать")}</span></button>}
+        </div>
       </footer>
+
+      {viewsOpen && <div className="absolute inset-0 z-30 flex items-end justify-center bg-black/60" onClick={() => setViewsOpen(false)}>
+        <section role="dialog" aria-label={t("Просмотры")} className="flex max-h-[70dvh] w-full max-w-md flex-col rounded-t-3xl bg-surface-2 px-4 pb-[max(12px,var(--sab))] text-foreground"
+          onClick={(event) => event.stopPropagation()}>
+          <header className="flex shrink-0 items-center justify-between py-3">
+            <span className="font-semibold">{t("Просмотры")}{views ? ` · ${views.count}` : ""}</span>
+            <button type="button" onClick={() => setViewsOpen(false)} aria-label={t("Закрыть")}><X size={22} /></button>
+          </header>
+          <div className="min-h-0 overflow-y-auto">
+            {viewsFailed ? <p className="py-3 text-sm">{t("Не удалось загрузить просмотры")}</p>
+              : !views ? <Loader2 className="mx-auto my-3 animate-spin" />
+              : views.viewers.length === 0 ? <p className="py-3 text-sm">{t("Пока никто не посмотрел историю")}</p>
+              : views.viewers.map((viewer) => <div key={viewer.id} className="flex min-h-12 items-center gap-3">
+                <Identicon id={viewer.id} avatarUrl={viewer.avatar_url} className="h-8 w-8" />
+                <span className="min-w-0 flex-1 truncate">{viewer.username}</span>
+                <time className="shrink-0 text-xs text-subtle" dateTime={viewer.viewed_at}>
+                  {new Date(viewer.viewed_at).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}
+                </time>
+              </div>)}
+          </div>
+        </section>
+      </div>}
+      {editing && <div className="absolute inset-0 z-30 flex items-start justify-center bg-black/60 pt-[max(12px,var(--sat))]">
+        <section role="dialog" aria-label={t("Изменить историю")} className="mx-3 grid w-full max-w-md gap-3 rounded-3xl bg-surface-2 p-4 text-foreground">
+          <header className="flex items-center justify-between">
+            <span className="font-semibold">{t("Изменить историю")}</span>
+            <button type="button" disabled={editBusy} onClick={() => setEditing(false)} aria-label={t("Закрыть")}><X size={22} /></button>
+          </header>
+          <textarea aria-label={t("Подпись")} maxLength={2048} rows={3} value={draftCaption}
+            className="resize-none rounded-xl bg-surface-3 p-3 text-base" onChange={(event) => setDraftCaption(event.target.value)} />
+          <button type="button" className="flex min-h-11 items-center justify-center gap-2 rounded-full bg-surface-3"
+            disabled={editBusy} onClick={() => setAudienceOpen(true)}><Users size={17} />{t("Кто увидит историю")}</button>
+          <button type="button" className="min-h-11 rounded-full bg-primary font-semibold text-primary-foreground" disabled={editBusy}
+            onClick={() => void saveDetails()}>{t("Сохранить")}</button>
+        </section>
+      </div>}
+      {audienceOpen && <StoryAudience audience={draftAudience} onClose={() => setAudienceOpen(false)}
+        onSave={(selected) => { setDraftAudience(selected); setAudienceOpen(false); }} />}
 
       {commentsOpen && <div className="absolute inset-0 z-30 flex items-end bg-black/55" onClick={() => setCommentsOpen(false)}>
         <section className="kb-lift w-full flex flex-col rounded-t-3xl bg-surface-2 text-foreground shadow-xl pb-[var(--sab)]"

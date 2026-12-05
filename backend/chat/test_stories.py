@@ -1,4 +1,5 @@
 from datetime import timedelta
+import json
 import os
 import stat
 import subprocess
@@ -26,6 +27,47 @@ def client(profile):
 
 
 class StoriesTests(TestCase):
+    def test_editor_renders_photo_and_trimmed_video_with_overlay(self):
+        author = user("premium_editor", True)
+
+        def ffmpeg(*args):
+            return subprocess.check_output(["ffmpeg", "-v", "error", *args])
+
+        with tempfile.TemporaryDirectory() as root, override_settings(MEDIA_ROOT=root):
+            overlay = ffmpeg("-f", "lavfi", "-i", "color=red:s=720x1280,format=rgba,colorchannelmixer=aa=0.9",
+                             "-frames:v", "1", "-c:v", "png", "-f", "image2pipe", "-")
+            for kind in ("image", "video"):
+                with self.subTest(kind=kind):
+                    source = os.path.join(root, "source.jpg" if kind == "image" else "source.mp4")
+                    if kind == "image":
+                        ffmpeg("-f", "lavfi", "-i", "color=blue:s=160x90", "-frames:v", "1", "-update", "1", source)
+                    else:
+                        ffmpeg("-f", "lavfi", "-i", "color=blue:s=160x90:r=12",
+                               "-f", "lavfi", "-i", "sine=frequency=330", "-t", "3",
+                               "-c:v", "libx264", "-c:a", "aac", source)
+                    with open(source, "rb") as media:
+                        upload = SimpleUploadedFile(os.path.basename(source), media.read())
+                    data = {
+                        "file": upload, "frame": "fit" if kind == "image" else "cover",
+                        "overlay": SimpleUploadedFile("overlay.png", overlay, content_type="image/png"),
+                    }
+                    if kind == "video":
+                        data.update(start="0.5", end="2.0")
+                    response = client(author).post("/api/stories/", data, format="multipart")
+                    self.assertEqual(response.status_code, 201, response.data)
+                    path = os.path.join(root, response.data["media_url"].removeprefix("/media/"))
+                    info = json.loads(subprocess.check_output(
+                        ["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", path]
+                    ))
+                    stream = next(s for s in info["streams"] if s["codec_type"] == "video")
+                    self.assertEqual((stream["width"], stream["height"]), (720, 1280))
+                    rgb = ffmpeg("-i", path, "-vf", "crop=2:2:360:640,format=rgb24", "-frames:v", "1",
+                                 "-c:v", "rawvideo", "-f", "rawvideo", "-")
+                    self.assertGreater(rgb[0], rgb[2] + 100)
+                    if kind == "video":
+                        self.assertAlmostEqual(float(info["format"]["duration"]), 1.5, delta=0.1)
+                        self.assertTrue(any(s["codec_type"] == "audio" for s in info["streams"]))
+
     def test_likes_and_comments_follow_story_visibility_and_permissions(self):
         author, contact = user("author", True), user("contact")
         stranger = user("stranger", allow_adult=False)
@@ -108,3 +150,31 @@ class StoriesTests(TestCase):
         Block.objects.create(blocker=author, blocked=reader)
         self.assertEqual(client(reader).get("/api/stories/").data, [])
         self.assertEqual(client(author).delete(f"/api/stories/{live.id}/").status_code, 204)
+
+    def test_selected_audience_and_views_are_enforced_by_api(self):
+        author = user("author", True)
+        selected, other, outsider = user("selected"), user("other"), user("outsider")
+        for contact in (selected, other):
+            chat = Chat.objects.create(kind="direct")
+            ChatParticipant.objects.create(chat=chat, user=author)
+            ChatParticipant.objects.create(chat=chat, user=contact)
+            Message.objects.create(chat=chat, sender=author, content="Привет")
+        story = Story.objects.create(author=author, media_url="/media/stories/test.jpg", kind="image",
+                                     expires_at=timezone.now() + timedelta(hours=1))
+        url = f"/api/stories/{story.id}/"
+        self.assertEqual(client(author).patch(url, {"audience": [str(outsider.id)]}, format="json").status_code, 400)
+        self.assertEqual(client(author).patch(url, {"audience": [str(selected.id)], "caption": "Подпись"},
+                                               format="json").status_code, 200)
+        self.assertEqual(client(other).get("/api/stories/").data, [])
+        self.assertEqual(client(other).post(f"{url}views/").status_code, 404)
+        self.assertEqual(client(selected).get(f"{url}views/").status_code, 404)
+        visible = client(selected).get("/api/stories/").data[0]
+        self.assertEqual(visible["caption"], "Подпись")
+        self.assertNotIn("audience", visible)
+        self.assertFalse(visible["seen"])
+        for _ in range(2):
+            self.assertEqual(client(selected).post(f"{url}views/").status_code, 204)
+        self.assertTrue(client(selected).get("/api/stories/").data[0]["seen"])
+        views = client(author).get(f"{url}views/").data
+        self.assertEqual(views["count"], 1)
+        self.assertEqual(views["viewers"][0]["id"], str(selected.id))

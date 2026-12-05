@@ -1288,6 +1288,10 @@ export interface StoryInfo {
   likes_count: number;
   comments_count: number;
   liked_by_me: boolean;
+  caption?: string;
+  seen?: boolean;
+  restricted_audience?: boolean;
+  audience?: string[] | null;
 }
 
 export interface StoryCommentInfo {
@@ -1299,15 +1303,36 @@ export interface StoryCommentInfo {
   created_at: string;
 }
 
+export type StoryEdits = {
+  frame?: "fit" | "cover";
+  overlay?: Blob;
+  trim?: { start: number; end: number };
+  caption?: string;
+  hours?: 6 | 12 | 24 | 48;
+  audience?: string[] | null;
+};
+
+export type StoryContact = { id: string; username: string; avatar_url: string | null };
+export type StoryViews = { count: number; viewers: (StoryContact & { viewed_at: string })[] };
+
 export const api = {
   getStories: async (): Promise<StoryInfo[]> => {
     const res = await fetchWithAuth(`${API_URL}/stories/`, { headers: authHeaders() });
     if (!res.ok) throw new LError("Не удалось загрузить истории");
     return res.json();
   },
-  publishStory: async (file: File, onProgress?: (percent: number) => void): Promise<StoryInfo> => {
+  publishStory: async (file: File, onProgress?: (percent: number) => void, edits?: StoryEdits): Promise<StoryInfo> => {
     const data = new FormData();
     data.append("file", file);
+    if (edits?.frame) data.append("frame", edits.frame);
+    if (edits?.overlay) data.append("overlay", edits.overlay, "overlay.png");
+    if (edits?.caption) data.append("caption", edits.caption);
+    if (edits?.hours) data.append("hours", String(edits.hours));
+    if (edits?.audience) data.append("audience", JSON.stringify(edits.audience));
+    if (edits?.trim) {
+      data.append("start", String(edits.trim.start));
+      data.append("end", String(edits.trim.end));
+    }
     try { return await uploadWithProgress(`${uploadBase()}/stories/`, data, onProgress); }
     catch (error) {
       applog.warn(`stories publish failed size=${file.size} type=${file.type || "unknown"} reason=${(error as Error).message}`);
@@ -1317,6 +1342,30 @@ export const api = {
   deleteStory: async (id: string): Promise<void> => {
     const res = await fetchWithAuth(`${API_URL}/stories/${id}/`, { method: "DELETE", headers: authHeaders() });
     if (!res.ok) throw new LError("Не удалось удалить историю");
+  },
+  getStoryContacts: async (): Promise<StoryContact[]> => {
+    const res = await fetchWithAuth(`${API_URL}/stories/contacts/`, { headers: authHeaders() });
+    if (!res.ok) throw new LError("Не удалось загрузить собеседников");
+    return res.json();
+  },
+  updateStory: async (id: string, patch: { caption?: string; audience?: string[] | null }): Promise<Partial<StoryInfo>> => {
+    const res = await fetchWithAuth(`${API_URL}/stories/${id}/`, {
+      method: "PATCH", headers: authHeaders(), body: JSON.stringify(patch),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new LError(body.error || "Не удалось сохранить историю");
+    }
+    return res.json();
+  },
+  markStorySeen: async (id: string): Promise<void> => {
+    const res = await fetchWithAuth(`${API_URL}/stories/${id}/views/`, { method: "POST", headers: authHeaders() });
+    if (!res.ok) throw new LError("Не удалось отметить просмотр");
+  },
+  getStoryViews: async (id: string): Promise<StoryViews> => {
+    const res = await fetchWithAuth(`${API_URL}/stories/${id}/views/`, { headers: authHeaders() });
+    if (!res.ok) throw new LError("Не удалось загрузить просмотры");
+    return res.json();
   },
   likeStory: async (id: string, liked: boolean): Promise<Pick<StoryInfo, "likes_count" | "liked_by_me">> => {
     const res = await fetchWithAuth(`${API_URL}/stories/${id}/like/`, { method: liked ? "POST" : "DELETE", headers: authHeaders() });

@@ -1,6 +1,7 @@
 """Суточные истории Premium для собеседников, подтвердивших 18+."""
 import os
 import json
+import math
 import subprocess
 import tempfile
 import uuid
@@ -14,38 +15,99 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import Block, ChatParticipant, Message, Story, StoryComment, StoryLike
+from .models import Block, ChatParticipant, Message, Profile, Story, StoryComment, StoryLike, StorySeen
 from .serializers import is_premium_profile
+
+
+def render_story(source, target, kind, frame, overlay_path, start, end):
+    command = ["ffmpeg", "-nostdin", "-y", "-v", "error"]
+    if start:
+        command += ["-ss", str(start)]
+    command += ["-i", source]
+    if overlay_path:
+        command += ["-i", overlay_path]
+    if end is not None:
+        command += ["-t", str(end - start)]
+
+    if frame:
+        if frame == "cover":
+            framing = "scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280"
+        else:
+            framing = "scale=720:1280:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=720:1280:(ow-iw)/2:(oh-ih)/2"
+        framing += ",setsar=1"
+        if overlay_path:
+            command += ["-filter_complex_threads", "1", "-filter_complex",
+                        f"[0:v:0]{framing}[base];[base][1:v:0]overlay[out]", "-map", "[out]"]
+        else:
+            command += ["-map", "0:v:0", "-vf", framing]
+    else:
+        command += ["-map", "0:v:0"]
+    if kind == "video":
+        command += ["-map", "0:a:0?", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast",
+                    "-crf", "25", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart"]
+    else:
+        command += ["-frames:v", "1", "-q:v", "3", "-update", "1"]
+    subprocess.run([*command, target], capture_output=True, timeout=180, check=True)
+
+
+def story_contacts(profile):
+    messages = Message.objects.filter(chat_id=OuterRef("chat_id"), deleted_for_all=False)
+    blocked = Block.objects.filter(Q(blocker=profile) | Q(blocked=profile)).values_list("blocker_id", "blocked_id")
+    excluded = {blocked_id if blocker == profile.id else blocker for blocker, blocked_id in blocked}
+    return ChatParticipant.objects.filter(
+        chat__kind="direct", chat__pending_for__isnull=True, chat__participants=profile,
+        user__allow_adult=True,
+    ).exclude(user_id__in={profile.id, *excluded}).filter(Exists(messages)).values("user_id")
 
 
 def visible_stories(profile):
     if not profile.allow_adult:
         return Story.objects.none()
 
-    messages = Message.objects.filter(chat_id=OuterRef("chat_id"), deleted_for_all=False)
-    contacts = ChatParticipant.objects.filter(
-        chat__kind="direct", chat__pending_for__isnull=True, chat__participants=profile,
-    ).exclude(user=profile).filter(Exists(messages)).values("user_id")
-
-    blocked = Block.objects.filter(Q(blocker=profile) | Q(blocked=profile)).values_list("blocker_id", "blocked_id")
-    excluded = set()
-    for blocker, blocked_id in blocked:
-        excluded.add(blocked_id if blocker == profile.id else blocker)
     return Story.objects.filter(expires_at__gt=timezone.now()).filter(
-        Q(author=profile) | Q(author_id__in=contacts)
-    ).exclude(
-        author_id__in=excluded
+        Q(author=profile) | (
+            Q(author_id__in=story_contacts(profile))
+            & (Q(audience__isnull=True) | Q(audience__contains=[str(profile.id)]))
+        )
     ).select_related("author")
 
 
-def payload(story):
+def payload(story, owner=False):
     return {"id": str(story.id), "author_id": str(story.author_id),
             "username": story.author.username, "avatar_url": story.author.avatar_url,
             "media_url": story.media_url, "kind": story.kind,
             "created_at": story.created_at.isoformat(), "expires_at": story.expires_at.isoformat(),
             "likes_count": getattr(story, "likes_count", 0),
             "comments_count": getattr(story, "comments_count", 0),
-            "liked_by_me": getattr(story, "liked_by_me", False)}
+            "liked_by_me": getattr(story, "liked_by_me", False),
+            "caption": story.caption, "seen": owner or getattr(story, "seen", False),
+            "restricted_audience": story.audience is not None,
+            **({"audience": story.audience} if owner else {})}
+
+
+def parse_caption(value):
+    if not isinstance(value, str) or len(value.strip()) > 2048:
+        raise ValueError("Подпись должна быть не длиннее 2048 символов")
+    return value.strip()
+
+
+def parse_audience(value, profile):
+    if isinstance(value, str):
+        value = json.loads(value)
+    if value is None:
+        return None
+    if not isinstance(value, list) or not value or len(value) > 1000:
+        raise ValueError("Выберите хотя бы одного собеседника")
+    try:
+        ids = {str(uuid.UUID(i)) for i in value if isinstance(i, str)}
+    except ValueError:
+        raise ValueError("В списке аудитории есть неверный профиль") from None
+    if not ids or any(not isinstance(i, str) for i in value):
+        raise ValueError("В списке аудитории есть неверный профиль")
+    eligible = {str(i) for i in story_contacts(profile).filter(user_id__in=ids).values_list("user_id", flat=True)}
+    if ids != eligible:
+        raise ValueError("Выберите собеседников с подтверждённым возрастом 18+")
+    return sorted(ids)
 
 
 def story_for_viewer(profile, pk):
@@ -68,8 +130,9 @@ class StoriesView(APIView):
             likes_count=Count("likes", distinct=True),
             comments_count=Count("comments", distinct=True),
             liked_by_me=Exists(StoryLike.objects.filter(story_id=OuterRef("pk"), user=profile)),
+            seen=Exists(StorySeen.objects.filter(story_id=OuterRef("pk"), viewer=profile)),
         ).order_by("author__username", "created_at")[:200]
-        return Response([payload(s) for s in stories])
+        return Response([payload(s, owner=s.author_id == profile.id) for s in stories])
 
     def post(self, request):
         profile = request.user.profile
@@ -77,6 +140,16 @@ class StoriesView(APIView):
             return Response({"error": "Подтвердите возраст 18+ в настройках профиля"}, status=403)
         if not is_premium_profile(profile):
             return Response({"error": "Доступно для премиум"}, status=403)
+        try:
+            caption = parse_caption(request.data.get("caption", ""))
+            audience = parse_audience(request.data.get("audience"), profile)
+            hours = str(request.data.get("hours", "24"))
+            if hours not in ("6", "12", "24", "48"):
+                raise ValueError("Выберите срок 6, 12, 24 или 48 часов")
+        except json.JSONDecodeError:
+            return Response({"error": "Не удалось прочитать список аудитории"}, status=400)
+        except ValueError as e:
+            return Response({"error": str(e)}, status=400)
         file = request.FILES.get("file")
         if not file:
             return Response({"error": "Выберите фото или видео"}, status=400)
@@ -87,13 +160,35 @@ class StoriesView(APIView):
         limit_mb = 150 if kind == "video" else 25
         if file.size > limit_mb * 1024 * 1024:
             return Response({"error": f"Файл слишком большой: максимум {limit_mb} МБ"}, status=400)
+        frame = request.data.get("frame", "")
+        overlay = request.FILES.get("overlay")
+        if frame not in ("", "fit", "cover") or (overlay and not frame):
+            return Response({"error": "Некорректный кадр истории"}, status=400)
+        if overlay:
+            header = overlay.read(24)
+            overlay.seek(0)
+            if (overlay.size > 4 * 1024 * 1024 or header[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+                    or header[16:24] != b"\x00\x00\x02\xd0\x00\x00\x05\x00"):
+                return Response({"error": "Не удалось прочитать оформление истории"}, status=400)
+        trim = kind == "video" and "end" in request.data
+        start, end = 0, None
+        if trim:
+            try:
+                start = float(request.data.get("start", 0))
+                end = float(request.data["end"])
+                if not math.isfinite(start) or not math.isfinite(end) or start < 0 or end - start < 0.49:
+                    raise ValueError("invalid trim")
+            except (TypeError, ValueError):
+                return Response({"error": "Проверьте начало и конец видео"}, status=400)
         directory = os.path.join(settings.MEDIA_ROOT, "stories", str(profile.id))
         os.makedirs(directory, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=directory, suffix=ext, delete=False) as tmp:
-            path = tmp.name
-            for chunk in file.chunks():
-                tmp.write(chunk)
+        paths = []
         try:
+            with tempfile.NamedTemporaryFile(dir=directory, suffix=ext, delete=False) as tmp:
+                path = tmp.name
+                paths.append(path)
+                for chunk in file.chunks():
+                    tmp.write(chunk)
             probe = subprocess.run(
                 ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height", "-of", "json", path],
                 capture_output=True, text=True, timeout=20, check=True,
@@ -104,20 +199,27 @@ class StoriesView(APIView):
                 return Response({"error": "Не удалось прочитать фото или видео"}, status=400)
             if kind == "video":
                 duration = float(info.get("format", {}).get("duration") or 0)
-                if duration <= 0:
+                if not math.isfinite(duration) or duration <= 0:
                     return Response({"error": "Не удалось определить длительность видео"}, status=400)
-                if duration > 120.5:
+                if end is not None:
+                    if end > duration + 0.5 or start >= duration:
+                        return Response({"error": "Фрагмент выходит за границы видео"}, status=400)
+                    end = min(end, duration)
+                if (end - start if end is not None else duration) > 120.5:
                     return Response({"error": "История может длиться не более 2 минут"}, status=400)
-            if ext in (".heic", ".heif", ".mov"):
-                converted = f"{path}.{'mp4' if kind == 'video' else 'jpg'}"
-                command = (["ffmpeg", "-y", "-v", "error", "-i", path, "-frames:v", "1", "-q:v", "3", converted]
-                           if kind == "image" else
-                           ["ffmpeg", "-y", "-v", "error", "-i", path, "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
-                            "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", converted])
-                subprocess.run(command, capture_output=True, timeout=180, check=True)
-                os.remove(path)
-                path = converted
+            if frame or trim or ext in (".heic", ".heif", ".mov"):
+                overlay_path = None
+                if overlay:
+                    with tempfile.NamedTemporaryFile(dir=directory, suffix=".png", delete=False) as tmp:
+                        overlay_path = tmp.name
+                        paths.append(overlay_path)
+                        for chunk in overlay.chunks():
+                            tmp.write(chunk)
                 ext = ".mp4" if kind == "video" else ".jpg"
+                converted = path + ext
+                paths.append(converted)
+                render_story(path, converted, kind, frame, overlay_path, start, end)
+                path = converted
             rel = f"stories/{profile.id}/{uuid.uuid4().hex}{ext}"
             published = os.path.join(settings.MEDIA_ROOT, rel)
             os.replace(path, published)
@@ -127,15 +229,38 @@ class StoriesView(APIView):
         except (subprocess.SubprocessError, ValueError, OSError):
             return Response({"error": "Не удалось обработать файл. Попробуйте другое фото или видео"}, status=400)
         finally:
-            if os.path.exists(path):
-                os.remove(path)
+            for temporary in paths:
+                if os.path.exists(temporary):
+                    os.remove(temporary)
         story = Story.objects.create(author=profile, media_url=f"{settings.MEDIA_URL}{rel}", kind=kind,
-                                     expires_at=timezone.now() + timedelta(hours=24))
-        return Response(payload(story), status=201)
+                                     caption=caption, audience=audience,
+                                     expires_at=timezone.now() + timedelta(hours=int(hours)))
+        return Response(payload(story, owner=True), status=201)
 
 
 class StoryView(APIView):
     permission_classes = [IsAuthenticated]
+
+    def patch(self, request, pk):
+        profile = request.user.profile
+        if not profile.allow_adult:
+            return Response(status=404)
+        story = Story.objects.filter(pk=pk, author=profile, expires_at__gt=timezone.now()).first()
+        if not story:
+            return Response(status=404)
+        changes = {}
+        try:
+            if "caption" in request.data:
+                changes["caption"] = parse_caption(request.data["caption"])
+            if "audience" in request.data:
+                changes["audience"] = parse_audience(request.data["audience"], profile)
+        except json.JSONDecodeError:
+            return Response({"error": "Не удалось прочитать список аудитории"}, status=400)
+        except ValueError as e:
+            return Response({"error": str(e)}, status=400)
+        if changes:
+            Story.objects.filter(pk=pk).update(**changes)
+        return Response({**changes, "restricted_audience": changes.get("audience", story.audience) is not None})
 
     def delete(self, request, pk):
         story = Story.objects.filter(pk=pk, author=request.user.profile).first()
@@ -143,6 +268,44 @@ class StoryView(APIView):
             return Response(status=404)
         story.delete()
         return Response(status=204)
+
+
+class StoryContactsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        profile = request.user.profile
+        if not profile.allow_adult:
+            return Response([])
+        contacts = Profile.objects.filter(id__in=story_contacts(profile)).order_by("username", "id")
+        return Response(list(contacts.values("id", "username", "avatar_url")))
+
+
+class StoryViewsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        profile = request.user.profile
+        story = story_for_viewer(profile, pk)
+        if not story:
+            return Response(status=404)
+        if story.author_id != profile.id:
+            StorySeen.objects.get_or_create(story=story, viewer=profile)
+        return Response(status=204)
+
+    def get(self, request, pk):
+        profile = request.user.profile
+        if not profile.allow_adult:
+            return Response(status=404)
+        story = Story.objects.filter(pk=pk, author=profile).first()
+        if not story:
+            return Response(status=404)
+        rows = story.views.select_related("viewer").order_by("-viewed_at")
+        return Response({"count": rows.count(), "viewers": [
+            {"id": str(row.viewer_id), "username": row.viewer.username, "avatar_url": row.viewer.avatar_url,
+             "viewed_at": row.viewed_at.isoformat()}
+            for row in rows[:200]
+        ]})
 
 
 class StoryLikeView(APIView):
