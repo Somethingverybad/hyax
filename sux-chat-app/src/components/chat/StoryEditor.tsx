@@ -1,26 +1,30 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, Check, Crop, Eye, Loader2, Pause, Pencil, Play, Scissors, Smile, Type, Undo2, Users, X, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Check, Crop, Eye, Loader2, Pause, Pencil, Play, Scissors, Smile, Sticker, Type, Undo2, Users, X, type LucideIcon } from "lucide-react";
 import type { StoryEdits } from "@/api/client";
-import { COLORS, drawStroke, type Pt, type Stroke } from "@/components/PhotoEditor";
+import { COLORS, type Pt, type Stroke } from "@/components/PhotoEditor";
 import { t } from "@/lib/i18n";
 import { applog } from "@/lib/applog";
 import StoryAudience from "./StoryAudience";
+import StoryStickerPicker from "./StoryStickerPicker";
+import { HEIGHT, WIDTH, clamp, hitOverlay, paintLayers, touchPair, transformOverlay, type Layer, type Overlay, type OverlayContent } from "./storyLayers";
 
-type Tool = "text" | "draw" | "sticker" | "frame" | "trim";
-type Label = Pt & { id: number; text: string; color: string; size: number };
-type Layer = { kind: "stroke"; stroke: Stroke } | { kind: "label"; label: Label };
+type Tool = "text" | "draw" | "emoji" | "sticker" | "frame" | "trim";
+type OverlayGesture = {
+  points: Map<number, Pt>;
+  current: Overlay;
+  changed: boolean;
+};
+type Composition = { layers: Layer[]; undo: Layer[][] };
+const UNDO_LIMIT = 24;
 
-const WIDTH = 720;
-const HEIGHT = 1280;
 const MAX_VIDEO_SECONDS = 120;
-const STICKERS = ["❤️", "🔥", "✨", "😍", "😂", "😎", "👀", "🎉", "🐈", "🌈", "👍", "💜"];
+const EMOJI = ["❤️", "🔥", "✨", "😍", "😂", "😎", "👀", "🎉", "🐈", "🌈", "👍", "💜"];
 const BUTTON = "flex min-h-11 min-w-11 items-center justify-center rounded-full bg-white/[0.08] px-3 text-white transition-colors active:bg-white/20 aria-pressed:bg-white/20 focus-visible:outline focus-visible:outline-white disabled:opacity-40";
 const videoTime = (seconds: number) => {
   const time = Math.floor(seconds);
   return `${Math.floor(time / 60)}:${String(time % 60).padStart(2, "0")}`;
 };
-const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
 export default function StoryEditor({ file, onClose, onPublish, busy, progress, error }: {
   file: File;
@@ -36,7 +40,9 @@ export default function StoryEditor({ file, onClose, onPublish, busy, progress, 
   const [frame, setFrame] = useState<"fit" | "cover">("fit");
   const [color, setColor] = useState(COLORS[0]);
   const [text, setText] = useState("");
-  const [layers, setLayers] = useState<Layer[]>([]);
+  const [{ layers, undo }, setComposition] = useState<Composition>({ layers: [], undo: [] });
+  const [selection, setSelection] = useState<number>();
+  const [activeOverlay, setActiveOverlay] = useState<Overlay>();
   const [stroke, setStroke] = useState<Stroke>();
   const [ready, setReady] = useState(false);
   const [mediaError, setMediaError] = useState(false);
@@ -57,9 +63,9 @@ export default function StoryEditor({ file, onClose, onPublish, busy, progress, 
 
   const canvas = useRef<HTMLCanvasElement>(null);
   const video = useRef<HTMLVideoElement>(null);
-  const activeStroke = useRef<Stroke>();
-  const drag = useRef<{ pointer: number; label?: number; offset?: Pt }>();
-  const nextLabel = useRef(0);
+  const drawing = useRef<{ pointer: number; stroke: Stroke }>();
+  const gesture = useRef<OverlayGesture>();
+  const nextOverlay = useRef(0);
   const isVideo = /\.(?:mp4|mov)$/i.test(file.name);
   const trim = isVideo && duration > 0 && (start > 0 || end < duration);
   // Plain uploads keep their original dimensions. Edited stories use the same
@@ -82,97 +88,114 @@ export default function StoryEditor({ file, onClose, onPublish, busy, progress, 
     return () => window.removeEventListener("hyax:keyboard", onKeyboard);
   }, []);
 
-  useEffect(() => {
-    const ctx = canvas.current?.getContext("2d");
-    if (!ctx) return;
-    ctx.clearRect(0, 0, WIDTH, HEIGHT);
-    for (const layer of layers) {
-      if (layer.kind === "stroke") {
-        drawStroke(ctx, layer.stroke);
-        continue;
-      }
-      const { x, y, text: label, size, color: fill } = layer.label;
-      ctx.save();
-      ctx.font = `700 ${size}px system-ui, sans-serif`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.shadowColor = "rgba(0,0,0,0.8)";
-      ctx.shadowBlur = 9;
-      ctx.shadowOffsetY = 2;
-      ctx.fillStyle = fill;
-      ctx.fillText(label, x, y, WIDTH - 52);
-      ctx.restore();
-    }
-    if (stroke) drawStroke(ctx, stroke);
-  }, [layers, stroke]);
+  useLayoutEffect(() => {
+    if (canvas.current) paintLayers(canvas.current, layers, activeOverlay, stroke, preview ? undefined : selection);
+  }, [layers, activeOverlay, stroke, selection, preview]);
 
-  const point = (event: PointerEvent<HTMLCanvasElement>): Pt => {
-    const box = event.currentTarget.getBoundingClientRect();
-    return {
-      x: clamp((event.clientX - box.left) / box.width * WIDTH, 0, WIDTH),
-      y: clamp((event.clientY - box.top) / box.height * HEIGHT, 0, HEIGHT),
-    };
+  const commit = (update: (previous: Layer[]) => Layer[]) => {
+    setComposition((previous) => ({
+      layers: update(previous.layers),
+      undo: [...previous.undo.slice(1 - UNDO_LIMIT), previous.layers],
+    }));
   };
 
+  const undoEdit = () => {
+    setSelection(undefined);
+    setComposition((previous) => {
+      const last = previous.undo[previous.undo.length - 1];
+      return last ? { layers: last, undo: previous.undo.slice(0, -1) } : previous;
+    });
+  };
+
+  const point = (event: PointerEvent<HTMLCanvasElement>, box = event.currentTarget.getBoundingClientRect()): Pt => ({
+    x: (event.clientX - box.left) / box.width * WIDTH,
+    y: (event.clientY - box.top) / box.height * HEIGHT,
+  });
+
   const pointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
-    if (locked || preview || drag.current || event.button !== 0) return;
-    const origin = point(event);
-    if (tool === "draw") {
-      drag.current = { pointer: event.pointerId };
-      activeStroke.current = { color, width: 9, erase: false, points: [origin] };
-      setStroke(activeStroke.current);
+    if (locked || preview || event.button !== 0 || drawing.current) return;
+    const target = event.currentTarget;
+    const box = target.getBoundingClientRect();
+    const origin = point(event, box);
+    const current = gesture.current;
+    if (current) {
+      if (event.pointerType !== "touch" || current.points.size >= 2) return;
+      current.points.set(event.pointerId, origin);
+    } else if (tool === "draw") {
+      const next = { color, width: 9, erase: false, points: [origin] };
+      drawing.current = { pointer: event.pointerId, stroke: next };
+      setStroke(next);
     } else {
-      const ctx = event.currentTarget.getContext("2d");
-      const label = [...layers].reverse().find((layer) => {
-        if (layer.kind !== "label" || !ctx) return false;
-        const { x, y, size, text: value } = layer.label;
-        ctx.font = `700 ${size}px system-ui, sans-serif`;
-        const width = Math.min(WIDTH - 52, ctx.measureText(value).width);
-        return Math.abs(origin.x - x) < width / 2 + 18 && Math.abs(origin.y - y) < size / 2 + 18;
-      });
-      if (label?.kind !== "label") return;
-      drag.current = {
-        pointer: event.pointerId, label: label.label.id,
-        offset: { x: label.label.x - origin.x, y: label.label.y - origin.y },
+      const ctx = target.getContext("2d");
+      const item = ctx && [...layers].reverse().find((layer): layer is Overlay =>
+        layer.kind !== "stroke" && hitOverlay(ctx, layer, origin, 44 * WIDTH / box.width));
+      setSelection(item ? item.id : undefined);
+      if (!item) return;
+      gesture.current = {
+        points: new Map([[event.pointerId, origin]]),
+        current: item,
+        changed: false,
       };
     }
-    event.currentTarget.setPointerCapture(event.pointerId);
+    video.current?.pause();
+    target.setPointerCapture(event.pointerId);
   };
 
   const pointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
-    const current = drag.current;
-    if (current?.pointer !== event.pointerId) return;
-    const origin = point(event);
-    if (current.label !== undefined && current.offset) {
-      const offset = current.offset;
-      setLayers((previous) => previous.map((layer) =>
-        layer.kind === "label" && layer.label.id === current.label
-          ? { kind: "label", label: { ...layer.label,
-            x: clamp(origin.x + offset.x, 30, WIDTH - 30), y: clamp(origin.y + offset.y, 50, HEIGHT - 50) } }
-          : layer));
-    } else if (activeStroke.current) {
-      activeStroke.current = { ...activeStroke.current, points: [...activeStroke.current.points, origin] };
-      setStroke(activeStroke.current);
+    const current = gesture.current;
+    if (current?.points.has(event.pointerId)) {
+      const before = touchPair(current.points.values());
+      current.points.set(event.pointerId, point(event));
+      const after = touchPair(current.points.values());
+      current.current = transformOverlay(current.current, before, after);
+      current.changed = true;
+      setActiveOverlay(current.current);
+    } else if (drawing.current?.pointer === event.pointerId) {
+      const previous = drawing.current.stroke;
+      const next = { ...previous, points: [...previous.points, point(event)] };
+      drawing.current.stroke = next;
+      setStroke(next);
     }
   };
 
   const finishPointer = (event: PointerEvent<HTMLCanvasElement>) => {
-    if (drag.current?.pointer !== event.pointerId) return;
-    const completed = activeStroke.current;
-    activeStroke.current = undefined;
-    drag.current = undefined;
-    setStroke(undefined);
-    if (completed) setLayers((previous) => [...previous, { kind: "stroke", stroke: completed }]);
+    const current = gesture.current;
+    if (current?.points.delete(event.pointerId)) {
+      if (current.points.size) return;
+      gesture.current = undefined;
+      setActiveOverlay(undefined);
+      if (current.changed) {
+        const transformed = current.current;
+        commit((previous) => previous.map((layer) =>
+          layer.kind !== "stroke" && layer.id === transformed.id ? transformed : layer));
+      }
+    } else if (drawing.current?.pointer === event.pointerId) {
+      const completed = drawing.current.stroke;
+      drawing.current = undefined;
+      setStroke(undefined);
+      if (event.type !== "pointercancel") commit((previous) => [...previous, { kind: "stroke", stroke: completed }]);
+    }
+  };
+
+  const addOverlay = (content: OverlayContent) => {
+    const id = nextOverlay.current++;
+    const count = layers.filter((layer) => layer.kind !== "stroke").length;
+    const overlay = { ...content, id, x: WIDTH / 2, y: HEIGHT / 2 + (count % 4) * 100, scale: 1, angle: 0 };
+    commit((previous) => [...previous, overlay]);
+    setSelection(id);
+    setTool(undefined);
   };
 
   const addLabel = (value: string, size: number) => {
     const normalized = value.trim();
     if (!normalized) return;
-    const labelCount = layers.filter((layer) => layer.kind === "label").length;
-    const label = { id: nextLabel.current++, text: normalized, x: WIDTH / 2, y: HEIGHT / 2 + (labelCount % 5) * 100, color, size };
-    setLayers((previous) => [...previous, { kind: "label", label }]);
+    addOverlay({ kind: "text", text: normalized, color, size });
     setText("");
-    setTool(undefined);
+  };
+
+  const addSticker = (image: HTMLCanvasElement) => {
+    const scale = 236 / Math.max(image.width, image.height);
+    addOverlay({ kind: "sticker", image, width: image.width * scale, height: image.height * scale });
   };
 
   const seek = (time: number) => {
@@ -230,11 +253,15 @@ export default function StoryEditor({ file, onClose, onPublish, busy, progress, 
     setExportError(false);
     setPreparing(true);
     try {
-      const overlayCanvas = canvas.current;
-      const overlay = layers.length && overlayCanvas
-        ? await new Promise<Blob | null>((resolve) => overlayCanvas.toBlob(resolve, "image/png"))
-        : undefined;
-      if (layers.length && !overlay) throw new Error("empty overlay");
+      let overlay: Blob | null = null;
+      if (layers.length) {
+        const exportCanvas = document.createElement("canvas");
+        exportCanvas.width = WIDTH;
+        exportCanvas.height = HEIGHT;
+        paintLayers(exportCanvas, layers);
+        overlay = await new Promise<Blob | null>((resolve) => exportCanvas.toBlob(resolve, "image/png"));
+        if (!overlay) throw new Error("empty overlay");
+      }
       onPublish({
         frame: styled ? frame : undefined,
         overlay: overlay ?? undefined,
@@ -253,7 +280,8 @@ export default function StoryEditor({ file, onClose, onPublish, busy, progress, 
   const tools: { id: Tool; title: string; label?: string; Icon: LucideIcon }[] = [
     { id: "text", title: "Текст", Icon: Type },
     { id: "draw", title: "Рисовать", label: "Кисть", Icon: Pencil },
-    { id: "sticker", title: "Стикеры", label: "Эмодзи", Icon: Smile },
+    { id: "emoji", title: "Эмодзи", Icon: Smile },
+    { id: "sticker", title: "Стикеры", Icon: Sticker },
     { id: "frame", title: "Кадр", Icon: Crop },
   ];
   if (isVideo && duration >= 0.5) tools.push({ id: "trim", title: "Обрезать видео", label: "Обрезка", Icon: Scissors });
@@ -278,6 +306,7 @@ export default function StoryEditor({ file, onClose, onPublish, busy, progress, 
         else if (audienceOpen) setAudienceOpen(false);
         else if (preview) closePreview();
         else if (tool) setTool(undefined);
+        else if (selection !== undefined) setSelection(undefined);
         else onClose();
       }}>
       <div className="mx-auto flex w-full max-w-lg shrink-0 items-center justify-between gap-2 px-3 pb-2 pt-[max(8px,var(--sat))]">
@@ -286,8 +315,8 @@ export default function StoryEditor({ file, onClose, onPublish, busy, progress, 
           {preview ? <ArrowLeft size={20} /> : <X size={20} />}
         </button>
         <span className="text-[15px] font-semibold">{t(preview ? "Предпросмотр" : "Новая история")}</span>
-        {preview ? <div className="w-11" /> : <button type="button" className={BUTTON} disabled={!layers.length || locked}
-          aria-label={t("Отменить последнее изменение")} onClick={() => setLayers((previous) => previous.slice(0, -1))}>
+        {preview ? <div className="w-11" /> : <button type="button" className={BUTTON} disabled={!undo.length || locked || !!activeOverlay || !!stroke}
+          aria-label={t("Отменить последнее изменение")} onClick={undoEdit}>
           <Undo2 size={20} />
         </button>}
       </div>
@@ -318,6 +347,7 @@ export default function StoryEditor({ file, onClose, onPublish, busy, progress, 
                 onLoad={() => setReady(true)} onError={() => onMediaError("image decode")} />)}
           <canvas ref={canvas} width={WIDTH} height={HEIGHT} aria-hidden="true"
             className={`absolute inset-0 h-full w-full touch-none ${!layers.length && tool !== "draw" ? "invisible" : ""} ${preview || !ready ? "pointer-events-none" : ""}`}
+            onContextMenu={(event) => event.preventDefault()}
             onPointerDown={pointerDown} onPointerMove={pointerMove}
             onPointerUp={finishPointer} onPointerCancel={finishPointer} onLostPointerCapture={finishPointer} />
           {preview && caption.trim() && <p aria-label={t("Подпись к истории")}
@@ -357,9 +387,10 @@ export default function StoryEditor({ file, onClose, onPublish, busy, progress, 
           {palette}
         </>}
         {tool === "draw" && palette}
-        {tool === "sticker" && <div className="mx-auto grid max-w-sm grid-cols-6 px-3 pt-2">
-          {STICKERS.map((sticker) => <button key={sticker} type="button" className="min-h-11 rounded-lg text-2xl hover:bg-white/10" onClick={() => addLabel(sticker, 112)}>{sticker}</button>)}
+        {tool === "emoji" && <div className="mx-auto grid max-w-sm grid-cols-6 px-3 pt-2">
+          {EMOJI.map((emoji) => <button key={emoji} type="button" className="min-h-11 rounded-lg text-2xl hover:bg-white/10" onClick={() => addLabel(emoji, 112)}>{emoji}</button>)}
         </div>}
+        {tool === "sticker" && <StoryStickerPicker onAdd={addSticker} />}
         {tool === "frame" && <div className="flex justify-center gap-2 px-3 pt-2">
           <button type="button" className={BUTTON} aria-pressed={frame === "fit"} onClick={() => setFrame("fit")}>{t("Вписать")}</button>
           <button type="button" className={BUTTON} aria-pressed={frame === "cover"} onClick={() => setFrame("cover")}>{t("Заполнить")}</button>
@@ -395,10 +426,11 @@ export default function StoryEditor({ file, onClose, onPublish, busy, progress, 
       <div className="flex shrink-0 flex-col gap-3 px-4 pt-3 pb-[max(10px,var(--kb-sab,var(--sab)))]">
         {!preview && <div className="mx-auto flex w-full max-w-md gap-1">
           {tools.map(({ id, title, label, Icon }) => <button key={id} type="button" aria-label={t(title)} title={t(title)}
-            aria-pressed={tool === id} disabled={!ready || locked}
+            aria-pressed={tool === id} disabled={!ready || locked || !!activeOverlay || !!stroke}
             className="flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl px-0.5 text-[11px] font-medium text-white/75 transition-colors active:bg-white/10 aria-pressed:bg-white/10 aria-pressed:text-white disabled:opacity-40"
             onClick={() => {
               video.current?.pause();
+              setSelection(undefined);
               setTool((current) => current === id ? undefined : id);
             }}>
             <Icon size={19} aria-hidden />
@@ -433,7 +465,7 @@ export default function StoryEditor({ file, onClose, onPublish, busy, progress, 
             aria-label={t(playing ? "Пауза" : "Воспроизвести фрагмент")} onClick={togglePlayback}>
             {playing ? <Pause size={20} /> : <Play size={20} />}
           </button>}
-          <button type="button" disabled={locked || (!ready && !mediaError)}
+          <button type="button" disabled={locked || !!activeOverlay || !!stroke || (!ready && !mediaError)}
             className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-full bg-white px-4 text-sm font-semibold text-black transition-colors hover:bg-white/85 disabled:opacity-50"
             onClick={preview ? () => void publish() : openPreview}>
             {locked ? <Loader2 className="animate-spin" size={18} /> : preview ? <Check size={18} /> : <Eye size={18} />}
