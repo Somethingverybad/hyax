@@ -6,6 +6,8 @@ const GESTURE_SLOP = 6;
 const COMMIT_DISTANCE = 24;
 const SCROLL_IDLE = 160;
 const WHEEL_GAP = 180;
+const STORY_SETTLE_MS = 200;
+const STORY_EASING = "cubic-bezier(0.2, 0.7, 0.2, 1)";
 
 type SavedScroll = { current: number; storiesCollapsed: boolean };
 type Pull = { x: number; y: number; startHeight: number; dragging: boolean; distance: number };
@@ -36,7 +38,7 @@ export function useChatListScroll(
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
     const setHeight = (value: number, animate: boolean) => {
-      tray.style.transition = animate && !reducedMotion.matches ? "height 200ms cubic-bezier(0.2, 0.7, 0.2, 1)" : "none";
+      tray.style.transition = animate && !reducedMotion.matches ? `height ${STORY_SETTLE_MS}ms ${STORY_EASING}` : "none";
       tray.style.height = `${Math.max(0, Math.min(height, value))}px`;
     };
     const reserveScroll = () => {
@@ -49,17 +51,32 @@ export function useChatListScroll(
         viewport.style.removeProperty("overflow-anchor");
       }
     };
-    const paint = (top: number) => {
+    const paintReveal = (progress: number, offset: number, animate: boolean) => {
+      const visible = Math.max(0, Math.min(1, progress));
+      tray.style.setProperty("--story-gesture-duration", animate && !reducedMotion.matches ? `${STORY_SETTLE_MS}ms` : "0ms");
+      tray.style.setProperty("--story-gesture-easing", STORY_EASING);
+      tray.style.setProperty("--story-circle-scale", String(reducedMotion.matches ? 1 : 0.28 + visible * 0.72));
+      tray.style.setProperty("--story-circle-offset", reducedMotion.matches ? "0px" : `${offset}px`);
+      tray.style.setProperty("--story-label-opacity", String(Math.max(0, (visible - 0.35) / 0.65)));
+    };
+    const paintScroll = (top: number) => {
+      if (!height || saved.storiesCollapsed) return;
+      const occupied = Math.min(top, height);
+      paintReveal(1 - occupied / height, occupied * 0.78, false);
       // При уходе под стеклянную шапку край плавно исчезает.
-      const opacity = height && !saved.storiesCollapsed ? Math.max(0, Math.min(1, (height - top) / Math.min(height, 32))) : 1;
-      tray.style.opacity = String(opacity);
+      tray.style.opacity = String(Math.min(1, (height - occupied) / Math.min(height, 32)));
     };
     const rest = (animate: boolean) => {
       pullAllowed.current = !height || !saved.storiesCollapsed;
       tray.toggleAttribute("inert", saved.storiesCollapsed && height > 0);
       setHeight(saved.storiesCollapsed ? 0 : height, animate);
       reserveScroll();
-      paint(viewport.scrollTop);
+      tray.style.opacity = "1";
+      if (!saved.storiesCollapsed && height && !animate) {
+        paintScroll(Math.max(0, viewport.scrollTop));
+      } else {
+        paintReveal(saved.storiesCollapsed ? 0 : 1, 0, animate);
+      }
     };
     const haptic = () => {
       if (Capacitor.isNativePlatform()) void Haptics.impact({ style: ImpactStyle.Light }).catch(() => {});
@@ -100,7 +117,7 @@ export function useChatListScroll(
       const top = Math.max(0, viewport.scrollTop);
       saved.current = saved.storiesCollapsed ? top : Math.max(0, top - height);
       if (snapTarget !== null && Math.abs(top - snapTarget) < 1) snapTarget = null;
-      paint(top);
+      paintScroll(top);
       scheduleSettle();
     };
     const atTop = () => viewport.scrollTop <= 1;
@@ -129,7 +146,9 @@ export function useChatListScroll(
       }
       if (event.cancelable) event.preventDefault();
       pull.distance = dy;
-      setHeight(pull.startHeight + dy, false);
+      const visibleHeight = pull.startHeight + dy;
+      setHeight(visibleHeight, false);
+      paintReveal(visibleHeight / height, 0, false);
     };
     const onTouchEnd = (event: TouchEvent) => {
       touching = event.touches.length > 0;
@@ -159,6 +178,7 @@ export function useChatListScroll(
 
     rest(false);
     viewport.scrollTop = saved.current + (!saved.storiesCollapsed && saved.current > 0 ? height : 0);
+    paintScroll(viewport.scrollTop);
     const observer = new ResizeObserver(() => {
       const next = content.offsetHeight;
       if (next === height) { reserveScroll(); return; }

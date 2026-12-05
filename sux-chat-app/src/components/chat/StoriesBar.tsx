@@ -12,8 +12,8 @@ import StoryViewer from "./StoryViewer";
 const StoryEditor = lazy(() => import("./StoryEditor"));
 const MINUTE = 60_000;
 const DEFAULT_LIFETIME = 24 * 60 * MINUTE;
-const STORY_TILE = "group flex min-w-[62px] shrink-0 touch-manipulation flex-col items-center gap-1.5 rounded-xl text-[11px] font-medium leading-4 text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary";
-const STORY_CIRCLE = "relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full transition-transform duration-150 group-active:scale-95 motion-reduce:transition-none";
+const STORY_TILE = "flex min-w-[62px] shrink-0 touch-manipulation flex-col items-center gap-1.5 rounded-xl text-[11px] font-medium leading-4 text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary active:[--story-press-scale:0.96]";
+const STORY_CIRCLE = "story-circle-motion relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full";
 type HiddenAuthor = { id: string; username: string };
 
 function readHidden(key: string): HiddenAuthor[] {
@@ -127,8 +127,8 @@ export default function StoriesBar({ userId, premium }: { userId: string; premiu
         <span className={`${STORY_CIRCLE} ${premium ? "bg-primary/10 text-primary" : "bg-surface-3 text-subtle"}`}>
           {!premium ? <Lock size={18} /> : busy ? <Loader2 size={21} className="animate-spin" /> : <Plus size={23} />}
         </span>
-        <span>{busy ? progress === 100 ? t("Обработка…") : progress === null ? t("Загрузка…") : `${progress}%` : t("Моя история")}</span>
-        {!premium && <span className="rounded-full bg-surface-3 px-2 text-[10px] text-subtle">{t("Доступно для премиум")}</span>}
+        <span className="story-label-motion">{busy ? progress === 100 ? t("Обработка…") : progress === null ? t("Загрузка…") : `${progress}%` : t("Моя история")}</span>
+        {!premium && <span className="story-label-motion rounded-full bg-surface-3 px-2 text-[10px] text-subtle">{t("Доступно для премиум")}</span>}
       </button>
       {authors.map((author) => {
         const owner = author.author_id === userId;
@@ -178,13 +178,13 @@ export default function StoriesBar({ userId, premium }: { userId: string; premiu
               }} />
               <Identicon id={author.author_id} avatarUrl={author.avatar_url || undefined} className="w-full h-full !rounded-full object-cover" />
             </span>
-            <span className="w-full truncate text-center">{owner ? t("Вы") : author.username}</span>
+            <span className="story-label-motion w-full truncate text-center">{owner ? t("Вы") : author.username}</span>
         </button>;
       })}
       {hidden.length > 0 && <button type="button" onClick={() => setMenu({ kind: "hidden" })}
         className={`${STORY_TILE} w-[62px]`}>
         <span className={`${STORY_CIRCLE} bg-surface-3 text-subtle`}><EyeOff size={19} aria-hidden /></span>
-        <span className="text-subtle">{t("Скрытые")}</span>
+        <span className="story-label-motion text-subtle">{t("Скрытые")}</span>
       </button>}
     </section>
     {menu && createPortal(

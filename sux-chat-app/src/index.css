@@ -1797,3 +1797,15 @@ html.native-video .call-layer {
 .clip .clip-ui { transition: opacity 0.15s; }
 .clip.clip-zooming .clip-ui { opacity: 0; pointer-events: none; }
 .clip img, .clip video { -webkit-user-drag: none; user-select: none; }
+
+/* Native scroll/drag drives only visual transforms; hit targets and list geometry stay put. */
+.story-circle-motion {
+  transform-origin: center top;
+  transform: translateY(var(--story-circle-offset, 0px))
+    scale(calc(var(--story-circle-scale, 1) * var(--story-press-scale, 1)));
+  transition: transform var(--story-gesture-duration, 0ms) var(--story-gesture-easing, ease);
+}
+.story-label-motion {
+  opacity: var(--story-label-opacity, 1);
+  transition: opacity var(--story-gesture-duration, 0ms) var(--story-gesture-easing, ease);
+}
