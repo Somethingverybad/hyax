@@ -1,5 +1,9 @@
 /** English. Keys are the Russian source strings. */
 const en: Record<string, string> = {
+  "История исчезнет через {time}": "Story expires in {time}",
+  "{n} час|{n} часа|{n} часов": "{n} hour|{n} hours",
+  "{n} минута|{n} минуты|{n} минут": "{n} minute|{n} minutes",
+  "мин": "min",
   // Навигация и общие
   "Чаты": "Chats", "Стена": "Wall", "Избранное": "Saved", "Музыка": "Music", "Профиль": "Profile",
   "Изм.": "Edit", "Готово": "Done", "Отмена": "Cancel", "Назад": "Back", "Удалить": "Delete", "Закрыть": "Close",

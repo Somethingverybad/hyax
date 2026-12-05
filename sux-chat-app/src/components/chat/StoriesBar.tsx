@@ -4,12 +4,14 @@ import { ChevronDown, EyeOff, Loader2, Lock, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, type StoryEdits, type StoryInfo } from "@/api/client";
 import Identicon from "@/components/Identicon";
-import { t } from "@/lib/i18n";
+import { t, tn } from "@/lib/i18n";
 import { applog } from "@/lib/applog";
 import { accountKey } from "@/lib/accounts";
 import StoryViewer from "./StoryViewer";
 
 const StoryEditor = lazy(() => import("./StoryEditor"));
+const MINUTE = 60_000;
+const DEFAULT_LIFETIME = 24 * 60 * MINUTE;
 type HiddenAuthor = { id: string; username: string };
 
 function readHidden(key: string): HiddenAuthor[] {
@@ -26,6 +28,7 @@ export default function StoriesBar({ userId, premium, chatListRef }: {
   userId: string; premium: boolean; chatListRef?: RefObject<HTMLElement>;
 }) {
   const [stories, setStories] = useState<StoryInfo[]>([]);
+  const [now, setNow] = useState(Date.now);
   const [activeStory, setActiveStory] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const hiddenKey = accountKey("hidden-story-authors", userId);
@@ -44,6 +47,7 @@ export default function StoriesBar({ userId, premium, chatListRef }: {
   };
 
   const refresh = () => { void api.getStories().then((items) => {
+    setNow(Date.now());
     setStories((previous) => {
       const seen = new Set(previous.filter((item) => item.seen).map((item) => item.id));
       return items.map((item) => seen.has(item.id) ? { ...item, seen: true } : item);
@@ -55,6 +59,16 @@ export default function StoriesBar({ userId, premium, chatListRef }: {
     const timer = window.setInterval(refresh, 60_000);
     return () => window.clearInterval(timer);
   }, [userId]);
+  useEffect(() => {
+    if (!stories.length) return;
+    const tick = () => setNow(Date.now());
+    const timer = window.setInterval(tick, 15_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [stories.length]);
   useEffect(() => stopPress, []);
   useEffect(() => {
     if (!menu) return;
@@ -102,9 +116,19 @@ export default function StoriesBar({ userId, premium, chatListRef }: {
   }, [chatListRef]);
   const visible = useMemo(() => {
     const hiddenIds = new Set(hidden.map((item) => item.id));
-    return stories.filter((item) => !hiddenIds.has(item.author_id));
-  }, [hidden, stories]);
-  const authors = useMemo(() => [...new Map(visible.map((s) => [s.author_id, s])).values()], [visible]);
+    return stories.filter((item) => !hiddenIds.has(item.author_id) && Date.parse(item.expires_at) > now);
+  }, [hidden, stories, now]);
+  const authors = useMemo(() => {
+    // Круг показывает ближайшее истечение, если у автора несколько историй.
+    const byAuthor = new Map<string, StoryInfo>();
+    for (const story of visible) {
+      const previous = byAuthor.get(story.author_id);
+      if (!previous || Date.parse(story.expires_at) < Date.parse(previous.expires_at)) {
+        byAuthor.set(story.author_id, story);
+      }
+    }
+    return [...byAuthor.values()];
+  }, [visible]);
   const unread = useMemo(() => new Set(visible.filter((s) => !s.seen && s.author_id !== userId).map((s) => s.author_id)), [visible, userId]);
   const activeIndex = activeStory ? visible.findIndex((item) => item.id === activeStory) : -1;
   const updateHidden = (next: HiddenAuthor[]) => {
@@ -162,6 +186,18 @@ export default function StoriesBar({ userId, premium, chatListRef }: {
             </button>
             {authors.map((author) => {
               const owner = author.author_id === userId;
+              const expires = Date.parse(author.expires_at);
+              const duration = expires - Date.parse(author.created_at);
+              const remaining = expires - now;
+              const angle = 360 * Math.min(1, Math.max(0, remaining / (duration > 0 ? duration : DEFAULT_LIFETIME)));
+              const color = unread.has(author.author_id) ? "hsl(var(--primary))" : "hsl(var(--foreground) / 0.35)";
+              const minutes = Math.ceil(remaining / MINUTE);
+              const hours = Math.floor(minutes / 60);
+              const description = t("История исчезнет через {time}", {
+                time: hours > 0
+                  ? `${tn(hours, "{n} час", "{n} часа", "{n} часов")} ${minutes % 60} ${t("мин")}`
+                  : tn(minutes, "{n} минута", "{n} минуты", "{n} минут"),
+              });
               const openMenu = () => {
                 stopPress();
                 suppressClick.current = author.author_id;
@@ -169,6 +205,7 @@ export default function StoriesBar({ userId, premium, chatListRef }: {
               };
               return <button key={author.author_id} type="button" tabIndex={collapsed ? -1 : undefined}
                 aria-haspopup={owner ? undefined : "dialog"}
+                aria-description={description} title={description}
                 onContextMenu={(event) => { event.preventDefault(); if (!owner) openMenu(); }}
                 onPointerDown={(event) => {
                   suppressClick.current = null;
@@ -187,7 +224,12 @@ export default function StoriesBar({ userId, premium, chatListRef }: {
                   setActiveStory(firstUnread?.id ?? visible.find((item) => item.author_id === author.author_id)?.id ?? null);
                 }}
                 className="w-[62px] shrink-0 flex flex-col items-center gap-1 text-xs text-foreground [-webkit-touch-callout:none]">
-                  <span className={`w-14 h-14 rounded-full overflow-hidden p-[3px] ring-2 flex items-center justify-center ${unread.has(author.author_id) ? "ring-primary" : "ring-border"}`}>
+                  <span className="relative w-14 h-14 rounded-full overflow-hidden p-[3px] flex items-center justify-center">
+                    <span aria-hidden className="absolute inset-0 pointer-events-none" style={{
+                      backgroundImage: `conic-gradient(${color} 0deg ${angle}deg, transparent ${angle}deg 360deg)`,
+                      maskImage: "radial-gradient(circle closest-side, transparent calc(100% - 2px), black calc(100% - 1.5px))",
+                      WebkitMaskImage: "radial-gradient(circle closest-side, transparent calc(100% - 2px), black calc(100% - 1.5px))",
+                    }} />
                     <Identicon id={author.author_id} avatarUrl={author.avatar_url || undefined} className="w-full h-full !rounded-full object-cover" />
                   </span>
                   <span className="w-full truncate text-center">{owner ? t("Вы") : author.username}</span>
