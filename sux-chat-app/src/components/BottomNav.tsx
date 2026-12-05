@@ -190,7 +190,9 @@ export function QuickChats({ chats, userId, selectedId, onSelect, onSearch, comp
     <button type="button" className="mint-lime wyx-quick-search" title={t("Поиск чатов")} aria-label={t("Поиск чатов")}
       onClick={onSearch}><Search size={20} /></button>
     {(compact ? available : available.slice(0, 5)).map((chat) => {
-      const peer = chat.is_group ? undefined : chat.participants?.find((profile) => profile.id !== userId);
+      const peer = chat.is_group || chat.kind === "channel"
+        ? undefined
+        : chat.participants?.find((profile) => profile.id !== userId);
       const name = chat.name || peer?.username || t("Чат");
       return <button key={chat.id} type="button" title={name} aria-label={name}
         aria-current={selectedId === chat.id ? "true" : undefined}
