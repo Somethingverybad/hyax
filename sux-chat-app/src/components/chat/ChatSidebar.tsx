@@ -3,6 +3,7 @@ import { Capacitor } from "@capacitor/core";
 import { createPortal } from "react-dom";
 import ChatRowMenu from "@/components/chat/ChatRowMenu";
 import ChatPeek from "@/components/chat/ChatPeek";
+import StoriesBar from "@/components/chat/StoriesBar";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { allDrafts } from "@/lib/drafts";
 import { activityLabel, useAllActivity } from "@/lib/chatActivity";
@@ -60,6 +61,7 @@ interface Profile {
   hide_online?: boolean;
   aura_color?: string | null;
   aura_text?: string | null;
+  is_premium?: boolean;
 }
 
 interface Chat {
@@ -1073,6 +1075,7 @@ const ChatSidebar = ({
       </div>
 
       {/* Индикатор жеста «потянуть вниз»: следует за пальцем, страницу не двигает */}
+      <StoriesBar userId={userId} premium={!!currentUser?.is_premium} />
       <div
         className="relative z-10 flex items-center justify-center overflow-hidden shrink-0"
         style={{

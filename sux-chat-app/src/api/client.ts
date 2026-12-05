@@ -1276,7 +1276,34 @@ async function uploadWithProgress(
 }
 
 
+export interface StoryInfo {
+  id: string;
+  author_id: string;
+  username: string;
+  avatar_url: string | null;
+  media_url: string;
+  kind: "image" | "video";
+  created_at: string;
+  expires_at: string;
+}
+
 export const api = {
+  getStories: async (): Promise<StoryInfo[]> => {
+    const res = await fetchWithAuth(`${API_URL}/stories/`, { headers: authHeaders() });
+    if (!res.ok) throw new LError("Не удалось загрузить истории");
+    return res.json();
+  },
+  publishStory: async (file: File): Promise<StoryInfo> => {
+    const data = new FormData();
+    data.append("file", file);
+    const res = await fetchWithAuthMultipart(`${uploadBase()}/stories/`, { method: "POST", body: data });
+    if (!res.ok) throw new LError((await res.json().catch(() => ({}))).error || "Не удалось опубликовать историю");
+    return res.json();
+  },
+  deleteStory: async (id: string): Promise<void> => {
+    const res = await fetchWithAuth(`${API_URL}/stories/${id}/`, { method: "DELETE", headers: authHeaders() });
+    if (!res.ok) throw new LError("Не удалось удалить историю");
+  },
   // ===== AUTH =====
   register: async (username: string, password: string, acceptTerms = false): Promise<AuthResponse> => {
     const res = await fetchWithAuth(`${API_URL}/auth/register/`, {

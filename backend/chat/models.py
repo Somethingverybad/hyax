@@ -203,6 +203,19 @@ class Friendship(models.Model):
     class Meta:
         unique_together = ("user", "friend")
 
+
+class Story(models.Model):
+    """История Premium: видна контактам в течение суток."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    author = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="stories")
+    media_url = models.TextField()
+    kind = models.CharField(max_length=5, choices=[("image", "Image"), ("video", "Video")])
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+    expires_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        ordering = ["author_id", "created_at"]
+
 # Чаты
 class Chat(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
