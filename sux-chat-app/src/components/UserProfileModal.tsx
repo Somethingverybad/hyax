@@ -324,8 +324,8 @@ const UserProfileModal = ({
           {extras}
         </div>
       ) : (
-        <div className="fixed inset-0 z-50 bg-black/30 flex justify-end p-4" onClick={onClose}>
-          <div className="relative w-[400px] max-h-full overflow-y-auto overscroll-contain rounded-[20px] bg-background shadow-2xl"
+        <div className="fixed inset-0 z-50 bg-black/30 flex justify-end wyx-desktop-profile-backdrop" onClick={onClose}>
+          <div className="relative wyx-desktop-profile-panel max-h-full overflow-y-auto overscroll-contain bg-background shadow-2xl"
             role="dialog" aria-label={profile?.username || t("Профиль")} onClick={(e) => e.stopPropagation()}>
             {page}
           </div>

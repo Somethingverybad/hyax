@@ -11,6 +11,7 @@ import { startCall as startCallGlobal } from "@/lib/calls";
 import { dismissChatNotifications, sweepReadNotifications } from "@/lib/chatNotifications";
 import { readCache, writeCache, clearSessionCache } from "@/lib/session-cache";
 import BottomNav from "@/components/BottomNav";
+import { useMint } from "@/themes/mint";
 import EmailPrompt from "@/components/EmailPrompt";
 import { applog } from "@/lib/applog";
 import { t as tr } from "@/lib/i18n";
@@ -97,6 +98,7 @@ const prefetchChatChunks = () => { void import("@/components/chat/ChatWindow"); 
 
 const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { savedMode?: boolean; wallMode?: boolean; screenActive?: boolean } = {}) => {
   const isMobile = useIsMobile();
+  const mintDesktop = useMint() && isMobile === false;
   const [user, setUser] = useState<ProfileType | null>(() => readCache<ProfileType>("user"));
   useEffect(() => { prefetchChatChunks(); }, []);
   // Разделы скрыли/вернули (lib/sections) — держим свою копию профиля в
@@ -1250,7 +1252,7 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
   }
 
   return (
-    <div className="h-screen flex flex-col bg-background nav-rail-pad">
+    <div className={`h-screen flex flex-col bg-background nav-rail-pad ${mintDesktop ? "wyx-desktop" : ""} ${mintDesktop && wallMode ? "wyx-desktop-wall" : ""}`}>
       <UpdateBanner />
       {termsGate}
       <div className="flex-1 flex min-h-0">
@@ -1322,7 +1324,7 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
           });
         })()}
         {selectedChatId && (isChannelOpen || isWallOpen) && (
-          <div className="absolute inset-0 flex min-h-0 z-10 bg-background">
+          <div className={`absolute inset-0 flex min-h-0 z-10 bg-background ${mintDesktop && wallMode ? "wyx-wall-slot" : ""}`}>
             <Suspense fallback={null}><MemoChannelView
               key={isWallOpen ? "wall" : selectedChatId}
               channelId={selectedChatId}

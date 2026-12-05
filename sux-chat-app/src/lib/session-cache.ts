@@ -43,6 +43,8 @@ export function writeCache(key: keyof typeof KEYS, value: unknown) {
   // Профиль поменялся — разделы (Стена, «Долгий ящик») перечитают видимость.
   if (key === "user") {
     try { window.dispatchEvent(new Event("hyax:sections")); } catch { /* не браузер */ }
+  } else if (key === "chats") {
+    try { window.dispatchEvent(new Event("hyax:chat-list")); } catch { /* не браузер */ }
   }
 }
 

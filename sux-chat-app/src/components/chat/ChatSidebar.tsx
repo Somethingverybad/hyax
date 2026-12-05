@@ -15,7 +15,7 @@ import { useEscape } from "@/lib/escape";
 import { RefreshCw, Share2, Pin, PinOff, Lock, Lightbulb, Newspaper, EyeOff, PawPrint, Music2, Bell, BellOff, ChevronLeft, ChevronDown } from "lucide-react";
 import { ACCOUNT_CHANGED_EVENT, accountKey, openAccountSwitcher, useAccounts } from "@/lib/accounts";
 import { applyMute, isMutedNow, muteLabel, CHAT_MUTED_EVENT, MUTE_SPANS, type ChatMutedDetail, type MuteSpan, type MuteState } from "@/lib/chatMute";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useNavTabs, type NavTab } from "@/lib/navTabs";
 import { usePetChats, usePetsAvailable } from "@/lib/pets";
 import { useSections, setSection, type SectionKey } from "@/lib/sections";
@@ -188,13 +188,24 @@ const ChatSidebar = ({
   onOpenIdeabox,
 }: ChatSidebarProps) => {
   const isMobileLayout = useIsMobile();
-  const mint = useMint() && isMobileLayout;
+  const mintTheme = useMint();
+  const mint = mintTheme && isMobileLayout;
+  const desktopMint = mintTheme && isMobileLayout === false;
   const { accounts } = useAccounts();
   // Раздел убран из нижнего меню (lib/navTabs) — на телефоне он строкой в
   // списке, иначе до него не добраться. На компьютере строки как были.
   const dock = useNavTabs(false).tabs;
   const offDock = (id: NavTab) => !!isMobileLayout && !dock.includes(id);
   const navigateTo = useNavigate();
+  const location = useLocation();
+  const searchField = useRef<HTMLInputElement>(null);
+  const [composeChat, setComposeChat] = useState(false);
+  useEffect(() => {
+    if (!desktopMint || location.pathname !== "/chat") return;
+    const state = location.state as { composeChat?: boolean; focusChatSearch?: boolean } | null;
+    if (state?.composeChat) setComposeChat(true);
+    if (state?.focusChatSearch) searchField.current?.focus();
+  }, [desktopMint, location.key, location.pathname, location.state]);
   const listRef = useRef<HTMLDivElement>(null);
   const storiesSlotRef = useRef<HTMLDivElement>(null);
   const storiesContentRef = useRef<HTMLDivElement>(null);
@@ -781,7 +792,7 @@ const ChatSidebar = ({
   return (
     <div
       ref={listRef}
-      className="bg-background border-r border-border flex flex-col w-full md:w-80 lg:w-96">
+      className={cn("bg-background border-r border-border flex flex-col w-full md:w-80 lg:w-96", desktopMint && "wyx-desktop-sidebar")}>
       {/* Шапка: аватар + имя + «В сети», справа шестерёнка и красный «+»
           (открывает диалог нового чата). Ниже — поиск по списку. */}
       <div ref={topRef} className={mint ? "mint-glass mint-glass-over px-4 pt-2 pb-3 pad-safe-top" : "px-4 pt-2 pb-3 pad-safe-top"}>
@@ -845,6 +856,8 @@ const ChatSidebar = ({
                 </button>
                 <div ref={setStoriesPreviewTarget} className="shrink-0" />
               </div>
+              {desktopMint && <button type="button" onClick={() => setEditMode((value) => !value)}
+                className="mint-pill wyx-desktop-edit" aria-pressed={editMode}>{editMode ? t("Готово") : t("Изм.")}</button>}
               <button
                 type="button"
                 onClick={() => openTranslator()}
@@ -865,7 +878,7 @@ const ChatSidebar = ({
             </>
           )}
         {(
-          <Dialog>
+          <Dialog open={composeChat} onOpenChange={setComposeChat}>
             <DialogTrigger asChild>
               {mint ? (
                 <button type="button" className="mint-lime w-[56px] h-[33px] flex items-center justify-center text-[30px] font-light leading-none pb-1" aria-label={t("Новый чат")} title={t("Новый чат")}>+</button>
@@ -1044,10 +1057,10 @@ const ChatSidebar = ({
             ? "mint-pill mt-[11px] flex items-center gap-[12px] h-[42px] px-[14px] mint-muted"
             : "ui-search mt-2 flex items-center gap-2 h-11 md:h-9 px-3 rounded-md bg-surface-1 md:bg-transparent md:border md:border-border text-subtle focus-within:ring-1 focus-within:ring-amber md:focus-within:border-amber md:focus-within:ring-0"}>
             {mint ? <MintIcon name="search" size={[15, 16]} /> : <SearchIcon className="w-5 h-5 md:w-4 md:h-4 shrink-0" />}
-            <input
+            <input ref={searchField}
               value={listFilter}
               onChange={(e) => setListFilter(e.target.value)}
-              placeholder={mint ? t("Поиск чатов, людей и сообщений") : t("Поиск чатов, людей и сообщений")}
+              placeholder={desktopMint ? t("Поиск чатов") : t("Поиск чатов, людей и сообщений")}
               className={mint ? "flex-1 min-w-0 bg-transparent outline-none text-[14.3px] text-foreground placeholder:text-[var(--mint-muted)]" : "flex-1 min-w-0 bg-transparent outline-none text-body md:text-small text-foreground placeholder:text-subtle"}
             />
             {listFilter && (
@@ -1060,7 +1073,7 @@ const ChatSidebar = ({
         {(
           <div className={mint
             ? "mint-card mt-[11px] h-[47px] flex items-center gap-2 px-[10px] overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-            : "mt-2.5 flex gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden -mx-4 px-4 pb-1"}>
+            : cn(desktopMint && "wyx-desktop-filters", "mt-2.5 flex gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden -mx-4 px-4 pb-1")}>
             {([
               { id: "all", label: t("Все") },
               { id: "unread", label: t("Непрочитанные"), count: unreadChats },

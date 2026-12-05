@@ -1,13 +1,13 @@
 import { t } from "@/lib/i18n";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { NavLink, useLocation } from "react-router-dom";
+import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { Capacitor } from "@capacitor/core";
 import { Haptics, ImpactStyle } from "@capacitor/haptics";
-import { MessageSquare, Bookmark, Music2, Settings, Newspaper } from "lucide-react";
+import { MessageSquare, Bookmark, Music2, Settings, Newspaper, Plus, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useMint, MintIcon, type MintIconName } from "@/themes/mint";
 import { readCache } from "@/lib/session-cache";
-import type { WallState } from "@/api/client";
+import type { Chat, Profile, WallState } from "@/api/client";
 import { useSections } from "@/lib/sections";
 import { useNavTabs, type NavTab } from "@/lib/navTabs";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -173,13 +173,43 @@ const prefetchTab = (to: string) => {
 const RAIL_ROUTES = new Set(["/chat", "/saved", "/wall", "/music", "/profile"]);
 
 /** Широкое окно: те же вкладки столбиком у левого края, сверху вниз. */
+const DesktopQuickChats = () => {
+  const navigate = useNavigate();
+  const [chats, setChats] = useState(() => readCache<Chat[]>("chats") || []);
+  const me = readCache<Profile>("user")?.id;
+  useEffect(() => {
+    const refresh = () => setChats(readCache<Chat[]>("chats") || []);
+    refresh();
+    window.addEventListener("hyax:chat-list", refresh);
+    window.addEventListener("hyax:sections", refresh);
+    return () => {
+      window.removeEventListener("hyax:chat-list", refresh);
+      window.removeEventListener("hyax:sections", refresh);
+    };
+  }, []);
+  const recent = chats.filter((chat) => chat.kind !== "system" && chat.kind !== "saved").slice(0, 5);
+  return <nav className="wyx-quick-chats" aria-label={t("Чаты")}>
+    <button type="button" className="mint-lime wyx-quick-search" title={t("Поиск чатов")} aria-label={t("Поиск чатов")}
+      onClick={() => navigate("/chat", { state: { focusChatSearch: true } })}><Search size={20} /></button>
+    {recent.map((chat) => {
+      const peer = chat.is_group ? undefined : chat.participants?.find((profile) => profile.id !== me);
+      const name = chat.name || peer?.username || t("Чат");
+      return <button key={chat.id} type="button" title={name} aria-label={name}
+        onClick={() => navigate("/chat", { state: { chatId: chat.id, kind: chat.kind, title: name } })}>
+        <Identicon id={peer?.id || chat.id} avatarUrl={peer?.avatar_url || chat.avatar_url} className="size-full object-cover" />
+      </button>;
+    })}
+  </nav>;
+};
+
 const NavRail = ({ mint }: { mint: boolean }) => {
   const { pathname } = useLocation();
+  const navigate = useNavigate();
   const railPos = useRailPos();
   const wallNew = useWallNew();
   const profileHold = useProfileSwitcherProps();
   const { accounts, active } = useAccounts();
-  const items = useTabs(false);
+  const items = useTabs(mint);
   const idx = items.findIndex((i) => pathname === i.to || pathname.startsWith(i.to + "/"));
   const [pos, setPos] = useState(lastMintIndex >= 0 ? lastMintIndex : idx);
   useLayoutEffect(() => {
@@ -189,7 +219,7 @@ const NavRail = ({ mint }: { mint: boolean }) => {
     return () => cancelAnimationFrame(raf);
   }, [idx]);
   return (
-    <div className={cn("nav-rail-wrap", mint ? "mint-rail-wrap" : "ui-nav-rail border-r border-border bg-background")} data-pos={railPos}>
+    <div className={cn("nav-rail-wrap", mint ? "mint-rail-wrap wyx-desktop-dock" : "ui-nav-rail border-r border-border bg-background")} data-pos={mint ? "middle" : railPos}>
       {accounts.length > 1 && active && (
         <button
           type="button"
@@ -204,7 +234,7 @@ const NavRail = ({ mint }: { mint: boolean }) => {
       <nav className={cn("nav-rail-tabs", mint ? "mint-rail" : "flex flex-col gap-1")} aria-label={t("Разделы")}>
         {mint && pos >= 0 && pos < items.length && <span className="mint-rail-pill" style={{ ["--i" as string]: pos }} aria-hidden />}
         {items.map(({ id, to, label, icon: Icon }) => (
-          <NavLink key={to} to={to} aria-label={t(label)} title={t(label)} {...NO_DRAG}
+          <NavLink key={to} to={to} aria-label={t(mint && id === "profile" ? "Профиль" : label)} title={t(mint && id === "profile" ? "Профиль" : label)} {...NO_DRAG}
             onMouseEnter={() => prefetchTab(to)}
             {...(to === "/profile"
               ? { ...profileHold, onPointerDown: (e: React.PointerEvent) => { prefetchTab(to); profileHold.onPointerDown(e); } }
@@ -213,7 +243,7 @@ const NavRail = ({ mint }: { mint: boolean }) => {
               ? cn("mint-rail-item", isActive && "mint-nav-on")
               : cn("ui-nav-item relative flex items-center justify-center w-12 h-12 rounded-md transition-colors hover:bg-surface-2",
                 isActive ? "ui-nav-on text-primary" : "text-subtle")}>
-            {mint ? <MintIcon name={TAB_DEFS[id].mint} size={TAB_DEFS[id].size} /> : <Icon className="w-6 h-6" />}
+            {mint ? <MintIcon name={id === "profile" ? MINT_PROFILE.mint : TAB_DEFS[id].mint} size={id === "profile" ? MINT_PROFILE.size : TAB_DEFS[id].size} /> : <Icon className="w-6 h-6" />}
             {to === "/wall" && <WallBadge n={wallNew} />}
           </NavLink>
         ))}
@@ -224,7 +254,13 @@ const NavRail = ({ mint }: { mint: boolean }) => {
           Место свёрнутого звонка остаётся везде. */}
       <div className="nav-rail-extra">
         <div ref={setRailCallSlot} className={cn(mint && "mint-rail rail-player", "empty:hidden")} />
-        {!/^\/profile(\/|$)/.test(pathname) && <RailPlayer mint={mint} />}
+        {(mint || !/^\/profile(\/|$)/.test(pathname)) && <RailPlayer mint={mint} />}
+        {mint && <button type="button" className="mint-lime wyx-desktop-new"
+          aria-label={t(pathname === "/wall" ? "Новый пост" : "Новый чат")}
+          onClick={() => {
+            if (pathname === "/wall") window.dispatchEvent(new Event("hyax:desktop-new-post"));
+            else navigate("/chat", { state: { composeChat: true } });
+          }}><Plus size={24} /></button>}
       </div>
     </div>
   );
@@ -237,7 +273,10 @@ export const DesktopNavRail = () => {
   const { pathname } = useLocation();
   const mint = useMint();
   if (isMobile !== false || !RAIL_ROUTES.has(pathname)) return null;
-  return <NavRail mint={mint} />;
+  return <>
+    {mint && (pathname === "/wall" || pathname === "/profile") && <DesktopQuickChats />}
+    <NavRail mint={mint} />
+  </>;
 };
 
 const BottomNav = () => {

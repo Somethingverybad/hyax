@@ -289,13 +289,34 @@ const ProfilePage = () => {
   const mint = useMint();
   // На телефоне экран — «Профиль» (вкладка с человечком, мобильный макет),
   // на широком окне — колонка «Настройки» (вкладка с шестерёнкой).
-  const screenTitle = useIsMobile() ? t("Профиль") : t("Настройки");
+  const mobile = useIsMobile();
+  const mintDesktop = mint && mobile === false;
+  const screenTitle = mobile || mintDesktop ? t("Профиль") : t("Настройки");
   const glassRef = useRef<HTMLDivElement>(null);
   useGlassHeight(glassRef, mint);
   const bio = profile?.bio ? profile.bio.split("\n")[0] : "";
 
+  const vibeCard = profile?.id && <Vibometer profileId={profile.id} own initial={(profile as { vibe?: number }).vibe} />;
+  const petCard = profile?.id && <PetCard profileId={profile.id} own />;
+  const profileExtras = (
+    <>
+      <SettingsRow
+        icon={Flame}
+        label={t("Аура")}
+        value={profile?.aura_text || (profile?.aura_color ? t("без подписи") : t("по умолчанию"))}
+        trailing={<span className="w-3 h-3 rounded-full shrink-0" style={{ background: profile?.aura_color || DEFAULT_AURA }} aria-hidden />}
+        onClick={() => navigate("/profile/aura")}
+      />
+      <SettingsRow
+        icon={LayoutGrid}
+        label={t("Коллекция")}
+        onClick={() => navigate("/profile/cards")}
+      />
+    </>
+  );
+
   return (
-    <div className="h-screen flex flex-col bg-background nav-rail-pad">
+    <div className={`h-screen flex flex-col bg-background nav-rail-pad ${mintDesktop ? "wyx-desktop wyx-desktop-profile" : ""}`}>
       {mint ? (
         <div ref={glassRef} className="mint-glass shrink-0 pad-safe-top">
           <div className="mint-head !pt-[19px] !pb-[12px]">
@@ -327,7 +348,7 @@ const ProfilePage = () => {
           и обрезались собственным overflow-hidden — пропадали целые строки.
           Теперь скроллит внешний блок, а внутренний свободно растёт вниз. */}
       <div className="flex-1 overflow-y-auto">
-        <div className={mint ? "min-h-full px-[17px] pb-4 space-y-[11px] flex flex-col" : "min-h-full px-4 pb-4 space-y-3 flex flex-col"}
+        <div data-profile-content className={mint ? "min-h-full px-[17px] pb-4 space-y-[11px] flex flex-col" : "min-h-full px-4 pb-4 space-y-3 flex flex-col"}
           style={{ paddingBottom: "calc(16px + var(--mint-nav-space, 0px))" }}>
           <input ref={avatarRef} type="file" accept="image/*,video/*" className="hidden"
                  onChange={(e) => pickImage("avatar", e.target.files?.[0] || null)} />
@@ -336,7 +357,7 @@ const ProfilePage = () => {
 
           {/* Обложка во всю ширину, аватар свешивается с её нижнего края —
               поэтому блок выходит за горизонтальные отступы прокрутки. */}
-          <div className={mint ? "shrink-0 -mx-[17px] relative pb-[47px]" : "shrink-0 -mx-4 relative"}>
+          <div className={mint ? `shrink-0 -mx-[17px] relative ${mintDesktop ? "pb-[42px]" : "pb-[47px]"}` : "shrink-0 -mx-4 relative"}>
             <div className={mint ? "h-[139px] w-full bg-surface-3 overflow-hidden" : "h-36 w-full bg-surface-3 overflow-hidden"} style={mint ? { boxShadow: "0 4.3px 13.3px rgb(0 0 0 / 0.25)" } : undefined}>
               {profile?.cover_url && <FadeImg src={mediaUrl(profile.cover_url)} className="w-full h-full" />}
             </div>
@@ -396,6 +417,7 @@ const ProfilePage = () => {
           <div className={mint ? "shrink-0 pt-[12px] text-center" : "shrink-0 pt-10"}>
             <div className={mint ? "flex items-center justify-center gap-2" : "flex items-center gap-2"}>
               <p className={mint ? "text-[21.3px] leading-tight font-semibold truncate" : "text-[24px] leading-tight font-semibold truncate"} style={mint ? { color: "var(--mint-title)" } : undefined}>{profile?.username || "…"}</p>
+              {mintDesktop && online && <span className="size-3 shrink-0 rounded-full bg-online" aria-label={t("В сети")} />}
             </div>
             {(!mint || bio) && <p className={mint ? "mt-1 text-[12.7px] mint-muted truncate" : "mt-1 text-body text-subtle truncate"}>{bio || t("Статус не указан")}</p>}
             {uploading && (
@@ -416,8 +438,8 @@ const ProfilePage = () => {
             {t("Поделиться профилем")}
           </button>
 
-          {profile?.id && <Vibometer profileId={profile.id} own initial={(profile as { vibe?: number }).vibe} />}
-          {profile?.id && <PetCard profileId={profile.id} own />}
+          {!mintDesktop && vibeCard}
+          {!mintDesktop && petCard}
 
           <SettingsCard>
             <SettingsRow
@@ -441,18 +463,7 @@ const ProfilePage = () => {
               value={bio || t("Не указано")}
               onClick={() => navigate("/profile/edit")}
             />
-            <SettingsRow
-              icon={Flame}
-              label={t("Аура")}
-              value={profile?.aura_text || (profile?.aura_color ? t("без подписи") : t("по умолчанию"))}
-              trailing={<span className="w-3 h-3 rounded-full shrink-0" style={{ background: profile?.aura_color || DEFAULT_AURA }} aria-hidden />}
-              onClick={() => navigate("/profile/aura")}
-            />
-            <SettingsRow
-              icon={LayoutGrid}
-              label={t("Коллекция")}
-              onClick={() => navigate("/profile/cards")}
-            />
+            {!mintDesktop && profileExtras}
             <SettingsRow
               icon={AtSign}
               label={t("Имя пользователя")}
@@ -469,6 +480,10 @@ const ProfilePage = () => {
               }
             />
           </SettingsCard>
+
+          {mintDesktop && vibeCard}
+          {mintDesktop && petCard}
+          {mintDesktop && <SettingsCard>{profileExtras}</SettingsCard>}
 
           <SettingsCard>
             {accounts.length > 1 && accounts.map((acc) => {

@@ -261,7 +261,9 @@ const ChannelView = ({ channelId, userId, onBack, onDeleted, wall = false, onOpe
   // Пишет только экран на виду и только на телефоне: иначе переменную держит
   // скрытый список чатов со своей высокой шапкой (поиск, фильтры), и на Стене
   // плеер висел посреди ленты, в 100 px под шапкой (баг-репорт 0866c100).
-  const mobile = useIsMobile() === true;
+  const mobileLayout = useIsMobile();
+  const mobile = mobileLayout === true;
+  const desktopWall = mint && wall && mobileLayout === false && !onBack;
   useEffect(() => {
     if (!active || !mobile) return;
     const set = () => {
@@ -296,6 +298,12 @@ const ChannelView = ({ channelId, userId, onBack, onDeleted, wall = false, onOpe
   const setSafe = (v: boolean) => { setSafeState(v); try { localStorage.setItem("hyax:wall-safe", v ? "1" : "0"); } catch { /* приватный режим */ } };
   // Стена: новый пост пишется в шторке по «+», а не в строке снизу, как в канале.
   const [composeOpen, setComposeOpen] = useState(false);
+  useEffect(() => {
+    if (!desktopWall || !active) return;
+    const open = () => { setComposeOpts(false); setComposeOpen(true); };
+    window.addEventListener("hyax:desktop-new-post", open);
+    return () => window.removeEventListener("hyax:desktop-new-post", open);
+  }, [desktopWall, active]);
   const [composeOpts, setComposeOpts] = useState(false);
   const [profileFor, setProfileFor] = useState<string | null>(null);
   const [menuFor, setMenuFor] = useState<Post | null>(null);
@@ -1394,7 +1402,7 @@ const ChannelView = ({ channelId, userId, onBack, onDeleted, wall = false, onOpe
   }, [autoTr, posts, myLang, userId, translatePost]);
 
   return (
-    <div className="flex-1 flex flex-col h-full bg-background min-w-0 relative isolate" onDragEnter={onDragEnter} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
+    <div className={cn("flex-1 flex flex-col h-full bg-background min-w-0 relative isolate", desktopWall && "wyx-wall-panel")} onDragEnter={onDragEnter} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
       {/* Обои канала — слоем под лентой, как в переписке. */}
       {!wall && <WallpaperLayer info={wpInfo} />}
       {dragOver && (
@@ -1485,11 +1493,11 @@ const ChannelView = ({ channelId, userId, onBack, onDeleted, wall = false, onOpe
           bottomInset={!onBack ? "calc(var(--mint-nav-space, 0px) + env(safe-area-inset-bottom, 0px))" : "env(safe-area-inset-bottom, 0px)"} />
       )}
       {/* В клипах лента остаётся смонтированной (скрыта): обратно — на то же место. */}
-      <div ref={feedRef} onScroll={onFeedScroll} className={cn("flex-1 overflow-y-auto px-3 pt-3 pb-8 space-y-3 md:px-6 [&>*]:md:max-w-[720px]", clipsOn && "hidden")}
+      <div ref={feedRef} onScroll={onFeedScroll} className={cn("flex-1 overflow-y-auto px-3 pt-3 pb-8 space-y-3 md:px-6 [&>*]:md:max-w-[720px]", desktopWall && "wyx-wall-feed", clipsOn && "hidden")}
         // Стена-вкладка: лента до низа экрана, под остров навигации (как в чате под
         // поле ввода), — отступ, чтобы последний пост можно было докрутить из-под
         // острова и кнопки «+»; низ прикрывает вуаль .wall-veil.
-        style={wall && !onBack ? { paddingBottom: "calc(var(--mint-nav-space, 0px) + 88px)" }
+        style={wall && !onBack && !desktopWall ? { paddingBottom: "calc(var(--mint-nav-space, 0px) + 88px)" }
           : reader ? { paddingBottom: `calc(var(--sab, 0px) + ${readerBar ? 96 : 32}px)` } : undefined}>
         {hasMore && (
           <div className="flex justify-center">
@@ -1696,9 +1704,18 @@ const ChannelView = ({ channelId, userId, onBack, onDeleted, wall = false, onOpe
           )}
           {/* Вкладка: вуаль над островом навигации — лента под ним растворяется, а не
               обрывается над пустой полосой (баг-репорт 0b0b94d0). Внутри чата — отступ снизу. */}
-          {clipsOn ? null : !onBack ? <div aria-hidden className="wall-veil" /> : <div className="pad-safe-bottom shrink-0" />}
+          {clipsOn || desktopWall ? null : !onBack ? <div aria-hidden className="wall-veil" /> : <div className="pad-safe-bottom shrink-0" />}
           {/* Не внизу — сначала «вниз» со счётчиком пропущенных; досмотрели — «+». */}
-          {wallState && !composeOpen && !clipsOn && (
+          {desktopWall && wallState && !clipsOn && !banned && (
+            <div className="wyx-wall-entry">
+              <button type="button" className="mint-pill size-10 mint-ink" aria-label={tr("Новый пост")}
+                onClick={() => { setComposeOpen(true); setComposeOpts(false); }}><MintIcon name="sticker" size={22} /></button>
+              <button type="button" className="mint-pill wyx-wall-field" onClick={() => setComposeOpen(true)}>
+                <span>{tr("Новый пост")}</span><MintIcon name="attach" size={25} className="mint-ink" />
+              </button>
+            </div>
+          )}
+          {wallState && !composeOpen && !clipsOn && (!desktopWall || !atBottom) && (
             <button type="button"
               onClick={atBottom ? () => { setComposeOpen(true); setComposeOpts(false); } : jumpDown}
               aria-label={atBottom ? tr("Новый пост") : missed > 0 ? tr("Пропущено постов: {n}. Вниз", { n: missed }) : tr("Вниз")}
@@ -1712,7 +1729,13 @@ const ChannelView = ({ channelId, userId, onBack, onDeleted, wall = false, onOpe
           )}
           {composeOpen && (
             <SheetPortal>
-            <div className="fixed inset-0 z-[80] bg-black/60 flex flex-col justify-end" onClick={() => !sending && setComposeOpen(false)}>
+            <div className="fixed inset-0 z-[80] bg-black/60 flex flex-col justify-end" onClick={() => !sending && setComposeOpen(false)}
+              onKeyDown={(event) => {
+                if (!desktopWall || event.key !== "Escape" || sending || event.defaultPrevented) return;
+                event.preventDefault();
+                if (attachOpen) setAttachOpen(false);
+                else setComposeOpen(false);
+              }}>
               <div className="bg-card border-t-2 border-border rounded-t-2xl pad-safe-bottom px-4 pt-3 pb-3 space-y-3 max-h-[88%] overflow-y-auto" onClick={(e) => e.stopPropagation()} onPaste={onPasteFile}>
                 <div className="flex items-center gap-2">
                   <Newspaper className="w-5 h-5 text-primary" />

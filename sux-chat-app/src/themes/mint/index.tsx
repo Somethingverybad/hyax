@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import "@fontsource-variable/inter";
 import "./mint.css";
+import "./desktop.css";
 import { useTheme } from "@/lib/theme";
 import actBlock from "./icons/act-block.svg";
 import actCall from "./icons/act-call.svg";

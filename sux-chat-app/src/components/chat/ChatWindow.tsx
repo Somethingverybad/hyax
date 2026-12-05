@@ -4401,6 +4401,7 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
   const shownRows = hiddenRows ? feedRows.slice(hiddenRows) : feedRows;
 
   // «Мята» на телефоне: шапка из таблеток по макету (см. themes/mint).
+  const mintDesktop = mintTheme && isMobile === false;
   const mintM = mintTheme && isMobile;
   useGlassHeight(headerRef, mintM && !!(onBack || title || peer || isGroup), [chatId, peer?.id]);
   // «Мята»: панель ввода — остров поверх ленты, как шапка сверху: лента
@@ -4492,11 +4493,11 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
                       <button type="button" onClick={() => { setHeaderMenuOpen(false); setSearchOpen(true); }} className="h-11 px-4 text-left text-body flex items-center gap-3 active:bg-surface-3">
                         <SearchIcon className="w-5 h-5 text-foreground/80" />{tr("Поиск по сообщениям")}</button>
                     )}
-                    {mintM && onCall && !saved && !reqPending && (peer || isGroup) && (
+                    {(mintM || mintDesktop) && onCall && !saved && !reqPending && (peer || isGroup) && (
                       <button type="button" onClick={() => { setHeaderMenuOpen(false); onCall(); }} className="h-11 px-4 text-left text-body flex items-center gap-3 active:bg-surface-3">
                         <Phone className="w-5 h-5 text-foreground/80" />{tr("Позвонить")}</button>
                     )}
-                    {mintM && !isGroup && !saved && !reqPending && (
+                    {(mintM || mintDesktop) && !isGroup && !saved && !reqPending && (
                       <button type="button" onClick={() => { setHeaderMenuOpen(false); setAddOpen(true); }} className="h-11 px-4 text-left text-body flex items-center gap-3 active:bg-surface-3">
                         <UserPlus className="w-5 h-5 text-foreground/80" />{tr("Добавить участников")}</button>
                     )}
@@ -4539,7 +4540,7 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
     // Без isolate: изолированный корень запирал внутри себя меню сообщения и
     // панель выбора, и в «Избранном» остров навигации ложился поверх них.
     // Обои при iOS-переходе держит слой переписки (pages/Chat.tsx, isolate).
-    <div ref={rootRef} className="flex-1 flex flex-col bg-background min-w-0 min-h-0 relative" onDragEnter={onDragEnter} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
+    <div ref={rootRef} className={cn("flex-1 flex flex-col bg-background min-w-0 min-h-0 relative", mintDesktop && "wyx-desktop-chat")} onDragEnter={onDragEnter} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
       {dragOver && (
         <div className="absolute inset-2 z-40 rounded-xl border-2 border-dashed border-primary bg-background/80 flex items-center justify-center pointer-events-none">
           <div className="text-center">
@@ -4588,7 +4589,7 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
         </div>
       )}
       {!mintM && (onBack || title || peer || isGroup) && (
-        <div ref={headerRef} className="relative z-20 shrink-0 flex items-center gap-2 md:gap-3 px-3 md:px-7 py-2 pad-safe-top border-b border-border bg-background min-h-14 md:min-h-[84px]">
+        <div ref={headerRef} className={cn("relative z-20 shrink-0 flex items-center gap-2 md:gap-3 px-3 md:px-7 py-2 pad-safe-top border-b border-border bg-background min-h-14 md:min-h-[84px]", mintDesktop && "wyx-desktop-chat-head")}>
           {onBack && (
             <button
               type="button"
@@ -4628,7 +4629,7 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
             <button
               type="button"
               onClick={() => setGroupOpen(true)}
-              className="flex items-center gap-3 flex-1 min-w-0 text-left"
+              className="ui-head-title flex items-center gap-3 flex-1 min-w-0 text-left"
               title={tr("Настройки группы")}
             >
               {group?.avatar_url ? (
@@ -4642,7 +4643,7 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
               </span>
             </button>
           ) : (
-            <span className="flex items-center gap-3 flex-1 min-w-0">
+            <span className="ui-head-title flex items-center gap-3 flex-1 min-w-0">
               {saved && <span className="w-10 h-10 rounded-full bg-surface-3 flex items-center justify-center shrink-0"><Bookmark className="w-5 h-5 text-amber" /></span>}
               <span className="min-w-0 flex flex-col">
                 <span className="text-h1 truncate leading-tight">{headerTitle || tr("Чат")}</span>
@@ -4650,7 +4651,7 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
               </span>
             </span>
           )}
-          {!isGroup && !saved && !reqPending && (
+          {!mintDesktop && !isGroup && !saved && !reqPending && (
             <button
               type="button"
               onClick={() => setAddOpen(true)}
@@ -4660,7 +4661,7 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
               <UserPlus className="w-5 h-5" />
             </button>
           )}
-          {onCall && !saved && !reqPending && (peer || isGroup) && (
+          {!mintDesktop && onCall && !saved && !reqPending && (peer || isGroup) && (
             <button
               type="button"
               onClick={onCall}
@@ -4678,7 +4679,7 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
                 className="p-2 -mr-2 text-foreground active:text-primary"
                 aria-label={tr("Меню чата")}
               >
-                <MoreVertical className="w-5 h-5" />
+                {mintDesktop ? <MintIcon name="actMore" size={[20, 8]} /> : <MoreVertical className="w-5 h-5" />}
               </button>
               {headerMenuOpen && headerMenu}
             </span>
@@ -6025,7 +6026,7 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
             </div>
           )}
 
-          <div className={cn("flex gap-2 items-end", mintM && "mint-compose")}>
+          <div className={cn("flex gap-2 items-end", (mintM || mintDesktop) && "mint-compose")}>
             <input ref={photoInputRef} type="file" accept="image/*" multiple className="hidden" onChange={(e) => handlePick(e, "photo")} />
             <input ref={videoInputRef} type="file" accept="video/*" multiple className="hidden" onChange={(e) => handlePick(e, "video")} />
             <input ref={audioInputRef} type="file" accept="audio/*,.mp3,.m4a,.aac,.ogg,.oga,.opus,.wav,.flac" multiple className="hidden" onChange={(e) => handlePick(e, "audio")} />
@@ -6041,7 +6042,7 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
                 className="ui-compose-btn h-11 w-11 rounded-md bg-surface-2 md:bg-transparent border border-border text-foreground hover:bg-surface-3"
                 aria-label={tr("Прикрепить")}
               >
-                {mintM ? <MintIcon name="attach" size={[19, 18]} /> : <Paperclip className="w-5 h-5" />}
+                {(mintM || mintDesktop) ? <MintIcon name="attach" size={[19, 18]} /> : <Paperclip className="w-5 h-5" />}
               </Button>
               {attachMenuOpen && (
                 <div className={cn("absolute bottom-full mb-2 w-56 bg-surface-1 border border-border rounded-lg overflow-hidden z-10", mintM ? "right-0" : "left-0")}>
@@ -6091,7 +6092,7 @@ const ChatWindow = ({ chatId, userId, onBack, title, peer, onCall, group, onGrou
               className="mint-stk ui-compose-btn h-11 w-11 shrink-0 rounded-md bg-surface-2 md:bg-transparent border border-border text-foreground hover:bg-surface-3"
               aria-label={tr("Стикеры")}
             >
-              {mintM ? <MintIcon name="sticker" size={[18, 20]} className="mint-ink" /> : <Smile className="w-5 h-5" />}
+              {(mintM || mintDesktop) ? <MintIcon name="sticker" size={[18, 20]} className="mint-ink" /> : <Smile className="w-5 h-5" />}
             </Button>
             )}
 
