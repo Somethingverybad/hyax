@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, Plus } from "lucide-react";
+import { Loader2, Lock, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { api, type StoryInfo } from "@/api/client";
 import Identicon from "@/components/Identicon";
@@ -37,13 +37,18 @@ export default function StoriesBar({ userId, premium }: { userId: string; premiu
     try { await api.deleteStory(id); setStories((all) => all.filter((s) => s.id !== id)); setActiveIndex(null); }
     catch (e) { toast.error((e as Error).message); }
   };
-  if (!premium && !authors.length) return null;
   return <>
     <div className="flex gap-3 overflow-x-auto px-4 py-3 border-b border-border shrink-0" aria-label={t("Истории")}>
-      {premium && <button type="button" disabled={busy} onClick={() => input.current?.click()} className="w-[62px] shrink-0 flex flex-col items-center gap-1 text-xs text-foreground">
-        <span className="w-14 h-14 rounded-full border border-dashed border-primary flex items-center justify-center text-primary">{busy ? <Loader2 className="animate-spin" /> : <Plus />}</span>
+      <button type="button" disabled={busy} onClick={() => {
+        if (premium) input.current?.click();
+        else toast.info(t("Доступно для премиум"));
+      }} className="min-w-[62px] shrink-0 flex flex-col items-center gap-1 text-xs text-foreground">
+        <span className="w-14 h-14 rounded-full border border-dashed border-primary flex items-center justify-center text-primary">
+          {!premium ? <Lock size={18} /> : busy ? <Loader2 className="animate-spin" /> : <Plus />}
+        </span>
         <span>{busy ? progress >= 100 ? t("Обработка…") : `${progress}%` : t("Моя история")}</span>
-      </button>}
+        {!premium && <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[11px] text-subtle">{t("Доступно для премиум")}</span>}
+      </button>
       {authors.map((author) => <button key={author.author_id} type="button" onClick={() => setActiveIndex(stories.findIndex((item) => item.author_id === author.author_id))}
         className="w-[62px] shrink-0 flex flex-col items-center gap-1 text-xs text-foreground">
         <span className="w-14 h-14 rounded-full overflow-hidden p-[3px] ring-2 ring-primary flex items-center justify-center">
@@ -56,7 +61,7 @@ export default function StoriesBar({ userId, premium }: { userId: string; premiu
       <div className="h-1.5 rounded-full bg-surface-3 overflow-hidden"><div className="h-full bg-primary transition-[width]" style={{ width: `${progress}%` }} /></div>
       <span className="text-xs text-subtle">{progress >= 100 ? t("Обработка видео…") : `${t("Загрузка истории")}: ${progress}%`}</span>
     </div>}
-    <input ref={input} type="file" accept="image/*,video/mp4,video/quicktime" className="hidden" onChange={(e) => void publish(e.target.files?.[0])} />
+    {premium && <input ref={input} type="file" accept="image/*,video/mp4,video/quicktime" className="hidden" onChange={(e) => void publish(e.target.files?.[0])} />}
     {activeIndex !== null && stories[activeIndex] && <StoryViewer stories={stories} index={activeIndex} userId={userId}
       onIndex={setActiveIndex} onClose={() => setActiveIndex(null)} onDelete={remove}
       onStoryChange={(id, patch) => setStories((all) => all.map((item) => item.id === id ? { ...item, ...patch } : item))} />}

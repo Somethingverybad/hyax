@@ -205,7 +205,7 @@ class Friendship(models.Model):
 
 
 class Story(models.Model):
-    """История Premium: видна контактам в течение суток."""
+    """История Premium: видна пользователям 18+ в течение суток."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     author = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="stories")
     media_url = models.TextField()

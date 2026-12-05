@@ -13,9 +13,9 @@ from rest_framework.test import APIClient
 from .models import Block, Chat, ChatParticipant, Profile, Story, StoryComment, StoryLike
 
 
-def user(name, premium=False):
+def user(name, premium=False, allow_adult=True):
     u = User.objects.create_user(username=name, password="pass")
-    return Profile.objects.create(user=u, username=name,
+    return Profile.objects.create(user=u, username=name, allow_adult=allow_adult,
                                   premium_until=timezone.now() + timedelta(days=1) if premium else None)
 
 
@@ -27,7 +27,8 @@ def client(profile):
 
 class StoriesTests(TestCase):
     def test_likes_and_comments_follow_story_visibility_and_permissions(self):
-        author, contact, stranger = user("author", True), user("contact"), user("stranger")
+        author, contact = user("author", True), user("contact")
+        stranger = user("stranger", allow_adult=False)
         chat = Chat.objects.create(kind="direct")
         ChatParticipant.objects.create(chat=chat, user=author)
         ChatParticipant.objects.create(chat=chat, user=contact)
@@ -77,18 +78,19 @@ class StoriesTests(TestCase):
                 if expected == 400:
                     self.assertIn("2 минут", response.data["error"])
 
-    def test_premium_only_and_expiry_and_contacts(self):
-        author, contact, stranger = user("author", True), user("contact"), user("stranger")
-        chat = Chat.objects.create(kind="direct")
-        ChatParticipant.objects.create(chat=chat, user=author)
-        ChatParticipant.objects.create(chat=chat, user=contact)
+    def test_adults_can_view_without_a_chat_but_only_premium_can_publish(self):
+        author = user("author", True)
+        reader = user("reader")
+        unconfirmed = user("unconfirmed", True, allow_adult=False)
         now = timezone.now()
         live = Story.objects.create(author=author, media_url="/media/stories/test.jpg", kind="image", expires_at=now + timedelta(hours=1))
         Story.objects.create(author=author, media_url="/media/stories/old.jpg", kind="image", expires_at=now - timedelta(seconds=1))
-        self.assertEqual([s["id"] for s in client(contact).get("/api/stories/").data], [str(live.id)])
-        self.assertEqual(client(stranger).get("/api/stories/").data, [])
-        self.assertEqual(client(contact).post("/api/stories/", {}).status_code, 403)
-        self.assertEqual(client(contact).delete(f"/api/stories/{live.id}/").status_code, 404)
-        Block.objects.create(blocker=contact, blocked=author)
-        self.assertEqual(client(contact).get("/api/stories/").data, [])
+        self.assertEqual([s["id"] for s in client(reader).get("/api/stories/").data], [str(live.id)])
+        self.assertEqual(client(unconfirmed).get("/api/stories/").data, [])
+        self.assertEqual(client(unconfirmed).post("/api/stories/", {}).status_code, 403)
+        self.assertEqual(client(reader).post("/api/stories/", {}).status_code, 403)
+        self.assertEqual(client(reader).post(f"/api/stories/{live.id}/like/").status_code, 200)
+        self.assertEqual(client(reader).delete(f"/api/stories/{live.id}/").status_code, 404)
+        Block.objects.create(blocker=author, blocked=reader)
+        self.assertEqual(client(reader).get("/api/stories/").data, [])
         self.assertEqual(client(author).delete(f"/api/stories/{live.id}/").status_code, 204)

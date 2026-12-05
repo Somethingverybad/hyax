@@ -54,6 +54,7 @@ import { useMint, MintIcon } from "@/themes/mint";
 import { useGlassHeight } from "@/themes/mint/glass";
 
 interface Profile {
+  allow_adult?: boolean;
   id: string;
   username: string;
   avatar_url?: string;
@@ -259,6 +260,18 @@ const ChatSidebar = ({
   const [currentUser, setCurrentUser] = useState<Profile | null>(
     () => readCache<Profile>("user")
   );
+  useEffect(() => {
+    const syncAge = () => {
+      const profile = readCache<Profile>("user");
+      if (profile?.id === userId) {
+        setCurrentUser((current) => current?.id === userId && current.allow_adult !== profile.allow_adult
+          ? { ...current, allow_adult: profile.allow_adult }
+          : current);
+      }
+    };
+    window.addEventListener("hyax:sections", syncAge);
+    return () => window.removeEventListener("hyax:sections", syncAge);
+  }, [userId]);
   // Где кончается верхний блок (шапка, поиск, фильтры): под ним встаёт
   // мини-плеер. Иначе он закрывал бы поиск — он-то стоит под шапкой чата,
   // а здесь шапка выше (см. components/MiniPlayer.tsx).
@@ -1095,7 +1108,7 @@ const ChatSidebar = ({
         {/* Под мини-плеер отступаем только на телефоне: на десктопе он висит
             справа над перепиской, а список от него зря уезжал вниз. */}
         <div className={mint ? "ui-chat-list" : undefined} style={{ paddingTop: mint ? `calc(${isMobileLayout ? "var(--player-h, 0px) + var(--call-h, 0px)" : "0px"} + var(--glass-h, 0px))` : isMobileLayout ? "calc(var(--player-h, 0px) + var(--call-h, 0px))" : "0px", transition: "padding-top 220ms cubic-bezier(0.32,0.72,0,1)" }}>
-          <StoriesBar userId={userId} premium={!!currentUser?.is_premium} />
+          {currentUser?.allow_adult && <StoriesBar key={userId} userId={userId} premium={!!currentUser.is_premium} />}
           {/* «Долгий ящик» — идеи разработчику; доступен всем, всегда первым. */}
           {onOpenIdeabox && sections.ideabox && rowMatches(t("Долгий ящик")) && (
             <div className="relative overflow-hidden">

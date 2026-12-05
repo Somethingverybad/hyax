@@ -39,14 +39,16 @@ const ProfilePrivacy = () => {
     if (!profile) return;
     const prev = profile;
     const next = { ...profile, allow_adult: value };
-    setProfile(next); writeCache("user", next); setConfirmAdult(false);
+    setProfile(next); setConfirmAdult(false);
     try {
       await api.updateProfile(prev.id, { allow_adult: value });
+      const cached = readCache<Profile>("user");
+      if (!cached || cached.id === prev.id) writeCache("user", { ...(cached ?? next), allow_adult: value });
       // Каталог звуков изменился: паки 18+ появились или пропали.
       void syncNotificationSounds().catch(() => {});
     } catch {
       toast.error(t("Не удалось сохранить"));
-      setProfile(prev); writeCache("user", prev);
+      setProfile(prev);
     }
   };
 

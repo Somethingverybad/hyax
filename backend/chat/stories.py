@@ -1,4 +1,4 @@
-"""Суточные истории Premium для людей с общей личной перепиской."""
+"""Суточные истории Premium для пользователей, подтвердивших 18+."""
 import os
 import json
 import subprocess
@@ -14,21 +14,21 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import Block, ChatParticipant, Story, StoryComment, StoryLike
+from .models import Block, Story, StoryComment, StoryLike
 from .serializers import is_premium_profile
 
 
 def visible_stories(profile):
-    contacts = ChatParticipant.objects.filter(
-        chat__kind="direct", chat__participants=profile,
-    ).exclude(user=profile).values("user_id")
+    if not profile.allow_adult:
+        return Story.objects.none()
+
     blocked = Block.objects.filter(Q(blocker=profile) | Q(blocked=profile)).values_list("blocker_id", "blocked_id")
     excluded = set()
     for blocker, blocked_id in blocked:
         excluded.add(blocked_id if blocker == profile.id else blocker)
-    return Story.objects.filter(expires_at__gt=timezone.now()).filter(
-        Q(author=profile) | Q(author_id__in=contacts)
-    ).exclude(author_id__in=excluded).select_related("author").distinct()
+    return Story.objects.filter(expires_at__gt=timezone.now()).exclude(
+        author_id__in=excluded
+    ).select_related("author")
 
 
 def payload(story):
@@ -66,8 +66,10 @@ class StoriesView(APIView):
 
     def post(self, request):
         profile = request.user.profile
+        if not profile.allow_adult:
+            return Response({"error": "Подтвердите возраст 18+ в настройках профиля"}, status=403)
         if not is_premium_profile(profile):
-            return Response({"error": "Истории доступны Premium"}, status=403)
+            return Response({"error": "Доступно для премиум"}, status=403)
         file = request.FILES.get("file")
         if not file:
             return Response({"error": "Выберите фото или видео"}, status=400)
