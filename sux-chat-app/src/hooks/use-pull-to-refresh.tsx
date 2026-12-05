@@ -19,6 +19,7 @@ export function usePullToRefresh(
   containerRef: React.RefObject<HTMLElement>,
   onRefresh?: () => Promise<unknown> | void,
   enabled = true,
+  canStart?: () => boolean,
 ) {
   const [pull, setPull] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
@@ -33,7 +34,7 @@ export function usePullToRefresh(
     let active = false;
 
     const onStart = (e: TouchEvent) => {
-      active = el.scrollTop <= 0 && e.touches.length === 1;
+      active = el.scrollTop <= 0 && e.touches.length === 1 && (canStart?.() ?? true);
       startY = e.touches[0]?.clientY ?? 0;
     };
 
@@ -74,7 +75,7 @@ export function usePullToRefresh(
       el.removeEventListener("touchend", onEnd);
       el.removeEventListener("touchcancel", onEnd);
     };
-  }, [containerRef, onRefresh, enabled, pull, refreshing]);
+  }, [containerRef, onRefresh, enabled, canStart, pull, refreshing]);
 
   return { pull, refreshing };
 }

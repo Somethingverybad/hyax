@@ -160,9 +160,12 @@ function writeParticipantsCache(map: {[chatId: string]: any[]}) {
 
 // Прокрутка списка переживает вход в чат и выход из него: на телефоне список
 // размонтируется, пока открыт чат, и без этого каждый выход бросал наверх.
-const savedListScroll = { current: 0 };
+const savedListScroll = { current: 0, storiesCollapsed: false };
 if (typeof window !== "undefined") {
-  window.addEventListener(ACCOUNT_CHANGED_EVENT, () => { savedListScroll.current = 0; });
+  window.addEventListener(ACCOUNT_CHANGED_EVENT, () => {
+    savedListScroll.current = 0;
+    savedListScroll.storiesCollapsed = false;
+  });
 }
 
 const ChatSidebar = ({ 
@@ -194,8 +197,9 @@ const ChatSidebar = ({
   const navigateTo = useNavigate();
   const listRef = useRef<HTMLDivElement>(null);
   const storiesSlotRef = useRef<HTMLDivElement>(null);
-  const { pull, refreshing } = usePullToRefresh(listRef, onRefresh);
-  useChatListScroll(listRef, storiesSlotRef, savedListScroll);
+  const storiesContentRef = useRef<HTMLDivElement>(null);
+  const canPullToRefresh = useChatListScroll(listRef, storiesSlotRef, storiesContentRef, savedListScroll, userId);
+  const { pull, refreshing } = usePullToRefresh(listRef, onRefresh, true, canPullToRefresh);
   const [searchQuery, setSearchQuery] = useState("");
   // Поиск по списку чатов (поле под шапкой): по названию и именам участников.
   const [listFilter, setListFilter] = useState("");
@@ -1101,9 +1105,11 @@ const ChatSidebar = ({
       <ScrollArea className="flex-1" style={mint ? { marginTop: "calc(-1 * var(--glass-h, 0px))" } : undefined}>
         {/* Под мини-плеер отступаем только на телефоне: на десктопе он висит
             справа над перепиской, а список от него зря уезжал вниз. */}
-        <div className={mint ? "ui-chat-list" : undefined} style={{ minHeight: "var(--story-scroll-travel, 0px)", paddingTop: mint ? `calc(${isMobileLayout ? "var(--player-h, 0px) + var(--call-h, 0px)" : "0px"} + var(--glass-h, 0px))` : isMobileLayout ? "calc(var(--player-h, 0px) + var(--call-h, 0px))" : "0px", transition: "padding-top 220ms cubic-bezier(0.32,0.72,0,1)" }}>
-          <div ref={storiesSlotRef}>
-            {currentUser?.allow_adult && <StoriesBar key={userId} userId={userId} premium={!!currentUser.is_premium} />}
+        <div className={mint ? "ui-chat-list" : undefined} style={{ paddingTop: mint ? `calc(${isMobileLayout ? "var(--player-h, 0px) + var(--call-h, 0px)" : "0px"} + var(--glass-h, 0px))` : isMobileLayout ? "calc(var(--player-h, 0px) + var(--call-h, 0px))" : "0px", transition: "padding-top 220ms cubic-bezier(0.32,0.72,0,1)" }}>
+          <div ref={storiesSlotRef} className="overflow-hidden">
+            <div ref={storiesContentRef}>
+              {currentUser?.allow_adult && <StoriesBar key={userId} userId={userId} premium={!!currentUser.is_premium} />}
+            </div>
           </div>
           {/* «Долгий ящик» — идеи разработчику; доступен всем, всегда первым. */}
           {onOpenIdeabox && sections.ideabox && rowMatches(t("Долгий ящик")) && (
