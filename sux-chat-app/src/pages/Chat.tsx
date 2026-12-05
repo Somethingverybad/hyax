@@ -106,7 +106,12 @@ const SIDEBAR_COLLAPSED_KEY = "hyax:desktop-chat-sidebar-collapsed";
 const SIDEBAR_WIDTH_KEY = "hyax:desktop-chat-sidebar-width";
 const SIDEBAR_MIN_WIDTH = 248;
 const SIDEBAR_MAX_WIDTH = 640;
-const SIDEBAR_COMPACT_THRESHOLD = 224;
+const SIDEBAR_QUICK_WIDTH = 77;
+// Отпустили между узкой полосой и минимальной шириной списка — встаём к
+// ближайшему: левее середины сворачиваемся, правее — минимальная ширина.
+// С прежним порогом 224 при 248 минимума потянутый из полосы край до 223
+// уезжал обратно, и казалось, что ширина «не меняется».
+const SIDEBAR_COMPACT_THRESHOLD = Math.round((SIDEBAR_QUICK_WIDTH + SIDEBAR_MIN_WIDTH) / 2);
 
 function readSidebarWidth() {
   try {
@@ -138,7 +143,10 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
   };
   const startSidebarDrag = (event: PointerEvent<HTMLDivElement>) => {
     const panel = sidebar.current;
-    if (!panel || event.button !== 0 || sidebarDrag.current) return;
+    if (!panel || event.button !== 0) return;
+    // Прошлое перетаскивание не получило отпускания (кнопку отпустили за
+    // окном, сменилось окно) — закрываем его, иначе новое не начнётся.
+    if (sidebarDrag.current) endSidebarDrag(sidebarDrag.current.width);
     const width = panel.getBoundingClientRect().width;
     event.preventDefault();
     event.currentTarget.focus({ preventScroll: true });
@@ -150,24 +158,36 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
     const panel = sidebar.current;
     const drag = sidebarDrag.current;
     if (!panel || !drag || event.pointerId !== drag.pointerId) return;
+    // Кнопка уже отпущена, а pointerup не дошёл — фиксируем то, что видно.
+    if (event.pointerType === "mouse" && event.buttons === 0) { endSidebarDrag(drag.width); return; }
     drag.width = limitSidebarWidth(panel, drag.startWidth + event.clientX - drag.startX);
     panel.style.setProperty("--wyx-sidebar-drag-width", `${drag.width}px`);
     setSidebarPreviewCollapsed(drag.width < SIDEBAR_COMPACT_THRESHOLD);
+  };
+  const endSidebarDrag = (width: number) => {
+    const panel = sidebar.current;
+    const drag = sidebarDrag.current;
+    if (!drag) return;
+    sidebarDrag.current = null;
+    // Сначала фиксируем итоговое состояние. Иначе удаление временной ширины
+    // возвращает старую ширину на один кадр и список заметно прыгает.
+    flushSync(() => {
+      if (Math.abs(width - drag.startWidth) >= 2) saveSidebarWidth(width);
+      setSidebarPreviewCollapsed(null);
+    });
+    panel?.style.removeProperty("--wyx-sidebar-drag-width");
   };
   const finishSidebarDrag = (event: PointerEvent<HTMLDivElement>) => {
     const panel = sidebar.current;
     const drag = sidebarDrag.current;
     if (!panel || !drag || event.pointerId !== drag.pointerId) return;
-    sidebarDrag.current = null;
-    // Сначала фиксируем итоговое состояние. Иначе удаление временной ширины
-    // возвращает старую ширину на один кадр и список заметно прыгает.
-    flushSync(() => {
-      if (event.type === "pointerup" && Math.abs(drag.startX - event.clientX) >= 2) {
-        saveSidebarWidth(limitSidebarWidth(panel, drag.startWidth + event.clientX - drag.startX));
-      }
-      setSidebarPreviewCollapsed(null);
-    });
-    panel.style.removeProperty("--wyx-sidebar-drag-width");
+    // Ширину сохраняем при любом завершении. Раньше — только на pointerup:
+    // если перетаскивание кончалось pointercancel или потерей захвата
+    // (бывает на тачпаде Mac и в Electron), новая ширина выбрасывалась и
+    // список уезжал обратно к прежней.
+    endSidebarDrag(event.type === "pointerup"
+      ? limitSidebarWidth(panel, drag.startWidth + event.clientX - drag.startX)
+      : drag.width);
   };
   const resizeSidebarWithKeyboard = (event: KeyboardEvent<HTMLDivElement>) => {
     const panel = sidebar.current;
