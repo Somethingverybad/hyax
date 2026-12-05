@@ -34,6 +34,7 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
   const [gestureRequired, setGestureRequired] = useState(false);
   const [heartBurst, setHeartBurst] = useState<{ x: number; y: number; key: number } | null>(null);
   const [commentsOpen, setCommentsOpen] = useState(false);
+  const [keyboard, setKeyboard] = useState({ height: 0, nativeLift: false });
   const [comments, setComments] = useState<StoryCommentInfo[]>([]);
   const [commentText, setCommentText] = useState("");
   const [commentBusy, setCommentBusy] = useState(false);
@@ -43,6 +44,33 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
   const [deleting, setDeleting] = useState(false);
   const [hidden, setHidden] = useState(document.hidden);
   const paused = commentsOpen || shareOpen || hidden;
+
+  useEffect(() => {
+    if (!commentsOpen) return;
+    const viewport = window.visualViewport;
+    const readViewport = () => {
+      const height = viewport ? Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop)) : 0;
+      setKeyboard((current) => current.nativeLift || current.height === height ? current : { height, nativeLift: false });
+    };
+    const onKeyboard = (event: Event) => {
+      const { height, translate } = (event as CustomEvent<{ height: number; translate?: boolean }>).detail;
+      if (translate) setKeyboard({ height, nativeLift: true });
+      else {
+        const viewportOverlap = viewport ? Math.round(window.innerHeight - viewport.height - viewport.offsetTop) : 0;
+        setKeyboard({ height: Math.max(0, height, viewportOverlap), nativeLift: false });
+      }
+    };
+    readViewport();
+    window.addEventListener("hyax:keyboard", onKeyboard);
+    viewport?.addEventListener("resize", readViewport);
+    viewport?.addEventListener("scroll", readViewport);
+    return () => {
+      window.removeEventListener("hyax:keyboard", onKeyboard);
+      viewport?.removeEventListener("resize", readViewport);
+      viewport?.removeEventListener("scroll", readViewport);
+      setKeyboard({ height: 0, nativeLift: false });
+    };
+  }, [commentsOpen]);
 
   const next = useCallback(() => {
     if (index + 1 < stories.length) onIndex(index + 1);
@@ -283,8 +311,14 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
       </footer>
 
       {commentsOpen && <div className="absolute inset-0 z-30 flex items-end bg-black/55" onClick={() => setCommentsOpen(false)}>
-        <section className="w-full max-h-[75dvh] min-h-[45dvh] flex flex-col rounded-t-3xl bg-surface-2 text-foreground shadow-xl pb-[env(safe-area-inset-bottom)]" onClick={(event) => event.stopPropagation()} aria-label={t("Комментарии")}>
-          <div className="flex items-center justify-between px-5 py-4 border-b border-border"><span className="font-semibold">{t("Комментарии")} · {story.comments_count}</span>
+        <section className="kb-lift w-full flex flex-col rounded-t-3xl bg-surface-2 text-foreground shadow-xl pb-[var(--sab)]"
+          style={{
+            minHeight: `min(45dvh, calc(100% - ${keyboard.height}px - var(--sat)))`,
+            maxHeight: `min(75dvh, calc(100% - ${keyboard.height}px - var(--sat)))`,
+            ...(keyboard.nativeLift ? {} : { translate: `0 calc(-1 * max(0px, ${keyboard.height}px - var(--sab)))` }),
+          }}
+          onClick={(event) => event.stopPropagation()} aria-label={t("Комментарии")}>
+          <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b border-border"><span className="font-semibold">{t("Комментарии")} · {story.comments_count}</span>
             <button type="button" onClick={() => setCommentsOpen(false)} aria-label={t("Закрыть комментарии")}><X size={22} /></button></div>
           <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-4">
             {commentLoading ? <Loader2 className="animate-spin mx-auto" /> : comments.length === 0 ? <p className="text-center text-subtle">{t("Пока нет комментариев")}</p> : comments.map((comment) =>
@@ -294,7 +328,7 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
               </div>)}
           </div>
           <form className="shrink-0 flex items-center gap-2 px-4 py-3 border-t border-border" onSubmit={(event) => { event.preventDefault(); void sendComment(); }}>
-            <input value={commentText} onChange={(event) => setCommentText(event.target.value)} maxLength={500} placeholder={t("Написать комментарий…")}
+            <input value={commentText} onChange={(event) => setCommentText(event.target.value)} maxLength={500} enterKeyHint="send" placeholder={t("Написать комментарий…")}
               className="min-w-0 flex-1 h-11 px-4 rounded-full bg-surface-3 text-foreground outline-none" />
             <button type="submit" disabled={!commentText.trim() || commentBusy} aria-label={t("Отправить комментарий")} className="w-11 h-11 rounded-full bg-primary text-primary-foreground flex items-center justify-center disabled:opacity-50"><Send size={19} /></button>
           </form>
