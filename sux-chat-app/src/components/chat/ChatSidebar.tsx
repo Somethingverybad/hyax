@@ -24,6 +24,7 @@ import { toast as sonnerToast } from "sonner";
 import { X as XIcon, Search as SearchIcon, Star as StarIcon, ArrowRight as ArrowRightIcon, Settings as SettingsIcon, Plus as PlusIcon, CheckCheck as CheckCheckIcon, Languages as LanguagesIcon } from "lucide-react";
 import { openTranslator } from "@/lib/translator";
 import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
+import { useChatListScroll } from "@/hooks/use-chat-list-scroll";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -159,9 +160,9 @@ function writeParticipantsCache(map: {[chatId: string]: any[]}) {
 
 // Прокрутка списка переживает вход в чат и выход из него: на телефоне список
 // размонтируется, пока открыт чат, и без этого каждый выход бросал наверх.
-let savedListScroll = 0;
+const savedListScroll = { current: 0 };
 if (typeof window !== "undefined") {
-  window.addEventListener(ACCOUNT_CHANGED_EVENT, () => { savedListScroll = 0; });
+  window.addEventListener(ACCOUNT_CHANGED_EVENT, () => { savedListScroll.current = 0; });
 }
 
 const ChatSidebar = ({ 
@@ -192,16 +193,9 @@ const ChatSidebar = ({
   const offDock = (id: NavTab) => !!isMobileLayout && !dock.includes(id);
   const navigateTo = useNavigate();
   const listRef = useRef<HTMLDivElement>(null);
+  const storiesSlotRef = useRef<HTMLDivElement>(null);
   const { pull, refreshing } = usePullToRefresh(listRef, onRefresh);
-  // Запоминаем прокрутку списка и возвращаем её при следующем монтировании.
-  useEffect(() => {
-    const vp = listRef.current?.querySelector("[data-radix-scroll-area-viewport]") as HTMLElement | null;
-    if (!vp) return;
-    if (savedListScroll > 0) vp.scrollTop = savedListScroll;
-    const onScroll = () => { savedListScroll = vp.scrollTop; };
-    vp.addEventListener("scroll", onScroll, { passive: true });
-    return () => vp.removeEventListener("scroll", onScroll);
-  }, []);
+  useChatListScroll(listRef, storiesSlotRef, savedListScroll);
   const [searchQuery, setSearchQuery] = useState("");
   // Поиск по списку чатов (поле под шапкой): по названию и именам участников.
   const [listFilter, setListFilter] = useState("");
@@ -1107,8 +1101,10 @@ const ChatSidebar = ({
       <ScrollArea className="flex-1" style={mint ? { marginTop: "calc(-1 * var(--glass-h, 0px))" } : undefined}>
         {/* Под мини-плеер отступаем только на телефоне: на десктопе он висит
             справа над перепиской, а список от него зря уезжал вниз. */}
-        <div className={mint ? "ui-chat-list" : undefined} style={{ paddingTop: mint ? `calc(${isMobileLayout ? "var(--player-h, 0px) + var(--call-h, 0px)" : "0px"} + var(--glass-h, 0px))` : isMobileLayout ? "calc(var(--player-h, 0px) + var(--call-h, 0px))" : "0px", transition: "padding-top 220ms cubic-bezier(0.32,0.72,0,1)" }}>
-          {currentUser?.allow_adult && <StoriesBar key={userId} userId={userId} premium={!!currentUser.is_premium} />}
+        <div className={mint ? "ui-chat-list" : undefined} style={{ minHeight: "var(--story-scroll-travel, 0px)", paddingTop: mint ? `calc(${isMobileLayout ? "var(--player-h, 0px) + var(--call-h, 0px)" : "0px"} + var(--glass-h, 0px))` : isMobileLayout ? "calc(var(--player-h, 0px) + var(--call-h, 0px))" : "0px", transition: "padding-top 220ms cubic-bezier(0.32,0.72,0,1)" }}>
+          <div ref={storiesSlotRef}>
+            {currentUser?.allow_adult && <StoriesBar key={userId} userId={userId} premium={!!currentUser.is_premium} />}
+          </div>
           {/* «Долгий ящик» — идеи разработчику; доступен всем, всегда первым. */}
           {onOpenIdeabox && sections.ideabox && rowMatches(t("Долгий ящик")) && (
             <div className="relative overflow-hidden">
