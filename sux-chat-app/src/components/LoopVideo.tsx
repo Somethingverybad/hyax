@@ -40,7 +40,7 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
   }, []);
   useEffect(() => {
     const v = video.current;
-    if (!visible || !v || (preferWebp && !noWebp)) { setPlaying(false); return; }
+    if (!visible || !v || preferWebp) { setPlaying(false); return; }
     // iOS запускает автовоспроизведение только у беззвучного видео — и
     // проверяет атрибуты, а React ставит лишь свойства.
     v.muted = true;
@@ -58,18 +58,18 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
     };
     if (v.readyState >= 2) tryPlay(); else v.addEventListener("loadeddata", tryPlay, { once: true });
     return () => { alive = false; v.removeEventListener("loadeddata", tryPlay); };
-  }, [visible, src, denied, preferWebp, noWebp]);
+  }, [visible, src, denied, preferWebp]);
   const showWebp = (preferWebp || denied) && !noWebp;
   return (
     <span ref={box} className={className} style={{ display: "inline-block", overflow: "hidden", position: "relative" }} aria-label={alt}>
       {poster && <img src={poster} alt="" draggable={false} className="absolute inset-0 w-full h-full object-cover" style={{ objectFit: "inherit" }} />}
-      {/* Видео не дали запустить — анимированная картинка (вне экрана её не
-          держим, как и видео). Её нет (старый файл) — остаётся кадр. */}
+      {/* В компактном списке всегда используем WebP. Если картинка не
+          загрузилась, остаётся кадр без загрузки исходного видео. */}
       {showWebp && visible && (
         <img src={webpOf(src)} alt="" draggable={false} onError={() => setNoWebp(true)}
           className="absolute inset-0 w-full h-full object-cover" style={{ objectFit: "inherit" }} />
       )}
-      {visible && !denied && (!preferWebp || noWebp) && (
+      {visible && !denied && !preferWebp && (
         <video
           ref={video}
           src={src}
