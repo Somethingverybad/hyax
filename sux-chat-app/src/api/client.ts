@@ -1199,6 +1199,7 @@ async function uploadWithProgress(
   formData: FormData,
   onProgress?: (percent: number) => void,
   signal?: AbortSignal,
+  onTransfer?: (percent: number | null) => void,
 ): Promise<any> {
   if (signal?.aborted) throw cancelled();
   const token = await getFreshAccessToken();
@@ -1207,11 +1208,21 @@ async function uploadWithProgress(
   const attempt = (target: string) => new Promise<any>((resolve, reject) => {
     applog.info(`upload start ${safePath(target)} ${size}KB`);
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", target);
-    if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    // Для историй нужен прогресс отправки. CapacitorHttp подменяет POST и
+    // возвращает только ответ сервера, без событий xhr.upload.
+    const webXhr = onTransfer ? (window as Window & {
+      CapacitorWebXMLHttpRequest?: Pick<XMLHttpRequest, "open" | "send" | "abort" | "setRequestHeader">;
+    }).CapacitorWebXMLHttpRequest : undefined;
+    (webXhr?.open ?? xhr.open).call(xhr, "POST", target);
+    if (token) (webXhr?.setRequestHeader ?? xhr.setRequestHeader).call(xhr, "Authorization", `Bearer ${token}`);
+    onTransfer?.(null);
     xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable && onProgress) onProgress(Math.round((e.loaded / e.total) * 100));
+      if (!e.lengthComputable || e.total <= 0) return;
+      const percent = e.loaded / e.total * 100;
+      onProgress?.(Math.round(percent));
+      if (e.loaded > 0) onTransfer?.(Math.max(1, Math.min(99, Math.floor(percent))));
     };
+    if (onTransfer) xhr.upload.onload = () => onTransfer(100);
     xhr.onload = () => {
       const ms = Math.round(performance.now() - started);
       if (xhr.status >= 200 && xhr.status < 300) {
@@ -1234,11 +1245,11 @@ async function uploadWithProgress(
       applog.error(`upload ✗ ${safePath(target)} ${size}KB таймаут`);
       reject(Object.assign(new LError("Загрузка не уложилась во время"), { status: 408 }));
     };
-    const onCancel = () => xhr.abort();
+    const onCancel = () => (webXhr?.abort ?? xhr.abort).call(xhr);
     xhr.onabort = () => reject(cancelled());
     xhr.onloadend = () => signal?.removeEventListener("abort", onCancel);
     signal?.addEventListener("abort", onCancel, { once: true });
-    xhr.send(formData);
+    (webXhr?.send ?? xhr.send).call(xhr, formData);
   });
   const awake = `upload:${Math.random().toString(36).slice(2)}`;
   keepScreenAwake(awake, true);
@@ -1321,7 +1332,7 @@ export const api = {
     if (!res.ok) throw new LError("Не удалось загрузить истории");
     return res.json();
   },
-  publishStory: async (file: File, onProgress?: (percent: number) => void, edits?: StoryEdits): Promise<StoryInfo> => {
+  publishStory: async (file: File, onTransfer?: (percent: number | null) => void, edits?: StoryEdits): Promise<StoryInfo> => {
     const data = new FormData();
     data.append("file", file);
     if (edits?.frame) data.append("frame", edits.frame);
@@ -1333,7 +1344,7 @@ export const api = {
       data.append("start", String(edits.trim.start));
       data.append("end", String(edits.trim.end));
     }
-    try { return await uploadWithProgress(`${uploadBase()}/stories/`, data, onProgress); }
+    try { return await uploadWithProgress(`${uploadBase()}/stories/`, data, undefined, undefined, onTransfer); }
     catch (error) {
       applog.warn(`stories publish failed size=${file.size} type=${file.type || "unknown"} reason=${(error as Error).message}`);
       throw error;

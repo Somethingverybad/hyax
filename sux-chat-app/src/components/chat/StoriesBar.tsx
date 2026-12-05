@@ -14,7 +14,7 @@ export default function StoriesBar({ userId, premium }: { userId: string; premiu
   const [stories, setStories] = useState<StoryInfo[]>([]);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState(0);
+  const [progress, setProgress] = useState<number | null>(null);
   const [draft, setDraft] = useState<File | null>(null);
   const [publishError, setPublishError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -32,7 +32,7 @@ export default function StoriesBar({ userId, premium }: { userId: string; premiu
   const unread = useMemo(() => new Set(stories.filter((s) => !s.seen && s.author_id !== userId).map((s) => s.author_id)), [stories, userId]);
   const publish = async (file: File, edits?: StoryEdits) => {
     if (busy) return;
-    setProgress(0);
+    setProgress(null);
     setPublishError(null);
     setBusy(true);
     try {
@@ -44,7 +44,7 @@ export default function StoriesBar({ userId, premium }: { userId: string; premiu
       setPublishError((e as Error).message);
     } finally {
       setBusy(false);
-      setProgress(0);
+      setProgress(null);
     }
   };
   const remove = async (id: string) => {
@@ -60,7 +60,7 @@ export default function StoriesBar({ userId, premium }: { userId: string; premiu
         <span className="w-14 h-14 rounded-full border border-dashed border-primary flex items-center justify-center text-primary">
           {!premium ? <Lock size={18} /> : busy ? <Loader2 className="animate-spin" /> : <Plus />}
         </span>
-        <span>{busy ? progress >= 100 ? t("Обработка…") : `${progress}%` : t("Моя история")}</span>
+        <span>{busy ? progress === 100 ? t("Обработка…") : progress === null ? t("Загрузка…") : `${progress}%` : t("Моя история")}</span>
         {!premium && <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[11px] text-subtle">{t("Доступно для премиум")}</span>}
       </button>
       {authors.map((author) => <button key={author.author_id} type="button" onClick={() => {

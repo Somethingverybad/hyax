@@ -22,7 +22,7 @@ export default function StoryEditor({ file, onClose, onPublish, busy, progress, 
   onClose: () => void;
   onPublish: (edits?: StoryEdits) => void;
   busy: boolean;
-  progress: number;
+  progress: number | null;
   error: string | null;
 }) {
   const [url, setUrl] = useState("");
@@ -337,7 +337,8 @@ export default function StoryEditor({ file, onClose, onPublish, busy, progress, 
 
       <div className="flex shrink-0 flex-col gap-2 px-4 pt-3 pb-[max(10px,var(--sab))]">
         {busy && <progress className="mx-auto h-1 w-full max-w-md accent-white"
-          aria-label={t("Загрузка истории")} value={progress} max={100} />}
+          aria-label={t(progress === 100 ? "Обработка истории" : "Загрузка истории")}
+          value={progress === null || progress === 100 ? undefined : progress} max={100} />}
         {(error || exportError) && <p role="alert" className="text-center text-sm text-red-300">
           {error || t("Не удалось сохранить оформление истории. Попробуйте ещё раз.")}
         </p>}
@@ -362,7 +363,7 @@ export default function StoryEditor({ file, onClose, onPublish, busy, progress, 
             className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-full bg-white px-4 text-sm font-semibold text-black transition-colors hover:bg-white/85 disabled:opacity-50"
             onClick={preview ? () => void publish() : openPreview}>
             {locked ? <Loader2 className="animate-spin" size={18} /> : preview ? <Check size={18} /> : <Eye size={18} />}
-            {busy ? (progress >= 100 ? t("Обработка…") : `${t("Загрузка истории")} ${progress}%`)
+            {busy ? (progress === 100 ? t("Обработка истории…") : progress === null ? t("Загрузка истории…") : `${t("Загрузка истории")} ${progress}%`)
               : t(preview ? "Опубликовать историю" : "Предпросмотр")}
           </button>
         </div>
