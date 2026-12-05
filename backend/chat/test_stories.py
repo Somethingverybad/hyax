@@ -1,5 +1,6 @@
 from datetime import timedelta
 import os
+import stat
 import subprocess
 import tempfile
 
@@ -36,6 +37,9 @@ class StoriesTests(TestCase):
                     upload = SimpleUploadedFile("video.mp4", f.read(), content_type="video/mp4")
                 response = client(author).post("/api/stories/", {"file": upload}, format="multipart")
                 self.assertEqual(response.status_code, expected, response.data)
+                if expected == 201:
+                    published = os.path.join(root, response.data["media_url"].removeprefix("/media/"))
+                    self.assertEqual(stat.S_IMODE(os.stat(published).st_mode), 0o644)
                 if expected == 400:
                     self.assertIn("2 минут", response.data["error"])
 

@@ -91,7 +91,11 @@ class StoriesView(APIView):
                 path = converted
                 ext = ".mp4" if kind == "video" else ".jpg"
             rel = f"stories/{profile.id}/{uuid.uuid4().hex}{ext}"
-            os.replace(path, os.path.join(settings.MEDIA_ROOT, rel))
+            published = os.path.join(settings.MEDIA_ROOT, rel)
+            os.replace(path, published)
+            # NamedTemporaryFile создаётся с 0600; nginx раздаёт /media/
+            # другим пользователем и иначе отвечает 403 на готовую историю.
+            os.chmod(published, 0o644)
         except (subprocess.SubprocessError, ValueError, OSError):
             return Response({"error": "Не удалось обработать файл. Попробуйте другое фото или видео"}, status=400)
         finally:
