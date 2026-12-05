@@ -15,9 +15,17 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import Block, ChatParticipant, Message, Profile, Story, StoryComment, StoryLike, StorySeen
+from .models import Block, Chat, ChatParticipant, Message, Profile, Story, StoryComment, StoryLike, StorySeen
 from .serializers import is_premium_profile
 from .story_motion import MOTION_ERROR, PHOTO_MOTION_SECONDS, STICKER_FPS, motion_filters, read_motion
+
+WYX_CHANNEL_ID = uuid.UUID("c6e7f716-fbf6-425e-89b9-7630f1b6c540")
+
+
+def can_manage_story(story, profile):
+    if story.channel_id:
+        return ChatParticipant.objects.filter(chat_id=story.channel_id, user=profile, role__in=("owner", "admin")).exists()
+    return story.author_id == profile.id
 
 
 def render_story(source, target, kind, frame, overlay_path, start, end, motion=()):
@@ -70,20 +78,23 @@ def story_contacts(profile):
 
 
 def visible_stories(profile):
-    if not profile.allow_adult:
-        return Story.objects.none()
-
-    return Story.objects.filter(expires_at__gt=timezone.now()).filter(
-        Q(author=profile) | (
-            Q(author_id__in=story_contacts(profile))
-            & (Q(audience__isnull=True) | Q(audience__contains=[str(profile.id)]))
+    public = Q(channel_id=WYX_CHANNEL_ID)
+    if profile.allow_adult:
+        subscriptions = ChatParticipant.objects.filter(user=profile, chat__kind="channel").values("chat_id")
+        public |= Q(channel_id__in=subscriptions)
+        public |= Q(channel__isnull=True) & (
+            Q(author=profile) | (Q(author_id__in=story_contacts(profile))
+            & (Q(audience__isnull=True) | Q(audience__contains=[str(profile.id)])))
         )
-    ).select_related("author")
+    return Story.objects.filter(expires_at__gt=timezone.now()).filter(public).select_related("author", "channel")
 
 
 def payload(story, owner=False):
-    return {"id": str(story.id), "author_id": str(story.author_id),
-            "username": story.author.username, "avatar_url": story.author.avatar_url,
+    channel = story.channel
+    return {"id": str(story.id), "author_id": str(story.channel_id or story.author_id),
+            "channel_id": str(story.channel_id) if channel else None, "can_manage": owner,
+            "username": channel.name if channel else story.author.username,
+            "avatar_url": channel.avatar_url if channel else story.author.avatar_url,
             "media_url": story.media_url, "kind": story.kind,
             "created_at": story.created_at.isoformat(), "expires_at": story.expires_at.isoformat(),
             "likes_count": getattr(story, "likes_count", 0),
@@ -140,8 +151,8 @@ class StoriesView(APIView):
             comments_count=Count("comments", distinct=True),
             liked_by_me=Exists(StoryLike.objects.filter(story_id=OuterRef("pk"), user=profile)),
             seen=Exists(StorySeen.objects.filter(story_id=OuterRef("pk"), viewer=profile)),
-        ).order_by("author__username", "created_at")[:200]
-        return Response([payload(s, owner=s.author_id == profile.id) for s in stories])
+        ).order_by("created_at")[:200]
+        return Response([payload(s, owner=can_manage_story(s, profile)) for s in stories])
 
     def post(self, request):
         profile = request.user.profile
@@ -149,9 +160,18 @@ class StoriesView(APIView):
             return Response({"error": "Подтвердите возраст 18+ в настройках профиля"}, status=403)
         if not is_premium_profile(profile):
             return Response({"error": "Доступно для премиум"}, status=403)
+        channel = None
+        channel_id = request.data.get("channel_id")
+        if channel_id:
+            try:
+                channel = Chat.objects.filter(pk=uuid.UUID(str(channel_id)), kind="channel", tg_username__isnull=True).first()
+            except (TypeError, ValueError):
+                pass
+            if not channel or not ChatParticipant.objects.filter(chat=channel, user=profile, role__in=("owner", "admin")).exists():
+                return Response({"error": "Нет прав публиковать историю от имени канала"}, status=403)
         try:
             caption = parse_caption(request.data.get("caption", ""))
-            audience = parse_audience(request.data.get("audience"), profile)
+            audience = None if channel else parse_audience(request.data.get("audience"), profile)
             hours = str(request.data.get("hours", "24"))
             if hours not in ("6", "12", "24", "48"):
                 raise ValueError("Выберите срок 6, 12, 24 или 48 часов")
@@ -256,7 +276,7 @@ class StoriesView(APIView):
             for temporary in paths:
                 if os.path.exists(temporary):
                     os.remove(temporary)
-        story = Story.objects.create(author=profile, media_url=f"{settings.MEDIA_URL}{rel}", kind=kind,
+        story = Story.objects.create(author=profile, channel=channel, media_url=f"{settings.MEDIA_URL}{rel}", kind=kind,
                                      caption=caption, audience=audience,
                                      expires_at=timezone.now() + timedelta(hours=int(hours)))
         return Response(payload(story, owner=True), status=201)
@@ -269,14 +289,16 @@ class StoryView(APIView):
         profile = request.user.profile
         if not profile.allow_adult:
             return Response(status=404)
-        story = Story.objects.filter(pk=pk, author=profile, expires_at__gt=timezone.now()).first()
-        if not story:
+        story = Story.objects.select_related("channel").filter(pk=pk, expires_at__gt=timezone.now()).first()
+        if not story or not can_manage_story(story, profile):
             return Response(status=404)
         changes = {}
         try:
             if "caption" in request.data:
                 changes["caption"] = parse_caption(request.data["caption"])
             if "audience" in request.data:
+                if story.channel_id:
+                    return Response({"error": "Аудиторию истории канала изменить нельзя"}, status=400)
                 changes["audience"] = parse_audience(request.data["audience"], profile)
         except json.JSONDecodeError:
             return Response({"error": "Не удалось прочитать список аудитории"}, status=400)
@@ -287,8 +309,8 @@ class StoryView(APIView):
         return Response({**changes, "restricted_audience": changes.get("audience", story.audience) is not None})
 
     def delete(self, request, pk):
-        story = Story.objects.filter(pk=pk, author=request.user.profile).first()
-        if not story:
+        story = Story.objects.select_related("channel").filter(pk=pk).first()
+        if not story or not can_manage_story(story, request.user.profile):
             return Response(status=404)
         story.delete()
         return Response(status=204)
@@ -313,7 +335,7 @@ class StoryViewsView(APIView):
         story = story_for_viewer(profile, pk)
         if not story:
             return Response(status=404)
-        if story.author_id != profile.id:
+        if not can_manage_story(story, profile):
             StorySeen.objects.get_or_create(story=story, viewer=profile)
         return Response(status=204)
 
@@ -321,8 +343,8 @@ class StoryViewsView(APIView):
         profile = request.user.profile
         if not profile.allow_adult:
             return Response(status=404)
-        story = Story.objects.filter(pk=pk, author=profile).first()
-        if not story:
+        story = Story.objects.select_related("channel").filter(pk=pk).first()
+        if not story or not can_manage_story(story, profile):
             return Response(status=404)
         rows = story.views.select_related("viewer").order_by("-viewed_at")
         return Response({"count": rows.count(), "viewers": [
@@ -379,7 +401,7 @@ class StoryCommentView(APIView):
         if not story:
             return Response(status=404)
         comment = StoryComment.objects.filter(story=story, pk=comment_id).first()
-        if not comment or request.user.profile.id not in (comment.author_id, story.author_id):
+        if not comment or (request.user.profile.id != comment.author_id and not can_manage_story(story, request.user.profile)):
             return Response(status=404)
         comment.delete()
         return Response(status=204)

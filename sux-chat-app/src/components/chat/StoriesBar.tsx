@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { EyeOff, Layers, Loader2, Lock, Plus, X } from "lucide-react";
 import { toast } from "sonner";
-import { api, type StoryEdits, type StoryInfo } from "@/api/client";
+import { api, type StoryChannel, type StoryEdits, type StoryInfo } from "@/api/client";
 import Identicon from "@/components/Identicon";
 import { t, tn } from "@/lib/i18n";
 import { applog } from "@/lib/applog";
@@ -18,6 +18,7 @@ type HiddenAuthor = { id: string; username: string };
 type StoriesBarProps = {
   userId: string;
   premium: boolean;
+  allowAdult: boolean;
   previewTarget: HTMLElement | null;
   compact: boolean;
   onExpand: () => void;
@@ -33,8 +34,9 @@ function readHidden(key: string): HiddenAuthor[] {
 }
 
 /** Истории видны над чатами. Несколько публикаций одного автора листаются подряд. */
-export default function StoriesBar({ userId, premium, previewTarget, compact, onExpand }: StoriesBarProps) {
+export default function StoriesBar({ userId, premium, allowAdult, previewTarget, compact, onExpand }: StoriesBarProps) {
   const [stories, setStories] = useState<StoryInfo[]>([]);
+  const [channels, setChannels] = useState<StoryChannel[]>([]);
   const [now, setNow] = useState(Date.now);
   const [activeStory, setActiveStory] = useState<string | null>(null);
   const hiddenKey = accountKey("hidden-story-authors", userId);
@@ -62,9 +64,12 @@ export default function StoriesBar({ userId, premium, previewTarget, compact, on
   }).catch((error) => applog.warn(`stories load failed: ${(error as Error).message}`)); };
   useEffect(() => {
     refresh();
+    if (premium && allowAdult) void api.getMyChannels().then((items: StoryChannel[]) =>
+      setChannels(items.filter((item) => !item.tg_username && (item.my_role === "owner" || item.my_role === "admin"))))
+      .catch(() => setChannels([]));
     const timer = window.setInterval(refresh, 60_000);
     return () => window.clearInterval(timer);
-  }, [userId]);
+  }, [userId, premium, allowAdult]);
   useEffect(() => {
     if (!stories.length) return;
     const tick = () => setNow(Date.now());
@@ -127,10 +132,11 @@ export default function StoriesBar({ userId, premium, previewTarget, compact, on
     try { await api.deleteStory(id); setStories((all) => all.filter((s) => s.id !== id)); setActiveStory(null); }
     catch (e) { toast.error((e as Error).message); }
   };
+  if (!allowAdult && authors.length === 0) return null;
   return <>
     {/* Полоска занимает место обычной строки и скрывается за счёт прокрутки. */}
     <section aria-label={t("Истории")} className="flex items-start gap-3 overflow-x-auto px-4 pb-3 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-      <button type="button" disabled={busy} onClick={() => {
+      {allowAdult && <button type="button" disabled={busy} onClick={() => {
         if (premium) input.current?.click();
         else toast.info(t("Доступно для премиум"));
       }} className={STORY_TILE}>
@@ -139,9 +145,9 @@ export default function StoriesBar({ userId, premium, previewTarget, compact, on
         </span>
         <span className="story-label-motion">{busy ? progress === 100 ? t("Обработка…") : progress === null ? t("Загрузка…") : `${progress}%` : t("Моя история")}</span>
         {!premium && <span className="story-label-motion rounded-full bg-surface-3 px-2 text-[10px] text-subtle">{t("Доступно для премиум")}</span>}
-      </button>
+      </button>}
       {authors.map((author) => {
-        const owner = author.author_id === userId;
+        const owner = !!author.can_manage || author.author_id === userId;
         const expires = Date.parse(author.expires_at);
         const duration = expires - Date.parse(author.created_at);
         const remaining = expires - now;
@@ -238,13 +244,13 @@ export default function StoriesBar({ userId, premium, previewTarget, compact, on
           </div>}
         </section>
       </div>, document.body)}
-    {premium && <input ref={input} type="file" accept="image/*,video/mp4,video/quicktime" className="hidden" onChange={(event) => {
+    {premium && allowAdult && <input ref={input} type="file" accept="image/*,video/mp4,video/quicktime" className="hidden" onChange={(event) => {
       const file = event.currentTarget.files?.[0];
       event.currentTarget.value = "";
       if (file) { setPublishError(null); setDraft(file); }
     }} />}
     {draft && <Suspense fallback={<div className="fixed inset-0 z-[240] grid place-items-center bg-black text-white"><Loader2 className="animate-spin" /></div>}>
-      <StoryEditor file={draft} busy={busy} progress={progress} error={publishError} onClose={() => setDraft(null)}
+      <StoryEditor file={draft} channels={channels} busy={busy} progress={progress} error={publishError} onClose={() => setDraft(null)}
         onPublish={(edits) => void publish(draft, edits)} />
     </Suspense>}
     {activeIndex >= 0 && <StoryViewer stories={visible} index={activeIndex} userId={userId}

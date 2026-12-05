@@ -27,6 +27,58 @@ def client(profile):
 
 
 class StoriesTests(TestCase):
+    def test_premium_admin_can_publish_as_channel(self):
+        owner = user("publishing_owner", premium=True)
+        admin = user("publishing_admin", premium=True)
+        channel = Chat.objects.create(kind="channel", name="Новости")
+        ChatParticipant.objects.create(chat=channel, user=owner, role="owner")
+        ChatParticipant.objects.create(chat=channel, user=admin, role="admin")
+        photo = subprocess.check_output([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=160x90",
+            "-frames:v", "1", "-c:v", "mjpeg", "-f", "image2pipe", "-",
+        ])
+        with tempfile.TemporaryDirectory() as root, override_settings(MEDIA_ROOT=root):
+            response = client(admin).post("/api/stories/", {
+                "channel_id": str(channel.id), "file": SimpleUploadedFile("test.jpg", photo, content_type="image/jpeg"),
+            }, format="multipart")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["author_id"], str(channel.id))
+        self.assertEqual(response.data["username"], channel.name)
+        self.assertTrue(response.data["can_manage"])
+        self.assertEqual(Story.objects.get(id=response.data["id"]).author_id, admin.id)
+
+    def test_channel_stories_respect_admins_subscribers_and_official_public_access(self):
+        owner = user("channel_owner", premium=True)
+        admin = user("channel_admin", premium=True)
+        subscriber = user("channel_subscriber", premium=True)
+        outsider = user("channel_outsider")
+        minor = user("channel_minor", allow_adult=False)
+        ordinary = Chat.objects.create(kind="channel", name="Другой канал")
+        official = Chat.objects.create(id="c6e7f716-fbf6-425e-89b9-7630f1b6c540", kind="channel", name="WYX")
+        for channel in (ordinary, official):
+            ChatParticipant.objects.create(chat=channel, user=owner, role="owner")
+            ChatParticipant.objects.create(chat=channel, user=admin, role="admin")
+            ChatParticipant.objects.create(chat=channel, user=subscriber, role="subscriber")
+        own = Story.objects.create(author=owner, channel=ordinary, media_url="/media/stories/own.jpg",
+                                   kind="image", expires_at=timezone.now() + timedelta(hours=1))
+        public = Story.objects.create(author=admin, channel=official, media_url="/media/stories/official.jpg",
+                                      kind="image", expires_at=timezone.now() + timedelta(hours=1))
+        get_ids = lambda profile: {row["id"] for row in client(profile).get("/api/stories/").data}
+        self.assertEqual(get_ids(subscriber), {str(own.id), str(public.id)})
+        self.assertEqual(get_ids(outsider), {str(public.id)})
+        self.assertEqual(get_ids(minor), {str(public.id)})
+        listed = client(subscriber).get("/api/stories/").data[0]
+        self.assertEqual(listed["author_id"], str(ordinary.id))
+        self.assertEqual(listed["username"], ordinary.name)
+        self.assertFalse(listed["can_manage"])
+        self.assertEqual(client(subscriber).delete(f"/api/stories/{own.id}/").status_code, 404)
+        self.assertEqual(client(admin).patch(f"/api/stories/{own.id}/", {"caption": "Новое"}, format="json").status_code, 200)
+        self.assertEqual(client(admin).get(f"/api/stories/{own.id}/views/").status_code, 200)
+        self.assertEqual(client(minor).post(f"/api/stories/{public.id}/like/").status_code, 200)
+        self.assertEqual(client(owner).post("/api/stories/", {"channel_id": str(ordinary.id)}, format="multipart").status_code, 400)
+        self.assertEqual(client(subscriber).post("/api/stories/", {"channel_id": str(ordinary.id)}, format="multipart").status_code, 403)
+        self.assertEqual(client(admin).delete(f"/api/stories/{own.id}/").status_code, 204)
+
     def test_editor_renders_photo_and_trimmed_video_with_overlay(self):
         author = user("premium_editor", True)
 

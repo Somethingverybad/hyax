@@ -1136,10 +1136,11 @@ const ChatSidebar = ({
         <div className={mint ? "ui-chat-list" : undefined} style={{ minHeight: "var(--story-scroll-travel, 0px)", paddingTop: mint ? `calc(${isMobileLayout ? "var(--player-h, 0px) + var(--call-h, 0px)" : "0px"} + var(--glass-h, 0px))` : isMobileLayout ? "calc(var(--player-h, 0px) + var(--call-h, 0px))" : "0px", transition: "padding-top 220ms cubic-bezier(0.32,0.72,0,1)" }}>
           <div ref={storiesSlotRef} className="overflow-hidden">
             <div ref={storiesContentRef}>
-              {currentUser?.allow_adult && <StoriesBar
+              {currentUser && <StoriesBar
                 key={userId}
                 userId={userId}
                 premium={!!currentUser.is_premium}
+                allowAdult={!!currentUser.allow_adult}
                 previewTarget={storiesPreviewTarget}
                 compact={storiesCompact}
                 onExpand={expandStories}

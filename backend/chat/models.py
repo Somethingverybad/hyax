@@ -208,6 +208,7 @@ class Story(models.Model):
     """История Premium для собеседников 18+."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     author = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="stories")
+    channel = models.ForeignKey('Chat', on_delete=models.CASCADE, null=True, blank=True, related_name="stories")
     media_url = models.TextField()
     kind = models.CharField(max_length=5, choices=[("image", "Image"), ("video", "Video")])
     created_at = models.DateTimeField(default=timezone.now, db_index=True)

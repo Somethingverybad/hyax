@@ -1291,6 +1291,8 @@ async function uploadWithProgress(
 export interface StoryInfo {
   id: string;
   author_id: string;
+  channel_id?: string | null;
+  can_manage?: boolean;
   username: string;
   avatar_url: string | null;
   media_url: string;
@@ -1330,7 +1332,10 @@ export type StoryEdits = {
   caption?: string;
   hours?: 6 | 12 | 24 | 48;
   audience?: string[] | null;
+  channel_id?: string | null;
 };
+
+export type StoryChannel = { id: string; name: string; avatar_url: string | null; my_role: string | null; tg_username?: string | null };
 
 export type StoryContact = { id: string; username: string; avatar_url: string | null };
 export type StoryViews = { count: number; viewers: (StoryContact & { viewed_at: string })[] };
@@ -1353,6 +1358,7 @@ export const api = {
     if (edits?.caption) data.append("caption", edits.caption);
     if (edits?.hours) data.append("hours", String(edits.hours));
     if (edits?.audience) data.append("audience", JSON.stringify(edits.audience));
+    if (edits?.channel_id) data.append("channel_id", edits.channel_id);
     if (edits?.trim) {
       data.append("start", String(edits.trim.start));
       data.append("end", String(edits.trim.end));

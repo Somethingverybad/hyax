@@ -185,7 +185,7 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
   const position = sequence.findIndex((item) => item.id === story.id);
 
   const markSeen = () => {
-    if (story.author_id === userId || story.seen || reportedViews.current.has(story.id)) return;
+    if (story.can_manage || story.author_id === userId || story.seen || reportedViews.current.has(story.id)) return;
     const id = story.id;
     reportedViews.current.add(id);
     void api.markStorySeen(id).then(() => onStoryChange(id, { seen: true })).catch(() => reportedViews.current.delete(id));
@@ -201,7 +201,7 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
     if (editBusy) return;
     setEditBusy(true);
     try {
-      const patch = await api.updateStory(story.id, { caption: draftCaption, audience: draftAudience });
+      const patch = await api.updateStory(story.id, story.channel_id ? { caption: draftCaption } : { caption: draftCaption, audience: draftAudience });
       onStoryChange(story.id, patch);
       setEditing(false);
     } catch (error) { toast.error((error as Error).message); }
@@ -318,9 +318,9 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
           {story.kind === "video" && <button type="button" className="pointer-events-auto p-2 rounded-full bg-black/35" aria-label={muted ? t("Включить звук") : t("Выключить звук")}
             onClick={() => { const nextMuted = !muted; if (videoRef.current) videoRef.current.muted = nextMuted; setMuted(nextMuted); }}>
             {muted ? <VolumeX size={21} /> : <Volume2 size={21} />}</button>}
-          {story.author_id === userId && <button type="button" disabled={deleting} className="pointer-events-auto p-2 rounded-full bg-black/35" aria-label={t("Удалить историю")}
+          {(story.can_manage || story.author_id === userId) && <button type="button" disabled={deleting} className="pointer-events-auto p-2 rounded-full bg-black/35" aria-label={t("Удалить историю")}
             onClick={() => { setDeleting(true); void onDelete(story.id).finally(() => setDeleting(false)); }}><Trash2 size={21} /></button>}
-          {story.author_id === userId && <button type="button" className="pointer-events-auto p-2 rounded-full bg-black/35"
+          {(story.can_manage || story.author_id === userId) && <button type="button" className="pointer-events-auto p-2 rounded-full bg-black/35"
             aria-label={t("Изменить историю")} onClick={() => {
               setDraftCaption(story.caption ?? "");
               setDraftAudience(story.audience ?? null);
@@ -353,7 +353,7 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
       <footer className="absolute inset-x-0 bottom-0 z-20 px-5 pt-12 pb-[max(18px,env(safe-area-inset-bottom))] bg-gradient-to-t from-black/80 to-transparent">
         {story.caption && <p className="mb-3 max-h-[24dvh] overflow-y-auto whitespace-pre-wrap break-words text-sm drop-shadow-sm">{story.caption}</p>}
         <div className="flex items-center justify-end gap-4">
-        {story.author_id === userId && <button type="button" onClick={() => void showViews()} aria-label={t("Просмотры")}
+        {(story.can_manage || story.author_id === userId) && <button type="button" onClick={() => void showViews()} aria-label={t("Просмотры")}
           className="mr-auto flex min-h-11 items-center gap-2 text-xs"><Eye size={21} />{t("Просмотры")}</button>}
         <button type="button" disabled={likeBusy} onClick={() => void setStoryLike(!story.liked_by_me)} aria-label={story.liked_by_me ? t("Убрать лайк") : t("Нравится")}
           className="min-w-11 flex flex-col items-center gap-0.5 active:scale-95"><Heart size={27} fill={story.liked_by_me ? "currentColor" : "none"} className={story.liked_by_me ? "text-rose-500" : ""} /><span className="text-xs tabular-nums">{story.likes_count || ""}</span></button>
@@ -393,13 +393,13 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
           </header>
           <textarea aria-label={t("Подпись")} maxLength={2048} rows={3} value={draftCaption}
             className="resize-none rounded-xl bg-surface-3 p-3 text-base" onChange={(event) => setDraftCaption(event.target.value)} />
-          <button type="button" className="flex min-h-11 items-center justify-center gap-2 rounded-full bg-surface-3"
-            disabled={editBusy} onClick={() => setAudienceOpen(true)}><Users size={17} />{t("Кто увидит историю")}</button>
+          {!story.channel_id && <button type="button" className="flex min-h-11 items-center justify-center gap-2 rounded-full bg-surface-3"
+            disabled={editBusy} onClick={() => setAudienceOpen(true)}><Users size={17} />{t("Кто увидит историю")}</button>}
           <button type="button" className="min-h-11 rounded-full bg-primary font-semibold text-primary-foreground" disabled={editBusy}
             onClick={() => void saveDetails()}>{t("Сохранить")}</button>
         </section>
       </div>}
-      {audienceOpen && <StoryAudience audience={draftAudience} onClose={() => setAudienceOpen(false)}
+      {audienceOpen && !story.channel_id && <StoryAudience audience={draftAudience} onClose={() => setAudienceOpen(false)}
         onSave={(selected) => { setDraftAudience(selected); setAudienceOpen(false); }} />}
 
       {commentsOpen && <div className="absolute inset-0 z-30 flex items-end bg-black/55" onClick={() => setCommentsOpen(false)}>
@@ -416,7 +416,7 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
             {commentLoading ? <Loader2 className="animate-spin mx-auto" /> : comments.length === 0 ? <p className="text-center text-subtle">{t("Пока нет комментариев")}</p> : comments.map((comment) =>
               <div key={comment.id} className="flex items-start gap-3"><span className="w-8 h-8 shrink-0 rounded-full overflow-hidden"><Identicon id={comment.author_id} avatarUrl={comment.avatar_url || undefined} className="w-full h-full !rounded-full object-cover" /></span>
                 <div className="min-w-0 flex-1"><span className="text-sm font-semibold">{comment.username}</span><p className="text-sm whitespace-pre-wrap break-words">{comment.text}</p></div>
-                {(comment.author_id === userId || story.author_id === userId) && <button type="button" aria-label={t("Удалить комментарий")} onClick={() => void removeComment(comment.id)}><Trash2 size={17} /></button>}
+                {(comment.author_id === userId || story.can_manage || story.author_id === userId) && <button type="button" aria-label={t("Удалить комментарий")} onClick={() => void removeComment(comment.id)}><Trash2 size={17} /></button>}
               </div>)}
           </div>
           <form className="shrink-0 flex items-center gap-2 px-4 py-3 border-t border-border" onSubmit={(event) => { event.preventDefault(); void sendComment(); }}>

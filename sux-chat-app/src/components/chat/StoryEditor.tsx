@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, Check, Crop, Eye, Loader2, Pause, Pencil, Play, Scissors, Smile, Sticker, Type, Undo2, Users, X, type LucideIcon } from "lucide-react";
-import type { StoryEdits } from "@/api/client";
+import type { StoryChannel, StoryEdits } from "@/api/client";
 import { COLORS, type Pt, type Stroke } from "@/components/PhotoEditor";
 import { t } from "@/lib/i18n";
 import { applog } from "@/lib/applog";
@@ -27,8 +27,9 @@ const videoTime = (seconds: number) => {
   return `${Math.floor(time / 60)}:${String(time % 60).padStart(2, "0")}`;
 };
 
-export default function StoryEditor({ file, onClose, onPublish, busy, progress, error }: {
+export default function StoryEditor({ file, channels, onClose, onPublish, busy, progress, error }: {
   file: File;
+  channels: StoryChannel[];
   onClose: () => void;
   onPublish: (edits?: StoryEdits) => void;
   busy: boolean;
@@ -62,6 +63,7 @@ export default function StoryEditor({ file, onClose, onPublish, busy, progress, 
   const [hours, setHours] = useState<6 | 12 | 24 | 48>(24);
   const [audience, setAudience] = useState<string[] | null>(null);
   const [audienceOpen, setAudienceOpen] = useState(false);
+  const [channelId, setChannelId] = useState<string | null>(null);
 
   const canvas = useRef<HTMLCanvasElement>(null);
   const video = useRef<HTMLVideoElement>(null);
@@ -294,7 +296,8 @@ export default function StoryEditor({ file, onClose, onPublish, busy, progress, 
         trim: trim ? { start, end } : undefined,
         caption,
         hours,
-        audience,
+        audience: channelId ? null : audience,
+        channel_id: channelId,
       });
     } catch {
       setExportError(true);
@@ -475,13 +478,22 @@ export default function StoryEditor({ file, onClose, onPublish, busy, progress, 
           {error || t("Не удалось сохранить оформление истории. Попробуйте ещё раз.")}
         </p>}
         {preview && <div className="mx-auto grid w-full max-w-md gap-2">
+          {channels.length > 0 && <label className="flex min-h-11 items-center gap-3 rounded-full bg-white/10 px-4 text-sm">
+            <span className="shrink-0 text-white/70">{t("Опубликовать от имени")}</span>
+            <select aria-label={t("Опубликовать от имени")} value={channelId ?? ""} disabled={locked}
+              className="min-w-0 flex-1 bg-transparent text-right text-white outline-none"
+              onChange={(event) => { setChannelId(event.target.value || null); setAudience(null); }}>
+              <option value="" className="bg-[#111]">{t("Мой профиль")}</option>
+              {channels.map((channel) => <option key={channel.id} value={channel.id} className="bg-[#111]">{channel.name}</option>)}
+            </select>
+          </label>}
           <div className="flex gap-2">
             <button type="button" disabled={locked} className={BUTTON}
               aria-label={t("Подпись")} onClick={() => { video.current?.pause(); setCaptionOpen(true); }}><Type size={17} /></button>
-            <button type="button" disabled={locked} className={`${BUTTON} !min-w-0 flex-1 gap-2 text-sm`} onClick={() => {
+            <button type="button" disabled={locked || !!channelId} className={`${BUTTON} !min-w-0 flex-1 gap-2 text-sm`} onClick={() => {
               video.current?.pause();
               setAudienceOpen(true);
-            }}><Users size={17} className="shrink-0" /><span className="truncate">{t(audience ? "Выбранные собеседники" : "Все собеседники")}</span></button>
+            }}><Users size={17} className="shrink-0" /><span className="truncate">{channelId === "c6e7f716-fbf6-425e-89b9-7630f1b6c540" ? t("Все пользователи") : channelId ? t("Подписчики канала") : t(audience ? "Выбранные собеседники" : "Все собеседники")}</span></button>
             <select aria-label={t("Срок истории")} value={hours} disabled={locked} className="min-h-11 rounded-full bg-white/10 px-3 text-sm"
               onChange={(event) => setHours(Number(event.target.value) as typeof hours)}>
               {([6, 12, 24, 48] as const).map((value) => <option key={value} value={value} className="bg-[#111]">{value} {t("ч")}</option>)}
