@@ -10,7 +10,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from .models import Block, Chat, ChatParticipant, Profile, Story
+from .models import Block, Chat, ChatParticipant, Profile, Story, StoryComment, StoryLike
 
 
 def user(name, premium=False):
@@ -26,6 +26,40 @@ def client(profile):
 
 
 class StoriesTests(TestCase):
+    def test_likes_and_comments_follow_story_visibility_and_permissions(self):
+        author, contact, stranger = user("author", True), user("contact"), user("stranger")
+        chat = Chat.objects.create(kind="direct")
+        ChatParticipant.objects.create(chat=chat, user=author)
+        ChatParticipant.objects.create(chat=chat, user=contact)
+        story = Story.objects.create(author=author, media_url="/media/stories/test.jpg", kind="image",
+                                     expires_at=timezone.now() + timedelta(hours=1))
+        like_url = f"/api/stories/{story.id}/like/"
+        comments_url = f"/api/stories/{story.id}/comments/"
+        self.assertEqual(client(stranger).post(like_url).status_code, 404)
+        self.assertEqual(client(stranger).get(comments_url).status_code, 404)
+        self.assertEqual(client(contact).post(like_url).data, {"likes_count": 1, "liked_by_me": True})
+        self.assertEqual(client(contact).post(like_url).data["likes_count"], 1)
+        self.assertEqual(StoryLike.objects.filter(story=story).count(), 1)
+        forwarded = client(contact).post("/api/messages/", {"chat": str(chat.id), "content": "История @author",
+                                                          "file_url": story.media_url, "file_name": "test.jpg", "file_size": 0}, format="json")
+        self.assertEqual(forwarded.status_code, 201, forwarded.data)
+        self.assertEqual(forwarded.data["file_url"], story.media_url)
+        listed = client(contact).get("/api/stories/").data[0]
+        self.assertTrue(listed["liked_by_me"])
+        self.assertEqual(listed["likes_count"], 1)
+        self.assertEqual(client(contact).post(comments_url, {"text": "  Привет!  "}, format="json").status_code, 201)
+        comment = StoryComment.objects.get(story=story)
+        self.assertEqual(comment.text, "Привет!")
+        self.assertEqual(client(author).get(comments_url).data[0]["text"], "Привет!")
+        self.assertEqual(client(author).get("/api/stories/").data[0]["comments_count"], 1)
+        self.assertEqual(client(contact).post(comments_url, {"text": " "}, format="json").status_code, 400)
+        self.assertEqual(client(stranger).delete(f"{comments_url}{comment.id}/").status_code, 404)
+        self.assertEqual(client(author).delete(f"{comments_url}{comment.id}/").status_code, 204)
+        self.assertEqual(client(contact).delete(like_url).data, {"likes_count": 0, "liked_by_me": False})
+        Block.objects.create(blocker=contact, blocked=author)
+        self.assertEqual(client(contact).post(like_url).status_code, 404)
+        self.assertEqual(client(contact).post(comments_url, {"text": "Снова"}, format="json").status_code, 404)
+
     def test_mp4_upload_accepts_two_minutes_and_rejects_longer(self):
         author = user("premium", True)
         with tempfile.TemporaryDirectory() as root, override_settings(MEDIA_ROOT=root):

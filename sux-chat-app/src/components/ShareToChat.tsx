@@ -42,7 +42,7 @@ const toRows = (chats: any[], me?: string, includeChannels?: boolean, excludeCha
   // «Избранное» — первой строкой, как в пересылке сообщений.
   .sort((a, b) => Number(b.kind === "saved") - Number(a.kind === "saved"));
 
-const ShareToChat = ({ open, text, title, onClose, onShareOutside, onPick, onSend, includeChannels, excludeChatId, onShareToWall, includeWall }: {
+const ShareToChat = ({ open, text, title, onClose, onShareOutside, onPick, onSend, includeChannels, excludeChatId, onShareToWall, includeWall, zIndex }: {
   open: boolean;
   /** Что отправляем: обычно ссылка. */
   text: string;
@@ -63,6 +63,7 @@ const ShareToChat = ({ open, text, title, onClose, onShareOutside, onPick, onSen
   onShareToWall?: () => void;
   /** Строка «Стена» среди целей (onPick получит kind "wall"). */
   includeWall?: boolean;
+  zIndex?: number;
 }) => {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [query, setQuery] = useState("");
@@ -162,6 +163,7 @@ const ShareToChat = ({ open, text, title, onClose, onShareOutside, onPick, onSen
   return createPortal(
     <div
       className={cn("fixed inset-0 z-[80] flex items-end md:items-center md:justify-center", mint ? "bg-black/45" : "bg-black/40")}
+      style={zIndex ? { zIndex } : undefined}
       onClick={(e) => { e.stopPropagation(); onClose(); }}
     >
       <div

@@ -1285,6 +1285,18 @@ export interface StoryInfo {
   kind: "image" | "video";
   created_at: string;
   expires_at: string;
+  likes_count: number;
+  comments_count: number;
+  liked_by_me: boolean;
+}
+
+export interface StoryCommentInfo {
+  id: string;
+  author_id: string;
+  username: string;
+  avatar_url: string | null;
+  text: string;
+  created_at: string;
 }
 
 export const api = {
@@ -1305,6 +1317,30 @@ export const api = {
   deleteStory: async (id: string): Promise<void> => {
     const res = await fetchWithAuth(`${API_URL}/stories/${id}/`, { method: "DELETE", headers: authHeaders() });
     if (!res.ok) throw new LError("Не удалось удалить историю");
+  },
+  likeStory: async (id: string, liked: boolean): Promise<Pick<StoryInfo, "likes_count" | "liked_by_me">> => {
+    const res = await fetchWithAuth(`${API_URL}/stories/${id}/like/`, { method: liked ? "POST" : "DELETE", headers: authHeaders() });
+    if (!res.ok) throw new LError("Не удалось поставить лайк");
+    return res.json();
+  },
+  getStoryComments: async (id: string): Promise<StoryCommentInfo[]> => {
+    const res = await fetchWithAuth(`${API_URL}/stories/${id}/comments/`, { headers: authHeaders() });
+    if (!res.ok) throw new LError("Не удалось загрузить комментарии");
+    return res.json();
+  },
+  addStoryComment: async (id: string, text: string): Promise<StoryCommentInfo> => {
+    const res = await fetchWithAuth(`${API_URL}/stories/${id}/comments/`, {
+      method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ text }),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new LError(body.error || "Не удалось отправить комментарий");
+    }
+    return res.json();
+  },
+  deleteStoryComment: async (id: string, commentId: string): Promise<void> => {
+    const res = await fetchWithAuth(`${API_URL}/stories/${id}/comments/${commentId}/`, { method: "DELETE", headers: authHeaders() });
+    if (!res.ok) throw new LError("Не удалось удалить комментарий");
   },
   // ===== AUTH =====
   register: async (username: string, password: string, acceptTerms = false): Promise<AuthResponse> => {

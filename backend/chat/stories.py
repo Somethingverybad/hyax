@@ -7,14 +7,14 @@ import uuid
 from datetime import timedelta
 
 from django.conf import settings
-from django.db.models import Q
+from django.db.models import Count, Exists, OuterRef, Q
 from django.utils import timezone
 from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import Block, ChatParticipant, Story
+from .models import Block, ChatParticipant, Story, StoryComment, StoryLike
 from .serializers import is_premium_profile
 
 
@@ -35,7 +35,20 @@ def payload(story):
     return {"id": str(story.id), "author_id": str(story.author_id),
             "username": story.author.username, "avatar_url": story.author.avatar_url,
             "media_url": story.media_url, "kind": story.kind,
-            "created_at": story.created_at.isoformat(), "expires_at": story.expires_at.isoformat()}
+            "created_at": story.created_at.isoformat(), "expires_at": story.expires_at.isoformat(),
+            "likes_count": getattr(story, "likes_count", 0),
+            "comments_count": getattr(story, "comments_count", 0),
+            "liked_by_me": getattr(story, "liked_by_me", False)}
+
+
+def story_for_viewer(profile, pk):
+    return visible_stories(profile).filter(pk=pk).first()
+
+
+def comment_payload(comment):
+    return {"id": str(comment.id), "author_id": str(comment.author_id),
+            "username": comment.author.username, "avatar_url": comment.author.avatar_url,
+            "text": comment.text, "created_at": comment.created_at.isoformat()}
 
 
 class StoriesView(APIView):
@@ -43,7 +56,13 @@ class StoriesView(APIView):
     parser_classes = [MultiPartParser, FormParser]
 
     def get(self, request):
-        return Response([payload(s) for s in visible_stories(request.user.profile).order_by("author__username", "created_at")[:200]])
+        profile = request.user.profile
+        stories = visible_stories(profile).annotate(
+            likes_count=Count("likes", distinct=True),
+            comments_count=Count("comments", distinct=True),
+            liked_by_me=Exists(StoryLike.objects.filter(story_id=OuterRef("pk"), user=profile)),
+        ).order_by("author__username", "created_at")[:200]
+        return Response([payload(s) for s in stories])
 
     def post(self, request):
         profile = request.user.profile
@@ -114,4 +133,57 @@ class StoryView(APIView):
         if not story:
             return Response(status=404)
         story.delete()
+        return Response(status=204)
+
+
+class StoryLikeView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        story = story_for_viewer(request.user.profile, pk)
+        if not story:
+            return Response(status=404)
+        StoryLike.objects.get_or_create(story=story, user=request.user.profile)
+        return Response({"likes_count": story.likes.count(), "liked_by_me": True})
+
+    def delete(self, request, pk):
+        story = story_for_viewer(request.user.profile, pk)
+        if not story:
+            return Response(status=404)
+        StoryLike.objects.filter(story=story, user=request.user.profile).delete()
+        return Response({"likes_count": story.likes.count(), "liked_by_me": False})
+
+
+class StoryCommentsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+        story = story_for_viewer(request.user.profile, pk)
+        if not story:
+            return Response(status=404)
+        comments = StoryComment.objects.filter(story=story).select_related("author").order_by("-created_at", "-id")[:100]
+        return Response([comment_payload(c) for c in reversed(list(comments))])
+
+    def post(self, request, pk):
+        story = story_for_viewer(request.user.profile, pk)
+        if not story:
+            return Response(status=404)
+        text = request.data.get("text", "")
+        if not isinstance(text, str) or not text.strip() or len(text.strip()) > 500:
+            return Response({"error": "Комментарий должен содержать от 1 до 500 символов"}, status=400)
+        comment = StoryComment.objects.create(story=story, author=request.user.profile, text=text.strip())
+        return Response(comment_payload(comment), status=201)
+
+
+class StoryCommentView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, pk, comment_id):
+        story = story_for_viewer(request.user.profile, pk)
+        if not story:
+            return Response(status=404)
+        comment = StoryComment.objects.filter(story=story, pk=comment_id).first()
+        if not comment or request.user.profile.id not in (comment.author_id, story.author_id):
+            return Response(status=404)
+        comment.delete()
         return Response(status=204)
