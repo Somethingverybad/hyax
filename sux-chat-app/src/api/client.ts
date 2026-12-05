@@ -1293,12 +1293,14 @@ export const api = {
     if (!res.ok) throw new LError("Не удалось загрузить истории");
     return res.json();
   },
-  publishStory: async (file: File): Promise<StoryInfo> => {
+  publishStory: async (file: File, onProgress?: (percent: number) => void): Promise<StoryInfo> => {
     const data = new FormData();
     data.append("file", file);
-    const res = await fetchWithAuthMultipart(`${uploadBase()}/stories/`, { method: "POST", body: data });
-    if (!res.ok) throw new LError((await res.json().catch(() => ({}))).error || "Не удалось опубликовать историю");
-    return res.json();
+    try { return await uploadWithProgress(`${uploadBase()}/stories/`, data, onProgress); }
+    catch (error) {
+      applog.warn(`stories publish failed size=${file.size} type=${file.type || "unknown"} reason=${(error as Error).message}`);
+      throw error;
+    }
   },
   deleteStory: async (id: string): Promise<void> => {
     const res = await fetchWithAuth(`${API_URL}/stories/${id}/`, { method: "DELETE", headers: authHeaders() });

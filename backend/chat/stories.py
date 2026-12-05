@@ -1,5 +1,8 @@
 """Суточные истории Premium для людей с общей личной перепиской."""
 import os
+import json
+import subprocess
+import tempfile
 import uuid
 from datetime import timedelta
 
@@ -47,33 +50,53 @@ class StoriesView(APIView):
         if not is_premium_profile(profile):
             return Response({"error": "Истории доступны Premium"}, status=403)
         file = request.FILES.get("file")
-        if not file or file.size > 25 * 1024 * 1024:
-            return Response({"error": "Нужен файл до 25 МБ"}, status=400)
+        if not file:
+            return Response({"error": "Выберите фото или видео"}, status=400)
         ext = os.path.splitext(file.name)[1].lower()
-        if ext not in (".jpg", ".jpeg", ".png", ".webp", ".mp4"):
-            return Response({"error": "Поддерживаются JPG, PNG, WebP и MP4"}, status=400)
-        kind = "video" if ext == ".mp4" else "image"
-        if kind == "image":
-            from PIL import Image
-            try:
-                image = Image.open(file)
-                image.verify()
-                if image.width > 8000 or image.height > 8000:
-                    raise ValueError("too large")
-                file.seek(0)
-            except (OSError, ValueError):
-                return Response({"error": "Повреждённое изображение"}, status=400)
-        else:
-            header = file.read(16)
-            file.seek(0)
-            if b"ftyp" not in header:
-                return Response({"error": "Некорректный MP4"}, status=400)
-        rel = f"stories/{profile.id}/{uuid.uuid4().hex}{ext}"
-        path = os.path.join(settings.MEDIA_ROOT, rel)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "wb") as out:
+        if ext not in (".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".mp4", ".mov"):
+            return Response({"error": "Поддерживаются JPG, PNG, WebP, HEIC, MP4 и MOV"}, status=400)
+        kind = "video" if ext in (".mp4", ".mov") else "image"
+        limit_mb = 150 if kind == "video" else 25
+        if file.size > limit_mb * 1024 * 1024:
+            return Response({"error": f"Файл слишком большой: максимум {limit_mb} МБ"}, status=400)
+        directory = os.path.join(settings.MEDIA_ROOT, "stories", str(profile.id))
+        os.makedirs(directory, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=directory, suffix=ext, delete=False) as tmp:
+            path = tmp.name
             for chunk in file.chunks():
-                out.write(chunk)
+                tmp.write(chunk)
+        try:
+            probe = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height", "-of", "json", path],
+                capture_output=True, text=True, timeout=20, check=True,
+            )
+            info = json.loads(probe.stdout)
+            video = next((s for s in info.get("streams", []) if s.get("codec_type") == "video"), None)
+            if not video or not video.get("width") or not video.get("height"):
+                return Response({"error": "Не удалось прочитать фото или видео"}, status=400)
+            if kind == "video":
+                duration = float(info.get("format", {}).get("duration") or 0)
+                if duration <= 0:
+                    return Response({"error": "Не удалось определить длительность видео"}, status=400)
+                if duration > 120.5:
+                    return Response({"error": "История может длиться не более 2 минут"}, status=400)
+            if ext in (".heic", ".heif", ".mov"):
+                converted = f"{path}.{'mp4' if kind == 'video' else 'jpg'}"
+                command = (["ffmpeg", "-y", "-v", "error", "-i", path, "-frames:v", "1", "-q:v", "3", converted]
+                           if kind == "image" else
+                           ["ffmpeg", "-y", "-v", "error", "-i", path, "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
+                            "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", converted])
+                subprocess.run(command, capture_output=True, timeout=180, check=True)
+                os.remove(path)
+                path = converted
+                ext = ".mp4" if kind == "video" else ".jpg"
+            rel = f"stories/{profile.id}/{uuid.uuid4().hex}{ext}"
+            os.replace(path, os.path.join(settings.MEDIA_ROOT, rel))
+        except (subprocess.SubprocessError, ValueError, OSError):
+            return Response({"error": "Не удалось обработать файл. Попробуйте другое фото или видео"}, status=400)
+        finally:
+            if os.path.exists(path):
+                os.remove(path)
         story = Story.objects.create(author=profile, media_url=f"{settings.MEDIA_URL}{rel}", kind=kind,
                                      expires_at=timezone.now() + timedelta(hours=24))
         return Response(payload(story), status=201)

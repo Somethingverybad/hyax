@@ -1,7 +1,11 @@
 from datetime import timedelta
+import os
+import subprocess
+import tempfile
 
 from django.contrib.auth.models import User
-from django.test import TestCase
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -21,6 +25,20 @@ def client(profile):
 
 
 class StoriesTests(TestCase):
+    def test_mp4_upload_accepts_two_minutes_and_rejects_longer(self):
+        author = user("premium", True)
+        with tempfile.TemporaryDirectory() as root, override_settings(MEDIA_ROOT=root):
+            for duration, expected in ((120, 201), (121, 400)):
+                source = os.path.join(root, f"source-{duration}.mp4")
+                subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=16x16:r=1",
+                                "-t", str(duration), "-c:v", "libx264", "-pix_fmt", "yuv420p", source], check=True)
+                with open(source, "rb") as f:
+                    upload = SimpleUploadedFile("video.mp4", f.read(), content_type="video/mp4")
+                response = client(author).post("/api/stories/", {"file": upload}, format="multipart")
+                self.assertEqual(response.status_code, expected, response.data)
+                if expected == 400:
+                    self.assertIn("2 минут", response.data["error"])
+
     def test_premium_only_and_expiry_and_contacts(self):
         author, contact, stranger = user("author", True), user("contact"), user("stranger")
         chat = Chat.objects.create(kind="direct")
