@@ -242,7 +242,7 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
           </div>)}
         </div>
         <div className="flex items-center gap-2 min-h-10">
-          <Identicon id={story.author_id} avatarUrl={story.avatar_url || undefined} className="w-9 h-9 rounded-full object-cover" />
+          <span className="w-9 h-9 shrink-0 rounded-full overflow-hidden"><Identicon id={story.author_id} avatarUrl={story.avatar_url || undefined} className="w-full h-full !rounded-full object-cover" /></span>
           <span className="font-semibold truncate flex-1 drop-shadow-sm">{story.username}</span>
           {story.kind === "video" && <button type="button" className="pointer-events-auto p-2 rounded-full bg-black/35" aria-label={muted ? t("Включить звук") : t("Выключить звук")}
             onClick={() => { const nextMuted = !muted; if (videoRef.current) videoRef.current.muted = nextMuted; setMuted(nextMuted); }}>
@@ -288,7 +288,7 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
             <button type="button" onClick={() => setCommentsOpen(false)} aria-label={t("Закрыть комментарии")}><X size={22} /></button></div>
           <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-4">
             {commentLoading ? <Loader2 className="animate-spin mx-auto" /> : comments.length === 0 ? <p className="text-center text-subtle">{t("Пока нет комментариев")}</p> : comments.map((comment) =>
-              <div key={comment.id} className="flex items-start gap-3"><Identicon id={comment.author_id} avatarUrl={comment.avatar_url || undefined} className="w-8 h-8 rounded-full shrink-0" />
+              <div key={comment.id} className="flex items-start gap-3"><span className="w-8 h-8 shrink-0 rounded-full overflow-hidden"><Identicon id={comment.author_id} avatarUrl={comment.avatar_url || undefined} className="w-full h-full !rounded-full object-cover" /></span>
                 <div className="min-w-0 flex-1"><span className="text-sm font-semibold">{comment.username}</span><p className="text-sm whitespace-pre-wrap break-words">{comment.text}</p></div>
                 {(comment.author_id === userId || story.author_id === userId) && <button type="button" aria-label={t("Удалить комментарий")} onClick={() => void removeComment(comment.id)}><Trash2 size={17} /></button>}
               </div>)}

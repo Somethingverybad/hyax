@@ -46,8 +46,8 @@ export default function StoriesBar({ userId, premium }: { userId: string; premiu
       </button>}
       {authors.map((author) => <button key={author.author_id} type="button" onClick={() => setActiveIndex(stories.findIndex((item) => item.author_id === author.author_id))}
         className="w-[62px] shrink-0 flex flex-col items-center gap-1 text-xs text-foreground">
-        <span className="w-14 h-14 rounded-full p-[3px] ring-2 ring-primary flex items-center justify-center">
-          <Identicon id={author.author_id} avatarUrl={author.avatar_url || undefined} className="w-full h-full rounded-full object-cover" />
+        <span className="w-14 h-14 rounded-full overflow-hidden p-[3px] ring-2 ring-primary flex items-center justify-center">
+          <Identicon id={author.author_id} avatarUrl={author.avatar_url || undefined} className="w-full h-full !rounded-full object-cover" />
         </span>
         <span className="w-full truncate text-center">{author.author_id === userId ? t("Вы") : author.username}</span>
       </button>)}
