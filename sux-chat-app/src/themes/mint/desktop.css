@@ -57,7 +57,7 @@
     outline: 2px solid hsl(var(--primary));
     outline-offset: 2px;
   }
-  .wyx-quick-chats-inline > button:not(.wyx-quick-search) { overflow: visible; }
+  .wyx-quick-chats > button:not(.wyx-quick-search) { overflow: visible; }
   .wyx-quick-chats .wyx-quick-aura {
     width: 100%;
     height: 100%;
