@@ -1,6 +1,6 @@
 import { Capacitor } from "@capacitor/core";
 import { Haptics, ImpactStyle } from "@capacitor/haptics";
-import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 const GESTURE_SLOP = 6;
 const COMMIT_DISTANCE = 24;
@@ -22,6 +22,9 @@ export function useChatListScroll(
 ) {
   const pullAllowed = useRef(true);
   const canPullToRefresh = useCallback(() => pullAllowed.current, []);
+  const [storiesCompact, setStoriesCompact] = useState(false);
+  const expandFromHeader = useRef<(() => void) | null>(null);
+  const expandStories = useCallback(() => expandFromHeader.current?.(), []);
 
   useLayoutEffect(() => {
     const viewport = containerRef.current?.querySelector<HTMLElement>("[data-radix-scroll-area-viewport]");
@@ -34,9 +37,16 @@ export function useChatListScroll(
     let touching = false;
     let scrollTimer = 0;
     let snapTarget: number | null = null;
+    let headerReveal = false;
+    let compact: boolean | null = null;
     let wheel = { last: -Infinity, claimed: false, committed: false, distance: 0 };
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
+    const showCompact = (next: boolean) => {
+      if (compact === next) return;
+      compact = next;
+      setStoriesCompact(next);
+    };
     const setHeight = (value: number, animate: boolean) => {
       tray.style.transition = animate && !reducedMotion.matches ? `height ${STORY_SETTLE_MS}ms ${STORY_EASING}` : "none";
       tray.style.height = `${Math.max(0, Math.min(height, value))}px`;
@@ -63,6 +73,7 @@ export function useChatListScroll(
       if (!height || saved.storiesCollapsed) return;
       const occupied = Math.min(top, height);
       paintReveal(1 - occupied / height, occupied * 0.78, false);
+      showCompact(occupied >= height * (compact ? 0.7 : 0.84));
       // При уходе под стеклянную шапку край плавно исчезает.
       tray.style.opacity = String(Math.min(1, (height - occupied) / Math.min(height, 32)));
     };
@@ -71,6 +82,7 @@ export function useChatListScroll(
       tray.toggleAttribute("inert", saved.storiesCollapsed && height > 0);
       setHeight(saved.storiesCollapsed ? 0 : height, animate);
       reserveScroll();
+      showCompact(height > 0 && saved.storiesCollapsed);
       tray.style.opacity = "1";
       if (!saved.storiesCollapsed && height && !animate) {
         paintScroll(Math.max(0, viewport.scrollTop));
@@ -100,8 +112,16 @@ export function useChatListScroll(
 
     const settle = () => {
       window.clearTimeout(scrollTimer);
-      if (touching || !height || saved.storiesCollapsed) return;
+      if (touching || !height) return;
       const top = Math.max(0, viewport.scrollTop);
+      if (headerReveal) {
+        if (top > 1) return;
+        headerReveal = false;
+        if (saved.storiesCollapsed) reveal();
+        else haptic();
+        return;
+      }
+      if (saved.storiesCollapsed) return;
       if (top >= height - 1) {
         collapse(top);
       } else if (top > 0 && snapTarget === null) {
@@ -111,7 +131,7 @@ export function useChatListScroll(
     };
     const scheduleSettle = () => {
       window.clearTimeout(scrollTimer);
-      if (!touching && !saved.storiesCollapsed) scrollTimer = window.setTimeout(settle, SCROLL_IDLE);
+      if (!touching && (!saved.storiesCollapsed || headerReveal)) scrollTimer = window.setTimeout(settle, SCROLL_IDLE);
     };
     const onScroll = () => {
       const top = Math.max(0, viewport.scrollTop);
@@ -121,10 +141,25 @@ export function useChatListScroll(
       scheduleSettle();
     };
     const atTop = () => viewport.scrollTop <= 1;
+    expandFromHeader.current = () => {
+      if (!height || headerReveal || !compact) return;
+      window.clearTimeout(scrollTimer);
+      snapTarget = null;
+      if (atTop() && saved.storiesCollapsed) { reveal(); return; }
+      headerReveal = true;
+      viewport.scrollTo({ top: 0, behavior: reducedMotion.matches ? "instant" : "smooth" });
+      scheduleSettle();
+    };
+    const cancelHeaderReveal = () => {
+      if (!headerReveal) return;
+      headerReveal = false;
+      viewport.scrollTo({ top: viewport.scrollTop, behavior: "instant" });
+    };
 
     const onTouchStart = (event: TouchEvent) => {
       touching = true;
       window.clearTimeout(scrollTimer);
+      cancelHeaderReveal();
       if (snapTarget !== null) viewport.scrollTo({ top: viewport.scrollTop, behavior: "instant" });
       snapTarget = null;
       if (pull?.dragging) rest(true);
@@ -162,6 +197,7 @@ export function useChatListScroll(
     };
     const onWheel = (event: WheelEvent) => {
       if (event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+      cancelHeaderReveal();
       const now = performance.now();
       if (now - wheel.last > WHEEL_GAP) {
         wheel = { last: now, claimed: !!height && saved.storiesCollapsed && atTop() && event.deltaY < 0, committed: false, distance: 0 };
@@ -195,6 +231,7 @@ export function useChatListScroll(
     viewport.addEventListener("touchcancel", onTouchEnd, { passive: true });
     viewport.addEventListener("wheel", onWheel, { passive: false });
     return () => {
+      expandFromHeader.current = null;
       window.clearTimeout(scrollTimer);
       observer.disconnect();
       viewport.removeEventListener("scroll", onScroll);
@@ -209,5 +246,5 @@ export function useChatListScroll(
     };
   }, [containerRef, trayRef, contentRef, saved, userId]);
 
-  return canPullToRefresh;
+  return { canPullToRefresh, storiesCompact, expandStories };
 }

@@ -198,7 +198,8 @@ const ChatSidebar = ({
   const listRef = useRef<HTMLDivElement>(null);
   const storiesSlotRef = useRef<HTMLDivElement>(null);
   const storiesContentRef = useRef<HTMLDivElement>(null);
-  const canPullToRefresh = useChatListScroll(listRef, storiesSlotRef, storiesContentRef, savedListScroll, userId);
+  const [storiesPreviewTarget, setStoriesPreviewTarget] = useState<HTMLDivElement | null>(null);
+  const { canPullToRefresh, storiesCompact, expandStories } = useChatListScroll(listRef, storiesSlotRef, storiesContentRef, savedListScroll, userId);
   const { pull, refreshing } = usePullToRefresh(listRef, onRefresh, true, canPullToRefresh);
   const [searchQuery, setSearchQuery] = useState("");
   // Поиск по списку чатов (поле под шапкой): по названию и именам участников.
@@ -790,54 +791,60 @@ const ChatSidebar = ({
               <button type="button" onClick={() => setEditMode((v) => !v)} className="mint-pill mint-btn mint-ink">
                 {editMode ? t("Готово") : t("Изм.")}
               </button>
-              <button
-                type="button"
-                onClick={openAccountSwitcher}
-                className="inline-flex items-center gap-1.5 min-w-0 max-w-full px-2 py-1 rounded-full active:opacity-70"
-                aria-label={t("Сменить аккаунт")}
-                title={t("Сменить аккаунт")}
-              >
-                {accounts.length > 1 && currentUser && (
-                  <Identicon id={currentUser.id} avatarUrl={currentUser.avatar_url} className="w-6 h-6 shrink-0" />
-                )}
-                <span className="mint-title truncate">
-                  {accounts.length > 1 && currentUser?.username ? currentUser.username : t("Чаты")}
-                </span>
-                <ChevronDown className="w-3.5 h-3.5 mint-muted shrink-0" />
-              </button>
+              <div className="flex h-11 min-w-0 items-center">
+                <button
+                  type="button"
+                  onClick={openAccountSwitcher}
+                  className="inline-flex items-center gap-1.5 min-w-0 max-w-full px-2 py-1 rounded-full active:opacity-70"
+                  aria-label={t("Сменить аккаунт")}
+                  title={t("Сменить аккаунт")}
+                >
+                  {accounts.length > 1 && currentUser && (
+                    <Identicon id={currentUser.id} avatarUrl={currentUser.avatar_url} className="w-6 h-6 shrink-0" />
+                  )}
+                  <span className="mint-title truncate">
+                    {accounts.length > 1 && currentUser?.username ? currentUser.username : t("Чаты")}
+                  </span>
+                  <ChevronDown className="w-3.5 h-3.5 mint-muted shrink-0" />
+                </button>
+                <div ref={setStoriesPreviewTarget} className="shrink-0" />
+              </div>
             </>
           )}
           {!mint && (
             <>
-              <button
-                type="button"
-                onClick={openAccountSwitcher}
-                className="flex items-center gap-3 flex-1 min-w-0 text-left rounded-lg active:opacity-80"
-                title={t("Сменить аккаунт")}
-                aria-label={t("Сменить аккаунт")}
-              >
-                {/* Свой статус — аурой вокруг аватара, как у собеседников; «Скрыт» — без неё. */}
-                <Aura active={!!currentUser && !currentUser.hide_online} owner={currentUser} size={40}>
-                  <Identicon
-                    id={currentUser?.id || "?"}
-                    avatarUrl={currentUser?.avatar_url}
-                    className="ui-me-avatar w-10 h-10"
-                  />
-                </Aura>
-                <span className="min-w-0">
-                  <span className="flex items-center gap-1 text-h2 md:text-[15px]">
-                    <span className="truncate">{currentUser?.username || t("Загрузка…")}</span>
-                    <ChevronDown className="w-4 h-4 text-subtle shrink-0" />
+              <div className="flex min-w-0 flex-1 items-center">
+                <button
+                  type="button"
+                  onClick={openAccountSwitcher}
+                  className="flex items-center gap-3 min-w-0 text-left rounded-lg active:opacity-80"
+                  title={t("Сменить аккаунт")}
+                  aria-label={t("Сменить аккаунт")}
+                >
+                  {/* Свой статус — аурой вокруг аватара, как у собеседников; «Скрыт» — без неё. */}
+                  <Aura active={!!currentUser && !currentUser.hide_online} owner={currentUser} size={40}>
+                    <Identicon
+                      id={currentUser?.id || "?"}
+                      avatarUrl={currentUser?.avatar_url}
+                      className="ui-me-avatar w-10 h-10"
+                    />
+                  </Aura>
+                  <span className="min-w-0">
+                    <span className="flex items-center gap-1 text-h2 md:text-[15px]">
+                      <span className="truncate">{currentUser?.username || t("Загрузка…")}</span>
+                      <ChevronDown className="w-4 h-4 text-subtle shrink-0" />
+                    </span>
+                    {/* Вместо «В сети» — значение своей ауры; «Скрыт» остаётся подписью:
+                        ауры при нём нет, и без подписи было бы непонятно почему. */}
+                    {currentUser?.hide_online ? (
+                      <span className="ui-status-chip inline-block text-small text-subtle">{t("Скрыт")}</span>
+                    ) : currentUser?.aura_text ? (
+                      <span className="block text-small text-subtle truncate">{currentUser.aura_text}</span>
+                    ) : null}
                   </span>
-                  {/* Вместо «В сети» — значение своей ауры; «Скрыт» остаётся подписью:
-                      ауры при нём нет, и без подписи было бы непонятно почему. */}
-                  {currentUser?.hide_online ? (
-                    <span className="ui-status-chip inline-block text-small text-subtle">{t("Скрыт")}</span>
-                  ) : currentUser?.aura_text ? (
-                    <span className="block text-small text-subtle truncate">{currentUser.aura_text}</span>
-                  ) : null}
-                </span>
-              </button>
+                </button>
+                <div ref={setStoriesPreviewTarget} className="shrink-0" />
+              </div>
               <button
                 type="button"
                 onClick={() => openTranslator()}
@@ -1108,7 +1115,14 @@ const ChatSidebar = ({
         <div className={mint ? "ui-chat-list" : undefined} style={{ minHeight: "var(--story-scroll-travel, 0px)", paddingTop: mint ? `calc(${isMobileLayout ? "var(--player-h, 0px) + var(--call-h, 0px)" : "0px"} + var(--glass-h, 0px))` : isMobileLayout ? "calc(var(--player-h, 0px) + var(--call-h, 0px))" : "0px", transition: "padding-top 220ms cubic-bezier(0.32,0.72,0,1)" }}>
           <div ref={storiesSlotRef} className="overflow-hidden">
             <div ref={storiesContentRef}>
-              {currentUser?.allow_adult && <StoriesBar key={userId} userId={userId} premium={!!currentUser.is_premium} />}
+              {currentUser?.allow_adult && <StoriesBar
+                key={userId}
+                userId={userId}
+                premium={!!currentUser.is_premium}
+                previewTarget={storiesPreviewTarget}
+                compact={storiesCompact}
+                onExpand={expandStories}
+              />}
             </div>
           </div>
           {/* «Долгий ящик» — идеи разработчику; доступен всем, всегда первым. */}

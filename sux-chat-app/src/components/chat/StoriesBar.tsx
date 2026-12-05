@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { EyeOff, Loader2, Lock, Plus, X } from "lucide-react";
+import { EyeOff, Layers, Loader2, Lock, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, type StoryEdits, type StoryInfo } from "@/api/client";
 import Identicon from "@/components/Identicon";
@@ -15,6 +15,13 @@ const DEFAULT_LIFETIME = 24 * 60 * MINUTE;
 const STORY_TILE = "flex min-w-[62px] shrink-0 touch-manipulation flex-col items-center gap-1.5 rounded-xl text-[11px] font-medium leading-4 text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary active:[--story-press-scale:0.96]";
 const STORY_CIRCLE = "story-circle-motion relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full";
 type HiddenAuthor = { id: string; username: string };
+type StoriesBarProps = {
+  userId: string;
+  premium: boolean;
+  previewTarget: HTMLElement | null;
+  compact: boolean;
+  onExpand: () => void;
+};
 
 function readHidden(key: string): HiddenAuthor[] {
   try {
@@ -26,7 +33,7 @@ function readHidden(key: string): HiddenAuthor[] {
 }
 
 /** Истории видны над чатами. Несколько публикаций одного автора листаются подряд. */
-export default function StoriesBar({ userId, premium }: { userId: string; premium: boolean }) {
+export default function StoriesBar({ userId, premium, previewTarget, compact, onExpand }: StoriesBarProps) {
   const [stories, setStories] = useState<StoryInfo[]>([]);
   const [now, setNow] = useState(Date.now);
   const [activeStory, setActiveStory] = useState<string | null>(null);
@@ -91,6 +98,9 @@ export default function StoriesBar({ userId, premium }: { userId: string; premiu
     return [...byAuthor.values()];
   }, [visible]);
   const unread = useMemo(() => new Set(visible.filter((s) => !s.seen && s.author_id !== userId).map((s) => s.author_id)), [visible, userId]);
+  const previewAuthors = useMemo(() => [...authors]
+    .sort((a, b) => Number(unread.has(b.author_id)) - Number(unread.has(a.author_id)))
+    .slice(0, 3), [authors, unread]);
   const activeIndex = activeStory ? visible.findIndex((item) => item.id === activeStory) : -1;
   const updateHidden = (next: HiddenAuthor[]) => {
     setHidden(next);
@@ -187,6 +197,20 @@ export default function StoriesBar({ userId, premium }: { userId: string; premiu
         <span className="story-label-motion text-subtle">{t("Скрытые")}</span>
       </button>}
     </section>
+    {previewTarget && createPortal(
+      <div aria-hidden={!compact}
+        className={`overflow-hidden transition-[max-width,opacity,transform] duration-200 ease-out motion-reduce:transition-none ${compact ? "max-w-[64px] scale-100 opacity-100" : "pointer-events-none max-w-0 scale-75 opacity-0"}`}>
+        <button type="button" aria-label={t("Развернуть истории")} tabIndex={compact ? 0 : -1} onClick={onExpand}
+          className="flex h-11 min-w-11 w-max touch-manipulation items-center justify-center rounded-full px-1 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary active:opacity-70">
+          {previewAuthors.length ? <span aria-hidden className="flex -space-x-1">
+            {previewAuthors.map((author) => <span key={author.author_id}
+              className={`relative size-[21px] overflow-hidden rounded-full border bg-surface-3 ring-1 ring-background ${unread.has(author.author_id) ? "border-primary" : "border-border"}`}>
+              <Identicon id={author.author_id} avatarUrl={author.avatar_url || undefined}
+                className="size-full !rounded-full object-cover" />
+            </span>)}
+          </span> : <Layers size={18} aria-hidden className="text-muted-foreground" />}
+        </button>
+      </div>, previewTarget)}
     {menu && createPortal(
       <div className="fixed inset-0 z-[195] flex items-end justify-center bg-black/50 md:items-center"
         onPointerDown={(event) => { if (event.target === event.currentTarget) setMenu(null); }}

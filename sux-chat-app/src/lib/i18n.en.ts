@@ -1,5 +1,6 @@
 /** English. Keys are the Russian source strings. */
 const en: Record<string, string> = {
+  "Развернуть истории": "Expand stories",
   "История исчезнет через {time}": "Story expires in {time}",
   "{n} час|{n} часа|{n} часов": "{n} hour|{n} hours",
   "{n} минута|{n} минуты|{n} минут": "{n} minute|{n} minutes",
