@@ -19,7 +19,7 @@ def visible_stories(profile):
     contacts = ChatParticipant.objects.filter(
         chat__kind="direct", chat__participants=profile,
     ).exclude(user=profile).values("user_id")
-    blocked = Block.objects.filter(Q(blocker=profile) | Q(blocked=profile)).values("blocker_id", "blocked_id")
+    blocked = Block.objects.filter(Q(blocker=profile) | Q(blocked=profile)).values_list("blocker_id", "blocked_id")
     excluded = set()
     for blocker, blocked_id in blocked:
         excluded.add(blocked_id if blocker == profile.id else blocker)
