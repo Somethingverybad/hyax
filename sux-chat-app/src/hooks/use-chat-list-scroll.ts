@@ -14,9 +14,10 @@ type Gesture = {
   opening: boolean;
   dragging: boolean;
   distance: number;
+  scrolledChats: boolean;
 };
 
-/** Истории занимают место в списке, а жест меняет только высоту их строки. */
+/** Свайп сначала сворачивает истории, затем тем же движением прокручивает чаты. */
 export function useChatListScroll(
   containerRef: RefObject<HTMLElement>,
   trayRef: RefObject<HTMLElement>,
@@ -65,7 +66,7 @@ export function useChatListScroll(
       const point = event.touches[0];
       touch = {
         x: point.clientX, y: point.clientY, startHeight: tray.getBoundingClientRect().height,
-        opening: saved.storiesCollapsed, dragging: false, distance: 0,
+        opening: saved.storiesCollapsed, dragging: false, distance: 0, scrolledChats: false,
       };
     };
 
@@ -84,15 +85,28 @@ export function useChatListScroll(
       }
       if (event.cancelable) event.preventDefault();
       touch.distance = touch.opening ? dy : -dy;
-      paint(touch.startHeight + dy, false);
+      const remainingHeight = touch.startHeight + dy;
+      paint(remainingHeight, false);
+      if (!touch.opening && (remainingHeight <= 0 || touch.scrolledChats)) {
+        // Из движения пальца вычитаем высоту полоски. Чаты продолжают
+        // двигаться с той же скоростью, когда полоска полностью свернулась.
+        viewport.scrollTop = Math.max(0, -remainingHeight);
+        touch.scrolledChats = true;
+      }
     };
 
     const onTouchEnd = (event: TouchEvent) => {
       const finished = touch;
       touch = null;
       if (!finished?.dragging) return;
-      if (event.type === "touchend" && finished.distance >= Math.min(COMMIT_DISTANCE, height)) commit(finished.opening);
-      else rest(true);
+      if (event.type === "touchend" && finished.distance >= Math.min(COMMIT_DISTANCE, height)) {
+        commit(finished.opening);
+      } else if (finished.scrolledChats && viewport.scrollTop > 0) {
+        saved.storiesCollapsed = true;
+        rest(false);
+      } else {
+        rest(true);
+      }
     };
 
     const onWheel = (event: WheelEvent) => {
@@ -104,11 +118,16 @@ export function useChatListScroll(
       }
       wheel.last = now;
       if (!wheel.claimed || !event.cancelable) return;
+      if (wheel.committed && !wheel.opening) return;
       event.preventDefault();
       if (wheel.committed) return;
       wheel.distance += (wheel.opening ? -event.deltaY : event.deltaY) * (event.deltaMode ? 16 : 1);
       if (wheel.distance < COMMIT_DISTANCE) return;
       wheel.committed = true;
+      if (!wheel.opening && wheel.distance > height) {
+        paint(0, false);
+        viewport.scrollTop = wheel.distance - height;
+      }
       commit(wheel.opening);
     };
 
