@@ -4,6 +4,12 @@ import { directMediaUrl } from "@/api/client";
 
 /** Анимированный WebP рядом с видео: «….mp4» → «….mp4.webp» (chat/views.py: anim_webp). */
 const webpOf = (src: string) => src.replace(/\.mp4(\?.*)?$/i, ".mp4.webp$1");
+const preferredWebp = (src: string) => {
+  const webp = webpOf(src);
+  // Запрос картинки через CDN может висеть без onError, оставляя один кадр.
+  // Для компактной панели берём рабочий прямой адрес сразу.
+  return directMediaUrl(webp) ?? webp;
+};
 
 // Отказ в автозапуске пишем в журнал один раз: по нему в баг-репорте видно,
 // что видео у человека не запускаются (энергосбережение), а не сломаны.
@@ -31,8 +37,8 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
   const [playing, setPlaying] = useState(false);
   const [denied, setDenied] = useState(false);
   const [noWebp, setNoWebp] = useState(false);
-  const [webpSrc, setWebpSrc] = useState(() => webpOf(src));
-  useEffect(() => { setDenied(false); setNoWebp(false); setWebpSrc(webpOf(src)); }, [src]);
+  const [webpSrc, setWebpSrc] = useState(() => preferWebp ? preferredWebp(src) : webpOf(src));
+  useEffect(() => { setDenied(false); setNoWebp(false); setWebpSrc(preferWebp ? preferredWebp(src) : webpOf(src)); }, [src, preferWebp]);
   useEffect(() => {
     const el = box.current;
     if (!el || typeof IntersectionObserver === "undefined") { setVisible(true); return; }
@@ -42,7 +48,7 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
   }, []);
   useEffect(() => {
     const v = video.current;
-    if (!visible || !v || preferWebp) { setPlaying(false); return; }
+    if (!visible || !v || (preferWebp && !noWebp)) { setPlaying(false); return; }
     // iOS запускает автовоспроизведение только у беззвучного видео — и
     // проверяет атрибуты, а React ставит лишь свойства.
     v.muted = true;
@@ -60,25 +66,24 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
     };
     if (v.readyState >= 2) tryPlay(); else v.addEventListener("loadeddata", tryPlay, { once: true });
     return () => { alive = false; v.removeEventListener("loadeddata", tryPlay); };
-  }, [visible, src, denied, preferWebp]);
+  }, [visible, src, denied, preferWebp, noWebp]);
   const showWebp = (preferWebp || denied) && !noWebp;
   return (
     <span ref={box} className={className} style={{ display: "inline-block", overflow: "hidden", position: "relative" }} aria-label={alt}>
       {poster && <img src={poster} alt="" draggable={false} className="absolute inset-0 w-full h-full object-cover" style={{ objectFit: "inherit" }} />}
-      {/* В компактном списке всегда используем WebP. Если картинка не
-          загрузилась, остаётся кадр без загрузки исходного видео. */}
+      {/* В компактном списке сначала используем WebP, затем видео. */}
       {showWebp && visible && (
         <img src={webpSrc} alt="" draggable={false} onError={() => {
-          const direct = directMediaUrl(webpSrc);
-          if (direct && direct !== webpSrc) setWebpSrc(direct);
+          const alternate = directMediaUrl(webpSrc);
+          if (alternate && alternate !== webpSrc) setWebpSrc(alternate);
           else { setNoWebp(true); applog.warn(`loop webp: не загрузился ${webpSrc.split("/")[2] || "?"}`); }
         }}
           className="absolute inset-0 w-full h-full object-cover" style={{ objectFit: "inherit" }} />
       )}
-      {visible && !denied && !preferWebp && (
+      {visible && !denied && (!preferWebp || noWebp) && (
         <video
           ref={video}
-          src={src}
+          src={preferWebp ? directMediaUrl(src) ?? src : src}
           poster={poster}
           autoPlay
           loop={loop}

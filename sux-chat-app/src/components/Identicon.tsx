@@ -68,10 +68,15 @@ const Identicon = ({ id, avatarUrl, className = "w-10 h-10", preferAnimatedImage
   // Ждали загрузку — проявляем плавно; из памяти — сразу, без мигания.
   const waited = useRef(false);
   if (avatarUrl) {
+    const vid = animVideo(avatarUrl);
+    // В узкой панели анимация не должна ждать кадр из кэша: его CDN-запрос
+    // может зависнуть, хотя прямой WebP уже доступен.
+    if (vid && preferAnimatedImage) {
+      return <LoopVideo src={mediaUrl(vid)} poster={cached || undefined} preferWebp className={`ui-avatar ${className} rounded-md object-cover shrink-0 select-none`} />;
+    }
     // Пока картинка достаётся из кэша — скелетон того же размера.
     if (!cached) { waited.current = true; return <LoadingSkeleton className={`ui-avatar ${className} rounded-md shrink-0`} />; }
     // Видео-аватар (GIF или видео до 5 с): кадр из кэша, видео — пока на экране.
-    const vid = animVideo(avatarUrl);
     if (vid) {
       return <LoopVideo src={mediaUrl(vid)} poster={cached} preferWebp={preferAnimatedImage} className={`ui-avatar ${className} rounded-md object-cover shrink-0 select-none`} />;
     }
