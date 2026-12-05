@@ -307,10 +307,24 @@ export async function otaCheckNow(): Promise<OtaCheckResult> {
   if (desktop?.otaInfo) {
     const pending = await otaPending();
     if (pending) return { ok: true, pending, test: false };
-    const manifest = await fetchManifestAt(manifestUrl(""));
+    // В установщиках до 1.1.44 нет IPC для принудительной проверки OTA.
+    // app:// не может читать S3-манифест через fetch из-за CORS, поэтому
+    // используем уже встроенную в оболочку проверку установщика.
+    const legacy = desktop as DesktopOta & {
+      checkUpdate?: () => Promise<{ ok: boolean; version?: string | null }>;
+      appVersion?: () => Promise<string>;
+    };
+    if (!legacy.checkUpdate) return { ok: false, pending: false, test: false };
+    const result = await legacy.checkUpdate().catch(() => null);
+    const installed = await legacy.appVersion?.().catch(() => APP_VERSION) || APP_VERSION;
+    const latest = result?.version || installed;
+    const versionParts = (version: string) => version.split(".").map((part) => Number(part) || 0);
+    const currentParts = versionParts(installed);
+    const latestParts = versionParts(latest);
+    const needsDesktopUpdate = latestParts.some((part, index) => part > (currentParts[index] || 0)
+      && latestParts.slice(0, index).every((previous, i) => previous === (currentParts[i] || 0)));
     return {
-      ok: !!manifest, pending: false, test: false,
-      needsDesktopUpdate: !!manifest && manifest.build > (Number(APP_BUILD) || 0),
+      ok: !!result?.ok, pending: false, test: false, needsDesktopUpdate,
     };
   }
   const ok = await otaCheck(true);
