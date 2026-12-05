@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react-swc";
 import path from "path";
 import { componentTagger } from "lovable-tagger";
 import { execSync } from "child_process";
-import { readFileSync } from "fs";
+import { APP_VERSION } from "./src/lib/appVersion";
 
 // Номер сборки — число коммитов, то же, что versionCode у Android
 // (см. android/app/build.gradle) и поле build в манифесте загрузок. Одна цифра
@@ -35,8 +35,7 @@ export default defineConfig(({ mode }) => ({
     ({
       name: "hyax-build-info",
       generateBundle() {
-        const version = JSON.parse(readFileSync(path.resolve(__dirname, "package.json"), "utf8")).version;
-        this.emitFile({ type: "asset", fileName: "build.json", source: JSON.stringify({ version, build: Number(appBuild) || 0 }) });
+        this.emitFile({ type: "asset", fileName: "build.json", source: JSON.stringify({ version: APP_VERSION, build: Number(appBuild) || 0 }) });
       },
     } satisfies Plugin),
   ].filter(Boolean),
