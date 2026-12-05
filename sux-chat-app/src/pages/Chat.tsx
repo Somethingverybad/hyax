@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, memo, lazy, Suspense, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
+import { flushSync } from "react-dom";
 import { navAnim, NAV_ANIM_EVENT, NAV_STYLES, restFrame, UNDER_SHIFT, EDGE_PX, FEED_READY_EVENT, NAV_WAIT_MS, type NavAnim } from "@/lib/navAnim";
 import { ESC_BACK } from "@/lib/escape";
 import { appOnScreen, onScreenChange } from "@/lib/onScreen";
@@ -155,11 +156,15 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
     const drag = sidebarDrag.current;
     if (!panel || !drag || event.pointerId !== drag.pointerId) return;
     sidebarDrag.current = null;
-    if (event.type === "pointerup" && Math.abs(drag.startX - event.clientX) >= 2) {
-      saveSidebarWidth(limitSidebarWidth(panel, drag.startWidth + event.clientX - drag.startX));
-    }
+    // Сначала фиксируем итоговое состояние. Иначе удаление временной ширины
+    // возвращает старую ширину на один кадр и список заметно прыгает.
+    flushSync(() => {
+      if (event.type === "pointerup" && Math.abs(drag.startX - event.clientX) >= 2) {
+        saveSidebarWidth(limitSidebarWidth(panel, drag.startWidth + event.clientX - drag.startX));
+      }
+      setSidebarPreviewCollapsed(null);
+    });
     panel.style.removeProperty("--wyx-sidebar-drag-width");
-    setSidebarPreviewCollapsed(null);
   };
   const resizeSidebarWithKeyboard = (event: KeyboardEvent<HTMLDivElement>) => {
     const panel = sidebar.current;

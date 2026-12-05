@@ -57,6 +57,7 @@
     outline: 2px solid hsl(var(--primary));
     outline-offset: 2px;
   }
+  .wyx-quick-chats-inline > button:not(.wyx-quick-search) { overflow: visible; }
   .wyx-quick-unread {
     position: absolute;
     right: 0;

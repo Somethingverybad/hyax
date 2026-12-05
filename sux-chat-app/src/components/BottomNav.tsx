@@ -16,6 +16,7 @@ import { useRailPos } from "@/lib/railPos";
 import { setRailCallSlot } from "@/lib/railSlot";
 import { openAccountSwitcher, useAccounts } from "@/lib/accounts";
 import Identicon from "@/components/Identicon";
+import { Aura } from "@/components/Aura";
 
 /** Новые посты на Стене — бейдж на вкладке. Состояние кладёт Chat.tsx в кеш
  *  сессии и сообщает событием hyax:wall; при открытии Стены счётчик обнуляется. */
@@ -173,7 +174,11 @@ const prefetchTab = (to: string) => {
 const RAIL_ROUTES = new Set(["/chat", "/saved", "/wall", "/music", "/profile"]);
 
 type QuickChat = Pick<Chat, "id" | "kind" | "name" | "is_group" | "avatar_url"> & {
-  participants?: Pick<Profile, "id" | "username" | "avatar_url">[];
+  participants?: (Pick<Profile, "id" | "username" | "avatar_url"> & {
+    is_online?: boolean;
+    aura_color?: string | null;
+    aura_text?: string | null;
+  })[];
   unread_count?: number;
 };
 
@@ -197,7 +202,13 @@ export function QuickChats({ chats, userId, selectedId, onSelect, onSearch, comp
       return <button key={chat.id} type="button" title={name} aria-label={name}
         aria-current={selectedId === chat.id ? "true" : undefined}
         onClick={() => onSelect(chat.id, name, chat.kind)}>
-        <Identicon id={peer?.id || chat.id} avatarUrl={peer?.avatar_url || chat.avatar_url} className="size-full object-cover" />
+        {compact && peer ? (
+          <Aura active={!!peer.is_online} owner={peer} size={48} className="size-full">
+            <Identicon id={peer.id} avatarUrl={peer.avatar_url || chat.avatar_url} className="size-full object-cover" />
+          </Aura>
+        ) : (
+          <Identicon id={peer?.id || chat.id} avatarUrl={peer?.avatar_url || chat.avatar_url} className="size-full object-cover" />
+        )}
         {!!chat.unread_count && chat.id !== selectedId && <span className="wyx-quick-unread"
           aria-label={t("Непрочитанные")}>{chat.unread_count > 99 ? "99+" : chat.unread_count}</span>}
       </button>;
