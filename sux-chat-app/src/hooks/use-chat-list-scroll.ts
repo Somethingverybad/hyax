@@ -4,20 +4,13 @@ import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
 
 const GESTURE_SLOP = 6;
 const COMMIT_DISTANCE = 24;
+const SCROLL_IDLE = 160;
 const WHEEL_GAP = 180;
 
 type SavedScroll = { current: number; storiesCollapsed: boolean };
-type Gesture = {
-  x: number;
-  y: number;
-  startHeight: number;
-  opening: boolean;
-  dragging: boolean;
-  distance: number;
-  scrolledChats: boolean;
-};
+type Pull = { x: number; y: number; startHeight: number; dragging: boolean; distance: number };
 
-/** Свайп сначала сворачивает истории, затем тем же движением прокручивает чаты. */
+/** Сворачивание идёт нативной прокруткой, включая инерцию после свайпа. */
 export function useChatListScroll(
   containerRef: RefObject<HTMLElement>,
   trayRef: RefObject<HTMLElement>,
@@ -35,125 +28,164 @@ export function useChatListScroll(
     if (!viewport || !tray || !content) return;
 
     let height = content.offsetHeight;
-    let touch: Gesture | null = null;
-    let wheel = { last: -Infinity, opening: false, claimed: false, committed: false, distance: 0 };
+    let pull: Pull | null = null;
+    let touching = false;
+    let scrollTimer = 0;
+    let snapTarget: number | null = null;
+    let wheel = { last: -Infinity, claimed: false, committed: false, distance: 0 };
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
-    const paint = (value: number, animate: boolean) => {
-      const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      tray.style.transition = animate && !reduceMotion ? "height 200ms cubic-bezier(0.2, 0.7, 0.2, 1)" : "none";
+    const setHeight = (value: number, animate: boolean) => {
+      tray.style.transition = animate && !reducedMotion.matches ? "height 200ms cubic-bezier(0.2, 0.7, 0.2, 1)" : "none";
       tray.style.height = `${Math.max(0, Math.min(height, value))}px`;
     };
-
+    const reserveScroll = () => {
+      if (height && !saved.storiesCollapsed) {
+        // Даже у короткого списка должен быть ход на высоту полоски.
+        viewport.style.setProperty("--story-scroll-travel", `${viewport.clientHeight + height}px`);
+        viewport.style.overflowAnchor = "none";
+      } else {
+        viewport.style.removeProperty("--story-scroll-travel");
+        viewport.style.removeProperty("overflow-anchor");
+      }
+    };
+    const paint = (top: number) => {
+      // При уходе под стеклянную шапку край плавно исчезает.
+      const opacity = height && !saved.storiesCollapsed ? Math.max(0, Math.min(1, (height - top) / Math.min(height, 32))) : 1;
+      tray.style.opacity = String(opacity);
+    };
     const rest = (animate: boolean) => {
       pullAllowed.current = !height || !saved.storiesCollapsed;
       tray.toggleAttribute("inert", saved.storiesCollapsed && height > 0);
-      paint(saved.storiesCollapsed ? 0 : height, animate);
+      setHeight(saved.storiesCollapsed ? 0 : height, animate);
+      reserveScroll();
+      paint(viewport.scrollTop);
     };
-
-    const commit = (opening: boolean) => {
-      saved.storiesCollapsed = !opening;
-      rest(true);
+    const haptic = () => {
       if (Capacitor.isNativePlatform()) void Haptics.impact({ style: ImpactStyle.Light }).catch(() => {});
     };
+    const collapse = (top: number) => {
+      const remaining = Math.max(0, top - height);
+      saved.storiesCollapsed = true;
+      snapTarget = null;
+      // Полоска уже за краем списка. Убираем её высоту и вычитаем ровно
+      // столько же из scrollTop за один кадр, не сдвигая строки чатов.
+      rest(false);
+      viewport.scrollTop = remaining;
+      saved.current = viewport.scrollTop;
+      haptic();
+    };
+    const reveal = () => {
+      saved.storiesCollapsed = false;
+      rest(true);
+      haptic();
+    };
 
-    const onScroll = () => { saved.current = Math.max(0, viewport.scrollTop); };
+    const settle = () => {
+      window.clearTimeout(scrollTimer);
+      if (touching || !height || saved.storiesCollapsed) return;
+      const top = Math.max(0, viewport.scrollTop);
+      if (top >= height - 1) {
+        collapse(top);
+      } else if (top > 0 && snapTarget === null) {
+        snapTarget = top >= Math.min(COMMIT_DISTANCE, height / 2) ? height : 0;
+        viewport.scrollTo({ top: snapTarget, behavior: reducedMotion.matches ? "instant" : "smooth" });
+      }
+    };
+    const scheduleSettle = () => {
+      window.clearTimeout(scrollTimer);
+      if (!touching && !saved.storiesCollapsed) scrollTimer = window.setTimeout(settle, SCROLL_IDLE);
+    };
+    const onScroll = () => {
+      const top = Math.max(0, viewport.scrollTop);
+      saved.current = saved.storiesCollapsed ? top : Math.max(0, top - height);
+      if (snapTarget !== null && Math.abs(top - snapTarget) < 1) snapTarget = null;
+      paint(top);
+      scheduleSettle();
+    };
     const atTop = () => viewport.scrollTop <= 1;
 
     const onTouchStart = (event: TouchEvent) => {
-      if (touch?.dragging) rest(true);
-      touch = null;
-      if (!height || !atTop() || event.touches.length !== 1) return;
-      const point = event.touches[0];
-      touch = {
-        x: point.clientX, y: point.clientY, startHeight: tray.getBoundingClientRect().height,
-        opening: saved.storiesCollapsed, dragging: false, distance: 0, scrolledChats: false,
-      };
+      touching = true;
+      window.clearTimeout(scrollTimer);
+      if (snapTarget !== null) viewport.scrollTo({ top: viewport.scrollTop, behavior: "instant" });
+      snapTarget = null;
+      if (pull?.dragging) rest(true);
+      pull = null;
+      if (!saved.storiesCollapsed && height && viewport.scrollTop >= height) collapse(viewport.scrollTop);
+      if (!height || !saved.storiesCollapsed || !atTop() || event.touches.length !== 1) return;
+      const { clientX: x, clientY: y } = event.touches[0];
+      pull = { x, y, startHeight: tray.getBoundingClientRect().height, dragging: false, distance: 0 };
     };
-
     const onTouchMove = (event: TouchEvent) => {
-      if (!touch || event.touches.length !== 1) return;
+      if (!pull || event.touches.length !== 1) return;
       const point = event.touches[0];
-      const dx = point.clientX - touch.x;
-      const dy = point.clientY - touch.y;
-      if (!touch.dragging) {
+      const dx = point.clientX - pull.x;
+      const dy = point.clientY - pull.y;
+      if (!pull.dragging) {
         if (Math.max(Math.abs(dx), Math.abs(dy)) < GESTURE_SLOP) return;
-        if (Math.abs(dx) >= Math.abs(dy) || (touch.opening ? dy < 0 : dy > 0) || !event.cancelable) {
-          touch = null;
-          return;
-        }
-        touch.dragging = true;
+        if (Math.abs(dx) >= Math.abs(dy) || dy < 0 || !event.cancelable) { pull = null; return; }
+        pull.dragging = true;
       }
       if (event.cancelable) event.preventDefault();
-      touch.distance = touch.opening ? dy : -dy;
-      const remainingHeight = touch.startHeight + dy;
-      paint(remainingHeight, false);
-      if (!touch.opening && (remainingHeight <= 0 || touch.scrolledChats)) {
-        // Из движения пальца вычитаем высоту полоски. Чаты продолжают
-        // двигаться с той же скоростью, когда полоска полностью свернулась.
-        viewport.scrollTop = Math.max(0, -remainingHeight);
-        touch.scrolledChats = true;
-      }
+      pull.distance = dy;
+      setHeight(pull.startHeight + dy, false);
     };
-
     const onTouchEnd = (event: TouchEvent) => {
-      const finished = touch;
-      touch = null;
-      if (!finished?.dragging) return;
-      if (event.type === "touchend" && finished.distance >= Math.min(COMMIT_DISTANCE, height)) {
-        commit(finished.opening);
-      } else if (finished.scrolledChats && viewport.scrollTop > 0) {
-        saved.storiesCollapsed = true;
-        rest(false);
-      } else {
-        rest(true);
+      touching = event.touches.length > 0;
+      const finished = pull;
+      pull = null;
+      if (finished?.dragging) {
+        if (event.type === "touchend" && finished.distance >= Math.min(COMMIT_DISTANCE, height)) reveal();
+        else rest(true);
       }
+      scheduleSettle();
     };
-
     const onWheel = (event: WheelEvent) => {
       if (event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
       const now = performance.now();
       if (now - wheel.last > WHEEL_GAP) {
-        const opening = saved.storiesCollapsed;
-        wheel = { last: now, opening, claimed: !!height && atTop() && (opening ? event.deltaY < 0 : event.deltaY > 0), committed: false, distance: 0 };
+        wheel = { last: now, claimed: !!height && saved.storiesCollapsed && atTop() && event.deltaY < 0, committed: false, distance: 0 };
       }
       wheel.last = now;
       if (!wheel.claimed || !event.cancelable) return;
-      if (wheel.committed && !wheel.opening) return;
       event.preventDefault();
       if (wheel.committed) return;
-      wheel.distance += (wheel.opening ? -event.deltaY : event.deltaY) * (event.deltaMode ? 16 : 1);
+      wheel.distance += -event.deltaY * (event.deltaMode ? 16 : 1);
       if (wheel.distance < COMMIT_DISTANCE) return;
       wheel.committed = true;
-      if (!wheel.opening && wheel.distance > height) {
-        paint(0, false);
-        viewport.scrollTop = wheel.distance - height;
-      }
-      commit(wheel.opening);
+      reveal();
     };
 
     rest(false);
-    viewport.scrollTop = saved.current;
+    viewport.scrollTop = saved.current + (!saved.storiesCollapsed && saved.current > 0 ? height : 0);
     const observer = new ResizeObserver(() => {
       const next = content.offsetHeight;
-      if (next === height) return;
+      if (next === height) { reserveScroll(); return; }
       height = next;
-      if (!touch?.dragging) rest(false);
+      if (!pull?.dragging) rest(false);
     });
     observer.observe(content);
+    observer.observe(viewport);
     viewport.addEventListener("scroll", onScroll, { passive: true });
+    viewport.addEventListener("scrollend", settle);
     viewport.addEventListener("touchstart", onTouchStart, { passive: true });
     viewport.addEventListener("touchmove", onTouchMove, { passive: false });
     viewport.addEventListener("touchend", onTouchEnd, { passive: true });
     viewport.addEventListener("touchcancel", onTouchEnd, { passive: true });
     viewport.addEventListener("wheel", onWheel, { passive: false });
     return () => {
+      window.clearTimeout(scrollTimer);
       observer.disconnect();
       viewport.removeEventListener("scroll", onScroll);
+      viewport.removeEventListener("scrollend", settle);
       viewport.removeEventListener("touchstart", onTouchStart);
       viewport.removeEventListener("touchmove", onTouchMove);
       viewport.removeEventListener("touchend", onTouchEnd);
       viewport.removeEventListener("touchcancel", onTouchEnd);
       viewport.removeEventListener("wheel", onWheel);
+      viewport.style.removeProperty("--story-scroll-travel");
+      viewport.style.removeProperty("overflow-anchor");
     };
   }, [containerRef, trayRef, contentRef, saved, userId]);
 
