@@ -177,12 +177,12 @@
 .mint-row-value { font-size: 12.7px; color: var(--mint-muted); }
 
 /* Поле ввода: [стикеры] [поле со скрепкой внутри] [микрофон] — порядок макета. */
-.mint-compose { gap: 8px; }
+.mint-compose { gap: 7px; }
 .mint-compose > * { order: 3; }
 .mint-compose > .mint-stk { order: 0; }
 .mint-compose > .mint-field-wrap { order: 1; }
-.mint-compose > .mint-attach-wrap { order: 2; margin-left: -64px; margin-right: 8px; margin-bottom: 1px; z-index: 5; }
-.mint-compose :not(.mint-attach-wrap) > :is(.ui-compose-btn, .ui-compose-send) { width: 40px !important; height: 40px !important; border-radius: 999px !important; }
+.mint-compose > .mint-attach-wrap { order: 2; margin-left: -61px; margin-right: 7px; margin-bottom: 0; z-index: 5; }
+.mint-compose :not(.mint-attach-wrap) > :is(.ui-compose-btn, .ui-compose-send) { width: 39px !important; height: 39px !important; border-radius: 999px !important; }
 .mint-compose :not(.mint-attach-wrap) > .ui-compose-btn:not(.bg-foreground) {
   background: var(--mint-surface) !important; color: var(--mint-ink) !important;
   border: var(--mint-border) !important; box-shadow: var(--mint-shadow) !important;
@@ -195,13 +195,13 @@
 .mint-compose .mint-attach-wrap > button {
   /* Как в макете: правый сегмент самой таблетки — во всю её высоту, прижат
      к краю, скругление по форме таблетки. */
-  width: 55px; height: 38px; border-radius: 19px;
+  width: 54px; height: 39px; border-radius: 19.5px;
   background: var(--mint-tint) !important; color: var(--mint-ink);
   border: 0 !important; box-shadow: none !important;
 }
 [data-base="dark"] .mint-compose .mint-attach-wrap > button { background: hsl(var(--accent) / 0.1) !important; }
 .mint-compose .ui-compose-field {
-  display: block; min-height: 40px; height: 40px; border-radius: 20px !important; padding: 7px 66px 7px 16px !important;
+  display: block; min-height: 39px; height: 39px; border-radius: 19.5px !important; padding: 7px 64px 7px 16px !important;
   font-size: 16px; line-height: 24px; box-sizing: border-box;
   border: var(--mint-border) !important; box-shadow: var(--mint-shadow) !important;
 }

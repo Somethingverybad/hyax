@@ -125,6 +125,9 @@ def _loop():
         try:
             close_old_connections()
             deliver_due()
+            from .premium_notifications import deliver_due_reminders, deliver_pending_purchase_notifications
+            deliver_pending_purchase_notifications()
+            deliver_due_reminders()
         except Exception:
             logger.exception("отложенные: цикл")
         finally:

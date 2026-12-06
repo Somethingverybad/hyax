@@ -43,6 +43,7 @@ import { useMint, MintIcon } from "@/themes/mint";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useGlassHeight } from "@/themes/mint/glass";
 import SavedGallery, { pluralPhotos } from "@/components/SavedGallery";
+import "./ProfilePremiumTeaser.css";
 
 export interface Profile {
   id: string;
@@ -465,6 +466,13 @@ const ProfilePage = () => {
             {t("Поделиться профилем")}
           </button>
 
+          <button type="button" className="premium-teaser shrink-0" onClick={() => navigate("/profile/premium")}
+            aria-label={t("WYX Premium — тарифы и оформление подписки")}>
+            <span className="premium-teaser-icon"><Sparkles size={21} strokeWidth={1.8} /></span>
+            <span className="premium-teaser-copy"><strong>WYX Premium</strong><small>{hasPremiumProfile(profile) ? t("Подписка активна — можно продлить") : t("Откройте больше возможностей")}</small></span>
+            <span className="premium-teaser-arrow" aria-hidden="true">›</span>
+          </button>
+
           {!mintDesktop && vibeCard}
           {!mintDesktop && petCard}
 
@@ -511,15 +519,6 @@ const ProfilePage = () => {
           {mintDesktop && vibeCard}
           {mintDesktop && petCard}
           {mintDesktop && <SettingsCard>{profileExtras}</SettingsCard>}
-
-          <SettingsCard>
-            <SettingsRow
-              icon={Sparkles}
-              label={t("WYX Premium")}
-              hint={hasPremiumProfile(profile) ? t("Подписка активна — можно продлить") : t("Тарифы и оформление подписки")}
-              onClick={() => navigate("/profile/premium")}
-            />
-          </SettingsCard>
 
           <SettingsCard>
             {accounts.length > 1 && accounts.map((acc) => {

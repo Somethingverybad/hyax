@@ -5441,6 +5441,55 @@ class PremiumTests(TestCase):
             self.assertTrue(is_admin_profile(self.admin))
             self.assertTrue(is_premium_profile(self.admin))
 
+    def test_one_time_checkout_bot_and_reminder(self):
+        from unittest import mock
+        from datetime import timedelta
+        from chat.models import Chat, Message, PremiumOrder
+        from chat.premium_notifications import premium_bot, deliver_purchase_notification, deliver_due_reminders
+
+        Chat.objects.create(kind="channel", username="WYX_official", avatar_url="/media/wyx.png")
+        with mock.patch.dict(os.environ, self.env), mock.patch("chat.premium._create_lava_invoice", return_value={
+            "id": "one-time-1", "paymentUrl": "https://pay.lava.top/one-time-1",
+        }) as invoice:
+            checkout = self.client.post("/api/premium/checkout/", {
+                "username": self.p.username, "email": "prem@example.com",
+                "periodicity": "ONE_TIME", "currency": "RUB",
+            }, format="json")
+            self.assertEqual(checkout.status_code, 201)
+            self.assertEqual(invoice.call_args.kwargs["offer_id"], "6cc415b1-bc64-4010-803a-3a2dea57417d")
+            with mock.patch("chat.views._notify_new_message"):
+                paid = self.client.post("/api/premium/lava/webhook/", {
+                    "eventType": "payment.success", "contractId": "one-time-1",
+                    "product": {"id": "87d1503b-598f-431b-842d-c64a11ab9665"},
+                    "amount": 149, "currency": "RUB",
+                }, format="json", HTTP_X_API_KEY="test-webhook-secret")
+                self.assertEqual(paid.status_code, 200)
+                order = PremiumOrder.objects.get(contract_id="one-time-1")
+                self.assertEqual(order.periodicity, "ONE_TIME")
+                self.assertTrue(deliver_purchase_notification(order.pk))
+                self.assertFalse(deliver_purchase_notification(order.pk))
+                self.assertEqual(premium_bot().avatar_url, "/media/wyx.png")
+                self.assertEqual(Message.objects.filter(sender=premium_bot()).count(), 1)
+                self.assertEqual(deliver_due_reminders(), 0)
+                due = timezone.now() + timedelta(days=2, hours=12)
+                PremiumOrder.objects.filter(pk=order.pk).update(entitlement_until=due)
+                type(self.p).objects.filter(pk=self.p.pk).update(premium_until=due)
+                self.assertEqual(deliver_due_reminders(), 1)
+                self.assertEqual(deliver_due_reminders(), 0)
+                self.assertEqual(Message.objects.filter(sender=premium_bot()).count(), 2)
+
+    def test_direct_one_time_product_identified_without_checkout(self):
+        from unittest import mock
+        from chat.models import PremiumOrder
+        with mock.patch.dict(os.environ, self.env):
+            result = self.client.post("/api/premium/lava/webhook/", {
+                "eventType": "payment.success", "contractId": "direct-once-1",
+                "buyer": {"email": "prem@example.com"}, "amount": 149,
+                "product": {"id": "87d1503b-598f-431b-842d-c64a11ab9665"},
+            }, format="json", HTTP_X_API_KEY="test-webhook-secret")
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(PremiumOrder.objects.get(contract_id="direct-once-1").periodicity, "ONE_TIME")
+
 
 @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
 class CollectibleCardTests(TestCase):

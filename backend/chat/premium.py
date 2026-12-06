@@ -38,15 +38,19 @@ from rest_framework.views import APIView
 
 from .models import PremiumOrder, Profile
 from .serializers import is_premium_profile
+from .premium_notifications import deliver_purchase_notification
 
 logger = logging.getLogger(__name__)
 
 LAVA_GATE = "https://gate.lava.top"
+ONE_TIME_PRODUCT_ID = "87d1503b-598f-431b-842d-c64a11ab9665"
+ONE_TIME_OFFER_ID = "6cc415b1-bc64-4010-803a-3a2dea57417d"
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 CURRENCIES = ("RUB", "USD", "EUR")
 
 # Небольшой запас в 1–2 дня, чтобы при автопродлении не возникало «дыр».
 PERIOD_DAYS: dict[str, int] = {
+    "ONE_TIME": 31,
     "MONTHLY": 31,
     "PERIOD_90_DAYS": 92,
     "PERIOD_180_DAYS": 183,
@@ -54,6 +58,7 @@ PERIOD_DAYS: dict[str, int] = {
 }
 
 PLANS = [
+    {"periodicity": "ONE_TIME", "months": 1, "rub": 149, "badge": "Без автопродления"},
     {"periodicity": "MONTHLY", "months": 1, "rub": 149, "badge": ""},
     {"periodicity": "PERIOD_90_DAYS", "months": 3, "rub": 400, "badge": "-11%"},
     {"periodicity": "PERIOD_180_DAYS", "months": 6, "rub": 600, "badge": "-33%"},
@@ -61,6 +66,7 @@ PLANS = [
 ]
 
 PERIOD_ALIASES: dict[str, str] = {
+    "ONE_TIME": "ONE_TIME",
     "MONTHLY": "MONTHLY",
     "MONTH": "MONTHLY",
     "1M": "MONTHLY",
@@ -219,7 +225,7 @@ class PremiumPlansView(APIView):
     def get(self, request):
         product_id = _env("LAVA_PREMIUM_PRODUCT_ID")
         offer_id = _env("LAVA_PREMIUM_OFFER_ID")
-        enabled = bool(_env("LAVA_API_KEY") and offer_id)
+        enabled = bool(_env("LAVA_API_KEY") and (offer_id or ONE_TIME_OFFER_ID))
         direct_url = f"https://app.lava.top/products/{product_id}/{offer_id}" if (product_id and offer_id) else ""
         return Response({
             "enabled": enabled,
@@ -281,7 +287,7 @@ class PremiumCheckoutView(APIView):
         if not profile:
             return Response({"error": "Укажите существующий ник или логин WYX"}, status=404)
 
-        offer_id = _env("LAVA_PREMIUM_OFFER_ID")
+        offer_id = ONE_TIME_OFFER_ID if periodicity == "ONE_TIME" else _env("LAVA_PREMIUM_OFFER_ID")
         if not offer_id or not _env("LAVA_API_KEY"):
             return Response({"error": "Оплата временно недоступна"}, status=503)
 
@@ -367,6 +373,8 @@ class LavaWebhookView(APIView):
         currency = str(data.get("currency") or "RUB").strip().upper()[:8]
         amount = _to_decimal(data.get("amount"))
         raw_periodicity = data.get("periodicity")
+        product = data.get("product") if isinstance(data.get("product"), dict) else {}
+        direct_one_time = str(product.get("id") or data.get("productId") or "") == ONE_TIME_PRODUCT_ID
 
         logger.info(
             "lava webhook: event=%s contract=%s parent=%s amount=%s %s",
@@ -398,13 +406,13 @@ class LavaWebhookView(APIView):
                     .first()
                 )
                 if profile:
-                    periodicity = _infer_periodicity(raw_periodicity, None, amount, currency)
+                    periodicity = "ONE_TIME" if direct_one_time else _infer_periodicity(raw_periodicity, None, amount, currency)
                     order = PremiumOrder.objects.create(
                         profile=profile,
                         provider="lava",
                         contract_id=contract_id,
                         parent_contract_id=parent_id,
-                        offer_id=_env("LAVA_PREMIUM_OFFER_ID"),
+                        offer_id=ONE_TIME_OFFER_ID if periodicity == "ONE_TIME" else _env("LAVA_PREMIUM_OFFER_ID"),
                         periodicity=periodicity,
                         currency=currency,
                         amount=amount,
@@ -427,7 +435,7 @@ class LavaWebhookView(APIView):
                 if event_key in applied:
                     return Response({"ok": True, "duplicate": True})
 
-                periodicity = _infer_periodicity(raw_periodicity, order.periodicity, amount or order.amount, currency or order.currency)
+                periodicity = "ONE_TIME" if direct_one_time else _infer_periodicity(raw_periodicity, order.periodicity, amount or order.amount, currency or order.currency)
                 days = PERIOD_DAYS.get(periodicity, 31)
 
                 profile = Profile.objects.select_for_update().select_related("user").get(pk=order.profile_id)
@@ -450,11 +458,15 @@ class LavaWebhookView(APIView):
                 if buyer_email and not order.buyer_email:
                     order.buyer_email = buyer_email
                 order.paid_at = now
+                order.entitlement_until = profile.premium_until
+                order.purchase_notified_at = None
+                order.reminder_sent_at = None
                 order.last_event = event_type[:64]
                 order.raw_webhook = data
                 order.save()
 
                 transaction.on_commit(lambda p=profile: _notify_premium_change(p))
+                transaction.on_commit(lambda oid=order.pk: deliver_purchase_notification(oid))
                 logger.info(
                     "lava webhook: activated premium for %s until %s (%s)",
                     profile.username, profile.premium_until.isoformat(), periodicity,
