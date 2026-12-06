@@ -139,27 +139,44 @@ export function Aura({
   }, []);
   const staticAura = !getSetting("aura_anim");
 
-  // Ауры-подарки повторяют форму аватара: замеряем его скругление.
+  // Ауры-подарки повторяют форму и размер аватара: замеряем скругление и
+  // ширину. Размер из пропса бывает примерным (в свёрнутом списке кнопка
+  // тянется clamp(40px, 5vw, 52px)) — тогда огонь съезжал влево.
   const wrap = useRef<HTMLSpanElement>(null);
   const [ratio, setRatio] = useState(0.5);
+  const [measured, setMeasured] = useState<number>();
   const gift = active && kind !== "classic";
+  const findAvatar = () => wrap.current?.querySelector<HTMLElement>(":scope > :not(.aura-flame) .ui-avatar, :scope > .ui-avatar, :scope > :not(.aura-flame)");
+  const measure = (avatar: HTMLElement) => {
+    const width = avatar.offsetWidth;
+    if (!width) return;
+    const radius = getComputedStyle(avatar).borderTopLeftRadius;
+    const px = radius.endsWith("%") ? parseFloat(radius) / 100 * width : parseFloat(radius);
+    const next = Number.isFinite(px) ? Math.min(0.5, px / width) : 0.5;
+    setRatio((prev) => Math.abs(prev - next) < 0.01 ? prev : next);
+    setMeasured((prev) => prev !== undefined && Math.abs(prev - width) < 0.5 ? prev : width);
+  };
   useLayoutEffect(() => {
     if (!gift) return;
-    const avatar = wrap.current?.querySelector<HTMLElement>(":scope > :not(.aura-flame) .ui-avatar, :scope > .ui-avatar, :scope > :not(.aura-flame)");
-    if (!avatar || !avatar.offsetWidth) return;
-    const radius = getComputedStyle(avatar).borderTopLeftRadius;
-    const px = radius.endsWith("%") ? parseFloat(radius) / 100 * avatar.offsetWidth : parseFloat(radius);
-    const next = Number.isFinite(px) ? Math.min(0.5, px / avatar.offsetWidth) : 0.5;
-    setRatio((prev) => Math.abs(prev - next) < 0.01 ? prev : next);
+    const avatar = findAvatar();
+    if (avatar) measure(avatar);
   });
+  useEffect(() => {
+    const avatar = gift ? findAvatar() : undefined;
+    if (!avatar || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => measure(avatar));
+    observer.observe(avatar);
+    return () => observer.disconnect();
+  }, [gift, children]);
   const shape = shapeOf(ratio);
-  if (gift) Object.assign(style, { "--r": ratio.toFixed(3) });
+  const giftSize = gift && measured ? measured : size;
+  if (gift) Object.assign(style, { "--r": ratio.toFixed(3), "--s": `${giftSize}px` });
 
   const body = (
-    <span ref={wrap} className={`aura-wrap aura-${kind} ${kind === "pixel_fire" && size < 45 ? "pf-sm " : ""}${gift && shape !== "round" ? `av-${shape} ` : ""}${staticAura ? "aura-static " : ""}${className}`} style={style}>
+    <span ref={wrap} className={`aura-wrap aura-${kind} ${kind === "pixel_fire" && giftSize < 45 ? "pf-sm " : ""}${gift && shape !== "round" ? `av-${shape} ` : ""}${staticAura ? "aura-static " : ""}${className}`} style={style}>
       {active && (
         <span className="aura-flame" aria-hidden>
-          <AuraLayers style={kind} size={size} ratio={ratio} />
+          <AuraLayers style={kind} size={giftSize} ratio={ratio} />
         </span>
       )}
       {children}
