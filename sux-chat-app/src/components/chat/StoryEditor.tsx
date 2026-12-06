@@ -649,7 +649,8 @@ export default function StoryEditor({ file, channels, onClose, onPublish, busy, 
         <div className="grid min-h-0 flex-1 place-items-center px-6" onClick={(event) => { if (event.target === event.currentTarget) finishText(); }}>
           <input autoFocus aria-label={t("Текст истории")} value={text} onChange={(event) => setText(event.target.value)} maxLength={90}
             className="w-full bg-transparent text-center font-bold caret-white outline-none placeholder:text-white/45"
-            style={{ color, fontSize: Math.max(18, textSize * textScale), textShadow: "0 2px 9px rgba(0,0,0,0.8)" }}
+            // Пока пусто — подсказка мельче, иначе на крупном размере не влезает в ширину.
+            style={{ color, fontSize: text ? Math.max(18, textSize * textScale) : Math.min(22, Math.max(18, textSize * textScale)), textShadow: "0 2px 9px rgba(0,0,0,0.8)" }}
             placeholder={t("Напишите что-нибудь")} enterKeyHint="done" />
         </div>
         <div className="pb-[max(12px,var(--kb-sab,var(--sab)))] pt-2">{palette}</div>
