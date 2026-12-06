@@ -653,7 +653,10 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
   // При открытии чата помечаем его прочитанным на сервере и гасим бейдж.
   useEffect(() => {
     if (!selectedChatId || !screenActive) return;
-    api.markChatAsRead(selectedChatId).catch(() => {});
+    const rowAtOpen = chatsRef.current.find((c) => c.id === selectedChatId);
+    if (!rowAtOpen || (rowAtOpen.unread_count || 0) > 0 || rowAtOpen.unread_mention) {
+      api.markChatAsRead(selectedChatId).catch(() => {});
+    }
     // Его уведомления на экране телефона больше не нужны.
     dismissChatNotifications([selectedChatId]);
     setChats((prev) =>

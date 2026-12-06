@@ -199,42 +199,80 @@ const PrefetchScreens = () => {
   return null;
 };
 
-/** На компьютере экран чатов остаётся смонтированным при переходе в «Музыку»
- *  или «Настройки» — возврат в чаты мгновенный, без пересборки сайдбара и ленты. */
-const DesktopChatHost = () => {
+/** На компьютере основные вкладки (чаты, музыка, профиль) остаются смонтированными
+ *  после первого открытия — переключение происходит мгновенно без пересборки DOM
+ *  и повторных пачек сетевых запросов. */
+const DesktopTabHosts = () => {
   const isMobile = useIsMobile();
   const location = useLocation();
   const isChatTab = CHAT_TABS.has(location.pathname);
-  const [mounted, setMounted] = useState(false);
-  const [lastTab, setLastTab] = useState<string>("/chat");
+  const isMusicTab = location.pathname === "/music";
+  const isProfileTab = location.pathname === "/profile";
+  const [chatMounted, setChatMounted] = useState(false);
+  const [musicMounted, setMusicMounted] = useState(false);
+  const [profileMounted, setProfileMounted] = useState(false);
+  const [lastChatTab, setLastChatTab] = useState<string>("/chat");
 
   useEffect(() => {
-    if (isMobile !== false) { setMounted(false); return; }
-    if (location.pathname === "/auth" || location.pathname === "/onboarding") { setMounted(false); return; }
-    if (isChatTab) {
-      setMounted(true);
-      setLastTab(location.pathname);
+    if (isMobile !== false || location.pathname === "/auth" || location.pathname === "/onboarding") {
+      setChatMounted(false);
+      setMusicMounted(false);
+      setProfileMounted(false);
+      return;
     }
-  }, [isMobile, isChatTab, location.pathname]);
+    if (isChatTab) { setChatMounted(true); setLastChatTab(location.pathname); }
+    if (isMusicTab) setMusicMounted(true);
+    if (isProfileTab) setProfileMounted(true);
+  }, [isMobile, isChatTab, isMusicTab, isProfileTab, location.pathname]);
 
-  if (isMobile !== false || !mounted) return null;
-  const activeTab = isChatTab ? location.pathname : lastTab;
+  if (isMobile !== false) return null;
+  const activeChatTab = isChatTab ? location.pathname : lastChatTab;
+  const layerProps = (active: boolean) => ({
+    className: active ? "absolute inset-0 h-full z-10" : "absolute inset-0 h-full invisible pointer-events-none",
+    "aria-hidden": !active,
+    ...(active ? {} : { inert: "" as unknown as boolean }),
+  });
+
   return (
-    <div
-      className={isChatTab ? "absolute inset-0 h-full z-10" : "absolute inset-0 h-full invisible pointer-events-none"}
-      aria-hidden={!isChatTab}
-      {...(isChatTab ? {} : { inert: "" as unknown as boolean })}
-    >
-      <Chat savedMode={activeTab === "/saved"} wallMode={activeTab === "/wall"} screenActive={isChatTab} />
-    </div>
+    <>
+      {chatMounted && (
+        <div {...layerProps(isChatTab)}>
+          <Chat savedMode={activeChatTab === "/saved"} wallMode={activeChatTab === "/wall"} screenActive={isChatTab} />
+        </div>
+      )}
+      {musicMounted && (
+        <div {...layerProps(isMusicTab)}>
+          <Suspense fallback={null}><Music /></Suspense>
+        </div>
+      )}
+      {profileMounted && (
+        <div {...layerProps(isProfileTab)}>
+          <div className="settings-frame h-full">
+            <Suspense fallback={null}><ProfilePage /></Suspense>
+          </div>
+        </div>
+      )}
+    </>
   );
 };
 
 const ChatRoute = ({ savedMode = false, wallMode = false }: { savedMode?: boolean; wallMode?: boolean }) => {
   const isMobile = useIsMobile();
-  // На широком окне чаты рендерит постоянный DesktopChatHost выше.
+  // На широком окне чаты рендерит постоянный DesktopTabHosts выше.
   if (isMobile === false) return null;
   return <Chat savedMode={savedMode} wallMode={wallMode} />;
+};
+
+const MusicRoute = () => {
+  const isMobile = useIsMobile();
+  if (isMobile === false) return null;
+  return <Music />;
+};
+
+const ProfileRoute = () => {
+  const isMobile = useIsMobile();
+  if (isMobile === false) return null;
+  return <ProfilePage />;
 };
 
 const AnimatedRoutes = ({ children }: { children: React.ReactNode }) => {
@@ -469,7 +507,7 @@ const App = () => {
             <PushOpen />
             <PrefetchScreens />
             <DesktopNavRail />
-            <DesktopChatHost />
+            <DesktopTabHosts />
             <AnimatedRoutes>
               {/* Лендинг в приложении не нужен — сразу решаем, куда вести.
                   Токен есть → в чат, нет → на вход. */}
@@ -489,7 +527,7 @@ const App = () => {
               <Route path="/saved" element={<ChatRoute savedMode />} />
               <Route path="/wall" element={<ChatRoute wallMode />} />
               {/* Музыка: плейлисты из того, что присылали в переписке. */}
-              <Route path="/music" element={<Music />} />
+              <Route path="/music" element={<MusicRoute />} />
               {/* Плейлист по ссылке «Поделиться». */}
               <Route path="/pl/:token" element={<SharedPlaylist />} />
               {/* Эфир по ссылке «Поделиться эфиром». */}
@@ -497,7 +535,7 @@ const App = () => {
               <Route path="/profile/premium" element={<ProfilePremium />} />
               {/* Настройки и их подэкраны: на широком окне — колонкой по центру. */}
               <Route element={<SettingsFrame />}>
-                <Route path="/profile" element={<ProfilePage />} />
+                <Route path="/profile" element={<ProfileRoute />} />
                 {/* Подэкраны профиля: правка текста и разделы настроек. */}
                 <Route path="/profile/edit" element={<ProfileEdit />} />
                 <Route path="/profile/notifications" element={<ProfileNotifications />} />

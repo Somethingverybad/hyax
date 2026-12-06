@@ -107,7 +107,6 @@ import { readMessages, writeMessages } from "@/lib/messageCache";
 import { appOnScreen, onScreenChange } from "@/lib/onScreen";
 import type { ViewerItem } from "@/components/ImageViewer";
 const ImageViewer = lazy(() => import("@/components/ImageViewer"));
-const DesktopGlassSurface = lazy(() => import("@/components/DesktopGlassSurface"));
 import StickerView from "@/components/chat/StickerView";
 
 /** Сторона крупного эмодзи-сообщения: одно — 96 px, два — 72, три — 60. */
@@ -1810,7 +1809,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
    *  выросла или ужалась сама: ответ, стикеры; окно вернулось из пула). */
   const fitTextarea = (force = false) => {
     const el = textareaRef.current;
-    if (!el) return;
+    if (!el || !activeRef.current) return;
     const before = force ? -1 : el.offsetHeight;
     // Измерение через height:auto — это промежуточный лейаут, в котором
     // панель на миг ниже, а соседняя лента выше: Chrome на Android в этот
@@ -4630,10 +4629,9 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
             <button
               type="button"
               onClick={() => setProfileOpen(true)}
-              className={cn("ui-head-title flex items-center gap-3 flex-1 min-w-0 text-left", mintDesktop && "desktop-liquid-host")}
+              className="ui-head-title flex items-center gap-3 flex-1 min-w-0 text-left"
               title={tr("Профиль собеседника")}
             >
-              {mintDesktop && <Suspense fallback={null}><DesktopGlassSurface /></Suspense>}
               <Aura active={!peer.is_bot && !!peer.is_online} owner={peer} size={42}>
                 <Identicon id={peer.id} avatarUrl={peer.avatar_url} className="w-10 h-10 md:w-11 md:h-11" />
               </Aura>
@@ -4656,10 +4654,9 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
             <button
               type="button"
               onClick={() => setGroupOpen(true)}
-              className={cn("ui-head-title flex items-center gap-3 flex-1 min-w-0 text-left", mintDesktop && "desktop-liquid-host")}
+              className="ui-head-title flex items-center gap-3 flex-1 min-w-0 text-left"
               title={tr("Настройки группы")}
             >
-              {mintDesktop && <Suspense fallback={null}><DesktopGlassSurface /></Suspense>}
               {group?.avatar_url ? (
                 <CachedImg src={mediaUrl(group.avatar_url)} alt="" className="w-10 h-10 rounded-md object-cover shrink-0" />
               ) : (
@@ -4671,8 +4668,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
               </span>
             </button>
           ) : (
-            <span className={cn("ui-head-title flex items-center gap-3 flex-1 min-w-0", mintDesktop && "desktop-liquid-host")}>
-              {mintDesktop && <Suspense fallback={null}><DesktopGlassSurface /></Suspense>}
+            <span className="ui-head-title flex items-center gap-3 flex-1 min-w-0">
               {saved && <span className="w-10 h-10 rounded-full bg-surface-3 flex items-center justify-center shrink-0"><Bookmark className="w-5 h-5 text-amber" /></span>}
               <span className="min-w-0 flex flex-col">
                 <span className="text-h1 truncate leading-tight">{headerTitle || tr("Чат")}</span>
