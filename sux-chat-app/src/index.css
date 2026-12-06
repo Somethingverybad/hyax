@@ -1533,6 +1533,11 @@ html.theme-switch, html.theme-switch * {
     inset 0 0 calc(var(--s) * .08 + 1px) var(--aura);
   animation: n-flicker 7s linear infinite; animation-delay: var(--d, 0s);
 }
+/* Аватар скруглённым квадратом — трубка повторяет его угол (--r — доля стороны,
+   замеряет Aura.tsx). */
+.av-soft > .aura-flame > .n-tube, .av-sq > .aura-flame > .n-tube {
+  border-radius: calc(var(--s) * var(--r) + max(1.5px, calc(var(--s) * .04)));
+}
 @keyframes n-flicker { 0%, 90%, 92%, 94%, 100% { opacity: 1; } 91% { opacity: .55; } 93% { opacity: .7; } }
 
 /* Пиксельное пламя: аватар целиком в огне, как свеча — снизу тонкая кайма, по
@@ -1561,6 +1566,21 @@ html.theme-switch, html.theme-switch * {
 .pf-sm > .aura-flame > .pf-outer { background: color-mix(in srgb, var(--aura) 78%, #2a0800); -webkit-mask-image: url("./assets/aura/pixel-flame-outer-sm.png"); mask-image: url("./assets/aura/pixel-flame-outer-sm.png"); }
 .pf-sm > .aura-flame > .pf-mid { -webkit-mask-image: url("./assets/aura/pixel-flame-mid-sm.png"); mask-image: url("./assets/aura/pixel-flame-mid-sm.png"); }
 .pf-sm > .aura-flame > .pf-core { -webkit-mask-image: url("./assets/aura/pixel-flame-core-sm.png"); mask-image: url("./assets/aura/pixel-flame-core-sm.png"); }
+/* Скруглённый квадрат (av-soft — угол 32 %, av-sq — 18 %): кадры, где огонь
+   идёт от края квадрата, иначе углы аватарки перекрывают круглое пламя. */
+.av-soft > .aura-flame > .pf-outer { -webkit-mask-image: url("./assets/aura/pixel-flame-outer-soft.png"); mask-image: url("./assets/aura/pixel-flame-outer-soft.png"); }
+.av-soft > .aura-flame > .pf-mid { -webkit-mask-image: url("./assets/aura/pixel-flame-mid-soft.png"); mask-image: url("./assets/aura/pixel-flame-mid-soft.png"); }
+.av-soft > .aura-flame > .pf-core { -webkit-mask-image: url("./assets/aura/pixel-flame-core-soft.png"); mask-image: url("./assets/aura/pixel-flame-core-soft.png"); }
+.av-sq > .aura-flame > .pf-outer { -webkit-mask-image: url("./assets/aura/pixel-flame-outer-sq.png"); mask-image: url("./assets/aura/pixel-flame-outer-sq.png"); }
+.av-sq > .aura-flame > .pf-mid { -webkit-mask-image: url("./assets/aura/pixel-flame-mid-sq.png"); mask-image: url("./assets/aura/pixel-flame-mid-sq.png"); }
+.av-sq > .aura-flame > .pf-core { -webkit-mask-image: url("./assets/aura/pixel-flame-core-sq.png"); mask-image: url("./assets/aura/pixel-flame-core-sq.png"); }
+.pf-sm.av-soft > .aura-flame > .pf-outer { -webkit-mask-image: url("./assets/aura/pixel-flame-outer-sm-soft.png"); mask-image: url("./assets/aura/pixel-flame-outer-sm-soft.png"); }
+.pf-sm.av-soft > .aura-flame > .pf-mid { -webkit-mask-image: url("./assets/aura/pixel-flame-mid-sm-soft.png"); mask-image: url("./assets/aura/pixel-flame-mid-sm-soft.png"); }
+.pf-sm.av-soft > .aura-flame > .pf-core { -webkit-mask-image: url("./assets/aura/pixel-flame-core-sm-soft.png"); mask-image: url("./assets/aura/pixel-flame-core-sm-soft.png"); }
+.pf-sm.av-sq > .aura-flame > .pf-outer { -webkit-mask-image: url("./assets/aura/pixel-flame-outer-sm-sq.png"); mask-image: url("./assets/aura/pixel-flame-outer-sm-sq.png"); }
+.pf-sm.av-sq > .aura-flame > .pf-mid { -webkit-mask-image: url("./assets/aura/pixel-flame-mid-sm-sq.png"); mask-image: url("./assets/aura/pixel-flame-mid-sm-sq.png"); }
+.pf-sm.av-sq > .aura-flame > .pf-core { -webkit-mask-image: url("./assets/aura/pixel-flame-core-sm-sq.png"); mask-image: url("./assets/aura/pixel-flame-core-sm-sq.png"); }
+.av-soft > .aura-flame > .pf-glow, .av-sq > .aura-flame > .pf-glow { border-radius: calc(var(--s) * var(--r)); }
 /* мягкий ореол вокруг всего аватара, ярче сверху — как у свечи */
 .aura-flame > .pf-glow {
   inset: 16%;
@@ -1590,6 +1610,12 @@ html.theme-switch, html.theme-switch * {
   animation: g-blink 1.6s steps(1, end) infinite;
   will-change: filter;
 }
+/* Аватар скруглённым квадратом: провод повторяет угол, лампочки разложены по
+   нему в Aura.tsx (--x, --y — смещение от центра, --a — угол наружу). */
+.av-soft > .aura-flame > .g-ring, .av-sq > .aura-flame > .g-ring {
+  border-radius: calc(var(--s) * (var(--r) + .06) + max(.5px, calc(var(--s) * .0125)));
+}
+.aura-flame > .g-bulb-path { transform: translate(var(--x), var(--y)) rotate(var(--a)) rotate(180deg); }
 .aura-flame > .g-bulb:nth-child(odd) { animation-delay: -.8s; }
 .aura-flame > .g-bulb:nth-child(4n+2) { --c: var(--aura); }
 .aura-flame > .g-bulb:nth-child(4n+3) { --c: #ff3b3b; }

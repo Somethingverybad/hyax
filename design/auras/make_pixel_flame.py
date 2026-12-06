@@ -11,7 +11,9 @@
   pixel-flame-outer.png — весь огонь (край, тёмный цвет ауры)
   pixel-flame-mid.png   — средний жар (цвет ауры)
   pixel-flame-core.png  — сердцевина (светлая)
-и те же с -sm — крупные пиксели для аватаров меньше 45 px. Цвет задаёт
+и те же с -sm — крупные пиксели для аватаров меньше 45 px; с -soft и -sq —
+под скруглённый квадрат (скругление 32 % и 18 % стороны): аватарки с картинкой
+скруглены по теме, Aura.tsx замеряет радиус и берёт ближайший набор. Цвет задаёт
 CSS: маска × фон цвета ауры, один набор кадров годится для любого цвета.
 pixel-flame.css — те же маски data-URI.
 
@@ -53,12 +55,22 @@ def png(path, rows):
     return data
 
 
-def make(suffix, css, R, SIDE, TOP, BOTTOM, SCALE, cool):
+# Скругление угла в долях стороны аватара; None — круг.
+SHAPES = {"": None, "-soft": .32, "-sq": .18}
+
+
+def make(suffix, css, R, SIDE, TOP, BOTTOM, SCALE, cool, corner_ratio=None):
     W, H = 2 * R + 2 * SIDE, TOP + 2 * R + BOTTOM
     CX, CY = W / 2, TOP + R
+    corner = (corner_ratio or 0) * 2 * R
 
     def inside(x, y):
-        return (x + .5 - CX) ** 2 + (y + .5 - CY) ** 2 <= R * R
+        dx, dy = abs(x + .5 - CX), abs(y + .5 - CY)
+        if corner_ratio is None:
+            return dx * dx + dy * dy <= R * R
+        # скруглённый квадрат: стороны 2R, радиус угла corner
+        qx, qy = dx - (R - corner), dy - (R - corner)
+        return (max(qx, 0) ** 2 + max(qy, 0) ** 2) ** .5 + min(max(qx, qy), 0) <= corner
 
     def rim_heat(y, rnd):
         # 0 внизу круга → 1 на макушке; степень 1.6 — бока заметно слабее макушки
@@ -80,6 +92,9 @@ def make(suffix, css, R, SIDE, TOP, BOTTOM, SCALE, cool):
                 for dx in (-1, 1):
                     if 0 <= x + dx < W and inside(x + dx, y):
                         side = max(side, rim_heat(y, rnd) - 1)
+                # у квадрата низ плоский — кайма снизу берёт жар от края над ней
+                if corner_ratio is not None and y > 0 and inside(x, y - 1):
+                    side = max(side, rim_heat(y, rnd) - 1)
                 new[y][x] = max(0, max(below, side) - rnd.choice(cool))
         return new
 
@@ -109,8 +124,9 @@ def make(suffix, css, R, SIDE, TOP, BOTTOM, SCALE, cool):
 
 def main():
     css = []
-    for suffix, params in SETS.items():
-        make(suffix, css, **params)
+    for shape, ratio in SHAPES.items():
+        for suffix, params in SETS.items():
+            make(suffix + shape, css, corner_ratio=ratio, **params)
     with open(os.path.join(OUT, "pixel-flame.css"), "w") as f:
         f.write("/* Сгенерировано make_pixel_flame.py — не править руками. */\n:root {\n" + "\n".join(css) + "\n}\n")
 

@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { getSetting } from "@/lib/settings";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
@@ -39,9 +39,38 @@ export interface AuraOwner {
   aura_style?: string | null;
 }
 
+/** Форма аватара для аур-подарков. Аватарки с картинкой скруглены по теме
+ *  (плоская — 10 px, стекло — 18 px, «мягкие» — 32 %), без картинки — круг.
+ *  Наборы кадров пиксельного пламени: круг, 32 % и 18 % (design/auras). */
+type AvatarShape = "round" | "soft" | "sq";
+const shapeOf = (ratio: number): AvatarShape => ratio >= 0.42 ? "round" : ratio >= 0.25 ? "soft" : "sq";
+
+/** Лампочки по периметру скруглённого квадрата: половина стороны h, угол c
+ *  (в долях аватара). Равные шаги по длине, от середины верха по часовой.
+ *  Возвращает смещение от центра и угол «наружу» (0 — вверх). */
+function roundedRectPoints(n: number, h: number, c: number) {
+  const straight = 2 * (h - c);
+  const arc = Math.PI * c / 2;
+  const side = straight + arc;
+  return Array.from({ length: n }, (_, i) => {
+    let d = (i / n) * 4 * side + straight / 2; // от левого края верхней стороны
+    let quarter = 0;
+    while (d >= side) { d -= side; quarter++; }
+    let x: number, y: number, a: number;
+    if (d < straight) { x = -h + c + d; y = -h; a = 0; }
+    else {
+      a = (d - straight) / c;
+      x = h - c + Math.sin(a) * c; y = -h + c - Math.cos(a) * c;
+    }
+    // поворот на четверть оборота для каждой следующей стороны
+    for (let q = 0; q < quarter; q++) [x, y] = [-y, x];
+    return { x, y, a: a + quarter * Math.PI / 2 };
+  });
+}
+
 /** Слои рисунка. Разметка и CSS — index.css (.aura-*, .n-*, .pf-*, .g-*),
  *  превью и генератор кадров пиксельного пламени — design/auras/. */
-function AuraLayers({ style, size }: { style: AuraStyle; size: number }) {
+function AuraLayers({ style, size, ratio }: { style: AuraStyle; size: number; ratio: number }) {
   if (style === "neon") return <span className="n-tube" />;
   if (style === "pixel_fire") return <>
     <span className="pf-glow" />
@@ -54,7 +83,11 @@ function AuraLayers({ style, size }: { style: AuraStyle; size: number }) {
     const n = size < 45 ? 8 : size < 70 ? 10 : 12;
     return <>
       <span className="g-ring" />
-      {Array.from({ length: n }, (_, i) => <span key={i} className="g-bulb" style={{ "--i": i } as CSSProperties} />)}
+      {ratio >= 0.42
+        ? Array.from({ length: n }, (_, i) => <span key={i} className="g-bulb" style={{ "--i": i } as CSSProperties} />)
+        // скруглённый квадрат: провод на 0.06 аватара снаружи, лампочки — по нему
+        : roundedRectPoints(n, 0.56, ratio + 0.06).map(({ x, y, a }, i) => <span key={i} className="g-bulb g-bulb-path"
+            style={{ "--x": `${(x * size).toFixed(1)}px`, "--y": `${(y * size).toFixed(1)}px`, "--a": `${a.toFixed(3)}rad` } as CSSProperties} />)}
     </>;
   }
   return <>
@@ -105,11 +138,28 @@ export function Aura({
     return () => window.removeEventListener("hyax:setting", h);
   }, []);
   const staticAura = !getSetting("aura_anim");
+
+  // Ауры-подарки повторяют форму аватара: замеряем его скругление.
+  const wrap = useRef<HTMLSpanElement>(null);
+  const [ratio, setRatio] = useState(0.5);
+  const gift = active && kind !== "classic";
+  useLayoutEffect(() => {
+    if (!gift) return;
+    const avatar = wrap.current?.querySelector<HTMLElement>(":scope > :not(.aura-flame) .ui-avatar, :scope > .ui-avatar, :scope > :not(.aura-flame)");
+    if (!avatar || !avatar.offsetWidth) return;
+    const radius = getComputedStyle(avatar).borderTopLeftRadius;
+    const px = radius.endsWith("%") ? parseFloat(radius) / 100 * avatar.offsetWidth : parseFloat(radius);
+    const next = Number.isFinite(px) ? Math.min(0.5, px / avatar.offsetWidth) : 0.5;
+    setRatio((prev) => Math.abs(prev - next) < 0.01 ? prev : next);
+  });
+  const shape = shapeOf(ratio);
+  if (gift) Object.assign(style, { "--r": ratio.toFixed(3) });
+
   const body = (
-    <span className={`aura-wrap aura-${kind} ${kind === "pixel_fire" && size < 45 ? "pf-sm " : ""}${staticAura ? "aura-static " : ""}${className}`} style={style}>
+    <span ref={wrap} className={`aura-wrap aura-${kind} ${kind === "pixel_fire" && size < 45 ? "pf-sm " : ""}${gift && shape !== "round" ? `av-${shape} ` : ""}${staticAura ? "aura-static " : ""}${className}`} style={style}>
       {active && (
         <span className="aura-flame" aria-hidden>
-          <AuraLayers style={kind} size={size} />
+          <AuraLayers style={kind} size={size} ratio={ratio} />
         </span>
       )}
       {children}
