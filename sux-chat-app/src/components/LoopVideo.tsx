@@ -15,6 +15,9 @@ const preferredWebp = (src: string) => {
 // Отказ в автозапуске пишем в журнал один раз: по нему в баг-репорте видно,
 // что видео у человека не запускаются (энергосбережение), а не сломаны.
 let deniedLogged = false;
+// Единые часы по src, чтобы все копии одного анимированного аватара/стикера
+// (список чатов, шапка, сообщения, профиль) играли синхронно.
+const syncEpoch = new Map<string, number>();
 
 /**
  * Короткое зацикленное видео без звука — анимированный аватар или стикер.
@@ -58,6 +61,15 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
     v.setAttribute("playsinline", "");
     let alive = true;
     const tryPlay = () => {
+      if (loop && v.duration > 0 && Number.isFinite(v.duration)) {
+        let startedAt = syncEpoch.get(src);
+        const now = performance.now();
+        if (startedAt === undefined) { startedAt = now; syncEpoch.set(src, now); }
+        const target = ((now - startedAt) / 1000) % v.duration;
+        if (Math.abs(v.currentTime - target) > 0.12) {
+          try { v.currentTime = target; } catch { /* ещё не готов к seek */ }
+        }
+      }
       v.play().catch((e: DOMException) => {
         // AbortError — видео сняли с экрана раньше, чем оно запустилось: это не отказ.
         if (!alive || e?.name === "AbortError") return;

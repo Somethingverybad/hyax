@@ -330,4 +330,5 @@
     border-radius: 28px 0 0 28px;
     background: var(--mint-surface);
   }
+  .wyx-chat-hidden { content-visibility: hidden; contain: layout style paint; }
 }

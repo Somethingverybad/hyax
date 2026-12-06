@@ -99,6 +99,7 @@ const MemoSidebar = memo(ChatSidebar);
 // телефоне — список, их чанки подгружаются сразу после его отрисовки
 // (prefetchChatChunks) и к первому тапу уже на месте (PERF_PLAN.md, п. 1).
 const ChatWindow = lazy(() => import("@/components/chat/ChatWindow"));
+const MemoChatWindow = memo(ChatWindow);
 const ChannelView = lazy(() => import("@/components/chat/ChannelView"));
 const MemoChannelView = memo(ChannelView);
 const prefetchChatChunks = () => { void import("@/components/chat/ChatWindow"); void import("@/components/chat/ChannelView"); };
@@ -1139,6 +1140,12 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
   });
 
   const sortChats = sortQuickChats;
+  const sortedChats = useMemo(() => sortChats(chats), [chats]);
+  const onSelectQuickChat = useStable((chatId: string, title?: string, kind?: string) => {
+    if (savedMode) navigate("/chat", { state: { chatId, title, kind } });
+    else selectChat(chatId, title, kind);
+  });
+  const onSearchQuickChat = useStable(() => navigate("/chat", { state: { focusChatSearch: true } }));
 
   const handleLatest = useStable((chatId: string, latest: LatestMessage) => {
     latestRef.current[chatId] = latest;
@@ -1344,7 +1351,7 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
                       ? activeChat ? "isolate bg-background" : id === leavingId ? "isolate bg-background pointer-events-none" : "invisible pointer-events-none"
                       : activeChat ? "screen-push" : "invisible pointer-events-none"}`}
                     aria-hidden={!activeChat} {...(activeChat ? {} : { inert: "" as unknown as boolean })}>
-                    <Suspense fallback={null}><ChatWindow
+                    <Suspense fallback={null}><MemoChatWindow
                       chatId={id}
                       active={activeChat}
                       userId={user.id}
@@ -1417,12 +1424,9 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
             data-resizing={sidebarPreviewCollapsed !== null}
             style={sidebarWidth === null ? undefined : { "--wyx-sidebar-preferred-width": `${sidebarWidth}px` } as CSSProperties}>
             {sidebarCompact && <QuickChats compact
-              chats={sortChats(chats)} userId={user.id} selectedId={selectedChatId}
-              onSelect={(chatId, title, kind) => {
-                if (savedMode) navigate("/chat", { state: { chatId, title, kind } });
-                else selectChat(chatId, title, kind);
-              }}
-              onSearch={() => navigate("/chat", { state: { focusChatSearch: true } })} />}
+              chats={sortedChats} userId={user.id} selectedId={selectedChatId}
+              onSelect={onSelectQuickChat}
+              onSearch={onSearchQuickChat} />}
             <div id={sidebarId} className="wyx-chat-sidebar-full"
               aria-hidden={sidebarCompact}
               {...(sidebarCompact ? { inert: "" as unknown as boolean } : {})}>
@@ -1465,11 +1469,11 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
             return (
               <div
                 key={id}
-                className={`wyx-chat-view absolute inset-0 flex min-h-0 ${activeChat ? "wyx-active-chat" : "invisible pointer-events-none"}`}
+                className={`wyx-chat-view absolute inset-0 flex min-h-0 ${activeChat ? "wyx-active-chat" : "wyx-chat-hidden invisible pointer-events-none"}`}
                 aria-hidden={!activeChat}
                 {...(activeChat ? {} : { inert: "" as unknown as boolean })}
               >
-                <Suspense fallback={null}><ChatWindow
+                <Suspense fallback={null}><MemoChatWindow
                   chatId={id}
                   active={screenActive && activeChat}
                   userId={user.id}

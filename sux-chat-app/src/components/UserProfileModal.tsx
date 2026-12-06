@@ -250,7 +250,7 @@ const UserProfileModal = ({
             <div className="relative mt-[27px] px-[18px] flex justify-center gap-[8px]">
               {acts.map((a) => (
                 <button key={a.key} type="button" onClick={a.onClick} disabled={a.disabled} aria-label={a.label}
-                  className="mint-act flex-1 max-w-[65px] h-[55px] rounded-[20px] flex flex-col items-center justify-center gap-[4px] text-white disabled:opacity-60">
+                  className="mint-act flex-1 max-w-[65px] h-[55px] rounded-[20px] flex flex-col items-center justify-center gap-[4px] text-[color:var(--mint-pill-dark-fg)] disabled:opacity-60">
                   {/* Значок — в рамке 20 px: точки «ещё» тоньше остальных значков, и без
                       рамки подпись под ними вставала выше, чем у соседей. */}
                   <span className="h-[20px] flex items-center justify-center">

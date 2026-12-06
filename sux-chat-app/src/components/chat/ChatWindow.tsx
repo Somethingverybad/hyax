@@ -1810,6 +1810,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   const fitTextarea = (force = false) => {
     const el = textareaRef.current;
     if (!el || !activeRef.current) return;
+    if (mintDesktop && !el.value && !replyToRef.current && composeBaseRef.current > 0 && el.offsetHeight <= 44) return;
     const before = force ? -1 : el.offsetHeight;
     // Измерение через height:auto — это промежуточный лейаут, в котором
     // панель на миг ниже, а соседняя лента выше: Chrome на Android в этот
@@ -4489,12 +4490,12 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   // раз на следующих кадрах (и по событию hyax:nav-space выше).
   useLayoutEffect(() => {
     if (!active) return;
-    composeMeasureRef.current?.();
+    if (!mintDesktop) composeMeasureRef.current?.();
     let raf2 = 0;
     const raf = requestAnimationFrame(() => { composeMeasureRef.current?.(); raf2 = requestAnimationFrame(() => composeMeasureRef.current?.()); });
     const t = setTimeout(() => composeMeasureRef.current?.(), 300);
     return () => { cancelAnimationFrame(raf); cancelAnimationFrame(raf2); clearTimeout(t); };
-  }, [active]);
+  }, [active, mintDesktop]);
   const otherUnread = (chats || []).reduce((n, c) => n + (c.id !== chatId ? ((c as { unread_count?: number }).unread_count || 0) : 0), 0);
   const headerMenu = (
                 <>
