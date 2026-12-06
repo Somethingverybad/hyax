@@ -15,6 +15,7 @@ import { hasPremiumProfile } from "@/lib/accounts";
 import BottomNav from "@/components/BottomNav";
 import { QuickChats, sortQuickChats, updateQuickChatPresence } from "@/components/chat/QuickChatRail";
 import { useMint } from "@/themes/mint";
+import { useDesktopGlassTransparency } from "@/lib/desktopGlass";
 import EmailPrompt from "@/components/EmailPrompt";
 import { applog } from "@/lib/applog";
 import { t as tr } from "@/lib/i18n";
@@ -127,6 +128,7 @@ function readSidebarCollapsed() {
 const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { savedMode?: boolean; wallMode?: boolean; screenActive?: boolean } = {}) => {
   const isMobile = useIsMobile();
   const mintDesktop = useMint() && isMobile === false;
+  const glassTransparency = useDesktopGlassTransparency();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
   const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth);
   const [sidebarPreviewCollapsed, setSidebarPreviewCollapsed] = useState<boolean | null>(null);
@@ -1398,7 +1400,12 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
   const resizeHint = tr("Потяните, чтобы изменить ширину. Двойной клик — свернуть или развернуть");
 
   return (
-    <div className={`h-screen flex flex-col bg-background nav-rail-pad ${mintDesktop ? "wyx-desktop" : ""} ${mintDesktop && wallMode ? "wyx-desktop-wall" : ""}`}>
+    <div className={`h-screen flex flex-col bg-background nav-rail-pad ${mintDesktop ? "wyx-desktop" : ""} ${mintDesktop && wallMode ? "wyx-desktop-wall" : ""}`}
+      style={mintDesktop ? {
+        "--wyx-glass-opacity": (100 - glassTransparency) / 100,
+        "--wyx-glass-inner-opacity": (100 - glassTransparency) / 200,
+        "--wyx-glass-compose-opacity": (100 - glassTransparency) * .007,
+      } as CSSProperties : undefined}>
       <UpdateBanner />
       {termsGate}
       <div className="flex-1 flex min-h-0">

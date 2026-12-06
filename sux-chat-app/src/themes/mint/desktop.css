@@ -223,28 +223,28 @@
     right: calc(-1 * var(--wyx-dock-space, 83px));
   }
   .wyx-desktop:has(.wyx-active-chat .chat-has-wallpaper) .wyx-desktop-dock {
-    background: linear-gradient(90deg, hsl(var(--accent) / .10), hsl(var(--background) / .34));
+    background: linear-gradient(90deg, hsl(var(--accent) / .04), transparent), hsl(var(--background) / var(--wyx-glass-opacity, .18));
     border-left: 1px solid hsl(var(--accent) / .22);
-    -webkit-backdrop-filter: blur(18px) saturate(1.2);
-    backdrop-filter: blur(18px) saturate(1.2);
+    -webkit-backdrop-filter: blur(6px) saturate(1.1);
+    backdrop-filter: blur(6px) saturate(1.1);
   }
   .wyx-desktop:has(.wyx-active-chat .chat-has-wallpaper) .wyx-desktop-dock .mint-rail {
-    background: linear-gradient(145deg, hsl(var(--accent) / .14), hsl(var(--background) / .32));
-    -webkit-backdrop-filter: blur(14px) saturate(1.2);
-    backdrop-filter: blur(14px) saturate(1.2);
+    background: linear-gradient(145deg, hsl(var(--accent) / .08), transparent), hsl(var(--background) / var(--wyx-glass-inner-opacity, .09));
+    -webkit-backdrop-filter: blur(8px) saturate(1.1);
+    backdrop-filter: blur(8px) saturate(1.1);
   }
 
   .wyx-desktop-chat.chat-has-wallpaper .chat-compose > div {
-    background: linear-gradient(135deg, hsl(var(--accent) / .11), hsl(var(--background) / .36));
+    background: linear-gradient(135deg, hsl(var(--accent) / .06), transparent), hsl(var(--background) / var(--wyx-glass-compose-opacity, .126));
     border-color: hsl(var(--accent) / .3);
-    -webkit-backdrop-filter: blur(18px) saturate(1.2);
-    backdrop-filter: blur(18px) saturate(1.2);
+    -webkit-backdrop-filter: blur(9px) saturate(1.1);
+    backdrop-filter: blur(9px) saturate(1.1);
   }
   .wyx-desktop-chat.chat-has-wallpaper .ui-compose-field {
-    background: linear-gradient(135deg, hsl(var(--accent) / .09), hsl(var(--background) / .5)) !important;
+    background: linear-gradient(135deg, hsl(var(--accent) / .05), transparent), hsl(var(--background) / var(--wyx-glass-opacity, .18)) !important;
     border-color: hsl(var(--accent) / .38) !important;
-    -webkit-backdrop-filter: blur(12px) saturate(1.2);
-    backdrop-filter: blur(12px) saturate(1.2);
+    -webkit-backdrop-filter: blur(8px) saturate(1.1);
+    backdrop-filter: blur(8px) saturate(1.1);
   }
   .wyx-desktop-chat.chat-has-wallpaper .mint-compose .mint-attach-wrap > button,
   .wyx-desktop-chat.chat-has-wallpaper .mint-compose :not(.mint-attach-wrap) > .ui-compose-btn:not(.bg-foreground) {

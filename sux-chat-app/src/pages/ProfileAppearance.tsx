@@ -18,6 +18,7 @@ import { useSections, setSection, type SectionKey } from "@/lib/sections";
 import { DELETE_VARIANT_LABELS, getDeleteAnimChoice, setDeleteAnimChoice, type DeleteVariant } from "@/lib/deleteAnim";
 import { RAIL_POS, RAIL_POS_LABELS, setRailPos, useRailPos, type RailPos } from "@/lib/railPos";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { setDesktopGlassTransparency, useDesktopGlassTransparency } from "@/lib/desktopGlass";
 import { animationsOn, getNavAnimChoice, navAnimTrialVisible, reducedMotion, setAnimationsOn, setNavAnim, NAV_ANIMS, NAV_ANIM_LABELS, NAV_TRIAL, type NavAnim } from "@/lib/navAnim";
 import DockEditor from "@/components/DockEditor";
 
@@ -271,11 +272,25 @@ const SectionsCard = () => {
 const RailPosCard = () => {
   const isMobile = useIsMobile();
   const pos = useRailPos();
+  const glassTransparency = useDesktopGlassTransparency();
   if (isMobile) return null;
   return (
     <>
       <SettingsTitle>{tr("Компьютер")}</SettingsTitle>
       <SettingsCard>
+        <SettingsRow
+          label={tr("Прозрачность стекла")}
+          hint={tr("Правое меню и поле ввода в чатах с обоями")}
+          trailing={
+            <div className="flex items-center gap-2 shrink-0">
+              <input type="range" min={0} max={95} step={1} value={glassTransparency}
+                onChange={(e) => setDesktopGlassTransparency(Number(e.target.value))}
+                aria-label={tr("Прозрачность стекла")}
+                className="w-24 accent-primary" />
+              <output className="w-9 text-right text-small tabular-nums text-subtle">{glassTransparency}%</output>
+            </div>
+          }
+        />
         <SettingsRow
           label={tr("Положение меню")}
           hint={tr("Панель разделов у левого края: сверху, по центру или снизу")}

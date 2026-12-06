@@ -2438,6 +2438,8 @@ const en: Record<string, string> = {
   "Сохранено: Документы/{name}": "Saved: Documents/{name}",
   "Копировать текст": "Copy text",
   "Положение меню": "Menu position",
+  "Прозрачность стекла": "Glass transparency",
+  "Правое меню и поле ввода в чатах с обоями": "Right menu and message field in chats with wallpapers",
   "Сверху": "Top",
   "По центру": "Center",
   "Снизу": "Bottom",
