@@ -433,7 +433,9 @@ class LavaWebhookView(APIView):
                 profile = Profile.objects.select_for_update().select_related("user").get(pk=order.profile_id)
                 base_time = profile.premium_until if (profile.premium_until and profile.premium_until > now) else now
                 profile.premium_until = base_time + timedelta(days=days)
-                profile.save(update_fields=["premium_until"])
+                # Оплата картой = совершеннолетний: покупка премиума сама подтверждает возраст 18+.
+                profile.allow_adult = True
+                profile.save(update_fields=["premium_until", "allow_adult"])
                 # Лимитированные питомцы (Миса-Миса) и ауры-подарки для подписчиков — сразу после оплаты.
                 transaction.on_commit(lambda pid=profile.pk: _premium_pet_gifts(pid))
 

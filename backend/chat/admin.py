@@ -14,6 +14,22 @@ from .models import (
 )
 
 
+class AdultFilter(admin.SimpleListFilter):
+    """Возраст 18+ (Profile.allow_adult): кто подтвердил, а кто ещё нет."""
+    title = "возраст 18+"
+    parameter_name = "adult"
+
+    def lookups(self, request, model_admin):
+        return (("no", "Не подтверждён"), ("yes", "Подтверждён"))
+
+    def queryset(self, request, queryset):
+        if self.value() == "no":
+            return queryset.filter(allow_adult=False)
+        if self.value() == "yes":
+            return queryset.filter(allow_adult=True)
+        return queryset
+
+
 @admin.register(Profile)
 class ProfileAdmin(admin.ModelAdmin):
     """Профили и роли.
@@ -22,12 +38,16 @@ class ProfileAdmin(admin.ModelAdmin):
     «Жалобы» пересобирается: выдал роль support — человек сразу видит чат,
     забрал — чат у него пропадает, руками ничего делать не нужно.
     """
-    list_display = ("username", "role", "premium_until", "is_bot", "status", "created_at")
+    list_display = ("username", "role", "premium_until", "adult", "is_bot", "status", "created_at")
     list_editable = ("role",)
-    list_filter = ("role", "is_bot")
+    list_filter = ("role", AdultFilter, "is_bot")
     search_fields = ("username", "user__username")
     ordering = ("-created_at",)
     actions = ("make_support", "make_user")
+
+    @admin.display(description="18+", boolean=True, ordering="allow_adult")
+    def adult(self, obj):
+        return obj.allow_adult
 
     def _resync(self):
         from .moderation import sync_staff_membership

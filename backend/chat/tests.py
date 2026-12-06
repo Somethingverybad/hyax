@@ -5162,6 +5162,25 @@ class PushReplyTests(TestCase):
                          [True, True, False, False, False])
 
 
+class ProfileAdminAdultFilterTests(TestCase):
+    """Админка: фильтр «возраст 18+» в списке профилей."""
+
+    def test_filter_unconfirmed(self):
+        from django.contrib.auth.models import User
+        from chat.models import Profile
+        sup = User.objects.create_superuser("zz_test_su", "su@example.com", "p")
+        for name, adult in (("zz_test_a", True), ("zz_test_b", False)):
+            Profile.objects.create(user=User.objects.create_user(name, password="p"), username=name, allow_adult=adult)
+        self.client.force_login(sup)
+        r = self.client.get("/admin/chat/profile/?adult=no")
+        self.assertEqual(r.status_code, 200)
+        names = [p.username for p in r.context["cl"].result_list]
+        self.assertIn("zz_test_b", names)
+        self.assertNotIn("zz_test_a", names)
+        r = self.client.get("/admin/chat/profile/?adult=yes")
+        self.assertEqual([p.username for p in r.context["cl"].result_list], ["zz_test_a"])
+
+
 class PremiumTests(TestCase):
     """Оплата WYX Premium через lava.top и обработка вебхуков."""
 
@@ -5190,6 +5209,7 @@ class PremiumTests(TestCase):
         from chat.serializers import is_premium_profile
 
         self.assertFalse(is_premium_profile(self.p))
+        self.assertFalse(self.p.allow_adult)
 
         with mock.patch.dict(os.environ, self.env):
             r = self.client.get("/api/premium/lookup/?q=zz_test_prem")
@@ -5229,6 +5249,8 @@ class PremiumTests(TestCase):
             self.assertEqual(ok.status_code, 200)
             self.p.refresh_from_db()
             self.assertTrue(is_premium_profile(self.p))
+            # Покупка премиума сама подтверждает возраст 18+.
+            self.assertTrue(self.p.allow_adult)
             first_until = self.p.premium_until
             self.assertIsNotNone(first_until)
             self.assertGreater(first_until, timezone.now())
