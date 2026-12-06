@@ -242,12 +242,13 @@
   .wyx-desktop-chat .chat-scroll {
     padding-bottom: calc(var(--compose-h, 88px) + var(--compose-extra, 0px)) !important;
   }
-  .wyx-desktop-chat .chat-compose {
-    position: absolute;
+  .wyx-desktop .wyx-desktop-chat .chat-compose,
+  .wyx-desktop-chat.chat-has-wallpaper .chat-compose {
+    position: absolute !important;
     left: 0;
     right: calc(-1 * var(--wyx-dock-space, 83px));
     bottom: 0;
-    z-index: 20;
+    z-index: 20 !important;
     padding-bottom: 11px;
     pointer-events: none;
   }

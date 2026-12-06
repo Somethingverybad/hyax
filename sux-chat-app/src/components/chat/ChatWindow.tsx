@@ -5592,7 +5592,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
           {/* Невидимый элемент для прокрутки вниз */}
           <div ref={messagesEndRef} />
           {/* Питомцы участников — гуляют по пузырям (только анимация, components/pets). */}
-          <div className="absolute inset-0 !mt-0 pointer-events-none" aria-hidden={false}>
+          <div className="absolute inset-0 !mt-0 pointer-events-none overflow-hidden" aria-hidden={false}>
             <ChatPets chatId={chatId} group={isGroup} feedRef={feedRef} scrollRef={scrollRef} active={active && !selected} />
           </div>
         </div>
