@@ -4,7 +4,7 @@ import { confirmDialog } from "@/lib/confirm";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
-import { Check, Link2, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import { Bookmark, Check, Link2, MessageSquare, MoreHorizontal, Music2, Newspaper, Pencil, Plus, Trash2, User } from "lucide-react";
 import ScreenHeader from "@/components/ScreenHeader";
 import { SettingsCard, SettingsRow, SettingsTitle } from "@/components/settings";
 import { getSetting, setSetting } from "@/lib/settings";
@@ -18,7 +18,7 @@ import { useSections, setSection, type SectionKey } from "@/lib/sections";
 import { DELETE_VARIANT_LABELS, getDeleteAnimChoice, setDeleteAnimChoice, type DeleteVariant } from "@/lib/deleteAnim";
 import { RAIL_POS, RAIL_POS_LABELS, setRailPos, useRailPos, type RailPos } from "@/lib/railPos";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { setDesktopGlassTransparency, useDesktopGlassTransparency } from "@/lib/desktopGlass";
+import { DEFAULT_DESKTOP_GLASS, setDesktopGlassTransparency, useDesktopGlassTransparency } from "@/lib/desktopGlass";
 import { animationsOn, getNavAnimChoice, navAnimTrialVisible, reducedMotion, setAnimationsOn, setNavAnim, NAV_ANIMS, NAV_ANIM_LABELS, NAV_TRIAL, type NavAnim } from "@/lib/navAnim";
 import DockEditor from "@/components/DockEditor";
 
@@ -267,30 +267,108 @@ const SectionsCard = () => {
   );
 };
 
-/** Широкое окно: где стоит панель разделов — сверху, по центру или снизу
- *  (lib/railPos). На телефоне панель внизу, и строка не показывается. */
+/** Широкое окно: прозрачность правого меню с живым предпросмотром и положение
+ *  меню (lib/desktopGlass, lib/railPos). На телефоне не показывается. */
 const RailPosCard = () => {
   const isMobile = useIsMobile();
   const pos = useRailPos();
   const glassTransparency = useDesktopGlassTransparency();
   if (isMobile) return null;
+  const alpha = (100 - glassTransparency) / 100;
+  const blurPx = glassTransparency >= 98 ? 0 : Math.round(8 + (1 - alpha) * 10);
+  const borderAlpha = Number((0.08 + alpha * 0.2).toFixed(2));
+  const railStyle = {
+    backgroundColor: `hsl(var(--surface-1) / ${alpha.toFixed(3)})`,
+    border: `1px solid hsl(var(--foreground) / ${borderAlpha})`,
+    backdropFilter: `blur(${blurPx}px) saturate(155%)`,
+    WebkitBackdropFilter: `blur(${blurPx}px) saturate(155%)`,
+  };
   return (
     <>
       <SettingsTitle>{tr("Компьютер")}</SettingsTitle>
       <SettingsCard>
-        <SettingsRow
-          label={tr("Прозрачность стекла")}
-          hint={tr("Правое меню и поле ввода в чатах с обоями")}
-          trailing={
-            <div className="flex items-center gap-2 shrink-0">
-              <input type="range" min={0} max={95} step={1} value={glassTransparency}
-                onChange={(e) => setDesktopGlassTransparency(Number(e.target.value))}
-                aria-label={tr("Прозрачность стекла")}
-                className="w-24 accent-primary" />
-              <output className="w-9 text-right text-small tabular-nums text-subtle">{glassTransparency}%</output>
+        <div className="px-4 py-3.5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-body font-medium text-foreground">{tr("Прозрачность правого меню")}</div>
+              <div className="text-caption text-subtle">{tr("Правое меню и поле ввода в чатах с обоями")}</div>
             </div>
-          }
-        />
+            <div className="flex items-center gap-2 shrink-0">
+              {glassTransparency !== DEFAULT_DESKTOP_GLASS && (
+                <button
+                  type="button"
+                  onClick={() => setDesktopGlassTransparency(DEFAULT_DESKTOP_GLASS)}
+                  className="text-caption text-primary hover:underline"
+                >
+                  {tr("Сбросить")}
+                </button>
+              )}
+              <output className="text-small font-medium tabular-nums text-subtle w-10 text-right">{glassTransparency}%</output>
+            </div>
+          </div>
+
+          <div
+            className="h-[188px] rounded-xl overflow-hidden relative border border-border select-none"
+            style={{
+              backgroundImage:
+                "radial-gradient(80% 70% at 78% 24%, rgba(154, 188, 152, 0.55), transparent 65%), radial-gradient(70% 80% at 24% 82%, rgba(74, 114, 92, 0.58), transparent 70%), linear-gradient(155deg, #27342c 0%, #3d4e43 44%, #1d2621 100%)",
+            }}
+            aria-hidden
+          >
+            <svg className="absolute inset-0 w-full h-full opacity-55" viewBox="0 0 360 188" preserveAspectRatio="xMidYMid slice">
+              <path d="M0 188 L0 128 L34 96 L58 124 L94 74 L128 118 L172 60 L214 114 L258 68 L298 112 L336 78 L360 104 L360 188 Z" fill="rgba(16, 24, 19, 0.55)" />
+              <path d="M0 188 L0 150 L48 122 L88 152 L142 108 L188 148 L244 96 L292 142 L344 102 L360 120 L360 188 Z" fill="rgba(10, 15, 12, 0.72)" />
+            </svg>
+
+            <div className="absolute inset-y-0 left-3 right-14 flex flex-col justify-center gap-2 pointer-events-none">
+              <div className="self-start max-w-[78%] rounded-2xl rounded-bl-sm px-3 py-1.5 bg-black/35 text-white/90 text-[12px] backdrop-blur-sm border border-white/10">
+                {tr("Обои теперь видны под меню")}
+              </div>
+              <div className="self-end max-w-[72%] rounded-2xl rounded-br-sm px-3 py-1.5 bg-white/15 text-white/95 text-[12px] backdrop-blur-sm border border-white/15">
+                {glassTransparency}%
+              </div>
+            </div>
+
+            <div className="absolute right-3 top-1/2 -translate-y-1/2 flex flex-col items-center gap-1.5">
+              <div
+                className="w-9 py-1.5 rounded-[18px] flex flex-col items-center gap-1 shadow-lg transition-[background-color,border-color,backdrop-filter] duration-150"
+                style={railStyle}
+              >
+                <span className="w-7 h-6 flex items-center justify-center text-foreground/75"><Music2 className="w-3.5 h-3.5" /></span>
+                <span className="w-7 h-6 flex items-center justify-center text-foreground/75"><Bookmark className="w-3.5 h-3.5" /></span>
+                <span className="w-7 h-6 rounded-xl bg-foreground/15 flex items-center justify-center text-foreground"><MessageSquare className="w-3.5 h-3.5" /></span>
+                <span className="w-7 h-6 flex items-center justify-center text-foreground/75"><Newspaper className="w-3.5 h-3.5" /></span>
+                <span className="w-7 h-6 flex items-center justify-center text-foreground/75"><User className="w-3.5 h-3.5" /></span>
+              </div>
+              <div
+                className="w-9 h-6 rounded-full flex items-center justify-center shadow-md text-foreground/80 transition-[background-color,border-color,backdrop-filter] duration-150"
+                style={railStyle}
+              >
+                <Music2 className="w-3.5 h-3.5" />
+              </div>
+              <div className="w-9 h-5 rounded-full bg-primary text-primary-foreground flex items-center justify-center shadow">
+                <Plus className="w-3.5 h-3.5" />
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              value={glassTransparency}
+              onChange={(e) => setDesktopGlassTransparency(Number(e.target.value))}
+              aria-label={tr("Прозрачность правого меню")}
+              className="w-full accent-primary cursor-pointer"
+            />
+            <div className="flex items-center justify-between text-caption text-subtle">
+              <span>{tr("Плотное")} (0%)</span>
+              <span>{tr("Прозрачное")} (100%)</span>
+            </div>
+          </div>
+        </div>
         <SettingsRow
           label={tr("Положение меню")}
           hint={tr("Панель разделов у левого края: сверху, по центру или снизу")}

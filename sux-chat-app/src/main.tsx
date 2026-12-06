@@ -8,6 +8,7 @@ import "./index.css";
 import { initAccounts } from "./lib/accounts";
 import { initTheme } from "./lib/theme";
 import { applyNavAnimAttr } from "./lib/navAnim";
+import { applyDesktopGlassTransparency } from "./lib/desktopGlass";
 import { installAppLog, applog } from "./lib/applog";
 import { installBugHotkey } from "./lib/bugHotkey";
 import { installCrashGuard } from "./lib/crashGuard";
@@ -39,6 +40,8 @@ initAccounts();
 initTheme();
 // «Без анимации» (lib/navAnim) — до первого кадра, чтобы не сыграл и первый переход.
 applyNavAnimAttr();
+// Прозрачность правого меню и стекла на компьютере (lib/desktopGlass).
+applyDesktopGlassTransparency();
 // Android: без проверки орфографии WebView во всех полях (атрибут наследуется).
 // Тап по слову, которое она подчеркнула, открывал её меню («отослать / Add to
 // dictionary / Delete») отдельным окном с фокусом — и Android прятал

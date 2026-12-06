@@ -20,6 +20,12 @@
     width: 52px;
     padding: 7px 3px;
     border-radius: 24px;
+    background: hsl(var(--surface-1) / var(--wyx-glass-opacity, .18));
+    border: 1px solid hsl(var(--foreground) / var(--wyx-glass-border-opacity, .16));
+    -webkit-backdrop-filter: blur(var(--wyx-glass-blur, 14px)) saturate(155%);
+    backdrop-filter: blur(var(--wyx-glass-blur, 14px)) saturate(155%);
+    box-shadow: 0 10px 28px -12px rgb(0 0 0 / calc(0.14 + var(--wyx-glass-opacity, .18) * 0.34));
+    transition: background-color 120ms ease, border-color 120ms ease, backdrop-filter 120ms ease;
   }
   .wyx-desktop-dock .mint-rail-item { width: 44px; height: 56px; }
   .wyx-desktop-dock .mint-rail-pill {
@@ -27,6 +33,10 @@
     left: 3px;
     width: 44px;
     height: 56px;
+    background: hsl(var(--foreground) / 0.16);
+  }
+  [data-base="light"] .wyx-desktop-dock .mint-rail-pill {
+    background: hsl(var(--primary) / 0.14);
   }
   .wyx-desktop-dock .nav-rail-extra { gap: 7px; }
   .wyx-desktop-dock button.rail-player { height: 36px; justify-content: center; }
@@ -221,17 +231,6 @@
      chat selector matters because recently visited chats remain mounted. */
   .wyx-desktop .wyx-active-chat .chat-has-wallpaper > .chat-wallpaper {
     right: calc(-1 * var(--wyx-dock-space, 83px));
-  }
-  .wyx-desktop:has(.wyx-active-chat .chat-has-wallpaper) .wyx-desktop-dock {
-    background: linear-gradient(90deg, hsl(var(--accent) / .04), transparent), hsl(var(--background) / var(--wyx-glass-opacity, .18));
-    border-left: 1px solid hsl(var(--accent) / .22);
-    -webkit-backdrop-filter: blur(6px) saturate(1.1);
-    backdrop-filter: blur(6px) saturate(1.1);
-  }
-  .wyx-desktop:has(.wyx-active-chat .chat-has-wallpaper) .wyx-desktop-dock .mint-rail {
-    background: linear-gradient(145deg, hsl(var(--accent) / .08), transparent), hsl(var(--background) / var(--wyx-glass-inner-opacity, .09));
-    -webkit-backdrop-filter: blur(8px) saturate(1.1);
-    backdrop-filter: blur(8px) saturate(1.1);
   }
 
   .wyx-desktop-chat.chat-has-wallpaper .chat-compose > div {

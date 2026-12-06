@@ -2707,5 +2707,10 @@ const en: Record<string, string> = {
   "Скрыть истории": "Hide stories",
   "с": "s",
   "ч": "h",
+  "Прозрачность правого меню": "Right menu transparency",
+  "Прозрачное": "Transparent",
+  "Плотное": "Solid",
+  "Сбросить": "Reset",
+  "Обои теперь видны под меню": "Wallpaper shows behind the menu",
 };
 export default en;
