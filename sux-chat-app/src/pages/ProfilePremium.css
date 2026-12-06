@@ -1,4 +1,4 @@
-.premium-page{--ink:#2f5b53;--muted:#778d85;--card:#fff;--field:#fff;--lime:#c7f964;min-height:100dvh;overflow-y:auto;background:#f2f6f3;color:var(--ink);padding:0 16px max(28px,var(--sab,0px))}
+.premium-page{--ink:#2f5b53;--muted:#778d85;--card:#fff;--field:#fff;--lime:#c7f964;height:100%;min-height:0;overflow-y:auto;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch;background:#f2f6f3;color:var(--ink);padding:0 16px max(28px,var(--sab,0px))}
 .premium-page-dark{--ink:#fff;--muted:#bdbdbd;--card:#38453e;--field:#2c382f;background:#19221e}
 .premium-topbar{max-width:760px;margin:auto;height:66px;display:flex;align-items:center;justify-content:space-between;gap:12px;font-weight:700;font-size:18px}
 .premium-topbar button{width:40px;height:40px;display:grid;place-items:center;border-radius:50%;background:var(--card)}
