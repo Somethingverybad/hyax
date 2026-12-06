@@ -92,18 +92,13 @@ class RegisterTermsTests(TestCase):
 
 
 class OwnProfileFieldsTests(TestCase):
-    def test_pixel_aura_requires_premium_and_expires_to_classic(self):
-        me = make_user("zz_test_a")
-        c = client_for(me)
+    def test_legacy_pixel_aura_rejected_and_shown_classic(self):
+        # Пиксельные ауры убраны (12fdb68); рисунки теперь — ауры-подарки (AuraGiftTests).
+        me = make_user("zz_test_a", premium_until=timezone.now() + timedelta(days=1))
         url = f"/api/profiles/{me.id}/"
-        self.assertEqual(c.patch(url, {"aura_style": "pixel"}, format="json").status_code, 400)
-        me.premium_until = timezone.now() + timedelta(days=1)
-        me.save(update_fields=["premium_until"])
-        r = client_for(me).patch(url, {"aura_style": "pixel_spark"}, format="json")
-        self.assertEqual((r.status_code, r.data["aura_style"]), (200, "pixel_spark"))
-        self.assertEqual(Profile.objects.get(pk=me.pk).aura_style, "pixel_spark")
-        me.premium_until = timezone.now() - timedelta(days=1)
-        me.save(update_fields=["premium_until"])
+        for legacy in ("pixel", "pixel_spark"):
+            self.assertEqual(client_for(me).patch(url, {"aura_style": legacy}, format="json").status_code, 400)
+        Profile.objects.filter(pk=me.pk).update(aura_style="pixel_spark")
         self.assertEqual(client_for(me).get(url).data["aura_style"], "classic")
         self.assertEqual(client_for(me).get("/api/profiles/current/").data["aura_style"], "classic")
 
@@ -273,6 +268,58 @@ class StarterPetTests(TestCase):
         self.assertEqual(r.status_code, 200, r.data)
         self.assertEqual(Pet.objects.get(owner=me).species, "bunny")
         self.assertFalse(Pet.objects.filter(owner=other).exists())
+
+
+class AuraGiftTests(TestCase):
+    """Ауры-подарки (chat/aura_gifts.py): неон и пиксельное пламя сами приходят
+    премиуму, гирлянда — только выдачей; надеть можно только подаренную."""
+
+    def premium(self, name):
+        return make_user(name, premium_until=timezone.now() + timedelta(days=30))
+
+    def test_premium_gets_neon_and_fire_once(self):
+        me = self.premium("aura_prem")
+        r = client_for(me).get("/api/auras/gifts/")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(sorted(g["style"] for g in r.data["gifts"]), ["neon", "pixel_fire"])
+        self.assertTrue(all(g["source"] == "premium" and not g["seen"] for g in r.data["gifts"]))
+        again = client_for(me).get("/api/auras/gifts/")
+        self.assertEqual(sorted(g["id"] for g in again.data["gifts"]), sorted(g["id"] for g in r.data["gifts"]))
+
+    def test_free_user_gets_nothing_and_cannot_wear(self):
+        me = make_user("aura_free")
+        c = client_for(me)
+        self.assertEqual(c.get("/api/auras/gifts/").data["gifts"], [])
+        self.assertEqual(c.patch(f"/api/profiles/{me.id}/", {"aura_style": "neon"}, format="json").status_code, 400)
+        self.assertEqual(c.patch(f"/api/profiles/{me.id}/", {"aura_style": "pixel"}, format="json").status_code, 400)
+        self.assertEqual(c.patch(f"/api/profiles/{me.id}/", {"aura_style": "classic"}, format="json").status_code, 200)
+
+    def test_accept_wears_and_stays_after_premium(self):
+        me = self.premium("aura_wear")
+        gifts = client_for(me).get("/api/auras/gifts/").data["gifts"]
+        neon = [g for g in gifts if g["style"] == "neon"][0]
+        r = client_for(me).post(f"/api/auras/gifts/{neon['id']}/accept/", {"apply": True}, format="json")
+        self.assertEqual((r.status_code, r.data["aura_style"], r.data["gift"]["seen"]), (200, "neon", True))
+        # Премиум кончился — подарок и надетая аура остаются, другие видят неон.
+        me.premium_until = timezone.now() - timedelta(days=1)
+        me.save(update_fields=["premium_until"])
+        other = make_user("aura_viewer")
+        self.assertEqual(client_for(other).get(f"/api/profiles/{me.id}/").data["aura_style"], "neon")
+        self.assertEqual(client_for(me).patch(f"/api/profiles/{me.id}/", {"aura_style": "pixel_fire"}, format="json").status_code, 200)
+
+    def test_garland_only_by_admin_grant(self):
+        me = self.premium("aura_gar")
+        self.assertNotIn("garland", [g["style"] for g in client_for(me).get("/api/auras/gifts/").data["gifts"]])
+        self.assertEqual(client_for(me).post("/api/auras/gifts/grant/", {"profile_id": str(me.id), "style": "garland"}, format="json").status_code, 403)
+        admin = make_user("aura_admin", role="admin")
+        r = client_for(admin).post("/api/auras/gifts/grant/", {"profile_id": str(me.id), "style": "garland", "note": "С Новым годом"}, format="json")
+        self.assertEqual((r.status_code, r.data["gift"]["style"], r.data["gift"]["source"]), (200, "garland", "grant"))
+        self.assertEqual(client_for(admin).post("/api/auras/gifts/grant/", {"profile_id": str(me.id), "style": "rainbow"}, format="json").status_code, 400)
+        self.assertIn("garland", [g["style"] for g in client_for(me).get("/api/auras/gifts/").data["gifts"]])
+
+    def test_legacy_pixel_style_shown_as_classic(self):
+        me = make_user("aura_legacy", aura_style="pixel_spark")
+        self.assertEqual(client_for(make_user("aura_look")).get(f"/api/profiles/{me.id}/").data["aura_style"], "classic")
 
 
 class PetEditionTests(TestCase):

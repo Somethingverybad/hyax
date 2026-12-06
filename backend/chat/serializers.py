@@ -57,8 +57,10 @@ class ProfileSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = _hide_webapp(super().to_representation(instance))
-        if not is_premium_profile(instance):
-            data['aura_style'] = 'classic'
+        # Надеть можно только свою ауру-подарок (validate_aura_style), поэтому
+        # здесь без запроса: старые экспериментальные стили — обычное пламя.
+        from .aura_gifts import shown_style
+        data['aura_style'] = shown_style(data.get('aura_style'))
         return data
 
     def get_bot_owner(self, obj):
@@ -132,10 +134,12 @@ class ProfileSerializer(serializers.ModelSerializer):
         return " ".join((value or "").split())[:60]
 
     def validate_aura_style(self, value):
-        if value not in ('classic', 'pixel', 'pixel_spark'):
+        # Обычное пламя — у всех; остальные стили — ауры-подарки (chat/aura_gifts.py).
+        from .aura_gifts import STYLES, owned_styles
+        if value not in STYLES:
             raise serializers.ValidationError('Неизвестный стиль ауры')
-        if value != 'classic' and not is_premium_profile(self.instance):
-            raise serializers.ValidationError('Пиксельные ауры доступны с Premium')
+        if value != 'classic' and value not in owned_styles(self.instance):
+            raise serializers.ValidationError('Эта аура ещё не подарена')
         return value
 
     def validate_username(self, value):
@@ -277,8 +281,10 @@ class PublicProfileSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = _hide_webapp(super().to_representation(instance))
-        if not is_premium_profile(instance):
-            data['aura_style'] = 'classic'
+        # Надеть можно только свою ауру-подарок (validate_aura_style), поэтому
+        # здесь без запроса: старые экспериментальные стили — обычное пламя.
+        from .aura_gifts import shown_style
+        data['aura_style'] = shown_style(data.get('aura_style'))
         return data
 
     def get_saved_visible(self, obj):

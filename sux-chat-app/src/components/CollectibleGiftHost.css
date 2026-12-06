@@ -21,3 +21,6 @@
 @keyframes cc-gift-spin{to{transform:rotate(360deg)}}
 @keyframes cc-gift-twinkle{to{opacity:.15;transform:scale(.3)}}
 @media(prefers-reduced-motion:reduce){.cc-gift-panel,.cc-gift-reveal,.cc-gift-rays,.cc-gift-spark{animation:none}}
+
+/* Аура в подарок: свой аватар с новой аурой; запас по краям — пламя и гирлянда выходят за аватар. */
+.cc-gift-aura-stage { display: grid; place-items: center; padding: 34px 0 20px; }

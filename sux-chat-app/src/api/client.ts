@@ -356,7 +356,7 @@ export interface Profile {
   terms_accepted_at?: string | null;
   /** Анимация ауры — настройка аккаунта, зеркалится в локальную aura_anim. */
   aura_anim?: boolean;
-  aura_style?: "classic" | "pixel" | "pixel_spark";
+  aura_style?: "classic" | "neon" | "pixel_fire" | "garland";
   /** Быстрая реакция (двойной тап) — настройка аккаунта, см. lib/reactions. */
   quick_reaction?: { key: string; emoji?: string; custom?: { url: string; repaint?: boolean } } | null;
   /** Язык интерфейса и переводов: ru | en | ko. */
@@ -468,6 +468,15 @@ export interface PetGift {
   species: string;
   serial: number;
   edition_size: number;
+  source: "premium" | "all" | "grant" | "achievement";
+  note: string;
+  issued_at: string;
+  seen: boolean;
+}
+/** Аура в подарок (chat/aura_gifts.py): стиль навсегда, без тиража; seen=false — показать окно подарка. */
+export interface AuraGift {
+  id: string;
+  style: "neon" | "pixel_fire" | "garland";
   source: "premium" | "all" | "grant" | "achievement";
   note: string;
   issued_at: string;
@@ -2215,6 +2224,18 @@ export const api = {
     if (!res.ok) throw new LError((await res.json().catch(() => ({})))?.error || "Не удалось принять подарок");
     return (await res.json()).pet ?? null;
   },
+  /** Мои ауры-подарки; сервер заодно выдаёт положенное (премиуму — неон и пиксельное пламя). */
+  listAuraGifts: async (): Promise<AuraGift[]> => {
+    const res = await fetchWithAuth(`${API_URL}/auras/gifts/`, { method: "GET", headers: authHeaders() });
+    if (!res.ok) throw new LError(`HTTP ${res.status}`);
+    return (await res.json()).gifts ?? [];
+  },
+  /** Подарок показан; apply — надеть эту ауру. Возвращает текущий стиль ауры. */
+  acceptAuraGift: async (id: string, apply = true): Promise<string> => {
+    const res = await fetchWithAuth(`${API_URL}/auras/gifts/${id}/accept/`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ apply }) });
+    if (!res.ok) throw new LError((await res.json().catch(() => ({})))?.error || "Не удалось принять подарок");
+    return (await res.json()).aura_style ?? "classic";
+  },
   /** Питомцы во всех моих чатах (у каждого — chat_id): кот в ленте и лапка в списке чатов. */
   getPetsHere: async (): Promise<PetBrief[]> => {
     const res = await fetchWithAuth(`${API_URL}/pets/here/`, { method: "GET", headers: authHeaders() });
@@ -3168,7 +3189,7 @@ export const api = {
   },
 
   // ===== ПРОФИЛЬ =====
-  updateProfile: async (profileId: string, data: { username?: string; bio?: string; push_preview?: boolean; notify_silent?: boolean; notify_wall?: boolean; notify_pet?: boolean; rov_enabled?: boolean; allow_adult?: boolean; ringtone?: string; hide_online?: boolean; show_last_seen?: boolean; confirm_chats?: boolean; hide_from_search?: boolean; wall_enabled?: boolean; ideabox_enabled?: boolean; saved_visibility?: "all" | "selected" | "none"; notify_sound_id?: string | null; aura_color?: string; aura_text?: string; aura_style?: "classic" | "pixel" | "pixel_spark"; aura_presets?: { color: string; text: string }[]; aura_anim?: boolean; quick_reaction?: { key: string; emoji?: string; custom?: { url: string; repaint?: boolean } } | null; language?: string; translate_in_default?: boolean; translate_out_default?: boolean; nav_tabs?: string[] | null; email_prompt_off?: boolean }): Promise<any> => {
+  updateProfile: async (profileId: string, data: { username?: string; bio?: string; push_preview?: boolean; notify_silent?: boolean; notify_wall?: boolean; notify_pet?: boolean; rov_enabled?: boolean; allow_adult?: boolean; ringtone?: string; hide_online?: boolean; show_last_seen?: boolean; confirm_chats?: boolean; hide_from_search?: boolean; wall_enabled?: boolean; ideabox_enabled?: boolean; saved_visibility?: "all" | "selected" | "none"; notify_sound_id?: string | null; aura_color?: string; aura_text?: string; aura_style?: "classic" | "neon" | "pixel_fire" | "garland"; aura_presets?: { color: string; text: string }[]; aura_anim?: boolean; quick_reaction?: { key: string; emoji?: string; custom?: { url: string; repaint?: boolean } } | null; language?: string; translate_in_default?: boolean; translate_out_default?: boolean; nav_tabs?: string[] | null; email_prompt_off?: boolean }): Promise<any> => {
     const res = await fetchWithAuth(`${API_URL}/profiles/${profileId}/`, {
       method: "PATCH",
       headers: authHeaders(),

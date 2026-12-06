@@ -10,7 +10,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
  * светится цветом по умолчанию и без подписи. Значение видно при наведении
  * на аватар (десктоп) и в карточке профиля (телефон — по тапу на аватар).
  *
- * Пламя — чистый CSS (index.css, .aura-*): слои крутятся и «дышат» через
+ * Рисунок — обычное пламя или аура-подарок (AuraStyle). Всё на CSS
+ * (index.css): слои крутятся и «дышат» через
  * transform/opacity, размытие считается один раз — списки с десятками
  * аватаров не тормозят. При «уменьшить движение» в системе пламя стоит.
  */
@@ -21,11 +22,47 @@ export const AURA_SWATCHES = [
   "#00e0c6", "#35d07f", "#b8f000", "#ffd400", "#ffffff", "#ffb37a",
 ];
 
+/** Рисунок ауры: обычное пламя у всех, остальные — ауры-подарки (сервер:
+ *  chat/aura_gifts.py; неон и пиксельное пламя — премиуму, гирлянда — под Новый год). */
+export type AuraStyle = "classic" | "neon" | "pixel_fire" | "garland";
+export const GIFT_AURA_STYLES: AuraStyle[] = ["neon", "pixel_fire", "garland"];
+export const AURA_STYLE_NAMES: Record<AuraStyle, string> = {
+  classic: "Пламя", neon: "Неон", pixel_fire: "Пиксельное пламя", garland: "Гирлянда",
+};
+const asStyle = (s?: string | null): AuraStyle =>
+  s === "neon" || s === "pixel_fire" || s === "garland" ? s : "classic";
+
 export interface AuraOwner {
-  // Сохранённые на сервере экспериментальные стили не учитываем:
-  // всем аватарам показываем классическое пламя, сохраняя цвет и подпись.
   aura_color?: string | null;
   aura_text?: string | null;
+  /** Старые экспериментальные стили (pixel, pixel_spark) рисуем обычным пламенем. */
+  aura_style?: string | null;
+}
+
+/** Слои рисунка. Разметка и CSS — index.css (.aura-*, .n-*, .pf-*, .g-*),
+ *  превью и генератор кадров пиксельного пламени — design/auras/. */
+function AuraLayers({ style, size }: { style: AuraStyle; size: number }) {
+  if (style === "neon") return <span className="n-tube" />;
+  if (style === "pixel_fire") return <>
+    <span className="pf-glow" />
+    <span className="pf pf-outer" />
+    <span className="pf pf-mid" />
+    <span className="pf pf-core" />
+  </>;
+  if (style === "garland") {
+    // Лампочек меньше на маленьких аватарах — иначе сливаются в шум.
+    const n = size < 45 ? 8 : size < 70 ? 10 : 12;
+    return <>
+      <span className="g-ring" />
+      {Array.from({ length: n }, (_, i) => <span key={i} className="g-bulb" style={{ "--i": i } as CSSProperties} />)}
+    </>;
+  }
+  return <>
+    <span className="aura-tongues" />
+    <span className="aura-tongues aura-tongues-2" />
+    <span className="aura-rise" />
+    <span className="aura-core" />
+  </>;
 }
 
 const isTouch = () =>
@@ -48,10 +85,15 @@ export function Aura({
 }) {
   const color = (owner?.aura_color || "").trim() || DEFAULT_AURA;
   const text = (owner?.aura_text || "").trim();
+  const kind = asStyle(owner?.aura_style);
+  const n = size < 45 ? 8 : size < 70 ? 10 : 12;
+  // Свой сдвиг анимации: неон моргает и огонь горит у всех вразнобой.
+  const [delay] = useState(() => `${-(Math.random() * 7).toFixed(2)}s`);
   const style = {
     "--aura": color,
     // Маленьким аватарам — меньше размытия: иначе языки сливаются в ровный ореол.
     "--aura-blur": `${Math.max(1, Math.round(size * (size < 60 ? 0.03 : 0.045) * 10) / 10)}px`,
+    "--s": `${size}px`, "--n": n, "--d": delay,
   } as CSSProperties;
 
   // Анимация ауры выключена в настройках — статичный ореол цвета ауры.
@@ -64,13 +106,10 @@ export function Aura({
   }, []);
   const staticAura = !getSetting("aura_anim");
   const body = (
-    <span className={`aura-wrap ${staticAura ? "aura-static " : ""}${className}`} style={style}>
+    <span className={`aura-wrap aura-${kind} ${kind === "pixel_fire" && size < 45 ? "pf-sm " : ""}${staticAura ? "aura-static " : ""}${className}`} style={style}>
       {active && (
         <span className="aura-flame" aria-hidden>
-          <span className="aura-tongues" />
-          <span className="aura-tongues aura-tongues-2" />
-          <span className="aura-rise" />
-          <span className="aura-core" />
+          <AuraLayers style={kind} size={size} />
         </span>
       )}
       {children}

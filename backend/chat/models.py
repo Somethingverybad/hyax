@@ -1921,3 +1921,20 @@ class PetUnlock(models.Model):
             models.UniqueConstraint(fields=("edition", "owner"), name="unique_pet_unlock_owner"),
             models.UniqueConstraint(fields=("edition", "serial"), name="unique_pet_unlock_serial"),
         ]
+
+
+
+class AuraGift(models.Model):
+    """Аура в подарок (chat/aura_gifts.py): стиль ауры у человека навсегда.
+    Не лимитка — без тиража и номеров. seen_at — окно подарка показано."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    owner = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="aura_gifts")
+    style = models.CharField(max_length=16)
+    source = models.CharField(max_length=16, default="grant")
+    note = models.CharField(max_length=300, blank=True, default="")
+    issued_at = models.DateTimeField(default=timezone.now)
+    seen_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ("-issued_at",)
+        constraints = [models.UniqueConstraint(fields=("owner", "style"), name="unique_aura_gift_owner_style")]

@@ -434,7 +434,7 @@ class LavaWebhookView(APIView):
                 base_time = profile.premium_until if (profile.premium_until and profile.premium_until > now) else now
                 profile.premium_until = base_time + timedelta(days=days)
                 profile.save(update_fields=["premium_until"])
-                # Лимитированные питомцы для подписчиков (Миса-Миса) — сразу после оплаты.
+                # Лимитированные питомцы (Миса-Миса) и ауры-подарки для подписчиков — сразу после оплаты.
                 transaction.on_commit(lambda pid=profile.pk: _premium_pet_gifts(pid))
 
                 applied.append(event_key)
@@ -504,3 +504,9 @@ def _premium_pet_gifts(profile_id):
         auto_issue(Profile.objects.get(pk=profile_id))
     except Exception:
         logger.exception("premium: выдача лимитированных питомцев упала")
+    # Ауры-подарки подписчикам (неон, пиксельное пламя) — тоже сразу.
+    try:
+        from .aura_gifts import auto_give
+        auto_give(Profile.objects.get(pk=profile_id))
+    except Exception:
+        logger.exception("premium: выдача аур-подарков упала")

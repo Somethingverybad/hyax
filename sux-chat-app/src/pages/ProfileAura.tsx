@@ -4,7 +4,7 @@ import { Check, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import ScreenHeader from "@/components/ScreenHeader";
 import Identicon from "@/components/Identicon";
-import { Aura, AURA_SWATCHES, DEFAULT_AURA } from "@/components/Aura";
+import { Aura, AURA_STYLE_NAMES, AURA_SWATCHES, DEFAULT_AURA, GIFT_AURA_STYLES, type AuraStyle } from "@/components/Aura";
 import { api } from "@/api/client";
 import { readCache, writeCache } from "@/lib/session-cache";
 import { getSetting, setSetting } from "@/lib/settings";
@@ -19,8 +19,9 @@ import { t as tr } from "@/lib/i18n";
 type Preset = { color: string; text: string };
 type Me = {
   id: string; username: string; avatar_url?: string | null; hide_online?: boolean;
-  aura_color?: string | null; aura_text?: string | null; aura_presets?: Preset[];
+  aura_color?: string | null; aura_text?: string | null; aura_presets?: Preset[]; aura_style?: string | null;
 };
+const asStyle = (s?: string | null): AuraStyle => (GIFT_AURA_STYLES as string[]).includes(s || "") ? s as AuraStyle : "classic";
 
 const MAX_TEXT = 60;
 const MAX_PRESETS = 12;
@@ -32,6 +33,12 @@ export default function ProfileAura() {
   const [color, setColor] = useState(() => me?.aura_color || "");
   const [text, setText] = useState(() => me?.aura_text || "");
   const [presets, setPresets] = useState<Preset[]>(() => me?.aura_presets || []);
+  // Рисунок: обычное пламя у всех, остальные — подаренные ауры (chat/aura_gifts.py).
+  const [style, setStyle] = useState<AuraStyle>(() => asStyle(me?.aura_style));
+  const [owned, setOwned] = useState<AuraStyle[]>([]);
+  useEffect(() => {
+    api.listAuraGifts().then((gifts) => setOwned(GIFT_AURA_STYLES.filter((st) => gifts.some((g) => g.style === st)))).catch(() => {});
+  }, []);
   const [busy, setBusy] = useState(false);
   // Анимация ауры — настройка аккаунта: сохраняем на сервере, локально — зеркало.
   const [anim, setAnim] = useState(() => getSetting("aura_anim"));
@@ -52,6 +59,7 @@ export default function ProfileAura() {
       setColor((c) => c || m.aura_color || "");
       setText((t) => t || m.aura_text || "");
       setPresets(m.aura_presets || []);
+      setStyle(asStyle(m.aura_style));
       if (typeof (m as { aura_anim?: boolean }).aura_anim === "boolean") {
         const v = (m as { aura_anim?: boolean }).aura_anim!;
         setAnim(v); if (v !== getSetting("aura_anim")) setSetting("aura_anim", v);
@@ -62,7 +70,7 @@ export default function ProfileAura() {
   const shown = color || DEFAULT_AURA;
   const custom = color && !AURA_SWATCHES.includes(norm(color));
 
-  const save = async (next?: { color: string; text: string }) => {
+  const save = async (next?: { color: string; text: string; style?: AuraStyle }) => {
     if (!me || busy) return;
     const c = norm(next ? next.color : color);
     const t = (next ? next.text : text).trim();
@@ -74,10 +82,11 @@ export default function ProfileAura() {
     }
     setBusy(true);
     try {
-      const upd = await api.updateProfile(me.id, { aura_color: c, aura_text: t, aura_presets: list });
+      const upd = await api.updateProfile(me.id, { aura_color: c, aura_text: t, aura_presets: list,
+        ...((next?.style ?? style) !== asStyle(me.aura_style) ? { aura_style: next?.style ?? style } : {}) });
       writeCache("user", { ...(readCache<object>("user") || {}), ...upd });
       setPresets(list);
-      toast.success(c || t ? tr("Аура сохранена") : tr("Аура по умолчанию"));
+      toast.success(c || t || (next?.style ?? style) !== "classic" ? tr("Аура сохранена") : tr("Аура по умолчанию"));
       navigate(-1);
     } catch (e) {
       toast.error((e as Error).message || tr("Не удалось сохранить"));
@@ -109,8 +118,9 @@ export default function ProfileAura() {
         <div className="max-w-xl mx-auto px-4 py-4 space-y-3">
           {/* Предпросмотр: так аватар выглядит у собеседников, пока вы в сети. */}
           <section className="ui-card rounded-lg bg-surface-2 border border-border p-6 flex flex-col items-center gap-4">
-            <div className="py-3">
-              <Aura active owner={{ aura_color: shown, aura_text: text }} size={104}>
+            {/* Сверху запас: языки пиксельного пламени поднимаются над аватаром на треть его высоты. */}
+            <div className="pt-9 pb-3">
+              <Aura active owner={{ aura_color: shown, aura_text: text, aura_style: style }} size={104}>
                 <Identicon id={me?.id || "?"} avatarUrl={me?.avatar_url} className="w-[104px] h-[104px] rounded-lg" />
               </Aura>
             </div>
@@ -136,6 +146,24 @@ export default function ProfileAura() {
               }
             />
           </SettingsCard>
+
+          <section className="ui-card rounded-lg bg-surface-2 border border-border p-4">
+            <h2 className="text-small text-subtle mb-3">{tr("Рисунок")}</h2>
+            <div className={`grid gap-2 ${owned.length >= 3 ? "grid-cols-4" : "grid-cols-3"}`}>
+              {(["classic", ...owned] as AuraStyle[]).map((st) => (
+                <button key={st} type="button" onClick={() => setStyle(st)} aria-pressed={style === st}
+                  className={`flex flex-col items-center gap-2 pt-5 pb-3 px-1 rounded-md border text-caption active:scale-95 transition-transform ${style === st ? "border-primary text-foreground" : "border-border text-subtle"}`}>
+                  <Aura active owner={{ aura_color: shown, aura_style: st }} size={36}>
+                    <span className="block w-9 h-9 rounded-full bg-surface-3" />
+                  </Aura>
+                  <span className="leading-tight text-center">{tr(AURA_STYLE_NAMES[st])}</span>
+                </button>
+              ))}
+            </div>
+            {!owned.includes("neon") && !owned.includes("pixel_fire") && (
+              <p className="mt-3 text-caption text-subtle">{tr("Неон и пиксельное пламя — подарок для WYX Premium.")}</p>
+            )}
+          </section>
 
           <section className="ui-card rounded-lg bg-surface-2 border border-border p-4">
             <h2 className="text-small text-subtle mb-3">{tr("Цвет")}</h2>
@@ -193,8 +221,8 @@ export default function ProfileAura() {
             </section>
           )}
 
-          <button type="button" onClick={() => { setColor(""); setText(""); void save({ color: "", text: "" }); }}
-            disabled={busy || (!me?.aura_color && !me?.aura_text)}
+          <button type="button" onClick={() => { setColor(""); setText(""); setStyle("classic"); void save({ color: "", text: "", style: "classic" }); }}
+            disabled={busy || (!me?.aura_color && !me?.aura_text && asStyle(me?.aura_style) === "classic")}
             className="w-full h-11 rounded-md border border-border text-body text-foreground active:bg-surface-3 disabled:opacity-40">
             {tr("Без своей ауры — свечение по умолчанию")}
           </button>

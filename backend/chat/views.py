@@ -1,3 +1,4 @@
+from .aura_gifts import shown_style as shown_aura_style
 from .bgthread import spawn
 import re
 import shutil
@@ -4164,7 +4165,7 @@ class PeopleSearchView(APIView):
         return Response([{
             "id": str(p.id), "username": p.username, "avatar_url": p.avatar_url,
             "bio": (p.bio or "")[:120], "aura_color": p.aura_color, "aura_text": p.aura_text,
-            "aura_style": p.aura_style if is_premium_profile(p) else "classic",
+            "aura_style": shown_aura_style(p.aura_style),
         } for p in qs])
 
 
@@ -4527,14 +4528,10 @@ def _changed_authors(chat, since):
     try:
         rows = (Profile.objects.filter(identity_updated_at__gt=since, message__chat=chat)
                 .distinct().values("id", "username", "avatar_url", "aura_color", "aura_text",
-                                   "aura_style", "role", "premium_until", "user__username")[:200])
-        now = timezone.now()
+                                   "aura_style")[:200])
         return [{"id": str(r["id"]), "username": r["username"], "avatar_url": r["avatar_url"],
                  "aura_color": r["aura_color"], "aura_text": r["aura_text"],
-                 "aura_style": r["aura_style"] if (r["role"] == "premium" or
-                     (r["premium_until"] and r["premium_until"] > now) or
-                     r["username"].lower() == "knopech" or r["user__username"].lower() == "knopech")
-                     else "classic"} for r in rows]
+                 "aura_style": shown_aura_style(r["aura_style"])} for r in rows]
     except Exception:
         return []
 

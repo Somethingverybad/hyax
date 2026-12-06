@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { X, Gift } from "lucide-react";
-import { api, type CollectibleCardInfo, type PetGift } from "@/api/client";
+import { api, type AuraGift, type CollectibleCardInfo, type PetGift } from "@/api/client";
+import { Aura, AURA_STYLE_NAMES } from "./Aura";
+import Identicon from "./Identicon";
+import { readCache, writeCache } from "@/lib/session-cache";
 import { getLang, t } from "@/lib/i18n";
 import { loadPack, rememberMyPet, storePetOf, type PetPack } from "@/lib/pets";
 import CollectibleCard from "./CollectibleCard";
@@ -12,8 +15,10 @@ import "./CollectibleGiftHost.css";
 
 const seenId = (card: CollectibleCardInfo) => card.reveal_revision ? `${card.id}:${card.reveal_revision}` : card.id;
 
-/** Подарок в очереди: коллекционная карточка или лимитированный питомец (chat/pet_editions.py). */
-type Present = { kind: "card"; card: CollectibleCardInfo } | { kind: "pet"; gift: PetGift };
+/** Подарок в очереди: коллекционная карточка, лимитированный питомец (chat/pet_editions.py)
+ *  или аура (chat/aura_gifts.py). */
+type Present = { kind: "card"; card: CollectibleCardInfo } | { kind: "pet"; gift: PetGift } | { kind: "aura"; gift: AuraGift };
+type Me = { id: string; avatar_url?: string | null; aura_color?: string | null };
 
 /** Новые подарки показываем по одному. Карточку — один раз для аккаунта на этом
  *  устройстве (localStorage); питомца — пока сервер не отметит подарок принятым. */
@@ -22,6 +27,7 @@ export default function CollectibleGiftHost() {
   const navigate = useNavigate();
   const checked = useRef(false);
   const [ownerId, setOwnerId] = useState("");
+  const [me, setMe] = useState<Me | null>(null);
   const [queue, setQueue] = useState<Present[]>([]);
   const [packs, setPacks] = useState<Record<string, PetPack>>({});
   const [busy, setBusy] = useState(false);
@@ -31,16 +37,20 @@ export default function CollectibleGiftHost() {
     if (location.pathname === "/auth" || !localStorage.getItem("access_token") || checked.current) return;
     checked.current = true;
     let active = true;
-    Promise.all([api.getProfile(), api.listCollectibles(), api.listPetGifts().catch(() => ({ gifts: [] as PetGift[] }))]).then(([profile, cards, pets]) => {
+    Promise.all([api.getProfile(), api.listCollectibles(), api.listPetGifts().catch(() => ({ gifts: [] as PetGift[] })),
+      api.listAuraGifts().catch(() => [] as AuraGift[])]).then(([profile, cards, pets, auras]) => {
       if (!active) return;
       const key = `hyax:collectibles:seen:${profile.id}`;
       let seen: string[] = [];
       try { seen = JSON.parse(localStorage.getItem(key) || "[]"); } catch { /* пустой список */ }
       setOwnerId(profile.id);
+      setMe(profile as unknown as Me);
       const newPets = pets.gifts.filter((g) => !g.seen);
       for (const g of newPets) loadPack(g.species).then((p) => setPacks((m) => ({ ...m, [g.species]: p }))).catch(() => {});
       setQueue([
         ...newPets.map((gift): Present => ({ kind: "pet", gift })),
+        // Старые сверху: неон раньше пламени, как выданы.
+        ...auras.filter((g) => !g.seen).reverse().map((gift): Present => ({ kind: "aura", gift })),
         ...cards.filter((item) => !seen.includes(seenId(item))).reverse().map((card): Present => ({ kind: "card", card })),
       ]);
     }).catch(() => { checked.current = false; });
@@ -79,16 +89,29 @@ export default function CollectibleGiftHost() {
     setQueue((items) => items.slice(1));
   };
 
+  /** Аура: «Надеть» — сразу на аватар, крестик — только отмечает подарок (надеть можно в «Профиль → Аура»). */
+  const dismissAura = async (gift: AuraGift, apply: boolean) => {
+    setBusy(true);
+    try {
+      const style = await api.acceptAuraGift(gift.id, apply);
+      if (apply) writeCache("user", { ...(readCache<object>("user") || {}), aura_style: style });
+    } catch { /* сеть: покажем снова при следующем входе */ }
+    setBusy(false);
+    setQueue((items) => items.slice(1));
+  };
+
   if (!present) return null;
   const lang = getLang();
   const pack = present.kind === "pet" ? packs[present.gift.species] : undefined;
   const petName = pack ? pack.name[lang] || pack.name.ru : "";
-  const close = () => (present.kind === "card" ? dismissCard(present.card) : void dismissPet(present.gift, false));
+  const close = () => (present.kind === "card" ? dismissCard(present.card)
+    : present.kind === "pet" ? void dismissPet(present.gift, false) : void dismissAura(present.gift, false));
+  const label = present.kind === "card" ? t("Новая карточка в подарок") : present.kind === "pet" ? t("Новый питомец в подарок") : t("Новая аура в подарок");
 
   return <div className="cc-gift-backdrop" role="dialog" aria-modal="true"
-    aria-label={present.kind === "card" ? t("Новая карточка в подарок") : t("Новый питомец в подарок")}>
+    aria-label={label}>
     {/* Салют с виброоткликом — заново на каждый подарок в очереди. */}
-    <GiftFireworks runKey={present.kind === "card" ? `c:${present.card.id}` : `p:${present.gift.id}`} />
+    <GiftFireworks runKey={present.kind === "card" ? `c:${present.card.id}` : `${present.kind[0]}:${present.gift.id}`} />
     <div className="cc-gift-panel">
       <button type="button" className="cc-gift-close" aria-label={t("Закрыть")} disabled={busy} onClick={close}><X size={20} /></button>
       <div className="cc-gift-rays" aria-hidden="true" />
@@ -99,6 +122,19 @@ export default function CollectibleGiftHost() {
         <p>{t("Тебе выдали коллекционную карточку")}</p>
         <div className="cc-gift-reveal"><CollectibleCard card={present.card} /></div>
         <button type="button" className="cc-gift-action" onClick={() => { void activateCardMotion().finally(() => dismissCard(present.card, true)); }}>{t("Принять подарок")}</button>
+      </> : present.kind === "aura" ? <>
+        <h2>{t("Новая аура в подарок")}</h2>
+        <p>{present.gift.source === "premium" ? t("Аура для WYX Premium — остаётся навсегда") : t("Тебе подарили ауру — она остаётся навсегда")}</p>
+        <div className="cc-gift-reveal cc-gift-pet">
+          <div className="cc-gift-aura-stage">
+            <Aura active owner={{ aura_color: me?.aura_color, aura_style: present.gift.style }} size={104}>
+              <Identicon id={me?.id || ownerId || "?"} avatarUrl={me?.avatar_url} className="w-[104px] h-[104px] rounded-full" />
+            </Aura>
+          </div>
+          <div className="cc-gift-pet-name">{t(AURA_STYLE_NAMES[present.gift.style])}</div>
+          {present.gift.note && <div className="cc-gift-pet-note">{present.gift.note}</div>}
+        </div>
+        <button type="button" className="cc-gift-action" disabled={busy} onClick={() => void dismissAura(present.gift, true)}>{t("Надеть ауру")}</button>
       </> : <>
         <h2>{t("Новый питомец в подарок")}</h2>
         <p>{present.gift.source === "premium" ? t("Лимитированный питомец для WYX Premium") : t("Тебе подарили лимитированного питомца")}</p>

@@ -1,5 +1,6 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
+from .aura_gifts import AuraGiftsView, AuraGiftAcceptView, AuraGiftGrantView
 from .views import *
 from .scheduled import ScheduledItemView, ScheduledListView, ScheduledSendView
 from .radio import StationsView, StationView, StationControlView, StationListenView
@@ -66,6 +67,9 @@ urlpatterns = [
     path('pets/here/', PetsHereView.as_view(), name='pets-here'),
     path('pets/grant/', PetGrantView.as_view(), name='pet-grant'),
     path('pets/gifts/', PetGiftsView.as_view(), name='pet-gifts'),
+    path('auras/gifts/', AuraGiftsView.as_view(), name='aura-gifts'),
+    path('auras/gifts/grant/', AuraGiftGrantView.as_view(), name='aura-gift-grant'),
+    path('auras/gifts/<uuid:pk>/accept/', AuraGiftAcceptView.as_view(), name='aura-gift-accept'),
     path('pets/gifts/grant/', PetGiftGrantView.as_view(), name='pet-gift-grant'),
     path('pets/gifts/<uuid:pk>/accept/', PetGiftAcceptView.as_view(), name='pet-gift-accept'),
     path('pets/of/<uuid:profile_id>/', PetOfView.as_view(), name='pet-of'),
