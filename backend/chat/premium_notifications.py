@@ -44,7 +44,8 @@ def _send(profile: Profile, body: str) -> None:
         chat = Chat.objects.create(kind="direct", is_group=False, creator=bot, bot_started=True)
         ChatParticipant.objects.create(chat=chat, user=bot)
         ChatParticipant.objects.create(chat=chat, user=profile)
-    message = Message.objects.create(chat=chat, sender=bot, content=body)
+    message = Message.objects.create(chat=chat, sender=bot, content=body,
+                                     buttons=[[{"text": "Продлить", "data": "premium:open"}]])
     Chat.objects.filter(pk=chat.pk).update(updated_at=timezone.now())
     def notify():
         try:

@@ -1707,6 +1707,8 @@ class MessageViewSet(viewsets.ModelViewSet):
             return Response({"error": "Такой кнопки нет"}, status=400)
         if not msg.sender or not msg.sender.is_bot:
             return Response({"error": "Эти кнопки никому не адресованы"}, status=400)
+        if msg.sender.username == "WYX_premium" and data == "premium:open":
+            return Response({"open": "/profile/premium"})
         # «Бупень» — подтверждение входа и чужие настройки «напрямую» (chat/bypen_login.py).
         if data.startswith(('bl:', 'bd:')):
             from .bypen_login import handle_press as bypen_press, is_bypen_bot

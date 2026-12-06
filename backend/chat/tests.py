@@ -5470,6 +5470,13 @@ class PremiumTests(TestCase):
                 self.assertFalse(deliver_purchase_notification(order.pk))
                 self.assertEqual(premium_bot().avatar_url, "/media/wyx.png")
                 self.assertEqual(Message.objects.filter(sender=premium_bot()).count(), 1)
+                button_message = Message.objects.filter(sender=premium_bot()).first()
+                self.assertEqual(button_message.buttons[0][0]["text"], "Продлить")
+                self.client.force_authenticate(user=self.p.user)
+                opened = self.client.post(f"/api/messages/{button_message.pk}/press/",
+                                          {"data": "premium:open"}, format="json")
+                self.assertEqual(opened.data.get("open"), "/profile/premium")
+                self.client.force_authenticate(user=None)
                 self.assertEqual(deliver_due_reminders(), 0)
                 due = timezone.now() + timedelta(days=2, hours=12)
                 PremiumOrder.objects.filter(pk=order.pk).update(entitlement_until=due)
