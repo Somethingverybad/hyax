@@ -197,7 +197,8 @@ const NavRail = ({ mint }: { mint: boolean }) => {
           onClick={openAccountSwitcher}
           title={t("Сменить аккаунт")}
           aria-label={t("Сменить аккаунт")}
-          className={cn(mint ? "mb-2" : "mt-3 mb-1", "rounded-full p-0.5 ring-2 ring-primary/40 hover:ring-primary transition-all active:scale-95 shrink-0")}
+          // Кольцо повторяет форму аватарки: с картинкой она скруглённый квадрат по теме.
+          className={cn(mint ? "mb-2" : "mt-3 mb-1", active.avatar_url ? "avatar-ring" : "rounded-full", "p-0.5 ring-2 ring-primary/40 hover:ring-primary transition-all active:scale-95 shrink-0")}
         >
           <Identicon id={active.id} avatarUrl={active.avatar_url} className="w-8 h-8" />
         </button>
