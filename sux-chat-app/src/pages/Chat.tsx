@@ -198,6 +198,7 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
       case "ArrowLeft": saveSidebarWidth(width <= SIDEBAR_MIN_WIDTH ? 64 : width - step); break;
       case "ArrowRight": saveSidebarWidth(limitSidebarWidth(panel, sidebarCollapsed ? SIDEBAR_MIN_WIDTH : width + step)); break;
       case "Home": setSidebarCollapsed(true); break;
+      case "Enter": setSidebarCollapsed((collapsed) => !collapsed); break;
       case "End": saveSidebarWidth(limitSidebarWidth(panel, SIDEBAR_MAX_WIDTH)); break;
       default: return;
     }
@@ -1394,6 +1395,7 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
     />
   );
   const resizeLabel = tr("Изменить ширину списка чатов");
+  const resizeHint = tr("Потяните, чтобы изменить ширину. Двойной клик — свернуть или развернуть");
 
   return (
     <div className={`h-screen flex flex-col bg-background nav-rail-pad ${mintDesktop ? "wyx-desktop" : ""} ${mintDesktop && wallMode ? "wyx-desktop-wall" : ""}`}>
@@ -1422,13 +1424,16 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
       <div className="flex-1 min-w-0 min-h-0 relative flex">
         {mintDesktop && !wallMode && (
           <div className="wyx-chat-sidebar-resizer" role="separator" tabIndex={0}
-            title={resizeLabel} aria-label={resizeLabel} aria-controls={sidebarId}
+            title={resizeHint} aria-label={resizeLabel} aria-controls={sidebarId}
             aria-orientation="vertical" aria-valuemin={0} aria-valuemax={SIDEBAR_MAX_WIDTH}
             aria-valuenow={sidebarCompact ? 0 : (sidebarWidth ?? Math.round(Math.min(480, Math.max(284, window.innerWidth * .3965))))}
             data-active={sidebarPreviewCollapsed !== null}
             onPointerDown={startSidebarDrag} onPointerMove={moveSidebarDrag} onPointerUp={finishSidebarDrag}
             onPointerCancel={finishSidebarDrag} onLostPointerCapture={finishSidebarDrag}
-            onKeyDown={resizeSidebarWithKeyboard} />
+            onKeyDown={resizeSidebarWithKeyboard}
+            // Двойной клик по границе сворачивает список в полосу и
+            // разворачивает обратно — к последней выбранной ширине.
+            onDoubleClick={() => setSidebarCollapsed((collapsed) => !collapsed)} />
         )}
         {/* Пул недавних чатов на десктопе: переключение между частыми чатами
             мгновенное, без пересборки DOM и перезапуска эффектов; неактивные

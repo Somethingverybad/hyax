@@ -10,6 +10,7 @@ const en: Record<string, string> = {
   "Здесь пока нет стикеров": "No stickers here yet",
   "До {count} анимированных стикеров на историю": "Up to {count} animated stickers per story",
   "Изменить ширину списка чатов": "Resize chat list",
+  "Потяните, чтобы изменить ширину. Двойной клик — свернуть или развернуть": "Drag to resize. Double-click to collapse or expand",
   "Обновление скачано. Можно установить сейчас": "Update downloaded. You can install it now",
   "Доступно обновление. Перезапустите приложение, чтобы начать загрузку": "An update is available. Restart the app to start downloading",
   "Развернуть истории": "Expand stories",
