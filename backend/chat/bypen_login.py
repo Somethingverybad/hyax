@@ -159,6 +159,9 @@ class LoginStartView(APIView):
         profile = _find_profile(str(d.get("username") or ""))
         if not profile:
             return Response({"detail": "Нет такого аккаунта WYX — проверьте ник"}, status=404)
+        from .vpn import has_vpn_entitlement
+        if not has_vpn_entitlement(profile):
+            return Response({"detail": "Бупень доступен с активным WYX Premium", "code": "premium_required"}, status=403)
         now = timezone.now()
         ip = _ip(request)
         recent = VpnLogin.objects.filter(profile=profile, created_at__gte=now - WINDOW)
@@ -214,6 +217,9 @@ class LoginPollView(APIView):
             return Response({"detail": "Запрос не найден"}, status=404)
         if not hmac.compare_digest(login.secret_hash, _hash(str(d.get("secret") or ""))):
             return Response({"detail": "Запрос не найден"}, status=404)
+        from .vpn import has_vpn_entitlement
+        if not has_vpn_entitlement(login.profile):
+            return Response({"detail": "Бупень доступен с активным WYX Premium", "code": "premium_required"}, status=403)
         if login.status == VpnLogin.PENDING and login.expires_at < timezone.now():
             _expire(login)
         if login.status != VpnLogin.APPROVED:
@@ -256,7 +262,11 @@ def handle_press(msg, profile, data, request=None):
     elif login.status != VpnLogin.PENDING:
         out.update(toast="Этот запрос уже обработан", toast_kind="error")
     elif parts[1] == "y":
-        if VpnLogin.objects.filter(pk=login.pk, status=VpnLogin.PENDING).update(status=VpnLogin.APPROVED, decided_at=now):
+        from .vpn import has_vpn_entitlement
+        if not has_vpn_entitlement(profile):
+            _expire(login, "Для входа нужен активный WYX Premium")
+            out.update(toast="Для входа в Бупень нужен активный WYX Premium", toast_kind="error")
+        elif VpnLogin.objects.filter(pk=login.pk, status=VpnLogin.PENDING).update(status=VpnLogin.APPROVED, decided_at=now):
             _set_text(login, f"✅ Вход в Бупень подтверждён\n{_device(login)}")
             out.update(toast="Вход подтверждён", toast_kind="success")
     else:

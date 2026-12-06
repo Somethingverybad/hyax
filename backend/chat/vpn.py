@@ -368,26 +368,38 @@ def handle_share_press(msg, profile, accept, share_id, request=None):
 
 
 def auto_access() -> bool:
-    """Доступ всем зарегистрированным («пусть автоматом будут у всех, кто в WYX регается»);
-    VPN_AUTO_ACCESS=0 — только выданные руками."""
+    """Автовыдача Premium; VPN_AUTO_ACCESS=0 оставляет только уже выданные записи."""
     return os.getenv("VPN_AUTO_ACCESS", "1").strip() not in ("0", "false", "no")
+
+
+def has_vpn_entitlement(profile):
+    """Старый выданный доступ или активный WYX Premium."""
+    if profile is None:
+        return False
+    from .serializers import is_premium_profile
+    acc = VpnAccess.objects.filter(profile=profile).only("enabled", "legacy_grant").first()
+    if acc and not acc.enabled:
+        return False
+    return bool((acc and acc.legacy_grant) or is_premium_profile(profile))
 
 
 def access_for(request):
     profile = getattr(request.user, "profile", None)
     if profile is None:
         return None
+    from .serializers import is_premium_profile
+    premium = is_premium_profile(profile)
     try:
         acc = profile.vpn_access
     except VpnAccess.DoesNotExist:
-        if not auto_access():
+        if not premium or not auto_access():
             return None
         acc, created = VpnAccess.objects.get_or_create(profile=profile)
         if created:
-            log.info("vpn: доступ выдан автоматически: %s", profile.username)
+            log.info("vpn: доступ Premium выдан автоматически: %s", profile.username)
             from .vpn_xui import sync_soon
             sync_soon()
-    return acc if acc.enabled else None
+    return acc if acc.enabled and (acc.legacy_grant or premium) else None
 
 
 def app_build(tag):

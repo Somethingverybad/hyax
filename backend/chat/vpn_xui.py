@@ -78,9 +78,10 @@ def inbound_ids():
 
 
 def sync_pending(restart=False, out=None, force_all=False):
-    """Завести в панели доступы без xui_synced_at (или все, force_all), удалить отозванные.
+    """Завести действующие доступы, убрать отозванные и истёкший Premium.
     Возвращает число изменений; без XUI_* в окружении — 0 и ничего не делает."""
     from .models import VpnAccess
+    from .serializers import is_premium_profile
     if not configured():
         if out:
             out("нет XUI_URL / XUI_USER / XUI_PASS — панель не синхронизируется")
@@ -94,19 +95,20 @@ def sync_pending(restart=False, out=None, force_all=False):
     p.login()
     existing = {c.get("email"): c for c in p.clients()}
     changed = 0
-    qs = VpnAccess.objects.select_related("profile")
-    if not force_all:
-        qs = qs.filter(xui_synced_at__isnull=True) | qs.filter(enabled=False, xui_synced_at__isnull=False)
-    for acc in qs.distinct():
+    qs = VpnAccess.objects.select_related("profile__user")
+    for acc in qs.iterator():
+        active = acc.enabled and (acc.legacy_grant or is_premium_profile(acc.profile))
+        if not force_all and ((active and acc.xui_synced_at) or (not active and not acc.xui_synced_at)):
+            continue
         email = acc.email
-        if acc.enabled and email not in existing:
+        if active and email not in existing:
             r = p.add(email, str(acc.uuid), ids)
             ok = bool(r.get("success"))
             (out or log.info)(f"+ {email}: {'заведён' if ok else r}")
             if ok:
                 VpnAccess.objects.filter(pk=acc.pk).update(xui_synced_at=timezone.now())
                 changed += 1
-        elif acc.enabled and email in existing:
+        elif active and email in existing:
             # в /clients/list поле id — номер строки, UUID клиента лежит в uuid
             if str(existing[email].get("uuid") or "") != str(acc.uuid):
                 p.delete(email)
@@ -114,11 +116,14 @@ def sync_pending(restart=False, out=None, force_all=False):
                 (out or log.info)(f"~ {email}: UUID исправлен ({'ок' if r.get('success') else r})")
                 changed += 1
             VpnAccess.objects.filter(pk=acc.pk).update(xui_synced_at=timezone.now())
-        elif not acc.enabled and email in existing:
+        elif not active and email in existing:
             r = p.delete(email)
             (out or log.info)(f"- {email}: {'удалён' if r.get('success') else r}")
+            if r.get("success"):
+                VpnAccess.objects.filter(pk=acc.pk).update(xui_synced_at=None)
+                changed += 1
+        elif not active:
             VpnAccess.objects.filter(pk=acc.pk).update(xui_synced_at=None)
-            changed += 1
     if restart and changed:
         r = p.restart()
         (out or log.info)("xray перезапущен" if r.get("success") else f"перезапуск не удался: {r}")

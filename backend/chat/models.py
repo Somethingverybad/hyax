@@ -1735,6 +1735,8 @@ class VpnAccess(models.Model):
     profile = models.OneToOneField(Profile, on_delete=models.CASCADE, related_name="vpn_access")
     uuid = models.UUIDField(default=uuid.uuid4, unique=True)
     enabled = models.BooleanField(default=True)
+    # Старые доступы сохраняются после перехода Бупеня на Premium.
+    legacy_grant = models.BooleanField(default=False)
     note = models.CharField(max_length=200, blank=True, default="")
     # Клиент заведён в панели 3x-ui (manage.py vpn_xui_sync)
     xui_synced_at = models.DateTimeField(null=True, blank=True)

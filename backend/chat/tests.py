@@ -4721,7 +4721,7 @@ class VpnTests(TestCase):
         from .models import VpnAccess, VpnNode
         self.me = make_user("vpn_me")
         self.other = make_user("vpn_other")
-        self.acc = VpnAccess.objects.create(profile=self.me)
+        self.acc = VpnAccess.objects.create(profile=self.me, legacy_grant=True)
         self.dead = VpnNode.objects.create(slug="dead", name="Мёртвый", kind="reality", host="1.2.3.4", sni="dl.google.com",
                                            public_key="pbk", short_id="ab", weight=50, ok=False)
         self.alive = VpnNode.objects.create(slug="alive", name="Живой", kind="xhttp", host="nemilf.example", path="/x",
@@ -4741,16 +4741,57 @@ class VpnTests(TestCase):
 
     def test_access_is_granted_automatically(self):
         from .models import VpnAccess
+        self.other.premium_until = timezone.now() + timedelta(days=1)
+        self.other.save(update_fields=["premium_until"])
         r = client_for(self.other).get("/api/vpn/profile/")
         self.assertEqual(r.status_code, 200)
         acc = VpnAccess.objects.get(profile=self.other)
         self.assertTrue(acc.enabled)
+        self.assertFalse(acc.legacy_grant)
         self.assertIsNone(acc.xui_synced_at)  # панель не настроена — заведётся пробником позже
         self.assertIn(str(acc.uuid), r.data["payload"])
+        self.other.premium_until = timezone.now() - timedelta(seconds=1)
+        self.other.save(update_fields=["premium_until"])
+        self.assertEqual(client_for(self.other).get("/api/vpn/profile/").status_code, 403)
+        self.assertEqual(client_for(self.other).get("/api/vpn/direct/").status_code, 403)
+        self.assertEqual(client_for(self.other).post("/api/vpn/report/", {"events": []}, format="json").status_code, 403)
+        self.other.premium_until = timezone.now() + timedelta(days=1)
+        self.other.save(update_fields=["premium_until"])
         # отозванный руками — 403, автоматически не возвращается
         acc.enabled = False
         acc.save()
         self.assertEqual(client_for(self.other).get("/api/vpn/profile/").status_code, 403)
+
+    def test_regular_user_cannot_receive_new_access_but_old_grant_survives(self):
+        from .models import VpnAccess
+        self.assertEqual(client_for(self.other).get("/api/vpn/profile/").status_code, 403)
+        self.assertFalse(VpnAccess.objects.filter(profile=self.other).exists())
+        self.assertEqual(client_for(self.me).get("/api/vpn/profile/").status_code, 200)
+
+    def test_xui_removes_expired_new_access_but_keeps_old_grant(self):
+        from unittest import mock
+        from .models import VpnAccess
+        from .vpn_xui import sync_pending
+        self.other.premium_until = timezone.now() - timedelta(seconds=1)
+        self.other.save(update_fields=["premium_until"])
+        expired = VpnAccess.objects.create(profile=self.other, xui_synced_at=timezone.now())
+        self.acc.xui_synced_at = timezone.now()
+        self.acc.save(update_fields=["xui_synced_at"])
+        panel = mock.Mock()
+        panel.clients.return_value = [
+            {"email": expired.email, "uuid": str(expired.uuid)},
+            {"email": self.acc.email, "uuid": str(self.acc.uuid)},
+        ]
+        panel.delete.return_value = {"success": True}
+        with mock.patch("chat.vpn_xui.configured", return_value=True), \
+             mock.patch("chat.vpn_xui.inbound_ids", return_value=[1]), \
+             mock.patch("chat.vpn_xui.Panel", return_value=panel):
+            self.assertEqual(sync_pending(), 1)
+        panel.delete.assert_called_once_with(expired.email)
+        expired.refresh_from_db()
+        self.assertIsNone(expired.xui_synced_at)
+        self.acc.refresh_from_db()
+        self.assertIsNotNone(self.acc.xui_synced_at)
 
     def test_profile_lists_alive_first_and_signs(self):
         import base64
@@ -4969,6 +5010,8 @@ class BypenLoginTests(TestCase):
 
     def setUp(self):
         self.me = make_user("bl_me")
+        self.me.premium_until = timezone.now() + timedelta(days=1)
+        self.me.save(update_fields=["premium_until"])
         self.other = make_user("bl_other")
         self.body = {"username": "BL_ME", "device_id": "bypen-test-device-1", "device_name": "Бупень · Mac",
                      "platform": "mac", "app_version": "0.1.21 (21)"}
@@ -5044,6 +5087,37 @@ class BypenLoginTests(TestCase):
         p = self.press(self.me, m, m.buttons[0][0]["data"])
         self.assertEqual(p.status_code, 200)
         self.assertEqual(self.poll(r).data["status"], "expired")
+
+    def test_new_regular_user_is_denied_before_bot_message(self):
+        from .models import VpnLogin
+        self.me.premium_until = timezone.now() - timedelta(seconds=1)
+        self.me.save(update_fields=["premium_until"])
+        r = self.start()
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(r.data["code"], "premium_required")
+        self.assertFalse(VpnLogin.objects.filter(profile=self.me).exists())
+        self.assertIsNone(self.bot_message())
+
+    def test_old_access_keeps_login_after_premium_expires(self):
+        from .models import VpnAccess
+        VpnAccess.objects.create(profile=self.me, legacy_grant=True)
+        self.me.premium_until = timezone.now() - timedelta(seconds=1)
+        self.me.save(update_fields=["premium_until"])
+        r = self.start()
+        self.assertEqual(r.status_code, 200, r.data)
+        m = self.bot_message()
+        self.assertEqual(self.press(self.me, m, m.buttons[0][0]["data"]).status_code, 200)
+        self.assertIn("access", self.poll(r).data)
+
+    def test_expired_new_premium_cannot_complete_pending_login(self):
+        r = self.start()
+        m = self.bot_message()
+        self.me.premium_until = timezone.now() - timedelta(seconds=1)
+        self.me.save(update_fields=["premium_until"])
+        press = self.press(self.me, m, m.buttons[0][0]["data"])
+        self.assertEqual(press.status_code, 200)
+        self.assertEqual(press.data["toast_kind"], "error")
+        self.assertEqual(self.poll(r).status_code, 403)
 
 
 class WebAppsOffTests(TestCase):
