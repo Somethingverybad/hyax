@@ -59,6 +59,7 @@ const DeferredCallHost = () => {
 // файл был 2,3 МБ, и слабый Android разбирал его при каждом холодном старте
 // (PERF_PLAN.md, п. 1). Частые экраны подгружаются в простое — prefetchScreens.
 const ProfilePage = lazy(() => import("./pages/Profile"));
+const ProfilePremium = lazy(() => import("./pages/ProfilePremium"));
 const ProfileEdit = lazy(() => import("./pages/ProfileEdit"));
 const ProfileNotifications = lazy(() => import("./pages/ProfileNotifications"));
 const ProfilePrivacy = lazy(() => import("./pages/ProfilePrivacy"));
@@ -493,6 +494,7 @@ const App = () => {
               <Route path="/pl/:token" element={<SharedPlaylist />} />
               {/* Эфир по ссылке «Поделиться эфиром». */}
               <Route path="/air/:id" element={<AirLink />} />
+              <Route path="/profile/premium" element={<ProfilePremium />} />
               {/* Настройки и их подэкраны: на широком окне — колонкой по центру. */}
               <Route element={<SettingsFrame />}>
                 <Route path="/profile" element={<ProfilePage />} />

@@ -2486,7 +2486,8 @@ const CommentsSheet = ({ post, canComment, bannedText, onAuthor, onClose, onCoun
     <div className="fixed inset-0 z-[80] bg-black/60 flex flex-col justify-end"
       onPointerDown={(e) => { downOnBackdrop.current = e.target === e.currentTarget; }}
       onClick={(e) => { if (e.target === e.currentTarget && downOnBackdrop.current) onClose(); }}>
-      <div className="bg-card border-t-2 border-border max-h-[75%] flex flex-col pad-safe-bottom" onClick={(e) => e.stopPropagation()}>
+      <div className="bg-card border-t border-border rounded-t-[28px] max-h-[75%] flex flex-col pad-safe-bottom shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <div className="mx-auto mt-2.5 h-1 w-9 shrink-0 rounded-full bg-muted-foreground/35" aria-hidden="true" />
         <div className="flex items-center gap-2 px-4 py-3 border-b border-border shrink-0">
           <MessageCircle className="w-5 h-5 text-primary" />
           <span className="font-semibold flex-1">{tr("Комментарии")}</span>
@@ -2525,34 +2526,33 @@ const CommentsSheet = ({ post, canComment, bannedText, onAuthor, onClose, onCoun
             )}
             <input ref={photoRef} type="file" accept="image/*" className="hidden" onChange={(e) => pickAttach(e, "image")} />
             <input ref={audioRef} type="file" accept="audio/*,.mp3,.m4a,.aac,.ogg,.oga,.opus,.wav,.flac" className="hidden" onChange={(e) => pickAttach(e, "audio")} />
-            <div className="flex items-end gap-2 px-3 py-2">
-              <div className="relative shrink-0">
+            <div className="flex items-end gap-2.5 px-3 py-3">
+              <button type="button" {...keepFocusTap(toggleEmoji)} disabled={sending} aria-label={tr("Эмодзи")} aria-pressed={emojiOpen}
+                className={cn("w-11 h-11 rounded-full shrink-0 flex items-center justify-center bg-secondary text-muted-foreground shadow-sm disabled:opacity-40", emojiOpen && "text-primary")}>
+                <Smile className="w-5 h-5" />
+              </button>
+              <div className="relative flex-1 min-w-0 flex items-end rounded-full bg-secondary shadow-sm focus-within:ring-1 focus-within:ring-primary/50">
+                <div className="relative flex-1 min-w-0 flex">
+                  <textarea ref={inputRef} value={text} onChange={(e) => onType(e.target.value, e.target.selectionStart)} rows={1}
+                    onFocus={() => { if (emojiOpen && isTouchDevice()) window.setTimeout(() => setEmojiOpen(false), 150); }}
+                    placeholder={replyTo ? tr("Ответ…") : attach ? tr("Подпись…") : tr("Сообщение")}
+                    className={cn("flex-1 min-w-0 resize-none bg-transparent pl-4 pr-1 py-2.5 outline-none max-h-28", custom.length > 0 && "compose-has-custom")} />
+                  {custom.length > 0 && <ComposeMirror text={text} ranges={custom} target={inputRef} />}
+                </div>
+                <div className="relative shrink-0">
                 <button type="button" {...keepFocusTap(() => { setEmojiOpen(false); setAttachMenu((v) => !v); })} disabled={sending} aria-label={tr("Прикрепить")}
-                  className={cn("w-11 h-11 flex items-center justify-center bg-secondary text-muted-foreground disabled:opacity-40", attach && "text-primary")}>
+                  className={cn("w-10 h-10 mr-0.5 mb-0.5 rounded-full flex items-center justify-center bg-card text-muted-foreground disabled:opacity-40", attach && "text-primary")}>
                   <Paperclip className="w-5 h-5" />
                 </button>
                 {attachMenu && (
-                  <div className="absolute bottom-full left-0 mb-2 w-40 bg-surface-1 border border-border rounded-lg overflow-hidden z-10">
+                  <div className="absolute bottom-full right-0 mb-2 w-40 bg-surface-1 border border-border rounded-lg overflow-hidden z-10">
                     <button type="button" className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary" onClick={() => { setAttachMenu(false); photoRef.current?.click(); }}><ImageIcon className="w-4 h-4 text-primary" /> {tr("Фото")}</button>
                     <button type="button" className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary" onClick={() => { setAttachMenu(false); audioRef.current?.click(); }}><Music2 className="w-4 h-4 text-primary" /> {tr("Музыка")}</button>
                   </div>
                 )}
+                </div>
               </div>
-              <div className="relative flex-1 min-w-0 flex">
-                <textarea ref={inputRef} value={text} onChange={(e) => onType(e.target.value, e.target.selectionStart)} rows={1}
-                  // Тап по полю на телефоне — клавиатура вместо панели. Закрываем
-                  // по фокусу и чуть позже: панель уходит, поле съезжает вниз, и
-                  // клик того же касания попал бы мимо (в фон — шторка закрылась).
-                  onFocus={() => { if (emojiOpen && isTouchDevice()) window.setTimeout(() => setEmojiOpen(false), 150); }}
-                  placeholder={replyTo ? tr("Ответ…") : attach ? tr("Подпись…") : tr("Комментарий…")}
-                  className={cn("flex-1 min-w-0 resize-none bg-secondary px-3 py-2.5 outline-none max-h-28", custom.length > 0 && "compose-has-custom")} />
-                {custom.length > 0 && <ComposeMirror text={text} ranges={custom} target={inputRef} />}
-              </div>
-              <button type="button" {...keepFocusTap(toggleEmoji)} disabled={sending} aria-label={tr("Эмодзи")} aria-pressed={emojiOpen}
-                className={cn("w-11 h-11 shrink-0 flex items-center justify-center bg-secondary text-muted-foreground disabled:opacity-40", emojiOpen && "text-primary")}>
-                <Smile className="w-5 h-5" />
-              </button>
-              <button type="button" onClick={() => void add()} disabled={(!text.trim() && !attach) || sending} aria-label={tr("Отправить")} className="w-11 h-11 shrink-0 flex items-center justify-center bg-primary text-primary-foreground disabled:opacity-40">
+              <button type="button" onClick={() => void add()} disabled={(!text.trim() && !attach) || sending} aria-label={tr("Отправить")} className="w-11 h-11 rounded-full shrink-0 flex items-center justify-center bg-primary text-primary-foreground shadow-sm disabled:opacity-40">
                 {sending ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />}
               </button>
             </div>

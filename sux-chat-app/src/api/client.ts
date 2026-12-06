@@ -1349,7 +1349,32 @@ export type StoryChannel = { id: string; name: string; avatar_url: string | null
 export type StoryContact = { id: string; username: string; avatar_url: string | null };
 export type StoryViews = { count: number; viewers: (StoryContact & { viewed_at: string })[] };
 
+export type PremiumPlan = { periodicity: string; months: number; rub: number; badge: string };
+export type PremiumPlans = { enabled: boolean; currencies: string[]; plans: PremiumPlan[]; direct_url: string };
+export type PremiumAccount = { id: string; username: string; avatar_url: string | null; is_premium: boolean; premium_until: string | null };
+export type PremiumOrder = { order_id: string; status: string; periodicity: string; username: string; is_premium: boolean; premium_until: string | null };
+
 export const api = {
+  getPremiumPlans: async (): Promise<PremiumPlans> => {
+    const res = await fetchWithAuth(`${API_URL}/premium/plans/`, { headers: authHeaders() });
+    if (!res.ok) throw new LError("Не удалось загрузить тарифы Premium");
+    return res.json();
+  },
+  lookupPremiumAccount: async (name: string): Promise<PremiumAccount> => {
+    const res = await fetchWithAuth(`${API_URL}/premium/lookup/?q=${encodeURIComponent(name)}`, { headers: authHeaders() });
+    if (!res.ok) { const body = await res.json().catch(() => ({})); throw new LError(body.error || "Аккаунт не найден"); }
+    return res.json();
+  },
+  createPremiumCheckout: async (details: { username: string; email: string; periodicity: string; currency: string; lang: string }): Promise<{ order_id: string; payment_url: string }> => {
+    const res = await fetchWithAuth(`${API_URL}/premium/checkout/`, { method: "POST", headers: authHeaders(), body: JSON.stringify(details) });
+    if (!res.ok) { const body = await res.json().catch(() => ({})); throw new LError(body.error || "Не удалось создать счёт"); }
+    return res.json();
+  },
+  getPremiumOrder: async (id: string): Promise<PremiumOrder> => {
+    const res = await fetchWithAuth(`${API_URL}/premium/order/${encodeURIComponent(id)}/`, { headers: authHeaders() });
+    if (!res.ok) throw new LError("Не удалось проверить оплату");
+    return res.json();
+  },
   getStories: async (): Promise<StoryInfo[]> => {
     const res = await fetchWithAuth(`${API_URL}/stories/`, { headers: authHeaders() });
     if (!res.ok) throw new LError("Не удалось загрузить истории");

@@ -512,6 +512,15 @@ const ProfilePage = () => {
           {mintDesktop && <SettingsCard>{profileExtras}</SettingsCard>}
 
           <SettingsCard>
+            <SettingsRow
+              icon={Sparkles}
+              label={t("WYX Premium")}
+              hint={hasPremium ? t("Подписка активна — можно продлить") : t("Тарифы и оформление подписки")}
+              onClick={() => navigate("/profile/premium")}
+            />
+          </SettingsCard>
+
+          <SettingsCard>
             {accounts.length > 1 && accounts.map((acc) => {
               const isCurrent = acc.id === activeId;
               return (
@@ -551,7 +560,7 @@ const ProfilePage = () => {
                     {t("Премиум")}
                   </span>
                 }
-                onClick={() => toast(t("Больше одного аккаунта доступно с Premium"))}
+                onClick={() => navigate("/profile/premium")}
               />
             ) : null}
           </SettingsCard>
