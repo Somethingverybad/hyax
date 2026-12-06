@@ -1364,11 +1364,11 @@ html.theme-switch, html.theme-switch * {
 .wallpaper-video::-webkit-media-controls-overlay-play-button { display: none !important; }
 .wallpaper-video::-webkit-media-controls { display: none !important; }
 
-/* Десктопные обои покрывают всю правую область, включая шапку и поле ввода.
-   Лента и кнопки остаются выше слоя обоев; на телефоне прежний стек не меняем. */
-@media (min-width: 768px) {
+/* Обои — прямой дочерний слой ChatWindow, а лента и композер выше него.
+   Так изображение доходит до шапки и нижнего края правой панели. */
+@media (min-width: 768px) and (min-height: 500px) {
   .chat-has-wallpaper > .chat-wallpaper { z-index: 0; }
-  .chat-has-wallpaper > .chat-scroll,
+  .chat-has-wallpaper > .chat-feed-layer,
   .chat-has-wallpaper > .chat-compose { position: relative; z-index: 1; background: transparent !important; }
   .chat-has-wallpaper > .chat-header { background: transparent !important; }
 }

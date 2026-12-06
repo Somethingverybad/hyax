@@ -6,7 +6,7 @@ import { t as tr, tn, getLang } from "@/lib/i18n";
 import { useNavigate } from "react-router-dom";
 import { setSection } from "@/lib/sections";
 import { confirmDialog } from "@/lib/confirm";
-import { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, type RefObject, lazy, Suspense } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, type RefObject, type ReactElement, lazy, Suspense } from "react";
 import { api, mediaUrl, type Chat, type NotificationSoundInfo, type PollInfo, type WallState } from "@/api/client";
 import { useBlocked } from "@/lib/blocks";
 import ReportSheet from "@/components/ReportSheet";
@@ -2415,7 +2415,7 @@ const CommentsSheet = ({ post, canComment, bannedText, onAuthor, onClose, onCoun
     window.setTimeout(() => inputRef.current?.focus(), 30);
   };
 
-  const node = (c: PostCommentRow, depth: number): JSX.Element => {
+  const node = (c: PostCommentRow, depth: number): ReactElement => {
     const children = kids.get(c.id) || [];
     const parent = c.parent ? byId.get(c.parent) : undefined;
     const mine = !!c.author && c.author.id === userId;

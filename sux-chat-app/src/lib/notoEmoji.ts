@@ -45,7 +45,7 @@ const notoLottieUrl = (code: string) => mediaUrl(`/media/noto/${code}/lottie.r${
 export function emojiOnly(text: string, max = 3): string[] | null {
   const t = text.trim();
   if (!t || t.length > 80 || !HAS_EMOJI.test(t)) return null;
-  const list = t.match(EMOJI_SEQ) || [];
+  const list: string[] = t.match(EMOJI_SEQ) ?? [];
   if (!list.length || list.length > max) return null;
   // «©», «™», «↔» без U+FE0F — это скорее текст, крупно не рисуем.
   if (list.some((e) => !notoCode(e) && e.length === 1)) return null;

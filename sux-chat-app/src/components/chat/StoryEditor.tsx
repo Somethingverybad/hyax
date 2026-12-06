@@ -111,10 +111,10 @@ export default function StoryEditor({ file, channels, onClose, onPublish, busy, 
   const canvas = useRef<HTMLCanvasElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
-  const drawing = useRef<{ pointer: number; stroke: Stroke }>();
-  const gesture = useRef<OverlayGesture>();
+  const drawing = useRef<{ pointer: number; stroke: Stroke }>(undefined);
+  const gesture = useRef<OverlayGesture>(undefined);
   const trashHit = useRef(false);
-  const hintTimer = useRef<number>();
+  const hintTimer = useRef<number>(undefined);
   const nextOverlay = useRef(0);
   const isVideo = /\.(?:mp4|mov)$/i.test(file.name);
   const trim = isVideo && duration > 0 && (start > 0 || end < duration);

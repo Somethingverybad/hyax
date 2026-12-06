@@ -201,7 +201,7 @@ const ChatSidebar = ({
   const navigateTo = useNavigate();
   const location = useLocation();
   const searchField = useRef<HTMLInputElement>(null);
-  const focusedSearchRequest = useRef<string>();
+  const focusedSearchRequest = useRef<string>(undefined);
   const [composeChat, setComposeChat] = useState(false);
   const desktopAction = desktopMint && location.pathname === "/chat"
     ? location.state as { composeChat?: boolean; focusChatSearch?: boolean } | null

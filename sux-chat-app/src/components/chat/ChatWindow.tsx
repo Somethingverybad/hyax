@@ -107,6 +107,7 @@ import { readMessages, writeMessages } from "@/lib/messageCache";
 import { appOnScreen, onScreenChange } from "@/lib/onScreen";
 import type { ViewerItem } from "@/components/ImageViewer";
 const ImageViewer = lazy(() => import("@/components/ImageViewer"));
+const DesktopGlassSurface = lazy(() => import("@/components/DesktopGlassSurface"));
 import StickerView from "@/components/chat/StickerView";
 
 /** Сторона крупного эмодзи-сообщения: одно — 96 px, два — 72, три — 60. */
@@ -4550,11 +4551,22 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                   </span>
                 </>
   );
+  const wallpaperLayer = wallpaper && (wallpaperSrc || wallpaperPoster) ? (
+    <div className={cn("chat-wallpaper absolute inset-0 overflow-hidden pointer-events-none", isMobile ? "-z-10" : "z-0")} style={{ willChange: "transform" }} aria-hidden>
+      {wallpaper.kind === "video" && wallpaperAnim && wallpaperSrc ? (
+        <WallpaperVideo key={wallpaperSrc} src={wallpaperSrc} poster={wallpaperPoster} anim={wallpaperAnimSrc || null} active={active} />
+      ) : (
+        <img key={(wallpaper.kind === "video" ? wallpaperPoster : wallpaperSrc) || wallpaperSrc || undefined} src={(wallpaper.kind === "video" ? wallpaperPoster : wallpaperSrc) || wallpaperSrc || undefined} alt="" decoding="async" className="absolute inset-0 w-full h-full object-cover" />
+      )}
+      <div className="absolute inset-0 bg-black/20" />
+    </div>
+  ) : null;
   return (
     // Без isolate: изолированный корень запирал внутри себя меню сообщения и
     // панель выбора, и в «Избранном» остров навигации ложился поверх них.
     // Обои при iOS-переходе держит слой переписки (pages/Chat.tsx, isolate).
     <div ref={rootRef} className={cn("flex-1 flex flex-col bg-background min-w-0 min-h-0 relative", mintDesktop && "wyx-desktop-chat", wallpaper && (wallpaperSrc || wallpaperPoster) && "chat-has-wallpaper")} onDragEnter={onDragEnter} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
+      {!isMobile && wallpaperLayer}
       {dragOver && (
         <div className="absolute inset-2 z-40 rounded-xl border-2 border-dashed border-primary bg-background/80 flex items-center justify-center pointer-events-none">
           <div className="text-center">
@@ -4618,9 +4630,10 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
             <button
               type="button"
               onClick={() => setProfileOpen(true)}
-              className="ui-head-title flex items-center gap-3 flex-1 min-w-0 text-left"
+              className={cn("ui-head-title flex items-center gap-3 flex-1 min-w-0 text-left", mintDesktop && "desktop-liquid-host")}
               title={tr("Профиль собеседника")}
             >
+              {mintDesktop && <Suspense fallback={null}><DesktopGlassSurface /></Suspense>}
               <Aura active={!peer.is_bot && !!peer.is_online} owner={peer} size={42}>
                 <Identicon id={peer.id} avatarUrl={peer.avatar_url} className="w-10 h-10 md:w-11 md:h-11" />
               </Aura>
@@ -4643,9 +4656,10 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
             <button
               type="button"
               onClick={() => setGroupOpen(true)}
-              className="ui-head-title flex items-center gap-3 flex-1 min-w-0 text-left"
+              className={cn("ui-head-title flex items-center gap-3 flex-1 min-w-0 text-left", mintDesktop && "desktop-liquid-host")}
               title={tr("Настройки группы")}
             >
+              {mintDesktop && <Suspense fallback={null}><DesktopGlassSurface /></Suspense>}
               {group?.avatar_url ? (
                 <CachedImg src={mediaUrl(group.avatar_url)} alt="" className="w-10 h-10 rounded-md object-cover shrink-0" />
               ) : (
@@ -4657,7 +4671,8 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
               </span>
             </button>
           ) : (
-            <span className="ui-head-title flex items-center gap-3 flex-1 min-w-0">
+            <span className={cn("ui-head-title flex items-center gap-3 flex-1 min-w-0", mintDesktop && "desktop-liquid-host")}>
+              {mintDesktop && <Suspense fallback={null}><DesktopGlassSurface /></Suspense>}
               {saved && <span className="w-10 h-10 rounded-full bg-surface-3 flex items-center justify-center shrink-0"><Bookmark className="w-5 h-5 text-amber" /></span>}
               <span className="min-w-0 flex flex-col">
                 <span className="text-h1 truncate leading-tight">{headerTitle || tr("Чат")}</span>
@@ -4703,7 +4718,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       {/* Лента и полоса закрепления в одном слое: полоса лежит ПОВЕРХ
           переписки и не меняет её высоту — раньше её появление укорачивало
           ленту уже после доводки, и сообщения дёргались. */}
-      <div className="relative flex-1 min-h-0 flex flex-col isolate">
+      <div className="chat-feed-layer relative flex-1 min-h-0 flex flex-col isolate">
         {/* Запись треугольника — как кружок в Telegram: крупно посередине,
             переписка за ним затемнена и размыта; под ним — смена камеры и
             переворот. Панель записи (таймер, замок, отправка) — внизу, над
@@ -4761,18 +4776,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
             </div>
           </div>
         )}
-      {/* Обои: слой под лентой на весь экран чата; видео крутится, если
-          анимация не выключена в настройках и чат активен, иначе — его постер. */}
-      {wallpaper && (wallpaperSrc || wallpaperPoster) && (
-        <div className="chat-wallpaper absolute inset-0 -z-10 overflow-hidden pointer-events-none" style={{ willChange: "transform" }} aria-hidden>
-          {wallpaper.kind === "video" && wallpaperAnim && wallpaperSrc ? (
-            <WallpaperVideo key={wallpaperSrc} src={wallpaperSrc} poster={wallpaperPoster} anim={wallpaperAnimSrc || null} active={active} />
-          ) : (
-            <img key={(wallpaper.kind === "video" ? wallpaperPoster : wallpaperSrc) || wallpaperSrc || undefined} src={(wallpaper.kind === "video" ? wallpaperPoster : wallpaperSrc) || wallpaperSrc || undefined} alt="" decoding="async" className="absolute inset-0 w-full h-full object-cover" />
-          )}
-          <div className="absolute inset-0 bg-black/20" />
-        </div>
-      )}
+      {isMobile && wallpaperLayer}
       {jumping && (
         <div className="absolute left-1/2 -translate-x-1/2 z-30 h-8 px-3 rounded-full bg-surface-1 border border-border shadow-lg flex items-center gap-2 text-small text-foreground pointer-events-none"
           style={{ top: "calc(var(--glass-h, 0px) + var(--player-h, 0px) + 8px)" }} role="status">

@@ -175,6 +175,7 @@
     background: transparent;
   }
   .wyx-desktop-chat-head .ui-head-title {
+    position: relative;
     flex: 0 1 240px;
     min-height: 49px;
     padding: 3px 6px;
@@ -182,6 +183,19 @@
     border-radius: 23px;
     background: var(--mint-surface);
   }
+  .wyx-desktop-chat-head .ui-head-title.desktop-liquid-host { background: transparent; }
+  .desktop-liquid-host > :not(.desktop-liquid-glass) { position: relative; z-index: 1; }
+  .desktop-liquid-host > .desktop-liquid-glass { z-index: 0; }
+  .desktop-liquid-glass > .glass {
+    display: block !important;
+    width: 100%;
+    height: 100%;
+    padding: 0 !important;
+    box-shadow: none !important;
+    background: hsl(var(--background) / .34);
+  }
+  .desktop-liquid-glass > .glass > div:last-child,
+  .desktop-liquid-glass-fill { display: block; width: 100%; height: 100%; }
   .wyx-desktop-chat-head .ui-head-title > span:last-child { flex: 1; text-align: center; }
   .wyx-desktop-chat-head .ui-head-title :is(.text-h1, .text-small) { justify-content: center; }
   .wyx-desktop-chat-head .ui-head-title .text-h1 { font-size: 16px; }
