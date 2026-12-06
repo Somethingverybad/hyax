@@ -4,7 +4,6 @@ const en: Record<string, string> = {
   "Пиксельное пламя": "Pixel flame",
   "Гирлянда": "Garland",
   "Рисунок": "Style",
-  "Неон и пиксельное пламя — подарок для WYX Premium.": "Neon and pixel flame are a gift for WYX Premium.",
   "Новая аура в подарок": "A new aura for you",
   "Аура для WYX Premium — остаётся навсегда": "An aura for WYX Premium — yours forever",
   "Тебе подарили ауру — она остаётся навсегда": "You got an aura — it's yours forever",

@@ -160,9 +160,6 @@ export default function ProfileAura() {
                 </button>
               ))}
             </div>
-            {!owned.includes("neon") && !owned.includes("pixel_fire") && (
-              <p className="mt-3 text-caption text-subtle">{tr("Неон и пиксельное пламя — подарок для WYX Premium.")}</p>
-            )}
           </section>
 
           <section className="ui-card rounded-lg bg-surface-2 border border-border p-4">
