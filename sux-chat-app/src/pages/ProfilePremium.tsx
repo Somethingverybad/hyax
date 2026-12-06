@@ -4,7 +4,6 @@ import { ArrowLeft, ArrowRight, Check, Loader2, X } from "lucide-react";
 import { api, type PremiumAccount, type PremiumPlan, type PremiumPlans } from "@/api/client";
 import { readCache } from "@/lib/session-cache";
 import { getLang } from "@/lib/i18n";
-import { useTheme } from "@/lib/theme";
 import { openExternal } from "@/lib/linkify";
 import "./ProfilePremium.css";
 
@@ -14,7 +13,6 @@ const periodName = (months: number) => months === 12 ? "1 год" : `${months} $
 
 export default function ProfilePremium() {
   const navigate = useNavigate();
-  const theme = useTheme();
   const cached = readCache<{ username?: string; email?: string }>("user");
   const [plans, setPlans] = useState<PremiumPlans | null>(null);
   const [selected, setSelected] = useState("MONTHLY");
@@ -96,14 +94,14 @@ export default function ProfilePremium() {
     finally { setBusy(false); }
   };
 
-  return <main className={`premium-page ${theme.base === "dark" ? "premium-page-dark" : "premium-page-light"}`}>
+  return <main className="premium-page">
     <div className="premium-topbar">
       <button type="button" onClick={() => navigate(-1)} aria-label="Назад"><ArrowLeft size={21} /></button>
       <span>WYX Premium</span>
       <button type="button" onClick={() => navigate("/profile")} aria-label="Закрыть"><X size={21} /></button>
     </div>
     <section className="premium-panel">
-      <img className="premium-ripples" src="/premium-ripples.svg" alt="" aria-hidden="true" />
+      <div className="premium-ripples" aria-hidden="true" />
       <div className="premium-content">
         {paid ? <div className="premium-success"><div className="premium-success-icon"><Check size={36} /></div><h1>Premium активирован</h1><p>Подписка доступна аккаунту, указанному при оплате.</p><button type="button" onClick={() => navigate("/profile")}>В профиль <ArrowRight size={19} /></button></div> : <>
           <header className="premium-heading"><div><span className="premium-eyebrow">WYX PREMIUM</span><h1>Подписка Premium</h1><p>Выберите период и аккаунт для активации</p></div><div className="premium-currency" aria-label="Валюта оплаты">{(plans?.currencies || ["RUB", "USD", "EUR"]).map((item) => <button key={item} type="button" aria-pressed={currency === item} onClick={() => setCurrency(item)}>{item === "RUB" ? "₽" : item === "USD" ? "$" : "€"} <span>{item}</span></button>)}</div></header>

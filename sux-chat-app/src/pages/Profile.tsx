@@ -10,7 +10,7 @@ import { api, mediaUrl, type NotificationSoundInfo } from "@/api/client";
 import { animVideo, isAnimatedFile } from "@/lib/animMedia";
 import LoopVideo from "@/components/LoopVideo";
 import { readCache, writeCache } from "@/lib/session-cache";
-import { logoutAccount, openAccountSwitcher, switchAccount, useAccounts } from "@/lib/accounts";
+import { hasPremiumProfile, logoutAccount, openAccountSwitcher, switchAccount, useAccounts } from "@/lib/accounts";
 import Identicon from "@/components/Identicon";
 import { applyServerSettings } from "@/lib/settings";
 import { getLang, setLang, applyProfileLang, LANGS, LANG_NAMES, useT } from "@/lib/i18n";
@@ -66,6 +66,7 @@ export interface Profile {
   saved_visibility?: "all" | "selected" | "none";
   /** Видит админские разделы (мониторинг) — приходит только в своём профиле. */
   is_admin?: boolean;
+  is_premium?: boolean;
   aura_color?: string | null;
   aura_text?: string | null;
 }
@@ -515,7 +516,7 @@ const ProfilePage = () => {
             <SettingsRow
               icon={Sparkles}
               label={t("WYX Premium")}
-              hint={hasPremium ? t("Подписка активна — можно продлить") : t("Тарифы и оформление подписки")}
+              hint={hasPremiumProfile(profile) ? t("Подписка активна — можно продлить") : t("Тарифы и оформление подписки")}
               onClick={() => navigate("/profile/premium")}
             />
           </SettingsCard>
