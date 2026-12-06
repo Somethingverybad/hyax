@@ -4554,7 +4554,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     // Без isolate: изолированный корень запирал внутри себя меню сообщения и
     // панель выбора, и в «Избранном» остров навигации ложился поверх них.
     // Обои при iOS-переходе держит слой переписки (pages/Chat.tsx, isolate).
-    <div ref={rootRef} className={cn("flex-1 flex flex-col bg-background min-w-0 min-h-0 relative", mintDesktop && "wyx-desktop-chat")} onDragEnter={onDragEnter} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
+    <div ref={rootRef} className={cn("flex-1 flex flex-col bg-background min-w-0 min-h-0 relative", mintDesktop && "wyx-desktop-chat", wallpaper && (wallpaperSrc || wallpaperPoster) && "chat-has-wallpaper")} onDragEnter={onDragEnter} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
       {dragOver && (
         <div className="absolute inset-2 z-40 rounded-xl border-2 border-dashed border-primary bg-background/80 flex items-center justify-center pointer-events-none">
           <div className="text-center">
@@ -4603,7 +4603,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         </div>
       )}
       {!mintM && (onBack || title || peer || isGroup) && (
-        <div ref={headerRef} className={cn("relative z-20 shrink-0 flex items-center gap-2 md:gap-3 px-3 md:px-7 py-2 pad-safe-top border-b border-border bg-background min-h-14 md:min-h-[84px]", mintDesktop && "wyx-desktop-chat-head")}>
+        <div ref={headerRef} className={cn("chat-header relative z-20 shrink-0 flex items-center gap-2 md:gap-3 px-3 md:px-7 py-2 pad-safe-top border-b border-border bg-background min-h-14 md:min-h-[84px]", mintDesktop && "wyx-desktop-chat-head")}>
           {onBack && (
             <button
               type="button"
@@ -4764,7 +4764,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       {/* Обои: слой под лентой на весь экран чата; видео крутится, если
           анимация не выключена в настройках и чат активен, иначе — его постер. */}
       {wallpaper && (wallpaperSrc || wallpaperPoster) && (
-        <div className="absolute inset-0 -z-10 overflow-hidden pointer-events-none" style={{ willChange: "transform" }} aria-hidden>
+        <div className="chat-wallpaper absolute inset-0 -z-10 overflow-hidden pointer-events-none" style={{ willChange: "transform" }} aria-hidden>
           {wallpaper.kind === "video" && wallpaperAnim && wallpaperSrc ? (
             <WallpaperVideo key={wallpaperSrc} src={wallpaperSrc} poster={wallpaperPoster} anim={wallpaperAnimSrc || null} active={active} />
           ) : (

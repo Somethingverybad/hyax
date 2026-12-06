@@ -1364,6 +1364,15 @@ html.theme-switch, html.theme-switch * {
 .wallpaper-video::-webkit-media-controls-overlay-play-button { display: none !important; }
 .wallpaper-video::-webkit-media-controls { display: none !important; }
 
+/* Десктопные обои покрывают всю правую область, включая шапку и поле ввода.
+   Лента и кнопки остаются выше слоя обоев; на телефоне прежний стек не меняем. */
+@media (min-width: 768px) {
+  .chat-has-wallpaper > .chat-wallpaper { z-index: 0; }
+  .chat-has-wallpaper > .chat-scroll,
+  .chat-has-wallpaper > .chat-compose { position: relative; z-index: 1; background: transparent !important; }
+  .chat-has-wallpaper > .chat-header { background: transparent !important; }
+}
+
 /* ===== Форматирование текста сообщений (lib/format.tsx) ===== */
 /* Упоминание: ник участника. Цвет — от текста пузыря (свой пузырь цветной),
    своё упоминание — с подложкой, чтобы его было видно в длинной ленте. */
