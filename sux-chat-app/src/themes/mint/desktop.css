@@ -217,6 +217,42 @@
   .wyx-desktop-chat .chat-compose > .mint-compose { max-width: 460px; margin-inline: auto; }
   [data-theme="mint-dark"] .wyx-desktop-chat .chat-scroll { background-color: transparent; }
 
+  /* The chat wallpaper continues behind the fixed right dock. The active
+     chat selector matters because recently visited chats remain mounted. */
+  .wyx-desktop .wyx-active-chat .chat-has-wallpaper > .chat-wallpaper {
+    right: calc(-1 * var(--wyx-dock-space, 83px));
+  }
+  .wyx-desktop:has(.wyx-active-chat .chat-has-wallpaper) .wyx-desktop-dock {
+    background: linear-gradient(90deg, hsl(var(--accent) / .10), hsl(var(--background) / .34));
+    border-left: 1px solid hsl(var(--accent) / .22);
+    -webkit-backdrop-filter: blur(18px) saturate(1.2);
+    backdrop-filter: blur(18px) saturate(1.2);
+  }
+  .wyx-desktop:has(.wyx-active-chat .chat-has-wallpaper) .wyx-desktop-dock .mint-rail {
+    background: linear-gradient(145deg, hsl(var(--accent) / .14), hsl(var(--background) / .32));
+    -webkit-backdrop-filter: blur(14px) saturate(1.2);
+    backdrop-filter: blur(14px) saturate(1.2);
+  }
+
+  .wyx-desktop-chat.chat-has-wallpaper .chat-compose > div {
+    background: linear-gradient(135deg, hsl(var(--accent) / .11), hsl(var(--background) / .36));
+    border-color: hsl(var(--accent) / .3);
+    -webkit-backdrop-filter: blur(18px) saturate(1.2);
+    backdrop-filter: blur(18px) saturate(1.2);
+  }
+  .wyx-desktop-chat.chat-has-wallpaper .ui-compose-field {
+    background: linear-gradient(135deg, hsl(var(--accent) / .09), hsl(var(--background) / .5)) !important;
+    border-color: hsl(var(--accent) / .38) !important;
+    -webkit-backdrop-filter: blur(12px) saturate(1.2);
+    backdrop-filter: blur(12px) saturate(1.2);
+  }
+  .wyx-desktop-chat.chat-has-wallpaper .mint-compose .mint-attach-wrap > button,
+  .wyx-desktop-chat.chat-has-wallpaper .mint-compose :not(.mint-attach-wrap) > .ui-compose-btn:not(.bg-foreground) {
+    background: hsl(var(--accent) / .16) !important;
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+  }
+
   .wyx-desktop.wyx-desktop-wall,
   .wyx-desktop.wyx-desktop-profile { padding-left: clamp(64px, 9vw, 92px); }
   .wyx-desktop-wall .wyx-chat-sidebar-panel { display: none; }

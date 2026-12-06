@@ -1455,7 +1455,7 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
             return (
               <div
                 key={id}
-                className={`absolute inset-0 flex min-h-0 ${activeChat ? "" : "invisible pointer-events-none"}`}
+                className={`wyx-chat-view absolute inset-0 flex min-h-0 ${activeChat ? "wyx-active-chat" : "invisible pointer-events-none"}`}
                 aria-hidden={!activeChat}
                 {...(activeChat ? {} : { inert: "" as unknown as boolean })}
               >
