@@ -346,7 +346,10 @@ const RailPosCard = () => {
               >
                 <Music2 className="w-3.5 h-3.5" />
               </div>
-              <div className="w-9 h-5 rounded-full bg-primary text-primary-foreground flex items-center justify-center shadow">
+              <div
+                className="w-9 h-5 rounded-full text-foreground/85 flex items-center justify-center shadow transition-[background-color,border-color,backdrop-filter] duration-150"
+                style={railStyle}
+              >
                 <Plus className="w-3.5 h-3.5" />
               </div>
             </div>

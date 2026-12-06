@@ -4438,7 +4438,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     // и лента не отводила места под появившуюся панель — переписка уезжала
     // под неё и за край экрана (баг-репорт c7ed0f2e).
     const cs = composeEl, sc = scrollRef.current, host = rootRef.current;
-    if (!mintM || !cs || !sc || !host || typeof ResizeObserver === "undefined") return;
+    if (!(mintM || mintDesktop) || !cs || !sc || !host || typeof ResizeObserver === "undefined") return;
     let last = -1;
     const set = () => {
       // Окно в пуле недавних переписок скрыто, и его панель стоит над нижней
@@ -4451,7 +4451,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       const nav = parseFloat(getComputedStyle(cs).marginBottom) || 0;
       // +20 — зона растворения над панелью (mint.css): прижатое последнее
       // сообщение стоит над ней целиком, а не тает краем.
-      const h = Math.round(cs.offsetHeight + nav - extra) + 20;
+      const h = Math.round(cs.offsetHeight + nav - extra) + (mintM ? 20 : 12);
       if (h === last) return;
       last = h;
       host.style.setProperty("--compose-h", `${h}px`);
@@ -4484,7 +4484,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       window.removeEventListener("hyax:nav-space", set);
       window.visualViewport?.removeEventListener("resize", onKb);
     };
-  }, [mintM, chatId, composeEl]);
+  }, [mintM, mintDesktop, chatId, composeEl]);
   // Окно вернулось из пула — отступ под панель меряем до отрисовки кадра.
   // Остров навигации списка убирает свой отступ уже после этого кадра — ещё
   // раз на следующих кадрах (и по событию hyax:nav-space выше).
