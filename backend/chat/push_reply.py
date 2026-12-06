@@ -83,14 +83,27 @@ class PushReplyView(APIView):
             good = False
         if not good:
             return Response({"error": "Неверная подпись"}, status=403)
-        # Одна подпись — одно сообщение: перехваченный запрос не повторить.
-        if not cache.add(f"push_reply:{sig}", 1, REPLY_TTL * 2):
-            return Response({"error": "Уже отправлено"}, status=409)
         profile = pt.user
         chat = Chat.objects.filter(id=chat_id).only("id", "kind").first()
         if not chat or not can_reply(chat) or not ChatParticipant.objects.filter(chat=chat, user=profile).exists():
             return Response({"error": "Чат недоступен"}, status=403)
-        return self._send(profile, chat, text)
+        # 409 означает, что сообщение уже создано. Пока отправка выполняется,
+        # повтор должен получить временную ошибку, а не ложное подтверждение.
+        key = f"push_reply:{sig}"
+        if not cache.add(key, "pending", REPLY_TTL * 2):
+            if cache.get(key) == "sent":
+                return Response({"error": "Уже отправлено"}, status=409)
+            return Response({"error": "Ответ ещё отправляется"}, status=503)
+        try:
+            result = self._send(profile, chat, text)
+        except Exception:
+            cache.delete(key)
+            raise
+        if result.status_code >= 400:
+            cache.delete(key)
+        else:
+            cache.set(key, "sent", REPLY_TTL * 2)
+        return result
 
     def _send(self, profile, chat, text):
         """Отправка тем же кодом, что и из приложения: внутренний запрос в

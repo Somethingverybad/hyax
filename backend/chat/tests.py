@@ -5202,6 +5202,32 @@ class PushReplyTests(TestCase):
             self.assertEqual(again.status_code, 409)
         self.assertEqual(Message.objects.filter(chat=self.chat).count(), 1)
 
+    def test_failed_reply_can_be_retried_with_same_signature(self):
+        from unittest import mock
+        from rest_framework.response import Response
+        from chat.push_reply import PushReplyView
+        with mock.patch.object(PushReplyView, "_send", side_effect=[
+            Response({"error": "Временно недоступно"}, status=503),
+            Response({"ok": True}, status=201),
+        ]) as send:
+            failed, body = self._post()
+            retried = APIClient().post("/api/push/reply/", body, format="json")
+        self.assertEqual((failed.status_code, retried.status_code), (503, 201))
+        self.assertEqual(send.call_count, 2)
+
+    def test_pending_reply_is_not_reported_as_sent(self):
+        from django.core.cache import cache
+        from chat.push_reply import sign, REPLY_TTL
+        ts = int(time.time())
+        sig = sign(self.secret, "fcm-a", str(self.chat.id), ts, "Ещё отправляется")
+        key = f"push_reply:{sig}"
+        cache.set(key, "pending", REPLY_TTL * 2)
+        try:
+            response, _ = self._post(text="Ещё отправляется", ts=ts, sig=sig)
+            self.assertEqual(response.status_code, 503)
+        finally:
+            cache.delete(key)
+
     def test_rejects_bad_signature_old_ts_and_foreign_chat(self):
         from chat.models import Chat, ChatParticipant, Message
         self.assertEqual(self._post(sig="AAAA")[0].status_code, 403)

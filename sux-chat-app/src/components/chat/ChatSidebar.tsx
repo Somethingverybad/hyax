@@ -434,6 +434,26 @@ const ChatSidebar = ({
   // прыгает вверх с задержкой в полсекунды. При ошибке откатываем.
   const [pinOverride, setPinOverride] = useState<Record<string, string | null>>({});
   const pinnedAt = (c: Chat) => (c.id in pinOverride ? pinOverride[c.id] : c.pinned_at ?? null);
+  const visibleChats = useMemo(() => {
+    const query = listFilter.trim().toLowerCase();
+    return [...chats].sort((x, y) => {
+      // Стена остаётся первой; закрепление применяется сразу после жеста.
+      const wx = x.kind === "wall", wy = y.kind === "wall";
+      if (wx !== wy) return wx ? -1 : 1;
+      const px = x.id in pinOverride ? pinOverride[x.id] : x.pinned_at;
+      const py = y.id in pinOverride ? pinOverride[y.id] : y.pinned_at;
+      if (px && py) return py.localeCompare(px);
+      if (px) return -1;
+      if (py) return 1;
+      return (y.last_message_at || y.created_at || "").localeCompare(x.last_message_at || x.created_at || "");
+    }).filter((chat) => {
+      if (listTab === "unread" && !((chat.unread_count || 0) > 0)) return false;
+      if (listTab === "channels" && chat.kind !== "channel" && chat.kind !== "wall") return false;
+      if (!query) return true;
+      if ((chat.name || "").toLowerCase().includes(query)) return true;
+      return (chatParticipants[chat.id] || []).some((p) => (p.username || "").toLowerCase().includes(query));
+    });
+  }, [chats, pinOverride, listTab, listFilter, chatParticipants]);
   // Уведомления чата у меня (lib/chatMute): ответ сервера — сразу, до обновления списка.
   const [muteOverride, setMuteOverride] = useState<Record<string, MuteState>>({});
   const muteOf = (c: Chat): MuteState => (c.id in muteOverride ? muteOverride[c.id] : c);
@@ -1238,29 +1258,7 @@ const ChatSidebar = ({
           {chats.length > 0 ? (
             // ui-chat-list — общая подложка строк: в стиле «мягкие карточки»
             // список лежит в одной белой карточке (index.css).
-            <div className={mint ? undefined : "ui-chat-list"}>{[...chats].sort((x, y) => {
-              // Закреплённые сверху, позже закреплённый выше; остальные — по
-              // времени последнего сообщения. Тот же порядок отдаёт сервер;
-              // здесь он держится и между обновлениями списка (закрепили —
-              // строка уезжает вверх сразу, не дожидаясь ответа).
-              // Стена — всегда первой строкой.
-              const wx = (x as any).kind === "wall", wy = (y as any).kind === "wall";
-              if (wx !== wy) return wx ? -1 : 1;
-              const px = pinnedAt(x), py = pinnedAt(y);
-              if (px && py) return py.localeCompare(px);
-              if (px) return -1;
-              if (py) return 1;
-              const tx = x.last_message_at || x.created_at || "";
-              const ty = y.last_message_at || y.created_at || "";
-              return ty.localeCompare(tx);
-            }).filter((chat) => {
-              if (listTab === "unread" && !(((chat as any).unread_count || 0) > 0)) return false;
-              if (listTab === "channels" && (chat as any).kind !== "channel" && (chat as any).kind !== "wall") return false;
-              const q = listFilter.trim().toLowerCase();
-              if (!q) return true;
-              if ((chat.name || "").toLowerCase().includes(q)) return true;
-              return getChatParticipants(chat.id).some((p) => (p.username || "").toLowerCase().includes(q));
-            }).map((chat) => {
+            <div className={mint ? undefined : "ui-chat-list"}>{visibleChats.map((chat) => {
               
               // Два источника имён: отдельный кеш участников и сам список чатов
               // (сервер кладёт участников прямо в него, и он тоже кешируется).
