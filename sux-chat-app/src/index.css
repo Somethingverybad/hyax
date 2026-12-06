@@ -1897,3 +1897,25 @@ html.native-video .call-layer {
   opacity: var(--story-label-opacity, 1);
   transition: opacity var(--story-gesture-duration, 0ms) var(--story-gesture-easing, ease);
 }
+
+/* Редактор историй: шторки выезжают снизу, публикация — «печать» с отскоком.
+   Только transform/opacity — без blur/visibility в кадрах (iOS). */
+@keyframes story-sheet-in {
+  from { transform: translateY(24px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes story-done-pop {
+  0% { transform: scale(0.4); opacity: 0; }
+  60% { transform: scale(1.12); opacity: 1; }
+  100% { transform: scale(1); }
+}
+@keyframes story-done-rise {
+  from { transform: translateY(8px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+.story-sheet { animation: story-sheet-in 240ms cubic-bezier(0.2, 0.8, 0.3, 1); }
+.story-done { animation: story-done-rise 320ms cubic-bezier(0.2, 0.8, 0.3, 1); }
+.story-done-badge { animation: story-done-pop 480ms cubic-bezier(0.2, 0.9, 0.3, 1.2); }
+@media (prefers-reduced-motion: reduce) {
+  .story-sheet, .story-done, .story-done-badge { animation: none; }
+}

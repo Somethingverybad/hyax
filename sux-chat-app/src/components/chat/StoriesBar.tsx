@@ -46,6 +46,7 @@ export default function StoriesBar({ userId, premium, allowAdult, previewTarget,
   const [progress, setProgress] = useState<number | null>(null);
   const [draft, setDraft] = useState<File | null>(null);
   const [publishError, setPublishError] = useState<string | null>(null);
+  const [published, setPublished] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const press = useRef<{ id: number; timer: number; x: number; y: number } | null>(null);
   const suppressClick = useRef<string | null>(null);
@@ -118,9 +119,13 @@ export default function StoriesBar({ userId, premium, allowAdult, previewTarget,
     setBusy(true);
     try {
       await api.publishStory(file, setProgress, edits);
-      setDraft(null);
       refresh();
-      toast.success(t("История опубликована"));
+      // Короткий праздничный момент прямо в редакторе, затем он закрывается.
+      setPublished(true);
+      navigator.vibrate?.([12, 40, 18]);
+      await new Promise((resolve) => window.setTimeout(resolve, 1100));
+      setPublished(false);
+      setDraft(null);
     } catch (e) {
       setPublishError((e as Error).message);
     } finally {
@@ -250,7 +255,7 @@ export default function StoriesBar({ userId, premium, allowAdult, previewTarget,
       if (file) { setPublishError(null); setDraft(file); }
     }} />}
     {draft && <Suspense fallback={<div className="fixed inset-0 z-[240] grid place-items-center bg-black text-white"><Loader2 className="animate-spin" /></div>}>
-      <StoryEditor file={draft} channels={channels} busy={busy} progress={progress} error={publishError} onClose={() => setDraft(null)}
+      <StoryEditor file={draft} channels={channels} busy={busy} progress={progress} error={publishError} published={published} onClose={() => setDraft(null)}
         onPublish={(edits) => void publish(draft, edits)} />
     </Suspense>}
     {activeIndex >= 0 && <StoryViewer stories={visible} index={activeIndex} userId={userId}

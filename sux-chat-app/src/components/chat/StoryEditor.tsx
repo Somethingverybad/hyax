@@ -1,16 +1,26 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, Check, Crop, Eye, Loader2, Pause, Pencil, Play, Scissors, Smile, Sticker, Type, Undo2, Users, X, type LucideIcon } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Loader2, Maximize, Minimize, Pause, Pencil, Play, Scissors, Sticker, Trash2, Type, Undo2, Volume2, VolumeX, X, type LucideIcon } from "lucide-react";
 import type { StoryChannel, StoryEdits } from "@/api/client";
+import Identicon from "@/components/Identicon";
 import { COLORS, type Pt, type Stroke } from "@/components/PhotoEditor";
 import { t } from "@/lib/i18n";
 import { applog } from "@/lib/applog";
+import { readCache } from "@/lib/session-cache";
 import StoryAudience from "./StoryAudience";
 import StoryStickerPicker from "./StoryStickerPicker";
 import { HEIGHT, WIDTH, clamp, exportStoryLayers, hitOverlay, isAnimatedLayer, paintLayers, touchPair, transformOverlay, type Layer, type Overlay, type OverlayContent } from "./storyLayers";
 import { MAX_ANIMATED_STICKERS, PHOTO_MOTION_SECONDS, STICKER_FPS, type StoryStickerMedia } from "./storyStickerMedia";
 
-type Tool = "text" | "draw" | "emoji" | "sticker" | "frame" | "trim";
+/**
+ * Редактор истории в духе современных сторис: медиа на весь экран и не
+ * меняет размер, инструменты — столбиком справа поверх кадра, текст
+ * набирается прямо поверх затемнённого кадра, слой удаляется перетаскиванием
+ * в корзину. Отдельного предпросмотра нет: что видно — то и публикуется.
+ * Внизу, под большим пальцем, — кто увидит и срок (шторка настроек) и
+ * кнопка «Опубликовать».
+ */
+type Tool = "text" | "draw" | "sticker" | "trim" | "caption" | "settings";
 type OverlayGesture = {
   points: Map<number, Pt>;
   current: Overlay;
@@ -20,14 +30,39 @@ type Composition = { layers: Layer[]; undo: Layer[][] };
 const UNDO_LIMIT = 24;
 
 const MAX_VIDEO_SECONDS = 120;
-const EMOJI = ["❤️", "🔥", "✨", "😍", "😂", "😎", "👀", "🎉", "🐈", "🌈", "👍", "💜"];
-const BUTTON = "flex min-h-11 min-w-11 items-center justify-center rounded-full bg-white/[0.08] px-3 text-white transition-colors active:bg-white/20 aria-pressed:bg-white/20 focus-visible:outline focus-visible:outline-white disabled:opacity-40";
+const OFFICIAL_CHANNEL = "c6e7f716-fbf6-425e-89b9-7630f1b6c540";
+const EMOJI = ["❤️", "🔥", "✨", "😍", "😂", "🥹", "😎", "🤩", "👀", "🎉", "🥳", "💯", "🐈", "🐾", "🌈", "☀️",
+  "🌙", "⭐", "🌸", "🍕", "☕", "🎶", "📍", "🎁", "👍", "🙏", "💪", "🤝", "💜", "💙", "💚", "🖤"];
+const TEXT_SIZES = [{ size: 44, label: "S" }, { size: 58, label: "M" }, { size: 84, label: "L" }] as const;
+const BRUSHES = [6, 12, 24] as const;
+const HOURS = [6, 12, 24, 48] as const;
+// Корзина в координатах холста: слой, отпущенный рядом, удаляется.
+const TRASH = { x: WIDTH / 2, y: HEIGHT - 190, radius: 120 };
+const GLASS = "grid size-11 shrink-0 place-items-center rounded-full border border-white/15 bg-black/40 text-white shadow-[0_2px_12px_rgba(0,0,0,0.25)] backdrop-blur-md transition active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white disabled:opacity-40";
+const PILL = "flex min-h-11 items-center justify-center gap-2 rounded-full px-4 text-sm font-semibold transition active:scale-[0.97] focus-visible:outline focus-visible:outline-2 focus-visible:outline-white disabled:opacity-40";
+const SHADOW = { filter: "drop-shadow(0 1px 3px rgba(0,0,0,0.55))" };
 const videoTime = (seconds: number) => {
   const time = Math.floor(seconds);
   return `${Math.floor(time / 60)}:${String(time % 60).padStart(2, "0")}`;
 };
 
-export default function StoryEditor({ file, channels, onClose, onPublish, busy, progress, error }: {
+/** Шторка снизу поверх редактора: тёмная, со скруглением и «ручкой». */
+function Sheet({ title, onClose, children, label, closeButton = true }: { title?: string; label: string; onClose: () => void; children: ReactNode; closeButton?: boolean }) {
+  return <div className="absolute inset-0 z-30 flex items-end justify-center bg-black/50" onClick={onClose}>
+    <section role="dialog" aria-modal="true" aria-label={label}
+      className="story-sheet flex max-h-[min(78%,640px)] w-full max-w-md flex-col rounded-t-[28px] bg-[#1c1c1f] pb-[max(12px,var(--kb-sab,var(--sab)))] text-white shadow-[0_-8px_32px_rgba(0,0,0,0.45)]"
+      onClick={(event) => event.stopPropagation()}>
+      <div aria-hidden className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-white/25" />
+      {title && <header className="flex min-h-12 shrink-0 items-center justify-between gap-2 py-1 pl-6 pr-2">
+        <h2 className="text-base font-semibold">{title}</h2>
+        {closeButton && <button type="button" className="grid size-11 place-items-center rounded-full text-white/70 active:bg-white/10" aria-label={t("Закрыть")} onClick={onClose}><X size={22} /></button>}
+      </header>}
+      {children}
+    </section>
+  </div>;
+}
+
+export default function StoryEditor({ file, channels, onClose, onPublish, busy, progress, error, published = false }: {
   file: File;
   channels: StoryChannel[];
   onClose: () => void;
@@ -35,20 +70,26 @@ export default function StoryEditor({ file, channels, onClose, onPublish, busy, 
   busy: boolean;
   progress: number | null;
   error: string | null;
+  published?: boolean;
 }) {
   const [url, setUrl] = useState("");
   const [tool, setTool] = useState<Tool>();
-  const [preview, setPreview] = useState(false);
   const [frame, setFrame] = useState<"fit" | "cover">("fit");
   const [color, setColor] = useState(COLORS[0]);
   const [text, setText] = useState("");
+  const [textSize, setTextSize] = useState<number>(TEXT_SIZES[1].size);
+  const [textScale, setTextScale] = useState(0.5);
+  const [brush, setBrush] = useState<number>(BRUSHES[1]);
+  const [stickerTab, setStickerTab] = useState<"sticker" | "emoji">("sticker");
   const [{ layers, undo }, setComposition] = useState<Composition>({ layers: [], undo: [] });
   const [selection, setSelection] = useState<number>();
   const [activeOverlay, setActiveOverlay] = useState<Overlay>();
+  const [overTrash, setOverTrash] = useState(false);
   const [stroke, setStroke] = useState<Stroke>();
   const [ready, setReady] = useState(false);
   const [mediaError, setMediaError] = useState(false);
   const [playing, setPlaying] = useState(false);
+  const [muted, setMuted] = useState(true);
   const [stickerLimit, setStickerLimit] = useState(false);
   const [position, setPosition] = useState(0);
   const [playbackError, setPlaybackError] = useState(false);
@@ -59,25 +100,36 @@ export default function StoryEditor({ file, channels, onClose, onPublish, busy, 
   const [preparing, setPreparing] = useState(false);
   const [exportError, setExportError] = useState(false);
   const [caption, setCaption] = useState("");
-  const [captionOpen, setCaptionOpen] = useState(false);
-  const [hours, setHours] = useState<6 | 12 | 24 | 48>(24);
+  const [hours, setHours] = useState<typeof HOURS[number]>(24);
   const [audience, setAudience] = useState<string[] | null>(null);
   const [audienceOpen, setAudienceOpen] = useState(false);
   const [channelId, setChannelId] = useState<string | null>(null);
+  const [labels, setLabels] = useState(true);
+  const [hint, setHint] = useState("");
+  const [stageWidth, setStageWidth] = useState<number>();
 
   const canvas = useRef<HTMLCanvasElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const drawing = useRef<{ pointer: number; stroke: Stroke }>();
   const gesture = useRef<OverlayGesture>();
+  const trashHit = useRef(false);
+  const hintTimer = useRef<number>();
   const nextOverlay = useRef(0);
   const isVideo = /\.(?:mp4|mov)$/i.test(file.name);
   const trim = isVideo && duration > 0 && (start > 0 || end < duration);
   // Plain uploads keep their original dimensions. Edited stories use the same
   // portrait frame in the preview and in the rendered media.
   const styled = layers.length > 0 || frame === "cover";
-  const locked = busy || preparing;
+  const locked = busy || preparing || published;
   const animated = layers.some(isAnimatedLayer);
   const photoTime = useRef(0);
+  const me = readCache<{ id?: string; avatar_url?: string | null }>("user");
+  const channel = channels.find((item) => item.id === channelId);
+  const audienceLabel = channelId === OFFICIAL_CHANNEL ? t("Все пользователи")
+    : channelId ? t("Подписчики канала") : t(audience ? "Выбранные собеседники" : "Все собеседники");
+  // Во время набора текста, рисования и обрезки столбик инструментов прячется.
+  const focused = tool === "text" || tool === "draw" || tool === "trim" || tool === "caption";
 
   useEffect(() => {
     const objectUrl = URL.createObjectURL(file);
@@ -94,21 +146,38 @@ export default function StoryEditor({ file, channels, onClose, onPublish, busy, 
     return () => window.removeEventListener("hyax:keyboard", onKeyboard);
   }, []);
 
+  // Подписи у значков видны первые секунды — дальше остаются одни значки.
+  useEffect(() => {
+    if (!ready) return;
+    const timer = window.setTimeout(() => setLabels(false), 3200);
+    return () => window.clearTimeout(timer);
+  }, [ready]);
+
+  useEffect(() => () => window.clearTimeout(hintTimer.current), []);
+
+  // Нижняя панель — ровно по ширине кадра (на компьютере кадр уже экрана).
+  useLayoutEffect(() => {
+    const target = stage.current;
+    if (!target || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => setStageWidth(target.clientWidth));
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, []);
+
   useLayoutEffect(() => {
     const target = canvas.current;
     if (!target) return;
-    const currentTime = () => isVideo && preview ? Math.max(0, (video.current?.currentTime ?? start) - start) : photoTime.current;
-    const selected = preview ? undefined : selection;
-    paintLayers(target, layers, activeOverlay, stroke, selected, currentTime());
-    if (!animated || locked || stroke || activeOverlay || (isVideo && preview && !playing)) return;
+    const currentTime = () => isVideo ? Math.max(0, (video.current?.currentTime ?? start) - start) : photoTime.current;
+    const selected = locked ? undefined : selection;
+    // Над корзиной слой съёживается — видно, что он сейчас удалится.
+    const dragged = activeOverlay && overTrash ? { ...activeOverlay, scale: activeOverlay.scale * 0.5 } : activeOverlay;
+    paintLayers(target, layers, dragged, stroke, selected, currentTime());
+    if (!animated || locked || stroke || activeOverlay || (isVideo && !playing)) return;
     let raf: number;
     let lastFrame = -1;
     let lastTick = performance.now();
     function animate(now: number) {
-      if (!(isVideo && preview)) {
-        photoTime.current += (now - lastTick) / 1000;
-        if (preview) photoTime.current %= PHOTO_MOTION_SECONDS;
-      }
+      if (!isVideo) photoTime.current = (photoTime.current + (now - lastTick) / 1000) % PHOTO_MOTION_SECONDS;
       lastTick = now;
       const time = currentTime();
       const frame = Math.floor(time * STICKER_FPS);
@@ -120,7 +189,7 @@ export default function StoryEditor({ file, channels, onClose, onPublish, busy, 
     }
     raf = requestAnimationFrame(animate);
     return () => cancelAnimationFrame(raf);
-  }, [layers, activeOverlay, stroke, selection, preview, animated, isVideo, playing, locked, start, position]);
+  }, [layers, activeOverlay, overTrash, stroke, selection, animated, isVideo, playing, locked, start, position]);
 
   const commit = (update: (previous: Layer[]) => Layer[]) => {
     setComposition((previous) => ({
@@ -137,13 +206,32 @@ export default function StoryEditor({ file, channels, onClose, onPublish, busy, 
     });
   };
 
+  const removeOverlay = (id: number) => {
+    commit((previous) => previous.filter((layer) => layer.kind === "stroke" || layer.id !== id));
+    setSelection(undefined);
+  };
+
+  const flash = (message: string) => {
+    window.clearTimeout(hintTimer.current);
+    setHint(message);
+    hintTimer.current = window.setTimeout(() => setHint(""), 1400);
+  };
+
+  const openTool = (next: Tool) => {
+    video.current?.pause();
+    setSelection(undefined);
+    setStickerLimit(false);
+    if (next === "text") setTextScale((stage.current?.clientWidth ?? WIDTH / 2) / WIDTH);
+    setTool(next);
+  };
+
   const point = (event: PointerEvent<HTMLCanvasElement>, box = event.currentTarget.getBoundingClientRect()): Pt => ({
     x: (event.clientX - box.left) / box.width * WIDTH,
     y: (event.clientY - box.top) / box.height * HEIGHT,
   });
 
   const pointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
-    if (locked || preview || event.button !== 0 || drawing.current) return;
+    if (locked || event.button !== 0 || drawing.current) return;
     const target = event.currentTarget;
     const box = target.getBoundingClientRect();
     const origin = point(event, box);
@@ -152,15 +240,21 @@ export default function StoryEditor({ file, channels, onClose, onPublish, busy, 
       if (event.pointerType !== "touch" || current.points.size >= 2) return;
       current.points.set(event.pointerId, origin);
     } else if (tool === "draw") {
-      const next = { color, width: 9, erase: false, points: [origin] };
+      const next = { color, width: brush, erase: false, points: [origin] };
       drawing.current = { pointer: event.pointerId, stroke: next };
       setStroke(next);
     } else {
       const ctx = target.getContext("2d");
       const item = ctx && [...layers].reverse().find((layer): layer is Overlay =>
         layer.kind !== "stroke" && hitOverlay(ctx, layer, origin, 44 * WIDTH / box.width));
-      setSelection(item ? item.id : undefined);
-      if (!item) return;
+      if (!item) {
+        // Касание пустого места: первое снимает выделение, следующее — начинает текст.
+        if (selection !== undefined) setSelection(undefined);
+        else if (!tool) openTool("text");
+        return;
+      }
+      setSelection(item.id);
+      trashHit.current = false;
       gesture.current = {
         points: new Map([[event.pointerId, origin]]),
         current: item,
@@ -175,10 +269,17 @@ export default function StoryEditor({ file, channels, onClose, onPublish, busy, 
     const current = gesture.current;
     if (current?.points.has(event.pointerId)) {
       const before = touchPair(current.points.values());
-      current.points.set(event.pointerId, point(event));
+      const at = point(event);
+      current.points.set(event.pointerId, at);
       const after = touchPair(current.points.values());
       current.current = transformOverlay(current.current, before, after);
       current.changed = true;
+      const near = current.points.size === 1 && Math.hypot(at.x - TRASH.x, at.y - TRASH.y) < TRASH.radius;
+      if (near !== trashHit.current) {
+        trashHit.current = near;
+        setOverTrash(near);
+        if (near) navigator.vibrate?.(10);
+      }
       setActiveOverlay(current.current);
     } else if (drawing.current?.pointer === event.pointerId) {
       const previous = drawing.current.stroke;
@@ -194,6 +295,13 @@ export default function StoryEditor({ file, channels, onClose, onPublish, busy, 
       if (current.points.size) return;
       gesture.current = undefined;
       setActiveOverlay(undefined);
+      setOverTrash(false);
+      if (trashHit.current && event.type !== "pointercancel") {
+        trashHit.current = false;
+        removeOverlay(current.current.id);
+        return;
+      }
+      trashHit.current = false;
       if (current.changed) {
         const transformed = current.current;
         commit((previous) => previous.map((layer) =>
@@ -223,6 +331,11 @@ export default function StoryEditor({ file, channels, onClose, onPublish, busy, 
     setText("");
   };
 
+  const finishText = () => {
+    if (text.trim()) addLabel(text, textSize);
+    else setTool(undefined);
+  };
+
   const addSticker = (media: StoryStickerMedia) => {
     if (media.frames > 1 && layers.filter(isAnimatedLayer).length >= MAX_ANIMATED_STICKERS) {
       setStickerLimit(true);
@@ -240,10 +353,9 @@ export default function StoryEditor({ file, channels, onClose, onPublish, busy, 
     setPosition(time);
   };
 
-  const play = (sound: boolean, from?: number) => {
+  const play = (from?: number) => {
     const player = video.current;
     if (!player) return;
-    player.muted = !sound;
     if (from !== undefined) seek(from);
     setPlaybackError(false);
     void player.play().catch((reason: unknown) => {
@@ -261,21 +373,22 @@ export default function StoryEditor({ file, channels, onClose, onPublish, busy, 
       return;
     }
     const outsideClip = player.currentTime < start || player.currentTime >= end - 0.05;
-    play(preview, outsideClip ? start : undefined);
+    play(outsideClip ? start : undefined);
   };
 
-  const openPreview = () => {
-    if (tool === "text" && text.trim()) addLabel(text, 58);
-    setTool(undefined);
-    photoTime.current = 0;
-    setPreview(true);
-    if (isVideo && duration && !mediaError) play(true, start);
+  const toggleSound = () => {
+    const player = video.current;
+    if (!player) return;
+    const next = !muted;
+    player.muted = next;
+    setMuted(next);
+    if (!next && player.paused) play();
   };
 
-  const closePreview = () => {
-    video.current?.pause();
-    setCaptionOpen(false);
-    setPreview(false);
+  const toggleFrame = () => {
+    const next = frame === "fit" ? "cover" : "fit";
+    setFrame(next);
+    flash(t(next === "cover" ? "Заполнить кадр" : "Вписать целиком"));
   };
 
   const onMediaError = (reason: string) => {
@@ -286,6 +399,9 @@ export default function StoryEditor({ file, channels, onClose, onPublish, busy, 
 
   const publish = async () => {
     if (locked) return;
+    if (tool === "text" && text.trim()) addLabel(text, textSize);
+    setTool(undefined);
+    setSelection(undefined);
     setExportError(false);
     setPreparing(true);
     try {
@@ -306,54 +422,50 @@ export default function StoryEditor({ file, channels, onClose, onPublish, busy, 
     }
   };
 
-  const tools: { id: Tool; title: string; label?: string; Icon: LucideIcon }[] = [
-    { id: "text", title: "Текст", Icon: Type },
-    { id: "draw", title: "Рисовать", label: "Кисть", Icon: Pencil },
-    { id: "emoji", title: "Эмодзи", Icon: Smile },
-    { id: "sticker", title: "Стикеры", Icon: Sticker },
-    { id: "frame", title: "Кадр", Icon: Crop },
+  const tools: { id: string; title: string; label?: string; Icon: LucideIcon; pressed?: boolean; onClick: () => void }[] = [
+    { id: "text", title: "Текст", Icon: Type, onClick: () => openTool("text") },
+    { id: "sticker", title: "Стикеры", Icon: Sticker, onClick: () => openTool("sticker") },
+    { id: "draw", title: "Кисть", Icon: Pencil, onClick: () => openTool("draw") },
+    { id: "frame", title: frame === "fit" ? "Заполнить кадр" : "Вписать целиком", label: "Кадр", Icon: frame === "fit" ? Maximize : Minimize, onClick: toggleFrame },
   ];
-  if (isVideo && duration >= 0.5) tools.push({ id: "trim", title: "Обрезать видео", label: "Обрезка", Icon: Scissors });
+  if (isVideo && duration >= 0.5) tools.push({ id: "trim", title: "Обрезать видео", label: "Обрезка", Icon: Scissors, onClick: () => openTool("trim") });
+  if (isVideo && duration > 0 && !mediaError) tools.push({ id: "sound", title: muted ? "Включить звук" : "Выключить звук", label: "Звук", Icon: muted ? VolumeX : Volume2, pressed: !muted, onClick: toggleSound });
 
   const palette = (
-    <div className="mx-auto grid max-w-sm grid-cols-8 px-2">
+    <div className="flex justify-center gap-1 px-2" role="group" aria-label={t("Цвет")}>
       {COLORS.map((swatch, index) => <button type="button" key={swatch} aria-label={`${t("Цвет")} ${index + 1}`} aria-pressed={swatch === color}
-        className="grid h-11 min-w-0 place-items-center rounded-full" onPointerDown={(event) => event.preventDefault()} onClick={() => setColor(swatch)}>
-        <span className={`h-6 w-6 rounded-full border border-white/30 ${swatch === color ? "ring-2 ring-white ring-offset-2 ring-offset-black" : ""}`}
+        className="grid size-11 shrink-0 place-items-center rounded-full" onPointerDown={(event) => event.preventDefault()} onClick={() => setColor(swatch)}>
+        <span className={`size-7 rounded-full border-2 border-white shadow-[0_1px_4px_rgba(0,0,0,0.4)] transition-transform ${swatch === color ? "scale-125" : ""}`}
           style={{ background: swatch }} />
       </button>)}
     </div>
   );
 
+  const doneButton = (onClick: () => void) => <button type="button" className={`${PILL} bg-white text-black`} onClick={onClick}>{t("Готово")}</button>;
+  const busyLabel = progress === 100 ? t("Обработка…") : progress === null ? t("Загрузка…") : `${progress}%`;
+
   return createPortal(
-    <div role="dialog" aria-modal="true" aria-label={t(preview ? "Предпросмотр истории" : "Редактор историй")}
-      className="fixed inset-x-0 top-[var(--vv-top,0px)] z-[240] flex flex-col overflow-hidden bg-[#141416] text-white"
+    <div role="dialog" aria-modal="true" aria-label={t("Редактор историй")}
+      className="fixed inset-x-0 top-[var(--vv-top,0px)] z-[240] flex flex-col overflow-hidden bg-black text-white"
       style={{ height: `min(var(--app-height, 100dvh), calc(100dvh - ${nativeKeyboard}px))` }}
       onKeyDown={(event) => {
+        const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
+        if ((event.key === "Delete" || event.key === "Backspace") && !typing && !tool && selection !== undefined && !locked) {
+          event.preventDefault();
+          removeOverlay(selection);
+          return;
+        }
         if (event.key !== "Escape" || locked) return;
-        if (captionOpen) setCaptionOpen(false);
-        else if (audienceOpen) setAudienceOpen(false);
-        else if (preview) closePreview();
+        if (audienceOpen) setAudienceOpen(false);
+        else if (tool === "text") finishText();
         else if (tool) setTool(undefined);
         else if (selection !== undefined) setSelection(undefined);
         else onClose();
       }}>
-      <div className="mx-auto flex w-full max-w-lg shrink-0 items-center justify-between gap-2 px-3 pb-2 pt-[max(8px,var(--sat))]">
-        <button type="button" className={BUTTON} disabled={locked} aria-label={t(preview ? "Вернуться к редактированию" : "Закрыть")}
-          onClick={preview ? closePreview : onClose}>
-          {preview ? <ArrowLeft size={20} /> : <X size={20} />}
-        </button>
-        <span className="text-[15px] font-semibold">{t(preview ? "Предпросмотр" : "Новая история")}</span>
-        {preview ? <div className="w-11" /> : <button type="button" className={BUTTON} disabled={!undo.length || locked || !!activeOverlay || !!stroke}
-          aria-label={t("Отменить последнее изменение")} onClick={undoEdit}>
-          <Undo2 size={20} />
-        </button>}
-      </div>
-
-      <div className="relative grid min-h-0 flex-1 place-items-center overflow-hidden bg-[#080809] [container-type:size]">
-        <div className="relative aspect-[9/16] w-[min(100cqw,56.25cqh)] overflow-hidden bg-black">
+      <div className="relative grid min-h-0 flex-1 place-items-center overflow-hidden pt-[var(--sat)] [container-type:size] sm:p-4">
+        <div ref={stage} className="relative aspect-[9/16] w-[min(100cqw,56.25cqh)] overflow-hidden rounded-[20px] bg-[#111]">
           {url && (isVideo
-            ? <video ref={video} src={url} playsInline muted={!preview} autoPlay preload="auto"
+            ? <video ref={video} src={url} playsInline muted autoPlay preload="auto"
                 className={`absolute inset-0 h-full w-full ${frame === "cover" ? "object-cover" : "object-contain"}`}
                 onLoadedMetadata={(event) => {
                   const value = event.currentTarget.duration;
@@ -368,154 +480,264 @@ export default function StoryEditor({ file, channels, onClose, onPublish, busy, 
                 onTimeUpdate={(event) => {
                   const player = event.currentTarget;
                   setPosition(player.currentTime);
-                  if (end > 0 && player.currentTime >= end && !player.paused) player.pause();
+                  // Фрагмент крутится по кругу, как будет в истории.
+                  if (end > 0 && player.currentTime >= end && !player.paused) {
+                    if (tool === "trim") player.pause();
+                    else player.currentTime = start;
+                  }
                 }}
                 onError={(event) => onMediaError(`video ${event.currentTarget.error?.code ?? "unknown"}`)} />
             : <img src={url} alt="" draggable={false}
                 className={`absolute inset-0 h-full w-full ${frame === "cover" ? "object-cover" : "object-contain"}`}
                 onLoad={() => setReady(true)} onError={() => onMediaError("image decode")} />)}
           <canvas ref={canvas} width={WIDTH} height={HEIGHT} aria-hidden="true"
-            className={`absolute inset-0 h-full w-full touch-none ${!layers.length && tool !== "draw" ? "invisible" : ""} ${preview || !ready ? "pointer-events-none" : ""}`}
+            className={`absolute inset-0 h-full w-full touch-none ${!ready && !mediaError ? "pointer-events-none" : ""}`}
             onContextMenu={(event) => event.preventDefault()}
             onPointerDown={pointerDown} onPointerMove={pointerMove}
             onPointerUp={finishPointer} onPointerCancel={finishPointer} onLostPointerCapture={finishPointer} />
-          {preview && caption.trim() && <p aria-label={t("Подпись к истории")}
-            className="absolute inset-x-0 bottom-0 max-h-[40%] overflow-y-auto whitespace-pre-wrap break-words bg-black/75 px-4 py-3 text-sm">
-            {caption}
-          </p>}
+
+          {/* Затемнение сверху и снизу — чтобы кнопки читались на светлом кадре. */}
+          <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/45 to-transparent" />
+          <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-black/50 to-transparent" />
+
           {!ready && !mediaError && <div role="status" aria-label={t("Загрузка медиа…")}
             className="pointer-events-none absolute inset-0 grid place-items-center text-white/60">
             <Loader2 className="animate-spin" />
           </div>}
-          {mediaError && <p className="absolute inset-x-4 top-1/2 -translate-y-1/2 text-center text-sm text-white/80">
+          {mediaError && <p className="pointer-events-none absolute inset-x-6 top-1/2 -translate-y-1/2 text-center text-sm text-white/80">
             {t("Устройство не может показать этот файл. Можно опубликовать оригинал.")}
           </p>}
+
+          {/* Верх: закрыть / отменить, справа — столбик инструментов. */}
+          {!published && <div className="absolute left-3 top-3 flex gap-2">
+            {tool !== "draw" && !focused && <button type="button" className={GLASS} disabled={locked} aria-label={t("Закрыть")} onClick={onClose}><X size={22} /></button>}
+            {!!undo.length && (tool === "draw" || !focused) && <button type="button" className={GLASS} disabled={locked || !!activeOverlay || !!stroke}
+              aria-label={t("Отменить последнее изменение")} onClick={undoEdit}><Undo2 size={20} /></button>}
+          </div>}
+
+          {!focused && !published && <div className="absolute right-3 top-3 flex flex-col items-end gap-2">
+            {tools.map(({ id, title, label, Icon, pressed, onClick }) => <button key={id} type="button" aria-label={t(title)} title={t(title)}
+              aria-pressed={pressed ?? tool === id} disabled={!ready && !mediaError || locked || !!activeOverlay || !!stroke}
+              className="group flex items-center gap-2 disabled:opacity-40" onClick={onClick}>
+              <span className={`rounded-full bg-black/30 px-2 py-0.5 text-[13px] font-semibold transition-opacity duration-500 ${labels ? "opacity-100" : "pointer-events-none opacity-0"}`} style={SHADOW}>{t(label ?? title)}</span>
+              <span className={`${GLASS} group-aria-pressed:bg-white group-aria-pressed:text-black`}><Icon size={21} strokeWidth={2.2} aria-hidden /></span>
+            </button>)}
+          </div>}
+
+          {tool === "draw" && <>
+            <div className="absolute inset-x-0 top-3 flex justify-center gap-1" role="group" aria-label={t("Толщина кисти")}>
+              {BRUSHES.map((width, index) => <button key={width} type="button" aria-pressed={brush === width} aria-label={`${t("Толщина кисти")} ${index + 1}`}
+                className="grid size-11 place-items-center rounded-full aria-pressed:bg-white/20" onClick={() => setBrush(width)}>
+                <span className="rounded-full shadow-[0_1px_4px_rgba(0,0,0,0.5)]" style={{ background: color, width: 6 + index * 6, height: 6 + index * 6 }} />
+              </button>)}
+            </div>
+            <div className="absolute right-3 top-3">{doneButton(() => setTool(undefined))}</div>
+            <div className="absolute inset-x-0 bottom-3">{palette}</div>
+          </>}
+
+          {tool === "trim" && <div className="absolute inset-x-3 bottom-3 grid gap-2 rounded-3xl bg-black/55 p-4 text-[13px] backdrop-blur-md">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold">{t("Обрезка")} · {videoTime(end - start)}</span>
+              {doneButton(() => { setTool(undefined); play(start); })}
+            </div>
+            <label className="flex items-center gap-3">
+              <span className="w-24 shrink-0 whitespace-nowrap tabular-nums text-white/70">{t("Начало")} {start.toFixed(1)} {t("с")}</span>
+              <input className="h-8 w-full accent-white" type="range" min={Math.max(0, end - MAX_VIDEO_SECONDS)} max={Math.max(0, end - 0.5)} step={0.1}
+                value={start} onChange={(event) => { const time = Number(event.target.value); setStart(time); seek(time); }} />
+            </label>
+            <label className="flex items-center gap-3">
+              <span className="w-24 shrink-0 whitespace-nowrap tabular-nums text-white/70">{t("Конец")} {end.toFixed(1)} {t("с")}</span>
+              <input className="h-8 w-full accent-white" type="range" min={Math.min(start + 0.5, duration)} max={duration} step="any"
+                value={end} onChange={(event) => {
+                  const time = Math.round(Number(event.target.value) * 10) / 10;
+                  const nextEnd = clamp(time, Math.min(start + 0.5, duration), duration);
+                  setEnd(nextEnd);
+                  setStart(Math.max(start, nextEnd - MAX_VIDEO_SECONDS));
+                  seek(nextEnd);
+                }} />
+            </label>
+          </div>}
+
+          {/* Низ кадра: видео и подпись. */}
+          {!tool && !activeOverlay && !published && <div className="absolute inset-x-3 bottom-3 grid gap-2">
+            {isVideo && ready && end > start && <div className="flex items-center gap-2 text-xs tabular-nums">
+              <button type="button" className={GLASS} disabled={locked} aria-label={t(playing ? "Пауза" : "Воспроизвести фрагмент")} onClick={togglePlayback}>
+                {playing ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" />}
+              </button>
+              <input type="range" aria-label={t("Позиция видео")} min={start} max={end} step="any"
+                value={clamp(position, start, end)} disabled={locked}
+                className="h-8 min-w-0 flex-1 accent-white"
+                onChange={(event) => {
+                  video.current?.pause();
+                  seek(Number(event.target.value));
+                }} />
+              <span className="pr-1" style={SHADOW}>{videoTime(clamp(position - start, 0, end - start))} / {videoTime(end - start)}</span>
+            </div>}
+            {playbackError && !mediaError && <p role="status" className="rounded-2xl bg-black/55 px-3 py-2 text-center text-[13px] backdrop-blur-md">
+              {t("Не удалось воспроизвести видео. Нажмите «Воспроизвести» ещё раз.")}
+            </p>}
+            {caption.trim()
+              ? <button type="button" disabled={locked} aria-label={t("Изменить подпись")} onClick={() => openTool("caption")}
+                  className="max-h-28 overflow-hidden whitespace-pre-wrap break-words rounded-2xl bg-black/60 px-4 py-3 text-left text-sm backdrop-blur-md">
+                  {caption}
+                </button>
+              : <button type="button" disabled={locked} onClick={() => openTool("caption")}
+                  className="mx-auto min-h-11 rounded-full border border-white/15 bg-black/45 px-5 text-sm font-medium text-white backdrop-blur-md active:scale-[0.97]">
+                  {t("Добавить подпись…")}
+                </button>}
+          </div>}
+
+          {/* Корзина: появляется, пока слой тащат; отпустить над ней — удалить. */}
+          {activeOverlay && <div aria-hidden className="pointer-events-none absolute left-1/2 -translate-x-1/2 -translate-y-1/2" style={{ top: `${TRASH.y / HEIGHT * 100}%` }}>
+            <span className={`grid place-items-center rounded-full border-2 transition-all duration-150 ${overTrash ? "size-16 border-transparent bg-red-500 text-white" : "size-14 border-white bg-black/50 text-white backdrop-blur-md"}`}>
+              <Trash2 size={overTrash ? 28 : 22} />
+            </span>
+          </div>}
+
+          {hint && <p role="status" className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-black/60 px-4 py-2 text-sm font-semibold backdrop-blur-md">{hint}</p>}
+
+          {published && <div role="status" className="absolute inset-0 grid place-items-center bg-black/45 backdrop-blur-sm">
+            <div className="story-done flex flex-col items-center gap-4">
+              <span className="story-done-badge grid size-20 place-items-center rounded-full bg-white text-black shadow-[0_0_48px_rgba(255,255,255,0.35)]"><Check size={40} strokeWidth={3} /></span>
+              <span className="text-base font-semibold" style={SHADOW}>{t("История опубликована")}</span>
+            </div>
+          </div>}
         </div>
       </div>
 
-      {isVideo && ready && end > start && tool !== "trim" && <div
-        className="mx-auto flex w-full max-w-md shrink-0 items-center gap-3 px-4 text-xs tabular-nums text-white/65">
-        <span aria-hidden>{videoTime(clamp(position - start, 0, end - start))}</span>
-        <input type="range" aria-label={t("Позиция видео")} min={start} max={end} step="any"
-          value={clamp(position, start, end)} disabled={locked}
-          className="h-8 min-w-0 flex-1 accent-white"
-          onChange={(event) => {
-            video.current?.pause();
-            seek(Number(event.target.value));
-          }} />
-        <span aria-hidden>{videoTime(end - start)}</span>
-      </div>}
-
-      {!preview && tool && <div className="shrink-0 border-b border-white/10 pb-2 pt-2">
-        {tool === "text" && <>
-          <form className="mx-auto flex max-w-md gap-2 px-4" onSubmit={(event) => { event.preventDefault(); addLabel(text, 58); }}>
-            <input autoFocus aria-label={t("Текст истории")} value={text} onChange={(event) => setText(event.target.value)} maxLength={90}
-              className="min-w-0 flex-1 rounded-xl bg-white/10 px-3 text-base outline-white" placeholder={t("Текст истории")} enterKeyHint="done" />
-            <button type="submit" className={BUTTON} aria-label={t("Добавить текст")} disabled={!text.trim()}><Check size={20} /></button>
-          </form>
-          {palette}
-        </>}
-        {tool === "draw" && palette}
-        {tool === "emoji" && <div className="mx-auto grid max-w-sm grid-cols-6 px-3 pt-2">
-          {EMOJI.map((emoji) => <button key={emoji} type="button" className="min-h-11 rounded-lg text-2xl hover:bg-white/10" onClick={() => addLabel(emoji, 112)}>{emoji}</button>)}
-        </div>}
-        {tool === "sticker" && <StoryStickerPicker onAdd={addSticker} />}
-        {tool === "frame" && <div className="flex justify-center gap-2 px-3 pt-2">
-          <button type="button" className={BUTTON} aria-pressed={frame === "fit"} onClick={() => setFrame("fit")}>{t("Вписать")}</button>
-          <button type="button" className={BUTTON} aria-pressed={frame === "cover"} onClick={() => setFrame("cover")}>{t("Заполнить")}</button>
-        </div>}
-        {tool === "trim" && <div className="mx-auto grid max-w-md gap-1 px-4 pt-2 text-xs">
-          <label className="flex items-center gap-3">
-            <span className="min-w-20">{t("Начало")} {start.toFixed(1)} {t("с")}</span>
-            <input className="w-full accent-white" type="range" min={Math.max(0, end - MAX_VIDEO_SECONDS)} max={Math.max(0, end - 0.5)} step={0.1}
-              value={start} onChange={(event) => { const time = Number(event.target.value); setStart(time); seek(time); }} />
-          </label>
-          <label className="flex items-center gap-3">
-            <span className="min-w-20">{t("Конец")} {end.toFixed(1)} {t("с")}</span>
-            <input className="w-full accent-white" type="range" min={Math.min(start + 0.5, duration)} max={duration} step="any"
-              value={end} onChange={(event) => {
-                const time = Math.round(Number(event.target.value) * 10) / 10;
-                const nextEnd = clamp(time, Math.min(start + 0.5, duration), duration);
-                setEnd(nextEnd);
-                setStart(Math.max(start, nextEnd - MAX_VIDEO_SECONDS));
-                seek(nextEnd);
-              }} />
-          </label>
-        </div>}
-      </div>}
-
-      {preview && captionOpen && <form className="mx-auto flex w-full max-w-md shrink-0 items-end gap-2 px-4 pt-3"
-        onSubmit={(event) => { event.preventDefault(); setCaptionOpen(false); }}>
-        <textarea autoFocus value={caption} onChange={(event) => setCaption(event.target.value)} maxLength={2048}
-          rows={2} className="min-w-0 flex-1 resize-none rounded-xl bg-white/10 p-3 text-base"
-          placeholder={t("Добавить подпись…")} aria-label={t("Подпись")} />
-        <button type="submit" className={BUTTON} aria-label={t("Готово")}><Check size={20} /></button>
-      </form>}
-
-      <div className="flex shrink-0 flex-col gap-3 px-4 pt-3 pb-[max(10px,var(--kb-sab,var(--sab)))]">
-        {!preview && <div className="mx-auto flex w-full max-w-md gap-1">
-          {tools.map(({ id, title, label, Icon }) => <button key={id} type="button" aria-label={t(title)} title={t(title)}
-            aria-pressed={tool === id} disabled={!ready || locked || !!activeOverlay || !!stroke}
-            className="flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl px-0.5 text-[11px] font-medium text-white/75 transition-colors active:bg-white/10 aria-pressed:bg-white/10 aria-pressed:text-white disabled:opacity-40"
-            onClick={() => {
-              video.current?.pause();
-              setSelection(undefined);
-              setStickerLimit(false);
-              setTool((current) => current === id ? undefined : id);
-            }}>
-            <Icon size={19} aria-hidden />
-            <span className="max-w-full truncate">{t(label ?? title)}</span>
-          </button>)}
-        </div>}
-        {stickerLimit && tool === "sticker" && <p role="status" className="text-center text-sm text-white/75">{t("До {count} анимированных стикеров на историю", { count: MAX_ANIMATED_STICKERS })}</p>}
-        {busy && <progress className="mx-auto h-1 w-full max-w-md accent-white"
-          aria-label={t(progress === 100 ? "Обработка истории" : "Загрузка истории")}
-          value={progress === null || progress === 100 ? undefined : progress} max={100} />}
-        {playbackError && !mediaError && <p role="status" className="text-center text-sm text-white/75">
-          {t("Не удалось воспроизвести видео. Нажмите «Воспроизвести» ещё раз.")}
-        </p>}
-        {(error || exportError) && <p role="alert" className="text-center text-sm text-red-300">
+      {/* Низ экрана, под большим пальцем: кто увидит и срок, кнопка публикации. */}
+      <div className={`mx-auto grid w-full shrink-0 gap-2 px-3 pb-[max(12px,var(--kb-sab,var(--sab)))] pt-3 sm:px-0 ${tool === "text" || tool === "caption" || published ? "invisible" : ""}`}
+        style={{ maxWidth: stageWidth ? Math.max(stageWidth, 320) : 448 }}>
+        {(error || exportError) && <p role="alert" className="text-center text-[13px] text-red-300">
           {error || t("Не удалось сохранить оформление истории. Попробуйте ещё раз.")}
         </p>}
-        {preview && <div className="mx-auto grid w-full max-w-md gap-2">
-          {channels.length > 0 && <label className="flex min-h-11 items-center gap-3 rounded-full bg-white/10 px-4 text-sm">
-            <span className="shrink-0 text-white/70">{t("Опубликовать от имени")}</span>
-            <select aria-label={t("Опубликовать от имени")} value={channelId ?? ""} disabled={locked}
-              className="min-w-0 flex-1 bg-transparent text-right text-white outline-none"
-              onChange={(event) => { setChannelId(event.target.value || null); setAudience(null); }}>
-              <option value="" className="bg-[#111]">{t("Мой профиль")}</option>
-              {channels.map((channel) => <option key={channel.id} value={channel.id} className="bg-[#111]">{channel.name}</option>)}
-            </select>
-          </label>}
-          <div className="flex gap-2">
-            <button type="button" disabled={locked} className={BUTTON}
-              aria-label={t("Подпись")} onClick={() => { video.current?.pause(); setCaptionOpen(true); }}><Type size={17} /></button>
-            <button type="button" disabled={locked || !!channelId} className={`${BUTTON} !min-w-0 flex-1 gap-2 text-sm`} onClick={() => {
-              video.current?.pause();
-              setAudienceOpen(true);
-            }}><Users size={17} className="shrink-0" /><span className="truncate">{channelId === "c6e7f716-fbf6-425e-89b9-7630f1b6c540" ? t("Все пользователи") : channelId ? t("Подписчики канала") : t(audience ? "Выбранные собеседники" : "Все собеседники")}</span></button>
-            <select aria-label={t("Срок истории")} value={hours} disabled={locked} className="min-h-11 rounded-full bg-white/10 px-3 text-sm"
-              onChange={(event) => setHours(Number(event.target.value) as typeof hours)}>
-              {([6, 12, 24, 48] as const).map((value) => <option key={value} value={value} className="bg-[#111]">{value} {t("ч")}</option>)}
-            </select>
-          </div>
-        </div>}
-        <div className="mx-auto flex w-full max-w-md items-center gap-2">
-          {isVideo && duration > 0 && !mediaError && <button type="button" className={BUTTON} disabled={locked}
-            aria-label={t(playing ? "Пауза" : "Воспроизвести фрагмент")} onClick={togglePlayback}>
-            {playing ? <Pause size={20} /> : <Play size={20} />}
-          </button>}
-          <button type="button" disabled={locked || !!activeOverlay || !!stroke || (!ready && !mediaError)}
-            className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-full bg-white px-4 text-sm font-semibold text-black transition-colors hover:bg-white/85 disabled:opacity-50"
-            onClick={preview ? () => void publish() : openPreview}>
-            {locked ? <Loader2 className="animate-spin" size={18} /> : preview ? <Check size={18} /> : <Eye size={18} />}
-            {busy ? (progress === 100 ? t("Обработка истории…") : progress === null ? t("Загрузка истории…") : `${t("Загрузка истории")} ${progress}%`)
-              : t(preview ? "Опубликовать историю" : "Предпросмотр")}
+        <div className="flex items-center gap-2">
+          <button type="button" disabled={locked} onClick={() => openTool("settings")} aria-label={t("Настройки истории")}
+            className="flex min-h-12 min-w-0 flex-1 items-center gap-2 rounded-full bg-white/10 py-1.5 pl-1.5 pr-3 text-left transition active:scale-[0.98] disabled:opacity-50">
+            <Identicon id={channel?.id ?? me?.id ?? "me"} avatarUrl={channel ? channel.avatar_url : me?.avatar_url ?? null} className="size-8 shrink-0" />
+            <span className="grid min-w-0 flex-1 leading-tight">
+              <span className="flex min-w-0 gap-1 text-sm font-semibold"><span className="truncate">{channel?.name ?? t("Моя история")}</span><span className="shrink-0 text-white/60">· {hours} {t("ч")}</span></span>
+              <span className="flex min-w-0 items-center gap-0.5 text-xs text-white/60"><span className="truncate">{audienceLabel}</span><ChevronDown size={14} className="shrink-0" aria-hidden /></span>
+            </span>
+          </button>
+          <button type="button" disabled={locked || !!activeOverlay || !!stroke || (!ready && !mediaError)} onClick={() => void publish()}
+            className={`${PILL} relative min-h-12 shrink-0 overflow-hidden bg-white px-4 text-black min-[380px]:px-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.6),0_4px_16px_rgba(255,255,255,0.12)] disabled:opacity-60`}>
+            {busy && progress !== null && progress < 100 && <span aria-hidden className="absolute inset-y-0 left-0 bg-black/10 transition-[width]" style={{ width: `${progress}%` }} />}
+            <span className="relative flex items-center gap-1.5">
+              {locked && !published ? <><Loader2 className="animate-spin" size={18} />{busy ? busyLabel : t("Готовим…")}</>
+                : t("Опубликовать")}
+            </span>
           </button>
         </div>
+        {busy && <progress className="sr-only" aria-label={t(progress === 100 ? "Обработка истории" : "Загрузка истории")}
+          value={progress === null || progress === 100 ? undefined : progress} max={100} />}
       </div>
-      {audienceOpen && <StoryAudience audience={audience} onClose={() => setAudienceOpen(false)}
-        onSave={(selected) => { setAudience(selected); setAudienceOpen(false); }} />}
+
+      {/* Текст: набирается прямо поверх затемнённого кадра, в выбранном цвете и размере. */}
+      {tool === "text" && <form className="absolute inset-0 z-20 flex flex-col bg-black/65 pt-[var(--sat)] backdrop-blur-[2px]"
+        onSubmit={(event) => { event.preventDefault(); finishText(); }}
+        onClick={(event) => { if (event.target === event.currentTarget) finishText(); }}>
+        <div className="mx-auto flex w-full max-w-md items-center justify-between gap-2 px-3 py-3">
+          <div className="flex rounded-full bg-white/15 p-1" role="group" aria-label={t("Размер текста")}>
+            {TEXT_SIZES.map(({ size, label }) => <button key={size} type="button" aria-pressed={textSize === size} aria-label={`${t("Размер текста")} ${label}`}
+              className="grid h-9 min-w-11 place-items-center rounded-full font-bold aria-pressed:bg-white aria-pressed:text-black"
+              style={{ fontSize: 11 + TEXT_SIZES.findIndex((item) => item.size === size) * 4 }}
+              onPointerDown={(event) => event.preventDefault()} onClick={() => setTextSize(size)}>Aa</button>)}
+          </div>
+          <button type="submit" className={`${PILL} bg-white text-black`}>{t("Готово")}</button>
+        </div>
+        <div className="grid min-h-0 flex-1 place-items-center px-6" onClick={(event) => { if (event.target === event.currentTarget) finishText(); }}>
+          <input autoFocus aria-label={t("Текст истории")} value={text} onChange={(event) => setText(event.target.value)} maxLength={90}
+            className="w-full bg-transparent text-center font-bold caret-white outline-none placeholder:text-white/45"
+            style={{ color, fontSize: Math.max(18, textSize * textScale), textShadow: "0 2px 9px rgba(0,0,0,0.8)" }}
+            placeholder={t("Напишите что-нибудь")} enterKeyHint="done" />
+        </div>
+        <div className="pb-[max(12px,var(--kb-sab,var(--sab)))] pt-2">{palette}</div>
+      </form>}
+
+      {tool === "caption" && <form className="absolute inset-0 z-20 flex flex-col justify-end bg-black/70 backdrop-blur-sm"
+        onSubmit={(event) => { event.preventDefault(); setTool(undefined); }}
+        onClick={(event) => { if (event.target === event.currentTarget) setTool(undefined); }}>
+        <div className="story-sheet mx-auto grid w-full max-w-md gap-3 rounded-t-[28px] bg-[#1c1c1f] px-4 pb-[max(12px,var(--kb-sab,var(--sab)))] pt-3 shadow-[0_-8px_32px_rgba(0,0,0,0.45)]">
+          <div className="flex items-center justify-between pl-2">
+            <span className="text-base font-semibold">{t("Подпись")}</span>
+            <button type="submit" className={`${PILL} bg-white text-black`}>{t("Готово")}</button>
+          </div>
+          <textarea autoFocus value={caption} onChange={(event) => setCaption(event.target.value)} maxLength={2048}
+            rows={3} className="min-w-0 resize-none rounded-2xl bg-white/10 p-4 text-base outline-none placeholder:text-white/45 focus:bg-white/[0.14]"
+            placeholder={t("Добавить подпись…")} aria-label={t("Подпись")} />
+          {caption.length > 1800 && <span className="text-right text-xs tabular-nums text-white/50">{caption.length} / 2048</span>}
+        </div>
+      </form>}
+
+      {tool === "sticker" && <Sheet label={t("Стикеры")} onClose={() => setTool(undefined)}>
+        <div className="mx-4 mb-3 mt-2 flex shrink-0 rounded-full bg-white/10 p-1" role="tablist">
+          {([["sticker", "Стикеры"], ["emoji", "Эмодзи"]] as const).map(([id, label]) => <button key={id} type="button" role="tab"
+            aria-selected={stickerTab === id} onClick={() => setStickerTab(id)}
+            className="min-h-9 flex-1 rounded-full text-sm font-semibold text-white/70 aria-selected:bg-white aria-selected:text-black">{t(label)}</button>)}
+        </div>
+        {stickerTab === "sticker" ? <StoryStickerPicker onAdd={addSticker} />
+          : <div className="grid min-h-0 grid-cols-8 gap-1 overflow-y-auto px-3 pb-2">
+            {EMOJI.map((emoji) => <button key={emoji} type="button" className="grid aspect-square min-h-11 place-items-center rounded-xl text-[28px] active:bg-white/10" onClick={() => addLabel(emoji, 112)}>{emoji}</button>)}
+          </div>}
+        {stickerLimit && <p role="status" className="px-4 pt-2 text-center text-[13px] text-white/70">{t("До {count} анимированных стикеров на историю", { count: MAX_ANIMATED_STICKERS })}</p>}
+      </Sheet>}
+
+      {tool === "settings" && <Sheet title={t("Настройки истории")} label={t("Настройки истории")} closeButton={false} onClose={() => setTool(undefined)}>
+        <div className="grid min-h-0 gap-6 overflow-y-auto px-6 pb-4 pt-2">
+          {channels.length > 0 && <section className="grid gap-3">
+            <h3 className="text-[13px] font-semibold text-white/60">{t("Опубликовать от имени")}</h3>
+            <div className="-mx-6 flex gap-2 overflow-x-auto px-6 [scrollbar-width:none]">
+              {[null, ...channels].map((item) => {
+                const selected = (item?.id ?? null) === channelId;
+                return <button key={item?.id ?? "me"} type="button" aria-pressed={selected}
+                  className="flex min-h-12 shrink-0 items-center gap-2 rounded-full bg-white/10 py-1.5 pl-1.5 pr-4 text-sm font-semibold aria-pressed:bg-white aria-pressed:text-black"
+                  onClick={() => { setChannelId(item?.id ?? null); setAudience(null); }}>
+                  <Identicon id={item?.id ?? me?.id ?? "me"} avatarUrl={item ? item.avatar_url : me?.avatar_url ?? null} className="size-8" />
+                  <span className="max-w-40 truncate">{item?.name ?? t("Мой профиль")}</span>
+                </button>;
+              })}
+            </div>
+          </section>}
+          <section className="grid gap-3">
+            <h3 className="text-[13px] font-semibold text-white/60">{t("Кто увидит")}</h3>
+            {channelId ? <p className="rounded-2xl bg-white/[0.06] px-4 py-3 text-sm">{audienceLabel}</p>
+              : <div className="grid gap-2">
+                {([
+                  { all: true, title: "Все собеседники", note: t("Люди с подтверждённым возрастом 18+, с которыми есть личная переписка") },
+                  { all: false, title: "Выбранные", note: audience?.length ? `${t("Выбрано")}: ${audience.length}` : t("Только те, кого отметите") },
+                ] as const).map(({ all, title, note }) => {
+                  const selected = all ? audience === null : audience !== null;
+                  return <button key={title} type="button" aria-pressed={selected}
+                    className="flex min-h-14 items-center gap-3 rounded-2xl bg-white/[0.06] px-4 py-3 text-left aria-pressed:bg-white/[0.12]"
+                    onClick={() => all ? setAudience(null) : setAudienceOpen(true)}>
+                    <span className={`grid size-6 shrink-0 place-items-center rounded-full border-2 ${selected ? "border-white bg-white text-black" : "border-white/40"}`}>
+                      {selected && <Check size={14} strokeWidth={3} />}
+                    </span>
+                    <span className="grid min-w-0 flex-1 gap-0.5">
+                      <span className="text-sm font-semibold">{t(title)}</span>
+                      <span className="text-xs text-white/60">{note}</span>
+                    </span>
+                    {!all && <ChevronRight size={18} className="shrink-0 text-white/50" />}
+                  </button>;
+                })}
+              </div>}
+          </section>
+          <section className="grid gap-3">
+            <h3 className="text-[13px] font-semibold text-white/60">{t("Сколько живёт история")}</h3>
+            <div className="flex rounded-full bg-white/10 p-1" role="group" aria-label={t("Срок истории")}>
+              {HOURS.map((value) => <button key={value} type="button" aria-pressed={hours === value} onClick={() => setHours(value)}
+                className="min-h-10 flex-1 rounded-full text-sm font-semibold text-white/70 aria-pressed:bg-white aria-pressed:text-black">{value} {t("ч")}</button>)}
+            </div>
+          </section>
+        </div>
+        <div className="shrink-0 px-6 pt-2">
+          <button type="button" className={`${PILL} min-h-12 w-full bg-white text-black`} onClick={() => setTool(undefined)}>{t("Готово")}</button>
+        </div>
+      </Sheet>}
+
+      {audienceOpen && <StoryAudience audience={audience ?? []} withAll={false} onClose={() => setAudienceOpen(false)}
+        onSave={(selected) => { setAudience(selected?.length ? selected : null); setAudienceOpen(false); }} />}
     </div>, document.body,
   );
 }

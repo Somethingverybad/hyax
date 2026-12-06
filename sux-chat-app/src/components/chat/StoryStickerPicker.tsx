@@ -42,6 +42,14 @@ export default function StoryStickerPicker({ onAdd }: { onAdd: (image: StoryStic
     return () => { alive = false; };
   }, [pack, retry]);
 
+  // Недавних нет — сразу открываем первый набор, а не пустой экран.
+  const autoPack = useRef(false);
+  useEffect(() => {
+    if (autoPack.current || pack || loading || stickers.length || error || !packs.length) return;
+    autoPack.current = true;
+    setPack(packs[0].id);
+  }, [pack, loading, stickers.length, error, packs]);
+
   const pick = async (sticker: Sticker) => {
     const version = lifecycle.current;
     setPending(sticker.id);
@@ -56,30 +64,33 @@ export default function StoryStickerPicker({ onAdd }: { onAdd: (image: StoryStic
     }
   };
 
-  return <div className="mx-auto max-w-md px-3">
-    <div className="flex gap-1 overflow-x-auto [scrollbar-width:none]">
+  return <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex shrink-0 gap-2 overflow-x-auto px-4 pb-3 [scrollbar-width:none]">
       {[{ id: "", name: t("Недавние") }, ...packs].map(({ id, name }) =>
         <button key={id} type="button" disabled={!!pending} aria-pressed={pack === id}
           onClick={() => { setPack(id); setError(""); }}
-          className="min-h-11 shrink-0 rounded-full px-3 text-sm text-white/75 aria-pressed:bg-white/15 aria-pressed:text-white">
+          className="min-h-9 shrink-0 rounded-full bg-white/[0.06] px-4 text-[13px] font-semibold text-white/70 aria-pressed:bg-white/20 aria-pressed:text-white">
           {name}
         </button>)}
     </div>
-    <div className="max-h-[min(22dvh,180px)] min-h-12 overflow-y-auto overscroll-contain">
-      {loading && <Loader2 className="mx-auto mt-3 animate-spin text-white/60" size={20} aria-label={t("Загрузка…")} />}
-      {!loading && !stickers.length && !error && <p className="py-3 text-center text-sm text-white/65">{t("Здесь пока нет стикеров")}</p>}
-      <div className="grid grid-cols-5 gap-1">
+    <div className="h-[min(40dvh,340px)] overflow-y-auto overscroll-contain px-3">
+      {loading && <Loader2 className="mx-auto mt-8 animate-spin text-white/60" size={22} aria-label={t("Загрузка…")} />}
+      {!loading && !stickers.length && !error && <div className="grid justify-items-center gap-2 px-6 pt-8 text-center">
+        <span className="text-4xl" aria-hidden>🫥</span>
+        <p className="text-sm text-white/70">{packs.length ? t("Здесь пока нет стикеров") : t("Наборов стикеров пока нет — загляните во вкладку «Эмодзи»")}</p>
+      </div>}
+      <div className="grid grid-cols-4 gap-2">
         {stickers.map((sticker, index) => <button key={sticker.id} type="button" disabled={!!pending}
           aria-label={sticker.emoji || `${t("Стикер")} ${index + 1}`}
-          onClick={() => void pick(sticker)} className="grid aspect-square min-h-11 place-items-center rounded-lg p-1 active:bg-white/10">
-          {pending === sticker.id ? <Loader2 className="animate-spin" size={20} /> :
+          onClick={() => void pick(sticker)} className="grid aspect-square min-h-11 place-items-center rounded-2xl p-2 transition active:scale-95 active:bg-white/10">
+          {pending === sticker.id ? <Loader2 className="animate-spin" size={22} /> :
             <StickerView url={sticker.file_url} className="size-full object-contain" />}
         </button>)}
       </div>
     </div>
-    {error && <div className="flex items-center justify-between gap-2 px-1 text-sm">
+    {error && <div className="flex items-center justify-between gap-2 px-4 pt-2 text-sm">
       <p role="alert" className="text-red-300">{error}</p>
-      <button type="button" disabled={!!pending} className="min-h-11 shrink-0 px-2 underline"
+      <button type="button" disabled={!!pending} className="min-h-11 shrink-0 rounded-full bg-white/10 px-4 font-semibold"
         onClick={() => { setError(""); setRetry((value) => value + 1); }}>{t("Повторить")}</button>
     </div>}
   </div>;
