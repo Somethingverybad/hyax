@@ -6,6 +6,7 @@
   var backArtworkRef = "", backArtworkUrl = "", backPreviewObjectUrl = "";
   var fontRef = "", fontUrl = "", customFontFamily = "", fontSeq = 0;
   var dragMode = false, flipped = false, activeLayerKey = null;
+  var hasLayerDesign = false;
   var sensorOn = false, sensorOrigin = null;
   var sensorAsked = false, target = {x:0,y:0}, smooth = {x:0,y:0}, frame = 0;
   var rarityNames = {common:"Обычная",rare:"Редкая",epic:"Эпическая",legendary:"Легендарная"};
@@ -251,19 +252,21 @@
     var recipName = ($("ccRecipient").value.trim().replace(/^@/, "") || "username");
 
     var frontLayers = "";
-    if (!d.layers.badge.hidden) {
+    if (!hasLayerDesign) {
+      frontLayers = '<div class="cc-card__content"><div class="cc-card__top"><span>WYX · ' + rarity + '</span><span>' + serialStr + '</span></div><div class="cc-card__title">' + title + '</div><div class="cc-card__subtitle">' + sub + '</div></div>';
+    } else if (!d.layers.badge.hidden) {
       frontLayers += '<div class="cc-layer cc-layer--badge' + (activeLayerKey === "badge" ? " is-active" : "") + '" data-layer="badge" style="' + layerStyle(d.layers.badge) + '">WYX · ' + rarity + '</div>';
     }
-    if (!d.layers.serial.hidden) {
+    if (hasLayerDesign && !d.layers.serial.hidden) {
       frontLayers += '<div class="cc-layer cc-layer--serial' + (activeLayerKey === "serial" ? " is-active" : "") + '" data-layer="serial" style="' + layerStyle(d.layers.serial, ";text-transform:uppercase") + '">' + serialStr + '</div>';
     }
-    if (!d.layers.title.hidden) {
+    if (hasLayerDesign && !d.layers.title.hidden) {
       frontLayers += '<div class="cc-layer cc-layer--title' + (activeLayerKey === "title" ? " is-active" : "") + '" data-layer="title" style="' + layerStyle(d.layers.title) + '">' + title + '</div>';
     }
-    if (!d.layers.subtitle.hidden) {
+    if (hasLayerDesign && !d.layers.subtitle.hidden) {
       frontLayers += '<div class="cc-layer cc-layer--subtitle' + (activeLayerKey === "subtitle" ? " is-active" : "") + '" data-layer="subtitle" style="' + layerStyle(d.layers.subtitle) + '">' + sub + '</div>';
     }
-    if (d.show_recipient && !d.layers.recipient.hidden) {
+    if (hasLayerDesign && d.show_recipient && !d.layers.recipient.hidden) {
       frontLayers += '<div class="cc-layer cc-layer--recipient' + (activeLayerKey === "recipient" ? " is-active" : "") + '" data-layer="recipient" style="' + layerStyle(d.layers.recipient) + '">@' + escapeHtml(recipName) + '</div>';
     }
     var backCustomLayers = "";
@@ -397,6 +400,7 @@
     if (previewObjectUrl) { URL.revokeObjectURL(previewObjectUrl); previewObjectUrl = ""; }
     if (backPreviewObjectUrl) { URL.revokeObjectURL(backPreviewObjectUrl); backPreviewObjectUrl = ""; }
     design = mergeDesign(item && item.design);
+    hasLayerDesign = !!(item && item.design && item.design.layers && Object.keys(item.design.layers).length);
     activeLayerKey = null;
     $("ccTitle").value = item ? item.title : "";
     $("ccSubtitle").value = item ? item.subtitle : "";
