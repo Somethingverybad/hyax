@@ -14,9 +14,33 @@ import { t } from "./i18n";
  *
  * Десктоп (Electron) — диалог сохранения; веб — обычная загрузка браузера.
  */
+async function blobUrlToBase64(url: string): Promise<string> {
+  const res = await fetch(url);
+  const blob = await res.blob();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const s = String(reader.result || "");
+      const idx = s.indexOf(",");
+      resolve(idx >= 0 ? s.slice(idx + 1) : s);
+    };
+    reader.onerror = () => reject(reader.error || new Error("read failed"));
+    reader.readAsDataURL(blob);
+  });
+}
+
 export async function saveFileToDevice(url: string, fileName: string): Promise<void> {
+  const isLocalUrl = url.startsWith("blob:") || url.startsWith("data:");
+  const click = (href: string) => {
+    const link = document.createElement("a");
+    link.href = href;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
   const w = window as unknown as { electronAPI?: { saveFile?: (u: string, n: string) => Promise<{ success?: boolean; canceled?: boolean; error?: string }> } };
-  if (w.electronAPI?.saveFile) {
+  if (w.electronAPI?.saveFile && !isLocalUrl) {
     try {
       const r = await w.electronAPI.saveFile(url, fileName);
       if (r.success) toast.success(t("Файл сохранён"));
@@ -51,7 +75,11 @@ export async function saveFileToDevice(url: string, fileName: string): Promise<v
           catch { break; }
           target = `WYX/${safeName.replace(/(\.[^.]{1,8})?$/, ` (${n})$1`)}`;
         }
-        await Filesystem.downloadFile({ url, path: target, directory: Directory.Documents, recursive: true });
+        if (isLocalUrl) {
+          await Filesystem.writeFile({ path: target, data: await blobUrlToBase64(url), directory: Directory.Documents, recursive: true });
+        } else {
+          await Filesystem.downloadFile({ url, path: target, directory: Directory.Documents, recursive: true });
+        }
         toast.dismiss(id);
         toast.success(t("Сохранено: Документы/{name}", { name: target }), { duration: 6000 });
         return;
@@ -66,9 +94,15 @@ export async function saveFileToDevice(url: string, fileName: string): Promise<v
       // запись падала с ENOENT (баг-репорты 553367b8, 2064575c). recursive у
       // downloadFile на Android папку не создаёт — делаем сами; «уже есть» — не ошибка.
       await Filesystem.mkdir({ path: "share", directory: Directory.Cache, recursive: true }).catch(() => {});
-      const res = await Filesystem.downloadFile({ url, path, directory: Directory.Cache, recursive: true });
+      let uri: string | null = null;
+      if (isLocalUrl) {
+        const wr = await Filesystem.writeFile({ path, data: await blobUrlToBase64(url), directory: Directory.Cache, recursive: true });
+        uri = wr.uri || (await Filesystem.getUri({ path, directory: Directory.Cache })).uri;
+      } else {
+        const res = await Filesystem.downloadFile({ url, path, directory: Directory.Cache, recursive: true });
+        uri = res.path ? (await Filesystem.getUri({ path, directory: Directory.Cache })).uri : null;
+      }
       toast.dismiss(id);
-      const uri = res.path ? (await Filesystem.getUri({ path, directory: Directory.Cache })).uri : null;
       if (!uri) throw new Error("no path");
       try {
         await Share.share({ files: [uri], title: safeName });
@@ -89,17 +123,15 @@ export async function saveFileToDevice(url: string, fileName: string): Promise<v
     return;
   }
 
+  if (isLocalUrl) {
+    applog.info(`file save local ${fileName}`);
+    click(url);
+    return;
+  }
+
   // Веб: ссылка на хранилище — другой домен, и браузер игнорирует у неё
   // download: открывал файл во вкладке. Качаем сами и отдаём как свой файл.
   applog.info(`file save web ${safePath(url)} ${fileName}`);
-  const click = (href: string) => {
-    const link = document.createElement("a");
-    link.href = href;
-    link.download = fileName;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  };
   const id = `save-${Date.now()}`;
   toast.loading(t("Скачиваю…"), { id });
   try {
