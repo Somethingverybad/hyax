@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>WYX Переводчик</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #16161a; --muted: #6b6b76; --line: #e6e6ea; --field: #f4f4f6; --accent: #2f6bff; --danger: #d70015;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #16161a; --fg: #f2f2f5; --muted: #9a9aa6; --line: #2a2a31; --field: #22222a; --accent: #5b8cff; --danger: #ff6961; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; width: 360px; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  header img { width: 22px; height: 22px; border-radius: 6px; }
+  header b { flex: 1; font-size: 15px; }
+  header .user { color: var(--muted); font-size: 12px; }
+  section { padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  section:last-child { border-bottom: 0; }
+  h2 { margin: 0 0 8px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  label { display: block; }
+  .row { display: flex; align-items: center; gap: 10px; }
+  .row + .row, .row + label, label + label, label + .row { margin-top: 8px; }
+  .row span { flex: 1; }
+  input[type=text], input[type=password], select, textarea {
+    width: 100%; border: 1px solid var(--line); background: var(--field); color: var(--fg); border-radius: 8px; padding: 7px 9px; font: inherit;
+  }
+  select { width: 150px; }
+  textarea { resize: vertical; min-height: 72px; }
+  button { border: 0; border-radius: 8px; padding: 8px 12px; font: inherit; font-weight: 600; cursor: pointer; background: var(--accent); color: #fff; }
+  button.ghost { background: var(--field); color: var(--fg); font-weight: 500; }
+  button.link { background: none; color: var(--muted); padding: 0; font-weight: 400; text-decoration: underline; }
+  button:disabled { opacity: .5; cursor: default; }
+  .wide { width: 100%; margin-top: 8px; }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  .error { color: var(--danger); font-size: 13px; margin-top: 6px; }
+  .result { margin-top: 8px; background: var(--field); border-radius: 8px; padding: 9px 10px; }
+  .result .dir { color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+  .result p { margin: 0 0 6px; white-space: pre-wrap; word-break: break-word; user-select: text; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <img src="icons/32.png" alt="">
+  <b>WYX Переводчик</b>
+  <span class="user" id="user"></span>
+</header>
+
+<form id="login" hidden>
+  <section>
+    <h2>Вход</h2>
+    <label><input type="text" id="username" placeholder="Имя в WYX или почта" autocomplete="username" required></label>
+    <label><input type="password" id="password" placeholder="Пароль" autocomplete="current-password" required></label>
+    <button type="submit" class="wide" id="loginBtn">Войти</button>
+    <div class="error" id="loginError" hidden></div>
+    <div class="hint">Нужен аккаунт WYX: распознавание и перевод идут через его сервер.</div>
+  </section>
+</form>
+
+<div id="main" hidden>
+  <section>
+    <h2>Языки</h2>
+    <div class="row"><span>Мой язык</span><select id="myLang"></select></div>
+    <div class="row"><span>Язык собеседника</span><select id="peerLang"></select></div>
+    <div class="hint">Речь и чужой текст переводим на ваш язык. Если язык собеседника определяется неверно, выберите его сами.</div>
+  </section>
+
+  <section>
+    <h2>Субтитры в звонках</h2>
+    <label class="row"><span>Google Meet и Zoom в браузере</span><input type="checkbox" id="captions"></label>
+    <div class="hint">Во время звонка внизу слева появится кнопка «WYX» — ею же субтитры выключаются.</div>
+    <button type="button" class="ghost wide" id="tabBtn">Субтитры для этой вкладки</button>
+    <div class="hint">Для любого сайта со звуком: Zoom, Teams, YouTube. Звук вкладки переводится целиком.</div>
+    <div class="error" id="tabError" hidden></div>
+  </section>
+
+  <section>
+    <h2>Перевод текста</h2>
+    <textarea id="text" placeholder="Вставьте текст: чужой язык переведём на ваш, ваш — на язык собеседника (или английский)"></textarea>
+    <button type="button" class="wide" id="translateBtn">Перевести</button>
+    <div class="error" id="textError" hidden></div>
+    <div class="result" id="result" hidden>
+      <div class="dir" id="dir"></div>
+      <p id="translation"></p>
+      <button type="button" class="ghost" id="copyBtn">Копировать</button>
+    </div>
+    <div class="hint">Выделенный текст на любой странице — правый клик → «Перевести в WYX».</div>
+  </section>
+
+  <section class="row">
+    <span class="hint" style="margin:0">Сочетание ⌘/Ctrl+Enter — перевести</span>
+    <button type="button" class="link" id="logoutBtn">Выйти</button>
+  </section>
+</div>
+<script src="popup.js"></script>
+</body>
+</html>
