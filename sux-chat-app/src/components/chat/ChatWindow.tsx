@@ -6066,7 +6066,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                           : tr("Влево — отмена, вверх — закрепить")}
               </span>
               {cancelArmed && <Trash2 className="w-4 h-4 text-primary shrink-0" />}
-              {recLocked && recPhase === "idle" && (
+              {recording && recPhase === "idle" && (
                 <button type="button" onClick={() => void finishLocked(true)} className="w-8 h-8 shrink-0 rounded-md bg-surface-3 text-primary flex items-center justify-center active:opacity-70" aria-label={tr("Отменить запись")}>
                   <Trash2 className="w-4 h-4" />
                 </button>

@@ -389,7 +389,7 @@ class IssueCardView(APIView):
         if not recipient:
             return Response({'error': 'Пользователь не найден'}, status=404)
         with transaction.atomic():
-            series = (CollectibleSeries.objects.select_for_update()
+            series = (CollectibleSeries.objects.select_for_update(of=('self',))
                       .filter(pk=pk).select_related('creator').first())
             if not series:
                 return Response({'error': 'Карточка не найдена'}, status=404)

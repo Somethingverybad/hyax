@@ -466,9 +466,14 @@
     renderGallery();
   }
 
+  function errMsg(res, fallback) {
+    var msg = (res && res.data && (res.data.error || res.data.detail)) || "";
+    return msg || (fallback + (res && res.status ? " (HTTP " + res.status + ")" : ""));
+  }
+
   function reload(keepId) {
     return authJson("/api/collectibles/series/", "GET").then(function (res) {
-      if (!res.ok) throw new Error(res.data.error || "Не удалось загрузить серии");
+      if (!res.ok) throw new Error(errMsg(res, "Не удалось загрузить серии"));
       series = res.data.series || [];
       if (keepId) select(series.find(function (s) { return s.id === keepId; }) || null);
       else renderGallery();
@@ -492,7 +497,7 @@
     renderPreview();
     var fd = new FormData(); fd.append("file", file);
     authUpload("/api/collectibles/artwork/", fd).then(function (res) {
-      if (!res.ok) throw new Error(res.data.error || "Не удалось загрузить картинку");
+      if (!res.ok) throw new Error(errMsg(res, "Не удалось загрузить картинку"));
       if (isBack) { backArtworkRef = res.data.artwork_ref; backArtworkUrl = res.data.artwork_url; }
       else { artworkRef = res.data.artwork_ref; artworkUrl = res.data.artwork_url; $("ccArtworkName").textContent = "Загружено: " + file.name; }
       renderPreview();
@@ -508,7 +513,7 @@
     $("ccFontName").textContent = "Загружаю " + file.name + "…";
     var fd = new FormData(); fd.append("file", file);
     authUpload("/api/collectibles/font/", fd).then(function (res) {
-      if (!res.ok) throw new Error(res.data.error || "Не удалось загрузить шрифт");
+      if (!res.ok) throw new Error(errMsg(res, "Не удалось загрузить шрифт"));
       fontRef = res.data.font_ref; fontUrl = res.data.font_url;
       $("ccFontName").textContent = "Шрифт: " + file.name;
       $("ccFontClear").hidden = false;
@@ -643,7 +648,7 @@
       button.disabled = true;
       authJson(selected ? "/api/collectibles/series/" + selected.id + "/" : "/api/collectibles/series/", selected ? "PATCH" : "POST", data)
         .then(function (res) {
-          if (!res.ok) throw new Error(res.data.error || "Не удалось сохранить");
+          if (!res.ok) throw new Error(errMsg(res, "Не удалось сохранить"));
           return reload(res.data.id).then(function () { notify("ccResult", "Серия сохранена. Теперь можно выдать экземпляр.", false); });
         }).catch(function (error) { notify("ccResult", error.message || "Сеть недоступна", true); })
         .finally(function () { button.disabled = false; });
@@ -651,7 +656,7 @@
     $("ccDelete").addEventListener("click", function () {
       if (!selected || !confirm("Удалить серию «" + selected.title + "»?")) return;
       authJson("/api/collectibles/series/" + selected.id + "/", "DELETE").then(function (res) {
-        if (!res.ok) throw new Error(res.data.error || "Не удалось удалить серию");
+        if (!res.ok) throw new Error(errMsg(res, "Не удалось удалить серию"));
         select(null); return reload();
       }).catch(function (error) { notify("ccResult", error.message || "Сеть недоступна", true); });
     });
@@ -661,7 +666,7 @@
       if (!name) { notify("ccIssueResult", "Введите ник получателя", true); return; }
       var button = this; button.disabled = true;
       authJson("/api/collectibles/series/" + selected.id + "/issue/", "POST", {username:name,note:$("ccNote").value.trim()}).then(function (res) {
-        if (!res.ok) throw new Error(res.data.error || "Не удалось выдать карточку");
+        if (!res.ok) throw new Error(errMsg(res, "Не удалось выдать карточку"));
         var pk = selected.id, serial = res.data.serial;
         $("ccRecipient").value = ""; $("ccNote").value = "";
         return reload(pk).then(function () { notify("ccIssueResult", "Экземпляр №" + serial + " выдан пользователю @" + name, false); });

@@ -550,7 +550,7 @@ function purrHaptic(ms: number, every = 95): void {
 export function tapSound(pack: PetPack | null | undefined, customUrl?: string | null): void {
   tapHaptic();
   if (customUrl) {
-    void playSfx(mediaUrl(customUrl), { volume: 0.75, tap: true }).catch(() => {});
+    void playSfx(mediaUrl(customUrl), { volume: 0.75 }).catch(() => {});
     return;
   }
   const s = pack?.sounds?.tap || pack?.sounds?.purr || (pack ? "" : "synth:purr");

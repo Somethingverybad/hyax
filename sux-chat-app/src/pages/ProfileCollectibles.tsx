@@ -1,10 +1,21 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { Capacitor } from "@capacitor/core";
 import { useParams } from "react-router-dom";
 import ScreenHeader from "@/components/ScreenHeader";
 import CollectibleCard, { cardSerialLabel } from "@/components/CollectibleCard";
 import { api, mediaUrl, type CollectibleCardInfo } from "@/api/client";
 import { t } from "@/lib/i18n";
 import { readCache } from "@/lib/session-cache";
+
+function tickHaptic() {
+  try {
+    if (Capacitor.isNativePlatform()) {
+      void import("@capacitor/haptics").then(({ Haptics, ImpactStyle }) => Haptics.impact({ style: ImpactStyle.Light })).catch(() => {});
+    } else if ("vibrate" in navigator) {
+      navigator.vibrate(10);
+    }
+  } catch { /* не поддерживается */ }
+}
 
 /** Колесо: карточки стоят по ободу, ось далеко под экраном. Шаг — угол между
  *  соседями; ORIGIN — где ось, в высотах карточки от её верха. */
@@ -21,9 +32,11 @@ export default function ProfileCollectibles() {
   // Поворот колеса сверх текущей карточки (градусы): тянет палец или докручивает анимация.
   const [turn, setTurn] = useState(0);
   const [spinning, setSpinning] = useState(false);
-  // Сколько соседей рисовать с каждой стороны: при прыжке через несколько карточек — больше.
-  const [reach, setReach] = useState(2);
-  const drag = useRef<{ x: number; y: number; moved: boolean; horizontal: boolean | null } | null>(null);
+  // Сколько соседей рисовать с каждой стороны: 1 — 3 карточки в DOM без лагов при свайпе.
+  const [reach, setReach] = useState(1);
+  const drag = useRef<{ x: number; y: number; moved: boolean; horizontal: boolean | null; detented: boolean } | null>(null);
+  const moveRaf = useRef(0);
+  const nextTurn = useRef(0);
   const swallowClick = useRef(false);
   const timer = useRef(0);
 
@@ -37,7 +50,7 @@ export default function ProfileCollectibles() {
     (foreign ? api.listCollectiblesOf(profileId!).then((r) => { setOwnerName(r.owner?.username || ""); return r.cards; }) : api.listCollectibles())
       .then((items) => setCards(items))
       .catch((reason) => setError((reason as Error).message || t("Не удалось загрузить карточки")));
-    return () => window.clearTimeout(timer.current);
+    return () => { window.clearTimeout(timer.current); cancelAnimationFrame(moveRaf.current); };
   }, []);
 
   const n = cards?.length ?? 0;
@@ -48,9 +61,10 @@ export default function ProfileCollectibles() {
   const spin = (dir: number) => {
     if (!n || spinning) return;
     if (n < 2 || dir === 0) { settle(); return; }
+    tickHaptic();
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (reduce) { setIndex((i) => i + dir); setTurn(0); return; }
-    setReach(Math.max(2, Math.abs(dir) + 1));
+    setReach(Math.max(1, Math.min(2, Math.abs(dir))));
     setSpinning(true);
     setTurn(-dir * STEP);
     window.clearTimeout(timer.current);
@@ -60,7 +74,7 @@ export default function ProfileCollectibles() {
       setSpinning(false);
       setIndex((i) => i + dir);
       setTurn(0);
-      setReach(2);
+      setReach(1);
     }, SPIN_MS);
   };
   /** Не дотянули — колесо возвращается на место. */
@@ -73,7 +87,7 @@ export default function ProfileCollectibles() {
 
   const onDown = (e: ReactPointerEvent) => {
     if (n < 2 || spinning) return;
-    drag.current = { x: e.clientX, y: e.clientY, moved: false, horizontal: null };
+    drag.current = { x: e.clientX, y: e.clientY, moved: false, horizontal: null, detented: false };
   };
   const onMove = (e: ReactPointerEvent) => {
     const d = drag.current;
@@ -84,11 +98,22 @@ export default function ProfileCollectibles() {
     if (!d.horizontal) return;
     d.moved = true;
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
-    setTurn(Math.max(-STEP * 1.2, Math.min(STEP * 1.2, (dx / SWIPE_PX) * STEP)));
+    if (!d.detented && Math.abs(dx) > 56) {
+      d.detented = true;
+      tickHaptic();
+    }
+    nextTurn.current = Math.max(-STEP * 1.2, Math.min(STEP * 1.2, (dx / SWIPE_PX) * STEP));
+    if (!moveRaf.current) {
+      moveRaf.current = requestAnimationFrame(() => {
+        moveRaf.current = 0;
+        setTurn(nextTurn.current);
+      });
+    }
   };
   const onUp = (e: ReactPointerEvent) => {
     const d = drag.current;
     drag.current = null;
+    if (moveRaf.current) { cancelAnimationFrame(moveRaf.current); moveRaf.current = 0; }
     if (!d?.moved) return;
     swallowClick.current = true; // это был свайп, а не тап — карточку не переворачиваем
     const dx = e.clientX - d.x;
@@ -101,6 +126,7 @@ export default function ProfileCollectibles() {
   const wheel: CSSProperties = {
     transform: still ? undefined : `rotate(${turn}deg)`, transformOrigin: ORIGIN,
     transition: spinning ? `transform ${SPIN_MS}ms cubic-bezier(.3,.7,.25,1)` : "none",
+    willChange: still ? undefined : "transform",
   };
   const ease = `${SPIN_MS}ms cubic-bezier(.3,.7,.25,1)`;
   /** Вид карточки — только от её угла до центра (e, градусы с учётом поворота
@@ -142,7 +168,7 @@ export default function ProfileCollectibles() {
                 const card = at(index + k);
                 const v = look(k);
                 return card && <div key={`n${k}`} aria-hidden className="absolute inset-x-0 top-0 pointer-events-none" style={v.slot}>
-                  <div style={v.face}><CollectibleCard card={card} /></div>
+                  <div style={v.face}><CollectibleCard card={card} passive /></div>
                 </div>;
               })}
               <div className="relative cc-wheel-pop" style={look(0).slot}><div style={look(0).face}><CollectibleCard card={active} /></div></div>

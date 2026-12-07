@@ -54,30 +54,19 @@ function load(url: string, c: AudioContext): Promise<AudioBuffer> {
 // «воспроизведение» (Audio Session API, WebKit с iOS 17): он играет и в тихом
 // режиме, как голосовые и видео. Служебные звуки (отправлено, входящее) по
 // тишине по-прежнему молчат. После последнего такого звука — снова «auto».
-let tapSounds = 0;
-
 function audioSession(): { type: string } | null {
   return (navigator as any).audioSession ?? null;
 }
 
-function tapSoundStarted() {
+function ensureAmbientSession() {
   const s = audioSession();
   if (!s) return;
-  tapSounds += 1;
-  try { s.type = "playback"; } catch { /* старый WebKit */ }
+  try {
+    if (s.type !== "ambient") s.type = "ambient";
+  } catch { /* старый WebKit */ }
 }
 
-function tapSoundEnded() {
-  const s = audioSession();
-  if (!s || tapSounds === 0) return;
-  tapSounds -= 1;
-  if (tapSounds === 0) {
-    try { s.type = "auto"; } catch { /* старый WebKit */ }
-  }
-}
-
-/** Проиграть звук. Возвращает функцию остановки (нужна для зацикленного рингтона).
- *  tap — звук включён нажатием человека: играет и в тихом режиме iPhone. */
+/** Проиграть звук. Возвращает функцию остановки (нужна для зацикленного рингтона). */
 export async function playSfx(
   url: string,
   opts: { volume?: number; loop?: boolean; onEnded?: () => void; tap?: boolean } = {}
@@ -86,11 +75,11 @@ export async function playSfx(
   if (url.includes("/sounds/send") && !getSetting("sfx_send")) return () => {};
   const c = context();
   if (!c) return () => {};
-  let tapActive = false;
   let released = false;
-  const release = () => { if (released) return; released = true; soundEnded(); if (tapActive) { tapActive = false; tapSoundEnded(); } };
+  const release = () => { if (released) return; released = true; soundEnded(); };
   try {
-    if (opts.tap) { tapActive = true; tapSoundStarted(); }
+    // «ambient» смешивается с фоновой музыкой (Spotify и др.) на iOS и не ставит её на паузу.
+    ensureAmbientSession();
     if (c.state === "suspended") await c.resume();
     playingNow += 1;
     const buf = await load(url, c);

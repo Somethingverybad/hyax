@@ -84,7 +84,7 @@ function useCustomCardFont(seriesId: string, fontUrl?: string | null): string | 
   return family;
 }
 
-export default function CollectibleCard({ card }: { card: CollectibleCardInfo }) {
+export default function CollectibleCard({ card, passive = false }: { card: CollectibleCardInfo; passive?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const [motion, setMotion] = useState(cardMotionReady);
   const [flipped, setFlipped] = useState(false);
@@ -117,20 +117,21 @@ export default function CollectibleCard({ card }: { card: CollectibleCardInfo })
   };
 
   const tilt = (x: number, y: number) => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (passive || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     target.current = { x: clamp(x), y: clamp(y) };
     if (!frame.current) frame.current = requestAnimationFrame(animate);
   };
 
   useEffect(() => {
+    if (passive) return;
     const onReady = () => setMotion(true);
     window.addEventListener(CARD_MOTION_READY, onReady);
     if (cardMotionReady()) setMotion(true);
     return () => { window.removeEventListener(CARD_MOTION_READY, onReady); cancelAnimationFrame(frame.current); };
-  }, []);
+  }, [passive]);
 
   useEffect(() => {
-    if (!motion) return;
+    if (!motion || passive) return;
     const onOrientation = (event: DeviceOrientationEvent) => {
       if (event.beta == null || event.gamma == null) return;
       if (!origin.current) {
@@ -146,7 +147,7 @@ export default function CollectibleCard({ card }: { card: CollectibleCardInfo })
       window.removeEventListener("deviceorientation", onOrientation);
       window.removeEventListener("orientationchange", reset);
     };
-  }, [motion]);
+  }, [motion, passive]);
 
   // Другая карточка (колесо в коллекции) — лицом сразу, без обратного переворота:
   // иначе только что вставшая в центр карточка крутилась ребром.
