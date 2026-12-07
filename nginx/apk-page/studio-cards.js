@@ -245,7 +245,7 @@
     var holoEl = mask
       ? '<div class="cc-card__holo-custom" style="--holo-mask:' + mask.url + ';--holo-tile:' + mask.tile +
         ';--holo-color:' + escapeHtml(d.holo.color) + ';--holo-opacity:' + d.holo.intensity + '"></div>'
-      : '';
+      : (card.holo_watermark ? '<div class="cc-card__holo-wyx"></div>' : '');
 
     var serialStr = (card.serial ? "#" + card.serial + " / " : "#1 / ") + escapeHtml(card.edition_size || 25);
     var recipName = ($("ccRecipient").value.trim().replace(/^@/, "") || "username");
