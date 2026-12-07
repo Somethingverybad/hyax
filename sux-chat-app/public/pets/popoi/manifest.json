@@ -1,0 +1,236 @@
+{
+  "format": 2,
+  "species": "popoi",
+  "rev": 1,
+  "limited": {
+    "edition": 100
+  },
+  "name": {
+    "ru": "Попои",
+    "en": "Popoi",
+    "ko": "포포이"
+  },
+  "defaultName": {
+    "ru": "Попои",
+    "en": "Popoi",
+    "ko": "포포이"
+  },
+  "texts": {
+    "tap": {
+      "ru": "{name} мурлычет — +1 к вайбу",
+      "en": "{name} purrs — +1 vibe",
+      "ko": "{name}이(가) 기분 좋아해요 — 바이브 +1"
+    }
+  },
+  "canvas": [
+    200,
+    240
+  ],
+  "anchor": [
+    100,
+    200
+  ],
+  "scale": 0.3,
+  "author": "WYX",
+  "sounds": {
+    "purr": "synth:purr",
+    "tap": "synth:purr"
+  },
+  "extras": {
+    "happy": [
+      {
+        "pose": "dizzy",
+        "min": 2,
+        "max": 4,
+        "target": "any",
+        "w": 1
+      }
+    ],
+    "bored": [
+      {
+        "pose": "bury",
+        "min": 2,
+        "max": 4,
+        "target": "any",
+        "w": 1
+      }
+    ]
+  },
+  "palette": {
+    "ink": "#262B3A",
+    "fur": "#FFFFFF",
+    "fur_sh": "#D7E0F0",
+    "fur_hi": "#F4F7FF",
+    "eye": "#1D2333",
+    "eye_lo": "#6880A6",
+    "glint": "#FFFFFE",
+    "blush": "#FFB0BC",
+    "mouth": "#262B3B",
+    "tongue": "#F26E82",
+    "paw": "#FEFEFF"
+  },
+  "defaultCoat": "white",
+  "coats": {
+    "white": {
+      "name": {
+        "ru": "Белый",
+        "en": "White",
+        "ko": "화이트"
+      },
+      "colors": {}
+    },
+    "peach": {
+      "name": {
+        "ru": "Персиковый",
+        "en": "Peach",
+        "ko": "피치"
+      },
+      "colors": {
+        "fur": "#FFE6D5",
+        "fur_sh": "#F2C6AC",
+        "fur_hi": "#FFF5EE",
+        "paw": "#FFE6D5",
+        "blush": "#FF8FA0"
+      }
+    },
+    "mint": {
+      "name": {
+        "ru": "Мятный",
+        "en": "Mint",
+        "ko": "민트"
+      },
+      "colors": {
+        "fur": "#D6F5E8",
+        "fur_sh": "#A9DFC8",
+        "fur_hi": "#EEFCF6",
+        "paw": "#D6F5E8",
+        "blush": "#FF9EB0"
+      }
+    },
+    "lavender": {
+      "name": {
+        "ru": "Лавандовый",
+        "en": "Lavender",
+        "ko": "라벤더"
+      },
+      "colors": {
+        "fur": "#EAE0FF",
+        "fur_sh": "#C9B6F2",
+        "fur_hi": "#F7F3FF",
+        "paw": "#EAE0FF",
+        "blush": "#FF9EC4"
+      }
+    },
+    "charcoal": {
+      "name": {
+        "ru": "Угольный · золото",
+        "en": "Charcoal · gold",
+        "ko": "차콜 · 골드"
+      },
+      "colors": {
+        "ink": "#14161F",
+        "fur": "#333746",
+        "fur_sh": "#222531",
+        "fur_hi": "#4A4F63",
+        "paw": "#333746",
+        "eye": "#F4C244",
+        "eye_lo": "#FFE28A",
+        "mouth": "#F4C245",
+        "blush": "#D96B84"
+      }
+    },
+    "charcoal_ice": {
+      "name": {
+        "ru": "Угольный · лёд",
+        "en": "Charcoal · ice",
+        "ko": "차콜 · 아이스"
+      },
+      "colors": {
+        "ink": "#14161F",
+        "fur": "#333746",
+        "fur_sh": "#222531",
+        "fur_hi": "#4A4F63",
+        "paw": "#333746",
+        "eye": "#60A5FA",
+        "eye_lo": "#BFDBFE",
+        "mouth": "#93C5FD",
+        "blush": "#D96B84"
+      }
+    },
+    "charcoal_ruby": {
+      "name": {
+        "ru": "Угольный · рубин",
+        "en": "Charcoal · ruby",
+        "ko": "차콜 · 루비"
+      },
+      "colors": {
+        "ink": "#14161F",
+        "fur": "#333746",
+        "fur_sh": "#222531",
+        "fur_hi": "#4A4F63",
+        "paw": "#333746",
+        "eye": "#F43F5E",
+        "eye_lo": "#FDA4AF",
+        "mouth": "#FB7185",
+        "blush": "#D96B84"
+      }
+    }
+  },
+  "poses": {
+    "sit": {
+      "file": "sit.json",
+      "loop": true
+    },
+    "purr": {
+      "file": "purr.json",
+      "loop": true,
+      "sound": "purr"
+    },
+    "walk": {
+      "file": "walk.json",
+      "loop": true,
+      "speed": 34,
+      "facing": "right"
+    },
+    "lie": {
+      "file": "lie.json",
+      "loop": true
+    },
+    "belly": {
+      "file": "belly.json",
+      "loop": true
+    },
+    "sleep": {
+      "file": "sleep.json",
+      "loop": true
+    },
+    "scratch": {
+      "file": "scratch.json",
+      "loop": true
+    },
+    "bury": {
+      "file": "bury.json",
+      "loop": true
+    },
+    "eat": {
+      "file": "eat.json",
+      "loop": true
+    },
+    "sad": {
+      "file": "sad.json",
+      "loop": true
+    },
+    "sick": {
+      "file": "sick.json",
+      "loop": true
+    },
+    "sulk": {
+      "file": "sulk.json",
+      "loop": true
+    },
+    "dizzy": {
+      "file": "dizzy.json",
+      "loop": true
+    }
+  }
+}

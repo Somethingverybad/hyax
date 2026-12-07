@@ -44,9 +44,9 @@ logger = logging.getLogger(__name__)
 # сменить вид своему может каждый. Лимитированные (Миса-Миса) — только у тех,
 # кому выдан экземпляр (chat/pet_editions.py).
 STARTER_SPECIES = ("cat", "rabbit", "frog", "kitty", "bunny", "dog")
-LIMITED_SPECIES = ("misa",)
+LIMITED_SPECIES = ("misa", "popoi")
 # Фокусы по встряске телефона (премиум-питомцы): у вида должна быть такая поза в паке.
-TRICKS = {"dizzy": ("misa",)}
+TRICKS = {"dizzy": ("misa", "popoi")}
 TRICK_COOLDOWN = 5  # секунд между фокусами одного питомца
 SPECIES = STARTER_SPECIES + LIMITED_SPECIES
 SEXES = ("m", "f")
@@ -66,6 +66,7 @@ OVERFED_FOR = timedelta(hours=4)
 NAME_MAX = 40
 # Окрасы описаны в паке клиента; сервер только хранит имя (неизвестное клиент рисует как есть).
 COLOR_RE = re.compile(r"^[a-z0-9_-]{0,24}$")
+CUSTOM_COLOR_RE = re.compile(r"^c:[0-9a-fA-F]{6}:[0-9a-fA-F]{6}$")
 PET_CHAT_KINDS = ("direct", "group", "secret")  # не в каналах и не на стене
 PET_LIMIT_MAX = 10  # потолок лимита группы
 NOTIFY_MEMBERS_MAX = 300
@@ -504,7 +505,7 @@ class MyPetView(APIView):
         recolored = False
         if "color" in request.data:
             color = str(request.data.get("color") or "")
-            if not COLOR_RE.match(color):
+            if not (COLOR_RE.match(color) or CUSTOM_COLOR_RE.match(color)):
                 return Response({"error": "Нет такого окраса"}, status=400)
             recolored = color != pet.color
             pet.color = color

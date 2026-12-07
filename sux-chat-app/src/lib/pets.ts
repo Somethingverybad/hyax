@@ -83,9 +83,9 @@ export interface PetCoat {
 }
 
 /** Все виды по порядку витрины (pages/PetCatalog). Новый вид — пак в public/pets и строка здесь и в SPECIES (chat/pets.py). */
-export const PET_KINDS = ["misa", "cat", "kitty", "rabbit", "bunny", "dog", "frog"] as const;
+export const PET_KINDS = ["misa", "popoi", "cat", "kitty", "rabbit", "bunny", "dog", "frog"] as const;
 /** Лимитированные: выбрать может только владелец экземпляра (chat/pet_editions.py). */
-export const LIMITED_KINDS: readonly string[] = ["misa"];
+export const LIMITED_KINDS: readonly string[] = ["misa", "popoi"];
 
 // От корня приложения, как звуки (/sounds/…): в сборке base: "./", и адрес
 // относительно страницы на /profile/pets уходил в /profile/pets/<вид>/… —
@@ -140,16 +140,57 @@ const hexRgb = (h: string): number[] => {
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 };
 
+export const CUSTOM_COAT_RE = /^c:([0-9a-fA-F]{6}):([0-9a-fA-F]{6})$/;
+
+export function parseCustomCoat(coat?: string | null): { body: string; eye: string } | null {
+  if (!coat) return null;
+  const m = CUSTOM_COAT_RE.exec(coat);
+  if (!m) return null;
+  return { body: `#${m[1].toUpperCase()}`, eye: `#${m[2].toUpperCase()}` };
+}
+
+function shadeHex(hex: string, factor: number): string {
+  const n = parseInt(hex.replace("#", ""), 16);
+  const ch = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((c) => {
+    const v = factor >= 0 ? c + (255 - c) * factor : c * (1 + factor);
+    return Math.max(0, Math.min(255, Math.round(v)));
+  });
+  return "#" + ch.map((c) => c.toString(16).padStart(2, "0")).join("").toUpperCase();
+}
+
+function hexLuma(hex: string): number {
+  const [r, g, b] = hexRgb(hex);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function customCoatColors(pal: Record<string, string>, body: string, eye: string): Record<string, string> {
+  const colors: Record<string, string> = {};
+  if (pal.fur) colors.fur = body;
+  if (pal.skin && !pal.fur) colors.skin = body;
+  if (pal.paw) colors.paw = body;
+  if (pal.fur_sh) colors.fur_sh = shadeHex(body, -0.15);
+  if (pal.fur_hi) colors.fur_hi = shadeHex(body, 0.12);
+  if (pal.eye) colors.eye = eye;
+  if (pal.eye_lo) colors.eye_lo = shadeHex(eye, 0.28);
+  if (hexLuma(body) < 0.25) {
+    if (pal.ink) colors.ink = "#14161F";
+    if (pal.mouth) colors.mouth = hexLuma(eye) >= 0.25 ? eye : "#E5E7EB";
+  }
+  return colors;
+}
+
 /**
  * Окрас: цвета-метки палитры пака меняются на цвета окраса. Остальные цвета
  * (сердечки, миска, плед) не трогаем. Метки разных деталей отличаются на 1/255 —
  * сравниваем с допуском меньше этого.
  */
 export function recolor(data: unknown, pack: PetPack, coat: string | null | undefined): unknown {
-  const c = coat ? pack.coats?.[coat] : undefined;
   const pal = pack.palette;
-  if (!c || !pal) return data;
-  const pairs = Object.entries(c.colors).filter(([slot]) => pal[slot]).map(([slot, to]) => [hexRgb(pal[slot]), hexRgb(to)] as const);
+  if (!pal || !coat) return data;
+  const custom = parseCustomCoat(coat);
+  const colorMap = custom ? customCoatColors(pal, custom.body, custom.eye) : pack.coats?.[coat]?.colors;
+  if (!colorMap) return data;
+  const pairs = Object.entries(colorMap).filter(([slot]) => pal[slot]).map(([slot, to]) => [hexRgb(pal[slot]), hexRgb(to)] as const);
   if (!pairs.length) return data;
   const same = (a: number[], b: number[]) => Math.abs(a[0] - b[0]) < 0.0015 && Math.abs(a[1] - b[1]) < 0.0015 && Math.abs(a[2] - b[2]) < 0.0015;
   const walk = (o: unknown): unknown => {
@@ -222,7 +263,7 @@ export async function loadPose(species: string, pose: PoseName, look: PetLook = 
     d.catch(() => poses.delete(key));
     poses.set(key, d);
   }
-  const coat = look.coat && pack.coats?.[look.coat] && look.coat !== pack.defaultCoat ? look.coat : "";
+  const coat = look.coat && (CUSTOM_COAT_RE.test(look.coat) || (pack.coats?.[look.coat] && look.coat !== pack.defaultCoat)) ? look.coat : "";
   const worn = wornAccessories(pack, look);
   const layered = (pack.format ?? 1) >= 2;
   const ck = `${key}#${coat}#${layered ? `${sex}:${worn.join(",")}` : ""}`;
