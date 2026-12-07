@@ -1220,6 +1220,12 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       }
       if (off) return;
       const downloads: [string, string, SecretMedia][] = [];
+      for (const m of todo) {
+        const p = out.get(m.id);
+        if (p?.m && !blobRef.current.get(m.id) && m.file_url) {
+          downloads.push([m.id, m.file_url, p.m]);
+        }
+      }
       setMessages((prev) => prev.map((m) => {
         if (m.content != null || !out.has(m.id)) return m;
         const p = out.get(m.id);
@@ -1229,8 +1235,11 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         if (!p.m) return { ...base, _ready: true };
         const ready = blobRef.current.get(m.id);
         if (ready) return { ...base, ...ready, _ready: true, _sm: null };
-        if (m.file_url) downloads.push([m.id, m.file_url, p.m]);
-        return { ...base, _ready: false, _sm: { ...p.m, state: "loading" as const, progress: 0, serverUrl: m.file_url || undefined } };
+        return {
+          ...base,
+          _ready: false,
+          _sm: { ...p.m, state: m.file_url ? ("loading" as const) : ("error" as const), progress: 0, serverUrl: m.file_url || undefined },
+        };
       }));
       for (const [id, url, mm] of downloads) void fetchSecretMedia(id, url, mm);
     })();
