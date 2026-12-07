@@ -50,7 +50,17 @@ const ICONS = {
 
 let deps = { getMainWindow: () => null };
 let win = null;
-let state = { visible: false, activePath: '/chat', items: [], light: false, newLabel: 'Новый чат', playerLabel: 'Музыка' };
+let lastBounds = null;
+let state = {
+  visible: false,
+  activePath: '/chat',
+  items: [],
+  bg: '#0a0a0a',
+  fg: '#ffffff',
+  light: false,
+  newLabel: 'Новый чат',
+  playerLabel: 'Музыка',
+};
 let attached = false;
 
 function calcHeight(itemsCount) {
@@ -73,7 +83,7 @@ function html() {
     html,body{width:100%;height:100%;background:transparent;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}
     .ear{
       width:calc(100% - 2px);height:100%;
-      background:#0e0e11;color:rgba(255,255,255,.68);
+      background:#0a0a0a;color:rgba(255,255,255,.68);
       border:1px solid rgba(255,255,255,.12);border-left:none;
       border-radius:0 22px 22px 0;
       display:flex;flex-direction:column;align-items:center;
@@ -85,18 +95,25 @@ function html() {
       border-color:rgba(0,0,0,.1);
       box-shadow:4px 0 14px rgba(0,0,0,.12);
     }
-    .tabs{display:flex;flex-direction:column;align-items:center;gap:2px;width:100%}
+    .tabs{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;width:44px}
+    .pill{
+      position:absolute;top:0;left:0;width:44px;height:42px;border-radius:14px;
+      background:rgba(255,255,255,.14);
+      pointer-events:none;z-index:0;opacity:0;
+      transition:transform .22s cubic-bezier(.22,1,.36,1),opacity .15s;
+    }
+    body.light .pill{background:rgba(0,0,0,.09)}
     button{
-      position:relative;border:none;background:transparent;color:inherit;
+      position:relative;z-index:1;border:none;background:transparent;color:inherit;
       cursor:pointer;display:grid;place-items:center;outline:none;
-      transition:background .15s,color .15s,transform .1s;
+      transition:color .15s,background .15s,transform .1s;
     }
     button:active{transform:scale(.92)}
     .tab{width:44px;height:42px;border-radius:14px}
-    .tab:hover{background:rgba(255,255,255,.07);color:#fff}
-    body.light .tab:hover{background:rgba(0,0,0,.06);color:#111}
-    .tab.on{background:rgba(255,255,255,.14);color:#fff}
-    body.light .tab.on{background:rgba(0,0,0,.1);color:#111}
+    .tab:hover{color:#fff}
+    body.light .tab:hover{color:#111}
+    .tab.on{color:#fff}
+    body.light .tab.on{color:#111}
     .badge{
       position:absolute;top:5px;right:5px;min-width:15px;height:15px;padding:0 3px;
       border-radius:999px;background:#ef4444;color:#fff;
@@ -117,8 +134,8 @@ function html() {
     body.light .act:hover{background:rgba(0,0,0,.09);color:#111}
     .extra{display:flex;flex-direction:column;align-items:center;gap:6px}
   </style></head><body>
-    <div class="ear">
-      <div class="tabs" id="tabs"></div>
+    <div class="ear" id="ear">
+      <div class="tabs" id="tabs"><div class="pill" id="pill"></div></div>
       <div class="sep"></div>
       <div class="extra">
         <button type="button" class="act" id="player"></button>
@@ -130,9 +147,14 @@ function html() {
     <script>
       const { ipcRenderer } = require('electron');
       const ICONS = ${JSON.stringify(ICONS)};
+      const earEl = document.getElementById('ear');
       const tabsEl = document.getElementById('tabs');
+      const pillEl = document.getElementById('pill');
       const playerEl = document.getElementById('player');
       const plusEl = document.getElementById('plus');
+      let layoutKey = '';
+      const btnMap = new Map();
+
       function svgOf(ic) {
         const d = ICONS[ic] || ICONS.chat;
         return '<svg width="' + d.w + '" height="' + d.h + '" viewBox="' + d.vb + '" fill="none">' + d.paths + '</svg>';
@@ -140,19 +162,54 @@ function html() {
       playerEl.innerHTML = svgOf('music');
       playerEl.onclick = () => ipcRenderer.send('dock-widget-cmd', { type: 'player' });
       plusEl.onclick = () => ipcRenderer.send('dock-widget-cmd', { type: 'new' });
+
       ipcRenderer.on('state', (_e, s) => {
         document.body.classList.toggle('light', !!s.light);
+        earEl.style.background = s.bg || (s.light ? '#f4f4f6' : '#0a0a0a');
         playerEl.title = s.playerLabel || 'Музыка';
         plusEl.title = s.newLabel || 'Новый чат';
-        tabsEl.innerHTML = '';
-        for (const it of (s.items || [])) {
-          const b = document.createElement('button');
-          b.type = 'button';
-          b.className = 'tab' + (s.activePath === it.to ? ' on' : '');
+
+        const list = Array.isArray(s.items) ? s.items : [];
+        const key = list.map((it) => it.id + ':' + it.to).join('|');
+        if (key !== layoutKey) {
+          layoutKey = key;
+          for (const b of btnMap.values()) b.remove();
+          btnMap.clear();
+          for (const it of list) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'tab';
+            b.innerHTML = svgOf(it.id) + '<span class="badge" style="display:none"></span>';
+            b.onclick = () => ipcRenderer.send('dock-widget-cmd', { type: 'nav', to: it.to });
+            tabsEl.appendChild(b);
+            btnMap.set(it.to, b);
+          }
+        }
+
+        let activeIdx = -1;
+        list.forEach((it, i) => {
+          const b = btnMap.get(it.to);
+          if (!b) return;
+          const on = s.activePath === it.to;
+          if (on) activeIdx = i;
+          b.classList.toggle('on', on);
           b.title = it.label || '';
-          b.innerHTML = svgOf(it.id) + (it.badge > 0 ? '<span class="badge">' + (it.badge > 99 ? '99+' : it.badge) + '</span>' : '');
-          b.onclick = () => ipcRenderer.send('dock-widget-cmd', { type: 'nav', to: it.to });
-          tabsEl.appendChild(b);
+          const badge = b.querySelector('.badge');
+          if (badge) {
+            if (it.badge > 0) {
+              badge.textContent = it.badge > 99 ? '99+' : String(it.badge);
+              badge.style.display = 'block';
+            } else {
+              badge.style.display = 'none';
+            }
+          }
+        });
+
+        if (activeIdx >= 0) {
+          pillEl.style.opacity = '1';
+          pillEl.style.transform = 'translateY(' + (activeIdx * 44) + 'px)';
+        } else {
+          pillEl.style.opacity = '0';
         }
       });
     </script>
@@ -163,6 +220,7 @@ function ensureWindow(main) {
   if (win && !win.isDestroyed()) return win;
   const h = calcHeight(state.items.length);
   const b = main.getBounds();
+  lastBounds = null;
   win = new BrowserWindow({
     x: b.x + b.width,
     y: Math.round(b.y + (b.height - h) / 2),
@@ -183,6 +241,7 @@ function ensureWindow(main) {
   });
   win.on('closed', () => {
     win = null;
+    lastBounds = null;
     notifyAttached(false);
   });
   win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html()));
@@ -196,6 +255,7 @@ function ensureWindow(main) {
 
 function hideEar() {
   if (win && !win.isDestroyed() && win.isVisible()) win.hide();
+  lastBounds = null;
   notifyAttached(false);
 }
 
@@ -221,11 +281,15 @@ function reposition() {
   const w = ensureWindow(main);
   const x = b.x + b.width;
   const y = Math.max(wa.y, Math.min(wa.y + wa.height - h, Math.round(b.y + (b.height - h) / 2)));
-  try {
-    w.setResizable(true);
-    w.setBounds({ x, y, width: W, height: h });
-    w.setResizable(false);
-  } catch { /* На части WM при сворачивании setBounds бросает ошибку */ }
+
+  if (!lastBounds || lastBounds.x !== x || lastBounds.y !== y || lastBounds.width !== W || lastBounds.height !== h) {
+    lastBounds = { x, y, width: W, height: h };
+    try {
+      w.setResizable(true);
+      w.setBounds(lastBounds);
+      w.setResizable(false);
+    } catch { /* На части WM при сворачивании setBounds бросает ошибку */ }
+  }
 
   if (!w.webContents.isLoading()) {
     w.webContents.send('state', state);
@@ -242,6 +306,7 @@ function attach(main) {
   main.on('closed', () => {
     if (win && !win.isDestroyed()) win.close();
     win = null;
+    lastBounds = null;
     attached = false;
   });
 }
@@ -253,6 +318,8 @@ function init(d) {
       visible: !!(next && next.visible),
       activePath: (next && next.activePath) || '/chat',
       items: Array.isArray(next && next.items) ? next.items : [],
+      bg: (next && next.bg) || '#0a0a0a',
+      fg: (next && next.fg) || '#ffffff',
       light: !!(next && next.light),
       newLabel: (next && next.newLabel) || 'Новый чат',
       playerLabel: (next && next.playerLabel) || 'Музыка',

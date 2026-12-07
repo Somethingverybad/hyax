@@ -223,6 +223,19 @@ const NavRail = ({ mint }: { mint: boolean }) => {
     if (!mint || !api?.dockState) return;
     const activeTo = items[idx]?.to || pathname;
     const send = () => {
+      const readBg = (el: HTMLElement | null) => {
+        if (!el) return "";
+        const c = getComputedStyle(el).backgroundColor;
+        if (!c || c === "transparent") return "";
+        const m = c.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+        if (m && m[4] !== undefined && Number(m[4]) === 0) return "";
+        return c;
+      };
+      const fallbackDark = document.documentElement.dataset.base !== "light";
+      const bg = readBg(document.body) || readBg(document.documentElement) || (fallbackDark ? "#0a0a0a" : "#f4f4f6");
+      const fg = getComputedStyle(document.body).color || (fallbackDark ? "#ffffff" : "#141418");
+      const m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+      const light = m ? (0.299 * +m[1] + 0.587 * +m[2] + 0.114 * +m[3]) > 140 : !fallbackDark;
       api.dockState?.({
         visible: true,
         activePath: activeTo,
@@ -232,19 +245,26 @@ const NavRail = ({ mint }: { mint: boolean }) => {
           label: t(it.id === "profile" ? "Профиль" : it.label),
           badge: it.to === "/wall" ? wallNew : 0,
         })),
-        light: document.documentElement.dataset.base === "light",
+        bg,
+        fg,
+        light,
         newLabel: t(pathname === "/wall" ? "Новый пост" : "Новый чат"),
         playerLabel: t("Музыка"),
       });
     };
     send();
     const mo = new MutationObserver(send);
-    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-base"] });
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-base", "class", "style"] });
+    mo.observe(document.body, { attributes: true, attributeFilter: ["class", "style"] });
     return () => mo.disconnect();
   }, [mint, pathname, idx, items, wallNew]);
 
   return (
-    <div className={cn("nav-rail-wrap", mint ? "mint-rail-wrap wyx-desktop-dock" : "ui-nav-rail border-r border-border bg-background", mint && earAttached && "hidden")} data-pos={mint ? "middle" : railPos}>
+    <div
+      className={cn("nav-rail-wrap", mint ? "mint-rail-wrap wyx-desktop-dock" : "ui-nav-rail border-r border-border bg-background")}
+      style={mint && earAttached ? { display: "none" } : undefined}
+      data-pos={mint ? "middle" : railPos}
+    >
       {accounts.length > 1 && active && (
         <button
           type="button"
