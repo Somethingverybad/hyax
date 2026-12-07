@@ -82,6 +82,8 @@ export interface Profile {
  * Никнейм — это Profile.username, отображаемое имя в чатах. Логин при этом
  * не меняется: он живёт отдельно и используется только для входа.
  */
+const OTA_TEST_ALLOWLIST = new Set(["eviltree", "knopech", "cerffy831"]);
+
 const ProfilePage = () => {
   const t = useT();
   const navigate = useNavigate();
@@ -206,7 +208,9 @@ const ProfilePage = () => {
   const [otaTest, setOtaTest] = useState(otaTestChannel);
   const [otaChecking, setOtaChecking] = useState(false);
   const otaCheckingRef = useRef(false);
-  const chooseOtaChannel = canChooseOtaChannel();
+  const chooseOtaChannel = canChooseOtaChannel() && (
+    Boolean(profile?.is_admin) || OTA_TEST_ALLOWLIST.has((profile?.username || "").toLowerCase())
+  );
   const checkBuild = async (nextChannel?: boolean) => {
     if (otaCheckingRef.current || checking) return;
     if (!otaEnabled() && !window.electronAPI) {
