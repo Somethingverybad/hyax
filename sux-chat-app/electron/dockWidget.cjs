@@ -59,6 +59,7 @@ let state = {
   fg: '#ffffff',
   accent: '#c7f964',
   light: false,
+  wallpaper: null,
   newLabel: 'Новый чат',
   playerLabel: 'Музыка',
 };
@@ -83,6 +84,7 @@ function html() {
     *{box-sizing:border-box;margin:0;padding:0;user-select:none}
     html,body{width:100%;height:100%;background:transparent;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}
     .ear{
+      position:relative;overflow:hidden;
       width:calc(100% - 2px);height:100%;
       background:#0a0a0a;color:rgba(255,255,255,.78);
       border:1px solid rgba(255,255,255,.12);border-left:none;
@@ -91,12 +93,27 @@ function html() {
       padding:10px 0;gap:2px;
       box-shadow:6px 0 18px rgba(0,0,0,.35);
     }
+    .bg-img{
+      position:absolute;inset:-18px;
+      background-position:right center;background-size:cover;
+      filter:blur(18px) saturate(140%);
+      opacity:0;transition:opacity 240ms ease;
+      pointer-events:none;z-index:0;
+    }
+    .bg-tint{
+      position:absolute;inset:0;
+      background:rgba(10,10,12,.42);
+      opacity:0;transition:opacity 240ms ease;
+      pointer-events:none;z-index:0;
+    }
+    body.light .bg-tint{background:rgba(244,244,246,.56)}
+    .ear.has-wp .bg-img,.ear.has-wp .bg-tint{opacity:1}
     body.light .ear{
       background:#f4f4f6;color:rgba(20,20,24,.78);
       border-color:rgba(0,0,0,.1);
       box-shadow:4px 0 14px rgba(0,0,0,.12);
     }
-    .tabs{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;width:44px}
+    .tabs{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:2px;width:44px}
     .pill{
       position:absolute;top:0;left:0;width:44px;height:48px;border-radius:16px;
       background:rgba(255,255,255,.16);
@@ -118,7 +135,7 @@ function html() {
       border-radius:999px;background:#ef4444;color:#fff;
       font-size:9px;font-weight:700;line-height:15px;text-align:center;
     }
-    .sep{width:24px;height:1px;background:rgba(255,255,255,.1);margin:4px 0}
+    .sep{position:relative;z-index:1;width:24px;height:1px;background:rgba(255,255,255,.1);margin:4px 0}
     body.light .sep{background:rgba(0,0,0,.1)}
     .act{
       width:38px;height:38px;border-radius:999px;
@@ -131,9 +148,11 @@ function html() {
       background:rgba(0,0,0,.04);
     }
     body.light .act:hover{background:rgba(0,0,0,.09)}
-    .extra{display:flex;flex-direction:column;align-items:center;gap:6px}
+    .extra{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:6px}
   </style></head><body>
     <div class="ear" id="ear">
+      <div class="bg-img" id="bgImg"></div>
+      <div class="bg-tint"></div>
       <div class="tabs" id="tabs"><div class="pill" id="pill"></div></div>
       <div class="sep"></div>
       <div class="extra">
@@ -147,11 +166,13 @@ function html() {
       const { ipcRenderer } = require('electron');
       const ICONS = ${JSON.stringify(ICONS)};
       const earEl = document.getElementById('ear');
+      const bgImgEl = document.getElementById('bgImg');
       const tabsEl = document.getElementById('tabs');
       const pillEl = document.getElementById('pill');
       const playerEl = document.getElementById('player');
       const plusEl = document.getElementById('plus');
       let layoutKey = '';
+      let lastWp = '';
       const btnMap = new Map();
 
       function svgOf(ic) {
@@ -166,6 +187,12 @@ function html() {
         document.body.classList.toggle('light', !!s.light);
         earEl.style.background = s.bg || (s.light ? '#f4f4f6' : '#0a0a0a');
         earEl.style.color = s.accent || s.fg || (s.light ? 'rgba(20,20,24,.78)' : '#c7f964');
+        const wp = s.wallpaper || '';
+        if (wp !== lastWp) {
+          lastWp = wp;
+          bgImgEl.style.backgroundImage = wp ? 'url(' + JSON.stringify(wp) + ')' : 'none';
+        }
+        earEl.classList.toggle('has-wp', !!wp);
         playerEl.title = s.playerLabel || 'Музыка';
         plusEl.title = s.newLabel || 'Новый чат';
 
@@ -323,6 +350,7 @@ function init(d) {
       fg: (next && next.fg) || '#ffffff',
       accent: (next && next.accent) || (next && next.fg) || '#c7f964',
       light: !!(next && next.light),
+      wallpaper: (next && next.wallpaper) || null,
       newLabel: (next && next.newLabel) || 'Новый чат',
       playerLabel: (next && next.playerLabel) || 'Музыка',
     };

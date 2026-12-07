@@ -185,6 +185,9 @@ const NavRail = ({ mint }: { mint: boolean }) => {
   const idx = items.findIndex((i) => pathname === i.to || pathname.startsWith(i.to + "/"));
   const [pos, setPos] = useState(lastMintIndex >= 0 ? lastMintIndex : idx);
   const [earAttached, setEarAttached] = useState(() => lastEarAttached);
+  const [wallpaper, setWallpaper] = useState<string | null>(
+    () => (window as unknown as { __hyaxActiveWallpaper?: string | null }).__hyaxActiveWallpaper ?? null,
+  );
   const pathnameRef = useRef(pathname);
   const navigateRef = useRef(navigate);
   const railRef = useRef<HTMLDivElement>(null);
@@ -226,9 +229,16 @@ const NavRail = ({ mint }: { mint: boolean }) => {
   }, [mint]);
 
   useEffect(() => {
+    const onWp = (e: Event) => setWallpaper((e as CustomEvent<{ url?: string | null }>).detail?.url ?? null);
+    window.addEventListener("hyax:active-wallpaper", onWp);
+    return () => window.removeEventListener("hyax:active-wallpaper", onWp);
+  }, []);
+
+  useEffect(() => {
     const api = window.electronAPI;
     if (!mint || !api?.dockState) return;
     const activeTo = items[idx]?.to || pathname;
+    const chatWallpaper = (pathname === "/chat" || pathname === "/saved" || pathname === "/wall") ? wallpaper : null;
     const send = () => {
       const readBg = (el: HTMLElement | null) => {
         if (!el) return "";
@@ -260,6 +270,7 @@ const NavRail = ({ mint }: { mint: boolean }) => {
         fg,
         accent,
         light,
+        wallpaper: chatWallpaper,
         newLabel: t(pathname === "/wall" ? "Новый пост" : "Новый чат"),
         playerLabel: t("Музыка"),
       });
@@ -269,7 +280,7 @@ const NavRail = ({ mint }: { mint: boolean }) => {
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-base", "data-theme", "class", "style"] });
     mo.observe(document.body, { attributes: true, attributeFilter: ["class", "style"] });
     return () => mo.disconnect();
-  }, [mint, pathname, idx, items, wallNew]);
+  }, [mint, pathname, idx, items, wallNew, wallpaper]);
 
   return (
     <div

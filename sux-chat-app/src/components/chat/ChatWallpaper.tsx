@@ -26,8 +26,23 @@ export function WallpaperLayer({ info, active = true }: { info?: { wallpaper?: C
     window.addEventListener("hyax:setting", on);
     return () => window.removeEventListener("hyax:setting", on);
   }, []);
-  if (!wallpaper || !(src || poster)) return null;
-  const imgSrc = (wallpaper.kind === "video" ? poster : src) || src || undefined;
+  const imgSrc = wallpaper && (src || poster)
+    ? ((wallpaper.kind === "video" ? poster : src) || src || undefined)
+    : undefined;
+  useEffect(() => {
+    if (!active) return;
+    const w = window as unknown as { __hyaxActiveWallpaper?: string | null };
+    const next = imgSrc ?? null;
+    w.__hyaxActiveWallpaper = next;
+    window.dispatchEvent(new CustomEvent("hyax:active-wallpaper", { detail: { url: next } }));
+    return () => {
+      if (w.__hyaxActiveWallpaper === next) {
+        w.__hyaxActiveWallpaper = null;
+        window.dispatchEvent(new CustomEvent("hyax:active-wallpaper", { detail: { url: null } }));
+      }
+    };
+  }, [active, imgSrc]);
+  if (!wallpaper || !imgSrc) return null;
   return (
     // Свой слой композиции: кадры видео-обоев (на iOS — анимированный WebP во
     // весь экран) перерисовывают только его, а не всю переписку — и в переходе
