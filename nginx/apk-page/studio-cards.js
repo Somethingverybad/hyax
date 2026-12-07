@@ -88,7 +88,7 @@
     if (!url) { customFontFamily = ""; return Promise.resolve(); }
     var family = "WyxStudioFont_" + (++fontSeq);
     if (!("FontFace" in window)) return Promise.resolve();
-    var face = new FontFace(family, 'url("' + url + '")');
+    var face = new FontFace(family, 'url("' + url + '")', { weight: "100 900" });
     return face.load().then(function (loaded) {
       document.fonts.add(loaded);
       customFontFamily = family;
@@ -231,7 +231,7 @@
     var rarity = escapeHtml(rarityNames[card.rarity] || rarityNames.rare);
     var d = design;
     var fontCls = customFontFamily ? "" : (fontClasses[d.font] || "cc-font--system");
-    var cardStyle = "--accent:" + color + (customFontFamily ? ';font-family:"' + customFontFamily + '",sans-serif' : "");
+    var cardStyle = "--accent:" + color + (customFontFamily ? ";font-family:" + customFontFamily + ",sans-serif" : "");
     var image = card.artwork_url ? '<img class="cc-card__art" src="' + escapeHtml(card.artwork_url) + '" alt="">'
       : '<div class="cc-card__placeholder">✦</div>';
     var backImg = backArtworkUrl

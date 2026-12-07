@@ -72,7 +72,7 @@ function useCustomCardFont(seriesId: string, fontUrl?: string | null): string | 
     let pending = loadedCardFonts.get(key);
     if (!pending) {
       const name = `WyxCardFont_${seriesId.replace(/[^a-zA-Z0-9]/g, "")}`;
-      pending = new FontFace(name, `url("${resolved}")`)
+      pending = new FontFace(name, `url("${resolved}")`, { weight: "100 900" })
         .load()
         .then((face) => { document.fonts.add(face); return name; })
         .catch(() => null);
@@ -174,7 +174,7 @@ export default function CollectibleCard({ card }: { card: CollectibleCardInfo })
   const serialBack = cardSerialLabel(card, false);
   const cardStyle = {
     "--accent": series.accent,
-    ...(customFont ? { fontFamily: `"${customFont}", sans-serif` } : {}),
+    ...(customFont ? { fontFamily: `${customFont}, sans-serif` } : {}),
   } as CSSProperties;
   return (
     <div className="flex flex-col items-center">
