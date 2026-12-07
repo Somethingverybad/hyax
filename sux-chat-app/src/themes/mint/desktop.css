@@ -16,6 +16,11 @@
     width: 90px;
     gap: 7px;
     padding-bottom: 76px;
+    pointer-events: none;
+  }
+  .wyx-desktop-dock .mint-rail,
+  .wyx-desktop-dock .nav-rail-extra > * {
+    pointer-events: auto;
   }
   .wyx-desktop-dock .mint-rail {
     width: 52px;
