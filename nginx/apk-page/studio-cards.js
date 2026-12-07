@@ -422,7 +422,7 @@
     $("ccBackArtClear").hidden = !backArtworkUrl;
     $("ccFontClear").hidden = !fontUrl;
     $("ccFontName").textContent = fontUrl ? "Свой шрифт загружен" : "Перетащите файл шрифта или нажмите";
-    var fixed = !!(item && item.issued_count);
+    var fixed = !!(item && item.issued_count && !item.can_manage_issued);
     ["ccTitle","ccSubtitle","ccDescription","ccBackContent","ccEffect","ccRarity","ccAccent","ccEdition","ccArtwork","ccBackArtwork",
       "ccFont","ccCustomFont","ccVisBadge","ccVisTitle","ccVisSubtitle","ccVisSerial","ccShowRecipient","ccHideShade","ccFullBleed","ccFitContain",
       "ccHoloPattern","ccHoloText","ccHoloColor","ccHoloIntensity","ccAddText","ccSave","ccDelete"].forEach(function (id) {

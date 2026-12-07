@@ -24,6 +24,7 @@ from rest_framework.views import APIView
 
 from .models import CollectibleCard, CollectibleSeries, Profile
 from .s3 import presigned_get_cached, s3_enabled, upload_file
+from .serializers import is_admin_profile
 
 logger = logging.getLogger(__name__)
 
@@ -151,8 +152,8 @@ def _valid_font_ref(ref, creator):
     return (Path(settings.MEDIA_ROOT) / ref).is_file()
 
 
-def series_data(series):
-    return {
+def series_data(series, viewer=None):
+    data = {
         'id': str(series.id), 'title': series.title, 'subtitle': series.subtitle,
         'description': series.description, 'back_content': series.back_content,
         'artwork_ref': series.artwork_ref,
@@ -170,6 +171,9 @@ def series_data(series):
         'creator': series.creator.username if series.creator else None,
         'created_at': series.created_at.isoformat(),
     }
+    if viewer is not None:
+        data['can_manage_issued'] = bool(is_admin_profile(viewer))
+    return data
 
 
 def card_data(card):
@@ -304,7 +308,7 @@ class MySeriesView(APIView):
 
     def get(self, request):
         rows = CollectibleSeries.objects.filter(creator=request.user.profile).select_related('creator')[:100]
-        return Response({'series': [series_data(s) for s in rows]})
+        return Response({'series': [series_data(s, request.user.profile) for s in rows]})
 
     def post(self, request):
         creator = request.user.profile
@@ -314,14 +318,17 @@ class MySeriesView(APIView):
         if error:
             return Response({'error': error}, status=400)
         series = CollectibleSeries.objects.create(creator=creator, **data)
-        return Response(series_data(series), status=201)
+        return Response(series_data(series, request.user.profile), status=201)
 
 
 class SeriesDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
     def _mine(self, request, pk):
-        return CollectibleSeries.objects.filter(pk=pk, creator=request.user.profile).select_related('creator').first()
+        query = CollectibleSeries.objects.filter(pk=pk).select_related('creator')
+        if not is_admin_profile(request.user.profile):
+            query = query.filter(creator=request.user.profile)
+        return query.first()
 
     def get(self, request, pk):
         series = self._mine(request, pk)
@@ -333,7 +340,7 @@ class SeriesDetailView(APIView):
         series = self._mine(request, pk)
         if not series:
             return Response({'error': 'Карточка не найдена'}, status=404)
-        if series.issued_count:
+        if series.issued_count and not is_admin_profile(request.user.profile):
             return Response({'error': 'После первой выдачи серия не меняется'}, status=409)
         data, error = clean_series({**series_data(series), 'artwork_ref': series.artwork_ref, **request.data}, request.user.profile, series)
         if error:
@@ -347,9 +354,12 @@ class SeriesDetailView(APIView):
         series = self._mine(request, pk)
         if not series:
             return Response({'error': 'Карточка не найдена'}, status=404)
-        if series.issued_count:
+        if series.issued_count and not is_admin_profile(request.user.profile):
             return Response({'error': 'Выданную серию нельзя удалить'}, status=409)
-        series.delete()
+        with transaction.atomic():
+            if series.issued_count:
+                CollectibleCard.objects.filter(series=series).delete()
+            series.delete()
         return Response(status=204)
 
 
