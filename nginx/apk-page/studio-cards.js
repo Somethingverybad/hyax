@@ -24,6 +24,7 @@
       show_recipient: false,
       hide_shade: false,
       full_bleed: false,
+      fit_contain: false,
       holo: { pattern: "none", text: "WYX", color: "#facc15", intensity: 0.7 },
       layers: {
         badge: { x: 6, y: 5, size: 10, color: "#ffffff", align: "left", hidden: false },
@@ -43,6 +44,7 @@
     base.show_recipient = !!raw.show_recipient;
     base.hide_shade = !!raw.hide_shade;
     base.full_bleed = !!raw.full_bleed;
+    base.fit_contain = !!raw.fit_contain;
     if (raw.holo && typeof raw.holo === "object") {
       base.holo = {
         pattern: raw.holo.pattern || "none",
@@ -132,6 +134,7 @@
     $("ccShowRecipient").checked = !!design.show_recipient;
     $("ccHideShade").checked = !!design.hide_shade;
     $("ccFullBleed").checked = !!design.full_bleed;
+    $("ccFitContain").checked = !!design.fit_contain;
   }
 
   function formData() {
@@ -143,6 +146,7 @@
     design.show_recipient = $("ccShowRecipient").checked;
     design.hide_shade = $("ccHideShade").checked;
     design.full_bleed = $("ccFullBleed").checked;
+    design.fit_contain = $("ccFitContain").checked;
     design.holo = {
       pattern: $("ccHoloPattern").value,
       text: $("ccHoloText").value.trim() || "WYX",
@@ -274,6 +278,7 @@
 
     return '<div class="cc-card cc-card--' + effect + ' ' + fontCls +
       (d.hide_shade ? ' cc-card--noshade' : '') + (d.full_bleed ? ' cc-card--fullbleed' : '') +
+      (d.fit_contain ? ' cc-card--contain' : '') +
       (flipped ? ' is-flipped' : '') + (dragMode ? ' cc-card--drag' : '') +
       '" style="' + cardStyle + '" role="button" tabindex="0" aria-label="Карточка ' + title + '">' +
       '<div class="cc-card__rotor"><div class="cc-card__face cc-card__face--front"><div class="cc-card__base"></div>' + image + '<div class="cc-card__foil"></div>' + holoEl + '<div class="cc-card__shade"></div>' +
@@ -415,7 +420,7 @@
     $("ccFontName").textContent = fontUrl ? "Свой шрифт загружен" : "Перетащите файл шрифта или нажмите";
     var fixed = !!(item && item.issued_count);
     ["ccTitle","ccSubtitle","ccDescription","ccBackContent","ccEffect","ccRarity","ccAccent","ccEdition","ccArtwork","ccBackArtwork",
-      "ccFont","ccCustomFont","ccVisBadge","ccVisTitle","ccVisSubtitle","ccVisSerial","ccShowRecipient","ccHideShade","ccFullBleed",
+      "ccFont","ccCustomFont","ccVisBadge","ccVisTitle","ccVisSubtitle","ccVisSerial","ccShowRecipient","ccHideShade","ccFullBleed","ccFitContain",
       "ccHoloPattern","ccHoloText","ccHoloColor","ccHoloIntensity","ccAddText"].forEach(function (id) {
       $(id).disabled = fixed;
     });
@@ -522,7 +527,7 @@
   function init(helpers) {
     authJson = helpers.authJson; authUpload = helpers.authUpload;
     ["ccTitle","ccSubtitle","ccDescription","ccBackContent","ccNote","ccEffect","ccRarity","ccAccent","ccEdition",
-      "ccFont","ccVisBadge","ccVisTitle","ccVisSubtitle","ccVisSerial","ccShowRecipient","ccHideShade","ccFullBleed",
+      "ccFont","ccVisBadge","ccVisTitle","ccVisSubtitle","ccVisSerial","ccShowRecipient","ccHideShade","ccFullBleed","ccFitContain",
       "ccHoloPattern","ccHoloText","ccHoloColor","ccHoloIntensity","ccRecipient"].forEach(function (id) {
       $(id).addEventListener("input", renderPreview);
       $(id).addEventListener("change", renderPreview);

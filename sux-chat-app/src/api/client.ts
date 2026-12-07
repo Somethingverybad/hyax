@@ -402,6 +402,7 @@ export interface CollectibleDesign {
   show_recipient?: boolean;
   hide_shade?: boolean;
   full_bleed?: boolean;
+  fit_contain?: boolean;
   holo?: {
     pattern: "none" | "wyx" | "text" | "stars" | "grid";
     text: string;

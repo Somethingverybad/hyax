@@ -179,7 +179,7 @@ export default function CollectibleCard({ card }: { card: CollectibleCardInfo })
   return (
     <div className="flex flex-col items-center">
       <div className="w-full max-w-[290px]" style={{ perspective: 900 }}>
-        <div ref={ref} className={`cc-card cc-card--${series.effect} ${fontCls}${design?.hide_shade ? " cc-card--noshade" : ""}${design?.full_bleed ? " cc-card--fullbleed" : ""}${flipped ? " is-flipped" : ""}${instant ? " cc-card--instant" : ""}`}
+        <div ref={ref} className={`cc-card cc-card--${series.effect} ${fontCls}${design?.hide_shade ? " cc-card--noshade" : ""}${design?.full_bleed ? " cc-card--fullbleed" : ""}${design?.fit_contain ? " cc-card--contain" : ""}${flipped ? " is-flipped" : ""}${instant ? " cc-card--instant" : ""}`}
           style={cardStyle}
           role="button" tabIndex={0} aria-pressed={flipped}
           aria-label={`${series.title}, ${t(RARITY[series.rarity])}, ${serialBack}. ${t("Нажмите, чтобы перевернуть")}`}
