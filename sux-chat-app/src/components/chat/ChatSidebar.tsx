@@ -53,12 +53,14 @@ import { applyProfileLang, getLang, t, tn } from "@/lib/i18n";
 import UpdateBanner from "@/components/UpdateBanner";
 import { useMint, MintIcon } from "@/themes/mint";
 import { useGlassHeight } from "@/themes/mint/glass";
+import ChatRowBg from "@/components/chat/ChatRowBg";
 
 interface Profile {
   allow_adult?: boolean;
   id: string;
   username: string;
   avatar_url?: string;
+  chat_row_bg?: string | null;
   is_online?: boolean;
   hide_online?: boolean;
   aura_color?: string | null;
@@ -1272,6 +1274,9 @@ const ChatSidebar = ({
               
               const isWall = (chat as any).kind === "wall";
               const isChannel = (chat as any).kind === "channel" || isWall;
+              const rowBg = !chat.is_group && !isWall && !isChannel
+                ? ((otherParticipants[0] ?? displayParticipants[0])?.chat_row_bg || null)
+                : null;
               // Формируем название чата
               let chatTitle = isWall ? t("Стена") : isChannel
                 ? ((chat as any).name || t("Канал"))
@@ -1368,6 +1373,7 @@ const ChatSidebar = ({
                       }
                     }}
                   >
+                  {rowBg && <ChatRowBg value={rowBg} />}
                   <button
                     onClick={() => {
                       if (Date.now() < swipeLockRef.current) return; // хвост свайпа или плитка ещё едет
@@ -1382,7 +1388,7 @@ const ChatSidebar = ({
                     // min-w-0: без него кнопка (flex-элемент) не ужимается ниже
                     // ширины своего содержимого, и длинное название чата
                     // выталкивало время отправки за правый край экрана.
-                    className={`flex items-center gap-3 text-left ${
+                    className={`relative z-10 flex items-center gap-3 text-left ${
                       "flex-1 min-w-0"
                     }`}
                     disabled={isDeleting}

@@ -301,6 +301,8 @@ export interface Profile {
   bio?: string | null;
   /** Обложка профиля — баннер за аватаром. Пусто — однотонная подложка. */
   cover_url?: string | null;
+  /** Фон строки диалога в списке чатов (Premium): пресет или /media/... */
+  chat_row_bg?: string | null;
   status?: string;
   created_at?: string;
   user?: any;
@@ -3323,6 +3325,43 @@ export const api = {
       try { msg = (await res.json()).error || msg; } catch { /* тело не JSON */ }
       throw new LError(msg);
     }
+    return res.json();
+  },
+
+  /** Фон строки диалога в списке чатов (Premium): пресет или картинка. */
+  setChatRowBgPreset: async (preset: string): Promise<{ chat_row_bg: string }> => {
+    const res = await fetchWithAuth(`${API_URL}/profiles/chat-row-bg/`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ preset }),
+    });
+    if (!res.ok) {
+      let msg = "Не удалось сохранить фон";
+      try { msg = (await res.json()).error || msg; } catch { /* тело не JSON */ }
+      throw new LError(msg);
+    }
+    return res.json();
+  },
+  uploadChatRowBg: async (file: File): Promise<{ chat_row_bg: string }> => {
+    const formData = new FormData();
+    formData.append("file", file);
+    const res = await fetchWithAuthMultipart(`${uploadBase()}/profiles/chat-row-bg/`, {
+      method: "POST",
+      body: formData,
+    });
+    if (!res.ok) {
+      let msg = "Не удалось загрузить фон";
+      try { msg = (await res.json()).error || msg; } catch { /* тело не JSON */ }
+      throw new LError(msg);
+    }
+    return res.json();
+  },
+  deleteChatRowBg: async (): Promise<{ chat_row_bg: string }> => {
+    const res = await fetchWithAuth(`${API_URL}/profiles/chat-row-bg/`, {
+      method: "DELETE",
+      headers: authHeaders(),
+    });
+    if (!res.ok) throw new LError("Не удалось сбросить фон");
     return res.json();
   },
 

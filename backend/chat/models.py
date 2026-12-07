@@ -20,6 +20,8 @@ class Profile(models.Model):
     # Обложка профиля — широкий баннер за аватаром (см. ProfileImageUploadView).
     # Пусто — на экране профиля рисуется однотонная подложка.
     cover_url = models.TextField(blank=True, null=True)
+    # Фон строки в списке чатов (Premium): пресет ("sky", "retrowave", …) или /media/...
+    chat_row_bg = models.TextField(blank=True, default="")
     status = models.CharField(max_length=20, default="online")  # Статус онлайн/оффлайн
     call_status = models.CharField(max_length=20, default="idle")  # idle, calling, in_call
     bio = models.TextField(blank=True, null=True, max_length=500)  # Пользовательский статус/описание

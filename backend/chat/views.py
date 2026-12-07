@@ -2489,7 +2489,7 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import action, api_view
 from rest_framework.response import Response
 from rest_framework.views import APIView  # Добавляем этот импорт
-from rest_framework.parsers import MultiPartParser, FormParser
+from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from django.db.models import Q
 from django.utils import timezone
 from django.core.files.storage import default_storage
@@ -3774,6 +3774,50 @@ class CoverUploadView(APIView):
             profile.cover_url = None
             profile.save(update_fields=['cover_url'])
         return Response({"cover_url": None})
+
+
+CHAT_ROW_BG_PRESETS = {"sky", "retrowave", "aurora", "sakura", "cyber"}
+
+
+class ChatRowBgView(APIView):
+    """POST/DELETE /api/profiles/chat-row-bg/ — фон строки в списке чатов (Premium)."""
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, *args, **kwargs):
+        from .serializers import is_premium_profile
+
+        try:
+            profile = request.user.profile
+        except Profile.DoesNotExist:
+            return Response({"error": "Profile not found"}, status=400)
+        if not is_premium_profile(profile):
+            return Response({"error": "Фон в списке чатов доступен только с WYX Premium"}, status=403)
+        if request.FILES.get("file"):
+            result = _save_profile_image(
+                request, field="chat_row_bg", subdir="chat_row_bgs", prefix="rowbg",
+                max_mb=5, stamped=True, profile=profile,
+            )
+            if isinstance(result, Response):
+                return result
+            return Response({"chat_row_bg": result})
+        preset = str(request.data.get("preset", "") or "").strip()
+        if preset and preset not in CHAT_ROW_BG_PRESETS:
+            return Response({"error": "Неизвестный фон"}, status=400)
+        _remove_media(profile.chat_row_bg)
+        profile.chat_row_bg = preset
+        profile.save(update_fields=["chat_row_bg"])
+        return Response({"chat_row_bg": profile.chat_row_bg})
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            profile = request.user.profile
+        except Profile.DoesNotExist:
+            return Response({"error": "Profile not found"}, status=400)
+        _remove_media(profile.chat_row_bg)
+        profile.chat_row_bg = ""
+        profile.save(update_fields=["chat_row_bg"])
+        return Response({"chat_row_bg": ""})
 
 
 class MediaSignView(APIView):

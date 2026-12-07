@@ -117,7 +117,7 @@ class ProfileSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Profile
-        fields = ['id', 'username', 'avatar_url', 'cover_url', 'status', 'call_status', 'bio', 'created_at', 'is_bot', 'readonly_bot', 'bot_owner', 'push_preview', 'notify_silent', 'rov_enabled', 'notify_sound', 'notify_sound_id', 'is_online', 'saved_visible', 'last_seen', 'aura_color', 'aura_text', 'aura_style', 'vibe', 'language', 'webapp_url', 'webapp_title']
+        fields = ['id', 'username', 'avatar_url', 'cover_url', 'chat_row_bg', 'status', 'call_status', 'bio', 'created_at', 'is_bot', 'readonly_bot', 'bot_owner', 'push_preview', 'notify_silent', 'rov_enabled', 'notify_sound', 'notify_sound_id', 'is_online', 'saved_visible', 'last_seen', 'aura_color', 'aura_text', 'aura_style', 'vibe', 'language', 'webapp_url', 'webapp_title']
         # username редактируем: это отображаемое имя (никнейм), логин остаётся
         # в User.username и не меняется. Уникальность проверяет DRF по unique
         # на поле модели.
@@ -295,7 +295,7 @@ class PublicProfileSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Profile
-        fields = ['id', 'username', 'avatar_url', 'cover_url', 'bio', 'is_bot', 'created_at', 'saved_visible', 'aura_color', 'aura_text', 'aura_style', 'webapp_url', 'webapp_title']
+        fields = ['id', 'username', 'avatar_url', 'cover_url', 'chat_row_bg', 'bio', 'is_bot', 'created_at', 'saved_visible', 'aura_color', 'aura_text', 'aura_style', 'webapp_url', 'webapp_title']
         read_only_fields = fields
 
 

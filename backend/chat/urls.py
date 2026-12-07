@@ -132,6 +132,7 @@ urlpatterns = [
     path('avatar/upload/', AvatarUploadView.as_view(), name='avatar-upload'),
     path('avatar/animated/', AnimatedAvatarUploadView.as_view(), name='avatar-animated'),
     path('cover/upload/', CoverUploadView.as_view(), name='cover-upload'),
+    path('profiles/chat-row-bg/', ChatRowBgView.as_view(), name='profile-chat-row-bg'),
     path('reports/', ReportView.as_view(), name='reports'),
     path('blocks/', BlockView.as_view(), name='blocks'),
     path('saved-viewers/', SavedViewersView.as_view(), name='saved-viewers'),

@@ -1,14 +1,18 @@
 import { t as tr } from "@/lib/i18n";
 import { writeClipboard } from "@/lib/clipboard";
 import { confirmDialog } from "@/lib/confirm";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
-import { Bookmark, Check, Link2, MessageSquare, MoreHorizontal, Music2, Newspaper, Pencil, Plus, Trash2, User } from "lucide-react";
+import { Bookmark, Check, Crown, ImagePlus, Link2, MessageSquare, MoreHorizontal, Music2, Newspaper, Pencil, Plus, RotateCcw, Trash2, User } from "lucide-react";
 import ScreenHeader from "@/components/ScreenHeader";
 import { SettingsCard, SettingsRow, SettingsTitle } from "@/components/settings";
 import { getSetting, setSetting } from "@/lib/settings";
-import { api } from "@/api/client";
+import { api, type Profile as ApiProfile } from "@/api/client";
+import { hasPremiumProfile } from "@/lib/accounts";
+import { readCache, writeCache } from "@/lib/session-cache";
+import Identicon from "@/components/Identicon";
+import ChatRowBg, { CHAT_ROW_PRESETS } from "@/components/chat/ChatRowBg";
 import { BUILTIN_THEMES, setInstalledThemes, setTheme, useInstalledThemes, useTheme, setThemeSync, useThemeSync } from "@/lib/theme";
 import { hasBootAnim, isBootAnimOn, setBootAnimOn } from "@/lib/bootAnim";
 import { normalizeTheme } from "@/themes/engine";
@@ -162,6 +166,7 @@ const ProfileAppearance = () => {
         </p>
 
         <ThemeSyncCard />
+        <ChatRowBgCard />
         <DockEditor />
         <SectionsCard />
         <RailPosCard />
@@ -417,6 +422,156 @@ const DeleteAnimCard = () => {
             </select>
           }
         />
+      </SettingsCard>
+    </>
+  );
+};
+
+/** Тестовый выбор фона строки диалога в списке чатов (WYX Premium). */
+const ChatRowBgCard = () => {
+  const navigate = useNavigate();
+  const cached = readCache<ApiProfile & { is_premium?: boolean }>("user");
+  const [me, setMe] = useState(cached);
+  const [bg, setBg] = useState(cached?.chat_row_bg || "");
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const isPremium = hasPremiumProfile(me);
+
+  useEffect(() => {
+    let off = false;
+    api.getCurrentProfile().then((p) => {
+      if (off) return;
+      setMe(p);
+      setBg(p.chat_row_bg || "");
+      writeCache("user", p);
+    }).catch(() => {});
+    return () => { off = true; };
+  }, []);
+
+  const syncSaved = (next: string) => {
+    setBg(next);
+    const cur = readCache<ApiProfile>("user");
+    if (cur) writeCache("user", { ...cur, chat_row_bg: next });
+  };
+
+  const requirePremium = () => {
+    if (isPremium) return true;
+    toast(tr("Фон в списке чатов доступен только с WYX Premium"));
+    navigate("/profile/premium");
+    return false;
+  };
+
+  const pickPreset = async (id: string) => {
+    if (busy || !requirePremium()) return;
+    setBusy(true);
+    try {
+      const r = await api.setChatRowBgPreset(id);
+      syncSaved(r.chat_row_bg || "");
+    } catch (e) {
+      toast.error((e as Error).message || tr("Не удалось сохранить фон"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || busy || !requirePremium()) return;
+    setBusy(true);
+    try {
+      const r = await api.uploadChatRowBg(file);
+      syncSaved(r.chat_row_bg || "");
+      toast.success(tr("Фон обновлён"));
+    } catch (err) {
+      toast.error((err as Error).message || tr("Не удалось загрузить фон"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resetBg = async () => {
+    if (busy || !bg) return;
+    setBusy(true);
+    try {
+      await api.deleteChatRowBg();
+      syncSaved("");
+    } catch (e) {
+      toast.error((e as Error).message || tr("Не удалось сбросить фон"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <SettingsTitle>
+        <span className="inline-flex items-center gap-1.5">
+          {tr("Фон в списке чатов")}
+          {!isPremium && <Crown className="w-3.5 h-3.5 text-amber-400" />}
+        </span>
+      </SettingsTitle>
+      <SettingsCard>
+        <div className="px-4 py-3.5 space-y-3">
+          <div className="relative overflow-hidden rounded-xl border border-border bg-surface-2 px-3 py-2.5 flex items-center gap-3">
+            {bg && <ChatRowBg value={bg} roundedClass="rounded-xl" />}
+            <Identicon id={me?.id || "preview"} avatarUrl={me?.avatar_url} className="relative z-10 w-10 h-10 shrink-0" />
+            <div className="relative z-10 min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-foreground truncate">{me?.username || "WYX"}</span>
+                <span className="text-caption text-subtle shrink-0">17:24</span>
+              </div>
+              <p className="text-small text-subtle truncate">{tr("Так вас видят другие в списке чатов")}</p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            {CHAT_ROW_PRESETS.map((p) => {
+              const active = bg === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void pickPreset(p.id)}
+                  className={`relative h-12 rounded-lg overflow-hidden border text-left px-2.5 flex items-end pb-1.5 transition active:scale-[0.98] disabled:opacity-50 ${
+                    active ? "border-primary ring-2 ring-primary/40" : "border-border"
+                  }`}
+                >
+                  <ChatRowBg value={p.id} roundedClass="rounded-lg" />
+                  <span className="relative z-10 text-caption font-medium text-foreground truncate">{tr(p.label)}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => { if (requirePremium()) fileRef.current?.click(); }}
+              className="flex-1 h-10 rounded-lg border border-border bg-surface-2 px-3 text-small font-medium flex items-center justify-center gap-2 active:bg-surface-3 disabled:opacity-50"
+            >
+              {isPremium ? <ImagePlus className="w-4 h-4" /> : <Crown className="w-4 h-4 text-amber-400" />}
+              {tr("Своя картинка")}
+            </button>
+            {bg && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void resetBg()}
+                className="h-10 rounded-lg border border-border bg-surface-2 px-3 text-small text-subtle flex items-center gap-1.5 active:bg-surface-3 disabled:opacity-50"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                {tr("Сбросить")}
+              </button>
+            )}
+            <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(e) => void onFile(e)} className="hidden" />
+          </div>
+          <p className="text-caption text-subtle">
+            {tr("Тестовая функция для WYX Premium: выбранная обложка видна собеседникам под вашим именем в общем списке чатов.")}
+          </p>
+        </div>
       </SettingsCard>
     </>
   );
