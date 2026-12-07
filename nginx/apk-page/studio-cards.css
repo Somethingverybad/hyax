@@ -16,6 +16,7 @@
 .cc-dropzone:hover,.cc-dropzone.is-drag{border-color:var(--red2);background:rgba(255,255,255,.04);color:var(--fg)}
 .cc-dropzone input[type=file]{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%}
 .cc-texts-list{display:flex;flex-direction:column;gap:8px}
+.cc-vis-row{display:flex;flex-wrap:wrap;gap:8px 14px}
 .cc-text-row{display:grid;grid-template-columns:1fr auto auto auto auto;gap:6px;align-items:center;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--card2)}
 .cc-text-row input[type=text]{min-width:0;height:34px;padding:0 9px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);font:inherit;font-size:13px}
 .cc-text-row select{height:34px;padding:0 7px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);font-size:12px}
@@ -96,6 +97,8 @@
   -webkit-mask-size:var(--holo-tile, 92px 58px);mask-size:var(--holo-tile, 92px 58px);
   -webkit-mask-repeat:repeat;mask-repeat:repeat}
 .cc-card__shade{position:absolute;inset:55% 0 0;background:linear-gradient(transparent,rgba(4,5,12,.82) 52%,rgba(4,5,12,.98));z-index:3;pointer-events:none}
+.cc-card--noshade .cc-card__shade{display:none}
+.cc-card--fullbleed .cc-card__art,.cc-card--fullbleed .cc-card__placeholder{inset:8px;height:calc(100% - 16px)}
 .cc-card__content{position:absolute;z-index:4;bottom:15px;left:16px;right:16px;text-align:left;text-shadow:0 1px 5px #000}
 .cc-card__top{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:10px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:#fff;opacity:.92}
 .cc-card__title{font-size:24px;line-height:1.04;font-weight:900;letter-spacing:-.03em;margin-top:8px;overflow-wrap:anywhere}
@@ -110,7 +113,8 @@
 .cc-layer{position:absolute;z-index:5;max-width:90%;line-height:1.15;text-shadow:0 1px 6px rgba(0,0,0,.92);overflow-wrap:anywhere;pointer-events:none}
 .cc-layer--title{font-weight:900;letter-spacing:-.02em}
 .cc-layer--subtitle{font-weight:600;opacity:.92}
-.cc-layer--serial,.cc-layer--recipient{font-weight:800;letter-spacing:.08em}
+.cc-layer--serial,.cc-layer--recipient,.cc-layer--badge{font-weight:800;letter-spacing:.08em}
+.cc-layer--badge{letter-spacing:.12em;text-transform:uppercase;opacity:.92}
 .cc-card--drag{cursor:default;touch-action:none}
 .cc-card--drag .cc-layer{pointer-events:auto;cursor:grab;padding:2px 5px;margin:-2px -5px;border-radius:5px;border:1px dashed rgba(255,255,255,.35)}
 .cc-card--drag .cc-layer:hover,.cc-card--drag .cc-layer.is-active{border-color:#fde047;background:rgba(0,0,0,.38)}

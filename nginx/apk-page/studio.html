@@ -485,6 +485,7 @@
           <label>Размер <input id="ccLayerSize" type="range" min="9" max="36" step="1"></label>
           <input id="ccLayerColor" type="color" title="Цвет текста">
           <select id="ccLayerAlign" title="Выравнивание"><option value="left">Слева</option><option value="center">Центр</option><option value="right">Справа</option></select>
+          <button type="button" class="btn sm danger" id="ccLayerHide" title="Скрыть/удалить блок">Скрыть</button>
         </div>
         <p class="hint" id="ccMotionHint">Нажмите на карточку, чтобы перевернуть. Включите «Перетаскивать слои», чтобы двигать надписи, номер и ник.</p>
       </div>
@@ -527,8 +528,25 @@
           </div>
           <div class="field"><label class="lbl" for="ccRarity">Редкость</label><select id="ccRarity"><option value="common">Обычная</option><option value="rare" selected>Редкая</option><option value="epic">Эпическая</option><option value="legendary">Легендарная</option></select></div>
         </div>
-        <div class="field" style="margin-bottom:14px">
-          <label class="chk"><input type="checkbox" id="ccShowRecipient"> Показывать @ник получателя на карточке (можно перетащить в удобное место)</label>
+        <div class="field">
+          <label class="lbl">Свой шрифт (.ttf, .otf, .woff, .woff2)</label>
+          <label class="cc-dropzone" id="ccFontDrop" style="min-height:48px">
+            <span id="ccFontName">Перетащите файл шрифта или нажмите</span>
+            <input id="ccCustomFont" type="file" accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2">
+          </label>
+          <div class="hint"><button type="button" class="btn sm" id="ccFontClear" hidden>Убрать свой шрифт</button></div>
+        </div>
+        <div class="field" style="margin-bottom:10px">
+          <label class="lbl">Текстовые блоки и оформление на лице</label>
+          <div class="cc-vis-row">
+            <label class="chk"><input type="checkbox" id="ccVisBadge" checked> Метка WYX</label>
+            <label class="chk"><input type="checkbox" id="ccVisTitle" checked> Название</label>
+            <label class="chk"><input type="checkbox" id="ccVisSubtitle" checked> Подпись</label>
+            <label class="chk"><input type="checkbox" id="ccVisSerial" checked> Экземпляр</label>
+            <label class="chk"><input type="checkbox" id="ccShowRecipient"> @ник получателя</label>
+            <label class="chk"><input type="checkbox" id="ccHideShade"> Без затемнения снизу</label>
+            <label class="chk"><input type="checkbox" id="ccFullBleed"> Картинка на всю карточку</label>
+          </div>
         </div>
         <div class="cc-pair">
           <div class="field"><label class="lbl" for="ccEffect">Эффект перелива</label><select id="ccEffect"><option value="prism">Призма</option><option value="foil">Золотая фольга</option><option value="cosmos">Космос</option><option value="frost">Иней</option><option value="none">Без перелива</option></select></div>

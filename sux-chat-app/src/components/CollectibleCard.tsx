@@ -59,6 +59,31 @@ const clamp = (n: number) => Math.max(-1, Math.min(1, n));
 /** Раз за запуск — в журнал, что гироскоп реально присылает наклоны. */
 let loggedMotion = false;
 
+const loadedCardFonts = new Map<string, Promise<string | null>>();
+
+function useCustomCardFont(seriesId: string, fontUrl?: string | null): string | null {
+  const [family, setFamily] = useState<string | null>(null);
+  useEffect(() => {
+    if (!fontUrl || typeof FontFace === "undefined") { setFamily(null); return; }
+    const resolved = mediaUrl(fontUrl);
+    if (!resolved) { setFamily(null); return; }
+    let alive = true;
+    const key = `${seriesId}:${resolved}`;
+    let pending = loadedCardFonts.get(key);
+    if (!pending) {
+      const name = `WyxCardFont_${seriesId.replace(/[^a-zA-Z0-9]/g, "")}`;
+      pending = new FontFace(name, `url("${resolved}")`)
+        .load()
+        .then((face) => { document.fonts.add(face); return name; })
+        .catch(() => null);
+      loadedCardFonts.set(key, pending);
+    }
+    void pending.then((name) => { if (alive) setFamily(name); });
+    return () => { alive = false; };
+  }, [seriesId, fontUrl]);
+  return family;
+}
+
 export default function CollectibleCard({ card }: { card: CollectibleCardInfo }) {
   const ref = useRef<HTMLDivElement>(null);
   const [motion, setMotion] = useState(cardMotionReady);
@@ -138,7 +163,8 @@ export default function CollectibleCard({ card }: { card: CollectibleCardInfo })
 
   const series = card.series;
   const design = series.design || null;
-  const fontCls = design?.font ? `cc-font--${design.font}` : "cc-font--system";
+  const customFont = useCustomCardFont(series.id, series.font_url);
+  const fontCls = customFont ? "" : (design?.font ? `cc-font--${design.font}` : "cc-font--system");
   const holo = design?.holo;
   const customHolo = holo && holo.pattern && holo.pattern !== "none" ? holoMask(holo.pattern, holo.text) : null;
   const layers = design?.layers && Object.keys(design.layers).length > 0 ? design.layers : null;
@@ -146,11 +172,15 @@ export default function CollectibleCard({ card }: { card: CollectibleCardInfo })
   const backTexts = (design?.texts || []).filter((item) => item.side === "back" && item.text);
   const serialFront = cardSerialLabel(card, true);
   const serialBack = cardSerialLabel(card, false);
+  const cardStyle = {
+    "--accent": series.accent,
+    ...(customFont ? { fontFamily: `"${customFont}", sans-serif` } : {}),
+  } as CSSProperties;
   return (
     <div className="flex flex-col items-center">
       <div className="w-full max-w-[290px]" style={{ perspective: 900 }}>
-        <div ref={ref} className={`cc-card cc-card--${series.effect} ${fontCls}${flipped ? " is-flipped" : ""}${instant ? " cc-card--instant" : ""}`}
-          style={{ "--accent": series.accent } as CSSProperties}
+        <div ref={ref} className={`cc-card cc-card--${series.effect} ${fontCls}${design?.hide_shade ? " cc-card--noshade" : ""}${design?.full_bleed ? " cc-card--fullbleed" : ""}${flipped ? " is-flipped" : ""}${instant ? " cc-card--instant" : ""}`}
+          style={cardStyle}
           role="button" tabIndex={0} aria-pressed={flipped}
           aria-label={`${series.title}, ${t(RARITY[series.rarity])}, ${serialBack}. ${t("Нажмите, чтобы перевернуть")}`}
           onClick={() => { if (!motion) void activateCardMotion(); setFlipped((value) => !value); }}
@@ -177,13 +207,16 @@ export default function CollectibleCard({ card }: { card: CollectibleCardInfo })
             <div className="cc-card__shade" /><div className="cc-card__glint" />
             {layers ? (
               <>
-                <div className="cc-layer" style={{ left: "6%", top: "5%", fontSize: 10, fontWeight: 800, letterSpacing: ".12em", textTransform: "uppercase", opacity: .88 }}>
-                  WYX · {t(RARITY[series.rarity])}
-                </div>
-                {layers.serial && <div className="cc-layer cc-layer--serial" style={{ ...layerCss(layers.serial), textTransform: "uppercase" }}>{serialFront}</div>}
-                {layers.title && <div className="cc-layer cc-layer--title" style={layerCss(layers.title)}>{series.title}</div>}
-                {layers.subtitle && <div className="cc-layer cc-layer--subtitle" style={layerCss(layers.subtitle)}>{series.subtitle || "WYX Collectibles"}</div>}
-                {design?.show_recipient && card.owner_username && layers.recipient && (
+                {!layers.badge?.hidden && (
+                  <div className="cc-layer cc-layer--badge"
+                    style={layers.badge ? layerCss(layers.badge) : { left: "6%", top: "5%", fontSize: 10 }}>
+                    WYX · {t(RARITY[series.rarity])}
+                  </div>
+                )}
+                {layers.serial && !layers.serial.hidden && <div className="cc-layer cc-layer--serial" style={{ ...layerCss(layers.serial), textTransform: "uppercase" }}>{serialFront}</div>}
+                {layers.title && !layers.title.hidden && <div className="cc-layer cc-layer--title" style={layerCss(layers.title)}>{series.title}</div>}
+                {layers.subtitle && !layers.subtitle.hidden && <div className="cc-layer cc-layer--subtitle" style={layerCss(layers.subtitle)}>{series.subtitle || "WYX Collectibles"}</div>}
+                {design?.show_recipient && card.owner_username && layers.recipient && !layers.recipient.hidden && (
                   <div className="cc-layer cc-layer--recipient" style={layerCss(layers.recipient)}>@{card.owner_username}</div>
                 )}
               </>

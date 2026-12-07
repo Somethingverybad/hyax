@@ -1869,6 +1869,7 @@ class CollectibleSeries(models.Model):
     back_content = models.TextField(max_length=2000, blank=True, default="")
     artwork_ref = models.CharField(max_length=240)
     back_artwork_ref = models.CharField(max_length=240, blank=True, default="")
+    font_ref = models.CharField(max_length=240, blank=True, default="")
     effect = models.CharField(max_length=16, default="prism")
     rarity = models.CharField(max_length=16, default="rare")
     accent = models.CharField(max_length=7, default="#a78bfa")

@@ -22,7 +22,7 @@ from .graffiti import GraffitiView
 from .vpn import VpnDirectShareView, VpnDirectView, VpnProfileView, VpnReportView
 from .bypen_login import LoginStartView, LoginPollView
 from .premium import PremiumPlansView, PremiumLookupView, PremiumCheckoutView, PremiumOrderStatusView, LavaWebhookView
-from .collectibles import ArtworkUploadView, MySeriesView, SeriesDetailView, IssueCardView, MyCollectionView, CollectionOfView
+from .collectibles import ArtworkUploadView, FontUploadView, MySeriesView, SeriesDetailView, IssueCardView, MyCollectionView, CollectionOfView
 from .wall import WallView, WallSeenView, WallPostsView, WallPostsCheckView, WallMuteView, WallNotifyMuteView, WallRepostView, WallAdminPostView, WallAdminBansView
 from .stories import StoriesView, StoryView, StoryLikeView, StoryCommentsView, StoryCommentView, StoryContactsView, StoryViewsView
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
@@ -52,6 +52,7 @@ urlpatterns = [
     path('collectibles/series/<uuid:pk>/', SeriesDetailView.as_view(), name='collectibles-series-detail'),
     path('collectibles/series/<uuid:pk>/issue/', IssueCardView.as_view(), name='collectibles-issue'),
     path('collectibles/artwork/', ArtworkUploadView.as_view(), name='collectibles-artwork'),
+    path('collectibles/font/', FontUploadView.as_view(), name='collectibles-font'),
     # Кастомные маршруты ДО роутера
     path('profiles/current/', get_current_user_profile, name='current-profile'),
     path('admin/metrics/', AdminMetricsView.as_view(), name='admin-metrics'),

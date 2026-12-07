@@ -31,12 +31,18 @@ RARITIES = {'common', 'rare', 'epic', 'legendary'}
 FONTS = {'system', 'serif', 'mono', 'display', 'rounded', 'script'}
 HOLO_PATTERNS = {'none', 'wyx', 'text', 'stars', 'grid'}
 ALIGNS = {'left', 'center', 'right'}
-LAYER_KEYS = {'title', 'subtitle', 'serial', 'recipient'}
+LAYER_KEYS = {'badge', 'title', 'subtitle', 'serial', 'recipient'}
 HEX = re.compile(r'^#[0-9a-fA-F]{6}$')
 FORMATS = {
     'jpg': (b'\xff\xd8\xff', 'mjpeg', 'image/jpeg'),
     'png': (b'\x89PNG\r\n\x1a\n', 'png', 'image/png'),
     'webp': (b'RIFF', 'webp', 'image/webp'),
+}
+FONT_MAGIC = {
+    'woff2': (b'wOF2',),
+    'woff': (b'wOFF',),
+    'otf': (b'OTTO',),
+    'ttf': (b'\x00\x01\x00\x00', b'true'),
 }
 
 
@@ -94,6 +100,7 @@ def _clean_design(raw):
             'size': int(_clamp_num(item.get('size'), 8, 42, 14)),
             'color': _clean_hex(item.get('color'), '#ffffff'),
             'align': align,
+            'hidden': bool(item.get('hidden', False)),
         }
     texts = []
     texts_raw = raw.get('texts') if isinstance(raw.get('texts'), list) else []
@@ -118,6 +125,8 @@ def _clean_design(raw):
     return {
         'font': font,
         'show_recipient': bool(raw.get('show_recipient', False)),
+        'hide_shade': bool(raw.get('hide_shade', False)),
+        'full_bleed': bool(raw.get('full_bleed', False)),
         'holo': holo,
         'layers': layers,
         'texts': texts,
@@ -133,6 +142,13 @@ def _valid_artwork_ref(ref, creator):
     return True
 
 
+def _valid_font_ref(ref, creator):
+    allowed = f'cards/fonts/{creator.id}/'
+    if not ref.startswith(allowed) or not re.fullmatch(r'cards/fonts/[0-9a-f-]+/[0-9a-f-]+\.(?:ttf|otf|woff|woff2)', ref):
+        return False
+    return (Path(settings.MEDIA_ROOT) / ref).is_file()
+
+
 def series_data(series):
     return {
         'id': str(series.id), 'title': series.title, 'subtitle': series.subtitle,
@@ -141,6 +157,8 @@ def series_data(series):
         'artwork_url': artwork_url(series.artwork_ref),
         'back_artwork_ref': series.back_artwork_ref,
         'back_artwork_url': artwork_url(series.back_artwork_ref) if series.back_artwork_ref else '',
+        'font_ref': series.font_ref,
+        'font_url': (settings.MEDIA_URL + series.font_ref) if series.font_ref else '',
         'effect': series.effect, 'rarity': series.rarity, 'accent': series.accent,
         'edition_size': series.edition_size, 'issued_count': series.issued_count,
         'auto': series.auto,
@@ -182,11 +200,15 @@ def clean_series(raw, creator, existing=None):
     back_ref = str(raw.get('back_artwork_ref') or '').strip()
     if back_ref and not _valid_artwork_ref(back_ref, creator):
         return None, 'Некорректное изображение оборотной стороны'
+    font_ref = str(raw.get('font_ref') or '').strip()
+    if font_ref and not _valid_font_ref(font_ref, creator):
+        return None, 'Некорректный файл шрифта'
     return {
         'title': title, 'subtitle': str(raw.get('subtitle') or '').strip()[:100],
         'description': str(raw.get('description') or '').strip()[:300],
         'back_content': str(raw.get('back_content') or '').strip()[:2000],
         'artwork_ref': ref, 'back_artwork_ref': back_ref,
+        'font_ref': font_ref,
         'effect': effect, 'rarity': rarity,
         'accent': accent, 'edition_size': edition_size,
         'design': _clean_design(raw.get('design')),
@@ -240,6 +262,37 @@ class ArtworkUploadView(APIView):
             except Exception:
                 return Response({'error': 'Хранилище недоступно, повторите загрузку'}, status=503)
         return Response({'artwork_ref': ref, 'artwork_url': artwork_url(ref)})
+
+
+class FontUploadView(APIView):
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request):
+        file = request.FILES.get('file')
+        if not file or file.size > 3 * 1024 * 1024:
+            return Response({'error': 'Нужен шрифт .ttf, .otf, .woff или .woff2 до 3 МБ'}, status=400)
+        header = file.read(8)
+        file.seek(0)
+        fmt = next((ext for ext, magics in FONT_MAGIC.items() if any(header.startswith(m) for m in magics)), None)
+        if not fmt:
+            return Response({'error': 'Поддерживаются только шрифты TTF, OTF, WOFF и WOFF2'}, status=400)
+        ref = f'cards/fonts/{request.user.profile.id}/{uuid.uuid4()}.{fmt}'
+        path = Path(settings.MEDIA_ROOT) / ref
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=path.parent, suffix='.' + fmt, delete=False) as out:
+                temp_path = Path(out.name)
+                for chunk in file.chunks():
+                    out.write(chunk)
+            temp_path.replace(path)
+        except OSError:
+            return Response({'error': 'Не удалось сохранить шрифт'}, status=400)
+        finally:
+            if temp_path:
+                temp_path.unlink(missing_ok=True)
+        return Response({'font_ref': ref, 'font_url': settings.MEDIA_URL + ref})
 
 
 class MySeriesView(APIView):

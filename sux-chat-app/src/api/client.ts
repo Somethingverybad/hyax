@@ -383,6 +383,7 @@ export interface CollectibleLayerPos {
   size: number;
   color: string;
   align: "left" | "center" | "right";
+  hidden?: boolean;
 }
 
 export interface CollectibleTextItem {
@@ -399,13 +400,15 @@ export interface CollectibleTextItem {
 export interface CollectibleDesign {
   font?: "system" | "display" | "rounded" | "serif" | "mono" | "script";
   show_recipient?: boolean;
+  hide_shade?: boolean;
+  full_bleed?: boolean;
   holo?: {
     pattern: "none" | "wyx" | "text" | "stars" | "grid";
     text: string;
     color: string;
     intensity: number;
   };
-  layers?: Partial<Record<"title" | "subtitle" | "serial" | "recipient", CollectibleLayerPos>>;
+  layers?: Partial<Record<"badge" | "title" | "subtitle" | "serial" | "recipient", CollectibleLayerPos>>;
   texts?: CollectibleTextItem[];
 }
 
@@ -417,6 +420,7 @@ export interface CollectibleSeriesInfo {
   back_content: string;
   artwork_url: string;
   back_artwork_url?: string | null;
+  font_url?: string | null;
   effect: "prism" | "foil" | "cosmos" | "frost" | "none";
   rarity: "common" | "rare" | "epic" | "legendary";
   accent: string;

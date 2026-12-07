@@ -4,12 +4,13 @@
   var series = [], selected = null;
   var artworkRef = "", artworkUrl = "", previewObjectUrl = "";
   var backArtworkRef = "", backArtworkUrl = "", backPreviewObjectUrl = "";
+  var fontRef = "", fontUrl = "", customFontFamily = "", fontSeq = 0;
   var dragMode = false, flipped = false, activeLayerKey = null;
   var sensorOn = false, sensorOrigin = null;
   var sensorAsked = false, target = {x:0,y:0}, smooth = {x:0,y:0}, frame = 0;
   var rarityNames = {common:"Обычная",rare:"Редкая",epic:"Эпическая",legendary:"Легендарная"};
   var fontClasses = {system:"cc-font--system",display:"cc-font--display",rounded:"cc-font--rounded",serif:"cc-font--serif",mono:"cc-font--mono",script:"cc-font--script"};
-  var layerLabels = {title:"Название",subtitle:"Подпись",serial:"Экземпляр",recipient:"Ник получателя"};
+  var layerLabels = {badge:"Метка WYX",title:"Название",subtitle:"Подпись",serial:"Экземпляр",recipient:"Ник получателя"};
 
   var $ = function (id) { return document.getElementById(id); };
   var escapeHtml = function (value) { return String(value == null ? "" : value).replace(/[&<>"']/g, function (c) {
@@ -21,12 +22,15 @@
     return {
       font: "system",
       show_recipient: false,
+      hide_shade: false,
+      full_bleed: false,
       holo: { pattern: "none", text: "WYX", color: "#facc15", intensity: 0.7 },
       layers: {
-        title: { x: 6, y: 78, size: 22, color: "#ffffff", align: "left" },
-        subtitle: { x: 6, y: 88, size: 12, color: "#e5e5ee", align: "left" },
-        serial: { x: 94, y: 73, size: 10, color: "#ffffff", align: "right" },
-        recipient: { x: 6, y: 73, size: 10, color: "#fde047", align: "left" }
+        badge: { x: 6, y: 5, size: 10, color: "#ffffff", align: "left", hidden: false },
+        title: { x: 6, y: 78, size: 22, color: "#ffffff", align: "left", hidden: false },
+        subtitle: { x: 6, y: 88, size: 12, color: "#e5e5ee", align: "left", hidden: false },
+        serial: { x: 94, y: 73, size: 10, color: "#ffffff", align: "right", hidden: false },
+        recipient: { x: 6, y: 73, size: 10, color: "#fde047", align: "left", hidden: false }
       },
       texts: []
     };
@@ -37,6 +41,8 @@
     if (!raw || typeof raw !== "object") return base;
     if (fontClasses[raw.font]) base.font = raw.font;
     base.show_recipient = !!raw.show_recipient;
+    base.hide_shade = !!raw.hide_shade;
+    base.full_bleed = !!raw.full_bleed;
     if (raw.holo && typeof raw.holo === "object") {
       base.holo = {
         pattern: raw.holo.pattern || "none",
@@ -54,7 +60,8 @@
           y: clamp(Number(src.y), 0, 100),
           size: clamp(Number(src.size) || base.layers[k].size, 8, 42),
           color: /^#[0-9a-f]{6}$/i.test(src.color || "") ? src.color : base.layers[k].color,
-          align: ["left","center","right"].indexOf(src.align) >= 0 ? src.align : base.layers[k].align
+          align: ["left","center","right"].indexOf(src.align) >= 0 ? src.align : base.layers[k].align,
+          hidden: !!src.hidden
         };
       });
     }
@@ -76,6 +83,19 @@
   }
 
   var design = defaultDesign();
+
+  function loadCustomFont(url) {
+    if (!url) { customFontFamily = ""; return Promise.resolve(); }
+    var family = "WyxStudioFont_" + (++fontSeq);
+    if (!("FontFace" in window)) return Promise.resolve();
+    var face = new FontFace(family, 'url("' + url + '")');
+    return face.load().then(function (loaded) {
+      document.fonts.add(loaded);
+      customFontFamily = family;
+    }).catch(function () {
+      customFontFamily = "";
+    });
+  }
 
   function holoMaskUrl(pattern, text) {
     var svg = "";
@@ -104,9 +124,25 @@
     return null;
   }
 
+  function syncVisBoxes() {
+    $("ccVisBadge").checked = !design.layers.badge.hidden;
+    $("ccVisTitle").checked = !design.layers.title.hidden;
+    $("ccVisSubtitle").checked = !design.layers.subtitle.hidden;
+    $("ccVisSerial").checked = !design.layers.serial.hidden;
+    $("ccShowRecipient").checked = !!design.show_recipient;
+    $("ccHideShade").checked = !!design.hide_shade;
+    $("ccFullBleed").checked = !!design.full_bleed;
+  }
+
   function formData() {
     design.font = $("ccFont").value;
+    design.layers.badge.hidden = !$("ccVisBadge").checked;
+    design.layers.title.hidden = !$("ccVisTitle").checked;
+    design.layers.subtitle.hidden = !$("ccVisSubtitle").checked;
+    design.layers.serial.hidden = !$("ccVisSerial").checked;
     design.show_recipient = $("ccShowRecipient").checked;
+    design.hide_shade = $("ccHideShade").checked;
+    design.full_bleed = $("ccFullBleed").checked;
     design.holo = {
       pattern: $("ccHoloPattern").value,
       text: $("ccHoloText").value.trim() || "WYX",
@@ -117,7 +153,7 @@
       title: $("ccTitle").value.trim(), subtitle: $("ccSubtitle").value.trim(),
       description: $("ccDescription").value.trim(), back_content: $("ccBackContent").value.trim(),
       note: $("ccNote").value.trim(), artwork_ref: artworkRef,
-      back_artwork_ref: backArtworkRef,
+      back_artwork_ref: backArtworkRef, font_ref: fontRef,
       effect: $("ccEffect").value, rarity: $("ccRarity").value,
       accent: $("ccAccent").value, edition_size: Number($("ccEdition").value),
       design: JSON.parse(JSON.stringify(design))
@@ -184,6 +220,7 @@
     $("ccLayerColor").value = found.obj.color || "#ffffff";
     $("ccLayerAlign").value = found.obj.align || "left";
     $("ccLayerAlign").hidden = found.type === "custom";
+    $("ccLayerHide").textContent = found.type === "custom" ? "Удалить" : "Скрыть";
   }
 
   function cardMarkup(card) {
@@ -193,7 +230,8 @@
     var sub = escapeHtml(card.subtitle || "WYX Collectibles");
     var rarity = escapeHtml(rarityNames[card.rarity] || rarityNames.rare);
     var d = design;
-    var fontCls = fontClasses[d.font] || "cc-font--system";
+    var fontCls = customFontFamily ? "" : (fontClasses[d.font] || "cc-font--system");
+    var cardStyle = "--accent:" + color + (customFontFamily ? ';font-family:"' + customFontFamily + '",sans-serif' : "");
     var image = card.artwork_url ? '<img class="cc-card__art" src="' + escapeHtml(card.artwork_url) + '" alt="">'
       : '<div class="cc-card__placeholder">✦</div>';
     var backImg = backArtworkUrl
@@ -208,11 +246,20 @@
     var serialStr = (card.serial ? "#" + card.serial + " / " : "#1 / ") + escapeHtml(card.edition_size || 25);
     var recipName = ($("ccRecipient").value.trim().replace(/^@/, "") || "username");
 
-    var frontLayers = '<div class="cc-layer" style="left:6%;top:5%;font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;opacity:.88;pointer-events:none">WYX · ' + rarity + '</div>' +
-      '<div class="cc-layer cc-layer--serial' + (activeLayerKey === "serial" ? " is-active" : "") + '" data-layer="serial" style="' + layerStyle(d.layers.serial, ";text-transform:uppercase") + '">' + serialStr + '</div>' +
-      '<div class="cc-layer cc-layer--title' + (activeLayerKey === "title" ? " is-active" : "") + '" data-layer="title" style="' + layerStyle(d.layers.title) + '">' + title + '</div>' +
-      '<div class="cc-layer cc-layer--subtitle' + (activeLayerKey === "subtitle" ? " is-active" : "") + '" data-layer="subtitle" style="' + layerStyle(d.layers.subtitle) + '">' + sub + '</div>';
-    if (d.show_recipient) {
+    var frontLayers = "";
+    if (!d.layers.badge.hidden) {
+      frontLayers += '<div class="cc-layer cc-layer--badge' + (activeLayerKey === "badge" ? " is-active" : "") + '" data-layer="badge" style="' + layerStyle(d.layers.badge) + '">WYX · ' + rarity + '</div>';
+    }
+    if (!d.layers.serial.hidden) {
+      frontLayers += '<div class="cc-layer cc-layer--serial' + (activeLayerKey === "serial" ? " is-active" : "") + '" data-layer="serial" style="' + layerStyle(d.layers.serial, ";text-transform:uppercase") + '">' + serialStr + '</div>';
+    }
+    if (!d.layers.title.hidden) {
+      frontLayers += '<div class="cc-layer cc-layer--title' + (activeLayerKey === "title" ? " is-active" : "") + '" data-layer="title" style="' + layerStyle(d.layers.title) + '">' + title + '</div>';
+    }
+    if (!d.layers.subtitle.hidden) {
+      frontLayers += '<div class="cc-layer cc-layer--subtitle' + (activeLayerKey === "subtitle" ? " is-active" : "") + '" data-layer="subtitle" style="' + layerStyle(d.layers.subtitle) + '">' + sub + '</div>';
+    }
+    if (d.show_recipient && !d.layers.recipient.hidden) {
       frontLayers += '<div class="cc-layer cc-layer--recipient' + (activeLayerKey === "recipient" ? " is-active" : "") + '" data-layer="recipient" style="' + layerStyle(d.layers.recipient) + '">@' + escapeHtml(recipName) + '</div>';
     }
     var backCustomLayers = "";
@@ -225,7 +272,10 @@
       else frontLayers += html;
     });
 
-    return '<div class="cc-card cc-card--' + effect + ' ' + fontCls + (flipped ? ' is-flipped' : '') + (dragMode ? ' cc-card--drag' : '') + '" style="--accent:' + color + '" role="button" tabindex="0" aria-label="Карточка ' + title + '">' +
+    return '<div class="cc-card cc-card--' + effect + ' ' + fontCls +
+      (d.hide_shade ? ' cc-card--noshade' : '') + (d.full_bleed ? ' cc-card--fullbleed' : '') +
+      (flipped ? ' is-flipped' : '') + (dragMode ? ' cc-card--drag' : '') +
+      '" style="' + cardStyle + '" role="button" tabindex="0" aria-label="Карточка ' + title + '">' +
       '<div class="cc-card__rotor"><div class="cc-card__face cc-card__face--front"><div class="cc-card__base"></div>' + image + '<div class="cc-card__foil"></div>' + holoEl + '<div class="cc-card__shade"></div>' +
       '<div class="cc-card__glint"></div>' + frontLayers + '</div>' +
       '<div class="cc-card__face cc-card__face--back">' + backImg + '<div class="cc-card__back-top"><b>WYX</b><span>№' + escapeHtml(card.serial || "—") + '/' + escapeHtml(card.edition_size || 25) +
@@ -240,8 +290,7 @@
       if (!dragMode) return;
       var layerEl = e.target.closest(".cc-layer[data-layer]");
       if (!layerEl) return;
-      e.preventDefault();
-      e.stopPropagation();
+      e.preventDefault(); e.stopPropagation();
       var key = layerEl.getAttribute("data-layer");
       var ref = findLayerRef(key);
       if (!ref) return;
@@ -338,6 +387,8 @@
     artworkUrl = item ? item.artwork_url : "";
     backArtworkRef = item ? (item.back_artwork_ref || "") : "";
     backArtworkUrl = item ? (item.back_artwork_url || "") : "";
+    fontRef = item ? (item.font_ref || "") : "";
+    fontUrl = item ? (item.font_url || "") : "";
     if (previewObjectUrl) { URL.revokeObjectURL(previewObjectUrl); previewObjectUrl = ""; }
     if (backPreviewObjectUrl) { URL.revokeObjectURL(backPreviewObjectUrl); backPreviewObjectUrl = ""; }
     design = mergeDesign(item && item.design);
@@ -352,20 +403,24 @@
     $("ccAccent").value = item ? item.accent : "#a78bfa";
     $("ccEdition").value = item ? (item.edition_size || 25) : 25;
     $("ccFont").value = design.font;
-    $("ccShowRecipient").checked = !!design.show_recipient;
+    syncVisBoxes();
     $("ccHoloPattern").value = design.holo.pattern;
     $("ccHoloText").value = design.holo.text;
     $("ccHoloColor").value = design.holo.color;
     $("ccHoloIntensity").value = String(design.holo.intensity);
-    $("ccArtwork").value = ""; $("ccBackArtwork").value = "";
+    $("ccArtwork").value = ""; $("ccBackArtwork").value = ""; $("ccCustomFont").value = "";
     $("ccArtworkName").textContent = item ? "Изображение загружено" : "Вертикальная картинка, от 200 × 280 px.";
     $("ccBackArtClear").hidden = !backArtworkUrl;
+    $("ccFontClear").hidden = !fontUrl;
+    $("ccFontName").textContent = fontUrl ? "Свой шрифт загружен" : "Перетащите файл шрифта или нажмите";
     var fixed = !!(item && item.issued_count);
     ["ccTitle","ccSubtitle","ccDescription","ccBackContent","ccEffect","ccRarity","ccAccent","ccEdition","ccArtwork","ccBackArtwork",
-      "ccFont","ccShowRecipient","ccHoloPattern","ccHoloText","ccHoloColor","ccHoloIntensity","ccAddText"].forEach(function (id) {
+      "ccFont","ccCustomFont","ccVisBadge","ccVisTitle","ccVisSubtitle","ccVisSerial","ccShowRecipient","ccHideShade","ccFullBleed",
+      "ccHoloPattern","ccHoloText","ccHoloColor","ccHoloIntensity","ccAddText"].forEach(function (id) {
       $(id).disabled = fixed;
     });
     $("ccBackArtClear").disabled = fixed;
+    $("ccFontClear").disabled = fixed;
     $("ccEditorTitle").textContent = item ? (fixed ? "Серия выпущена" : "Редактировать серию") : "Новая серия";
     $("ccSave").hidden = fixed;
     $("ccSave").textContent = item ? "Сохранить" : "Создать серию";
@@ -374,7 +429,9 @@
     $("ccIssueInfo").textContent = item ? "Выдано " + item.issued_count + (item.edition_size ? " из " + item.edition_size : "") + ". Каждый экземпляр получает свой номер." : "";
     $("ccIssue").disabled = !!(item && item.edition_size && item.issued_count >= item.edition_size);
     clearNotice("ccResult"); clearNotice("ccIssueResult");
-    renderTextsList(); renderPreview(); renderGallery();
+    renderTextsList();
+    loadCustomFont(fontUrl).then(renderPreview);
+    renderGallery();
   }
 
   function reload(keepId) {
@@ -414,18 +471,35 @@
     });
   }
 
-  function setupDropzone(el, inputEl, isBack) {
+  function handleFontFile(file) {
+    if (!file) return;
+    $("ccFontName").textContent = "Загружаю " + file.name + "…";
+    var fd = new FormData(); fd.append("file", file);
+    authUpload("/api/collectibles/font/", fd).then(function (res) {
+      if (!res.ok) throw new Error(res.data.error || "Не удалось загрузить шрифт");
+      fontRef = res.data.font_ref; fontUrl = res.data.font_url;
+      $("ccFontName").textContent = "Шрифт: " + file.name;
+      $("ccFontClear").hidden = false;
+      return loadCustomFont(fontUrl).then(renderPreview);
+    }).catch(function (error) {
+      fontRef = ""; fontUrl = ""; customFontFamily = "";
+      $("ccFontName").textContent = "Не удалось загрузить шрифт";
+      notify("ccResult", error.message || "Ошибка загрузки шрифта", true);
+    });
+  }
+
+  function setupDropzone(el, inputEl, onFile) {
     el.addEventListener("dragover", function (e) { e.preventDefault(); if (!inputEl.disabled) el.classList.add("is-drag"); });
     el.addEventListener("dragleave", function () { el.classList.remove("is-drag"); });
     el.addEventListener("drop", function (e) {
       e.preventDefault(); el.classList.remove("is-drag");
       if (inputEl.disabled) return;
       var file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-      if (file) handleArtworkFile(file, isBack);
+      if (file) onFile(file);
     });
     inputEl.addEventListener("change", function () {
       var file = this.files && this.files[0];
-      if (file) handleArtworkFile(file, isBack);
+      if (file) onFile(file);
     });
   }
 
@@ -448,7 +522,8 @@
   function init(helpers) {
     authJson = helpers.authJson; authUpload = helpers.authUpload;
     ["ccTitle","ccSubtitle","ccDescription","ccBackContent","ccNote","ccEffect","ccRarity","ccAccent","ccEdition",
-      "ccFont","ccShowRecipient","ccHoloPattern","ccHoloText","ccHoloColor","ccHoloIntensity","ccRecipient"].forEach(function (id) {
+      "ccFont","ccVisBadge","ccVisTitle","ccVisSubtitle","ccVisSerial","ccShowRecipient","ccHideShade","ccFullBleed",
+      "ccHoloPattern","ccHoloText","ccHoloColor","ccHoloIntensity","ccRecipient"].forEach(function (id) {
       $(id).addEventListener("input", renderPreview);
       $(id).addEventListener("change", renderPreview);
     });
@@ -466,6 +541,7 @@
     });
     $("ccResetPos").addEventListener("click", function () {
       design.layers = defaultDesign().layers;
+      syncVisBoxes();
       activeLayerKey = null;
       renderPreview();
     });
@@ -489,6 +565,22 @@
       ref.obj.align = this.value;
       renderPreview();
     });
+    $("ccLayerHide").addEventListener("click", function () {
+      var ref = findLayerRef(activeLayerKey);
+      if (!ref) return;
+      if (ref.type === "custom") {
+        var idx = design.texts.findIndex(function (item) { return item.id === ref.key; });
+        if (idx >= 0) design.texts.splice(idx, 1);
+        renderTextsList();
+      } else if (ref.key === "recipient") {
+        design.show_recipient = false;
+      } else {
+        ref.obj.hidden = true;
+      }
+      activeLayerKey = null;
+      syncVisBoxes();
+      renderPreview();
+    });
     $("ccAddText").addEventListener("click", function () {
       if (design.texts.length >= 8) { notify("ccResult", "Максимум 8 дополнительных надписей", true); return; }
       var item = { id: "t" + Date.now().toString(36), side: flipped ? "back" : "front", text: "Новый текст", x: 50, y: 45, size: 14, color: "#ffffff", weight: 700 };
@@ -501,9 +593,15 @@
       backArtworkRef = ""; backArtworkUrl = ""; $("ccBackArtwork").value = "";
       this.hidden = true; renderPreview();
     });
+    $("ccFontClear").addEventListener("click", function () {
+      fontRef = ""; fontUrl = ""; customFontFamily = ""; $("ccCustomFont").value = "";
+      $("ccFontName").textContent = "Перетащите файл шрифта или нажмите";
+      this.hidden = true; renderPreview();
+    });
     $("ccNew").addEventListener("click", function () { select(null); });
-    setupDropzone($("ccArtDrop"), $("ccArtwork"), false);
-    setupDropzone($("ccBackArtDrop"), $("ccBackArtwork"), true);
+    setupDropzone($("ccArtDrop"), $("ccArtwork"), function (f) { handleArtworkFile(f, false); });
+    setupDropzone($("ccBackArtDrop"), $("ccBackArtwork"), function (f) { handleArtworkFile(f, true); });
+    setupDropzone($("ccFontDrop"), $("ccCustomFont"), handleFontFile);
     $("ccSave").addEventListener("click", function () {
       var data = formData(), button = this;
       if (!data.artwork_ref) { notify("ccResult", "Сначала загрузите лицевое изображение", true); return; }
@@ -538,7 +636,7 @@
     if ("DeviceOrientationEvent" in window && !window.DeviceOrientationEvent.requestPermission) enableMotion();
     window.addEventListener("deviceorientation", onOrientation);
     window.addEventListener("orientationchange", function () { sensorOrigin = null; });
-    renderTextsList(); renderPreview();
+    syncVisBoxes(); renderTextsList(); renderPreview();
   }
   function open() { reload(selected && selected.id); }
   window.StudioCards = {init:init, open:open};
