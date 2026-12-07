@@ -4,6 +4,7 @@
 После первой выдачи оформление фиксируется. Получатель видит карточку в своей
 коллекции; право выдачи и остаток тиража проверяются на сервере.
 """
+import os
 import re
 import uuid
 import json
@@ -251,6 +252,7 @@ class ArtworkUploadView(APIView):
             if width < 200 or height < 280:
                 return Response({'error': 'Картинка слишком маленькая: минимум 200 × 280'}, status=400)
             temp_path.replace(path)
+            os.chmod(path, 0o644)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError, json.JSONDecodeError):
             return Response({'error': 'Не удалось прочитать картинку'}, status=400)
         finally:
@@ -279,7 +281,7 @@ class FontUploadView(APIView):
             return Response({'error': 'Поддерживаются только шрифты TTF, OTF, WOFF и WOFF2'}, status=400)
         ref = f'cards/fonts/{request.user.profile.id}/{uuid.uuid4()}.{fmt}'
         path = Path(settings.MEDIA_ROOT) / ref
-        path.parent.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
         temp_path = None
         try:
             with tempfile.NamedTemporaryFile(dir=path.parent, suffix='.' + fmt, delete=False) as out:
@@ -287,6 +289,7 @@ class FontUploadView(APIView):
                 for chunk in file.chunks():
                     out.write(chunk)
             temp_path.replace(path)
+            os.chmod(path, 0o644)
         except OSError:
             return Response({'error': 'Не удалось сохранить шрифт'}, status=400)
         finally:
