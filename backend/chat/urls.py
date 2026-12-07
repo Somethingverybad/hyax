@@ -13,7 +13,7 @@ from .themes import ThemesView, ThemeDetailView, ThemeInstallView
 from .secret import SecretChatCreateView, SecretChatAcceptView, SecretChatDeclineView
 from .keytransfer import KeyTransferCreateView, KeyTransferLookupView, KeyTransferBlobView
 from .devices import DeviceTokenRefreshSerializer, DevicesView, DeviceRevokeView, DevicesRevokeOthersView
-from .pets import PetOfView, PetsView, PetsHereView, PetCareView, PetHomeView, MyPetView, PetGrantView, PetTrickView
+from .pets import PetOfView, PetsView, PetsHereView, PetCareView, PetHomeView, MyPetView, PetGrantView, PetTrickView, PetTapSoundUploadView
 from .pet_editions import PetGiftsView, PetGiftAcceptView, PetGiftGrantView
 from .ideabox import IdeaboxView, IdeasListView, IdeaActionView, VibeView, VibeHistoryView, VibeLevelsView, VibeAdjustView, VibeReasonsView
 from .polls import PollVoteView, PollVotersView
@@ -73,6 +73,7 @@ urlpatterns = [
     path('pets/gifts/grant/', PetGiftGrantView.as_view(), name='pet-gift-grant'),
     path('pets/gifts/<uuid:pk>/accept/', PetGiftAcceptView.as_view(), name='pet-gift-accept'),
     path('pets/of/<uuid:profile_id>/', PetOfView.as_view(), name='pet-of'),
+    path('pets/me/sound/', PetTapSoundUploadView.as_view(), name='pet-tap-sound'),
     path('pets/<uuid:pk>/care/', PetCareView.as_view(), name='pet-care'),
     path('pets/<uuid:pk>/home/', PetHomeView.as_view(), name='pet-home'),
     path('pets/<uuid:pk>/trick/', PetTrickView.as_view(), name='pet-trick'),

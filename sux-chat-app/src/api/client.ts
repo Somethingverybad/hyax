@@ -447,6 +447,9 @@ export interface PetBrief {
   sex?: "m" | "f";
   /** Надетые украшения (manifest.accessories); null — по умолчанию для пола. */
   accessories?: string[] | null;
+  tap_sound_id?: string | null;
+  tap_sound_name?: string | null;
+  tap_sound_url?: string | null;
 }
 /** Полностью — для карточки профиля. */
 export interface Pet extends PetBrief {
@@ -2296,12 +2299,22 @@ export const api = {
     }
   },
 
-  updateMyPet: async (patch: { name?: string; show_in_chats?: boolean; chat_id?: string | null; color?: string; sex?: "m" | "f"; accessories?: string[] | null; species?: string }): Promise<Pet> => {
+  updateMyPet: async (patch: { name?: string; show_in_chats?: boolean; chat_id?: string | null; color?: string; sex?: "m" | "f"; accessories?: string[] | null; species?: string; tap_sound_id?: string | null }): Promise<Pet> => {
     const res = await fetchWithAuth(`${API_URL}/pets/mine/`, { method: "PATCH", headers: authHeaders(), body: JSON.stringify(patch) });
     const data = await res.json().catch(() => ({}));
     // 409: в группе нет мест (code=pets_full, limit, pets — кто уже здесь) или питомцы выключены (pets_off).
     if (!res.ok) throw Object.assign(new LError(data?.error || "Не получилось"), { code: data?.code as string | undefined, limit: data?.limit as number | undefined, pets: data?.pets as { name: string; species: string; owner: { username: string } }[] | undefined });
     return data.pet;
+  },
+  uploadMyPetSound: async (file: File): Promise<Pet> => {
+    const fd = new FormData();
+    fd.append("file", file);
+    const h = { ...authHeaders() };
+    delete (h as Record<string, string>)["Content-Type"];
+    const res = await fetchWithAuth(`${API_URL}/pets/me/sound/`, { method: "POST", headers: h, body: fd });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError((data as { error?: string }).error || "Не получилось загрузить звук");
+    return (data as { pet: Pet }).pet;
   },
   /** Домой: хозяин — своего, владелец группы — любого питомца в ней. */
   sendPetHome: async (petId: string): Promise<Pet> => {

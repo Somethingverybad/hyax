@@ -1,13 +1,14 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type MouseEvent } from "react";
 import { toast } from "sonner";
-import { Hand, Pencil, Utensils, PawPrint, ChevronRight } from "lucide-react";
+import { Hand, Pencil, Utensils, PawPrint, ChevronRight, Volume2, Upload, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { api, type Pet, type PetAction } from "@/api/client";
+import { api, type NotificationSoundInfo, type Pet, type PetAction } from "@/api/client";
 import { getLang, t } from "@/lib/i18n";
 import { bySex, cachedPetOf, forgetPet, moodInfo, peekPack, storePetOf, packText, petDisplayName, profilePose, rememberPet, tapSound, usePetsAvailable, warmPurr, wornAccessories, type PetPack, type PetSex, type PoseName } from "@/lib/pets";
 import { readCache } from "@/lib/session-cache";
 import { confirmDialog } from "@/lib/confirm";
 import Identicon from "@/components/Identicon";
+import SoundPicker from "@/components/SoundPicker";
 import PetSprite from "./PetSprite";
 import CoatSwatches from "./CoatSwatches";
 
@@ -111,7 +112,7 @@ export default function PetCard({ profileId, own, onVibe }: { profileId: string;
       return;
     }
     tapAt.current = now;
-    tapSound(pack);
+    tapSound(pack, pet.tap_sound_url);
     showReaction("purr", 2600);
     tapTimer.current = window.setTimeout(() => {
       tapTimer.current = null;
@@ -119,7 +120,40 @@ export default function PetCard({ profileId, own, onVibe }: { profileId: string;
     }, DOUBLE_TAP);
   };
   const feed = async () => { if (await doCare("feed")) showReaction("eat", 3000); };
-  const pat = async () => { tapSound(pack); if (await doCare("pet")) showReaction("purr", 2600); };
+  const pat = async () => { tapSound(pack, pet.tap_sound_url); if (await doCare("pet")) showReaction("purr", 2600); };
+
+  const [soundOpen, setSoundOpen] = useState(false);
+  const [soundUploading, setSoundUploading] = useState(false);
+  const soundInputRef = useRef<HTMLInputElement>(null);
+
+  const pickSound = async (s: NotificationSoundInfo | null) => {
+    setSoundOpen(false);
+    try {
+      const p = await api.updateMyPet({ tap_sound_id: s ? s.id : null });
+      setPet(p);
+      rememberPet(p);
+      tapSound(pack, p.tap_sound_url);
+    } catch (e) {
+      toast.error((e as Error).message || t("Не получилось"));
+    }
+  };
+
+  const uploadSound = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setSoundUploading(true);
+    try {
+      const p = await api.uploadMyPetSound(file);
+      setPet(p);
+      rememberPet(p);
+      tapSound(pack, p.tap_sound_url);
+    } catch (err) {
+      toast.error((err as Error).message || t("Не получилось загрузить звук"));
+    } finally {
+      setSoundUploading(false);
+    }
+  };
 
   const saveName = async () => {
     const v = name.trim();
@@ -286,6 +320,40 @@ export default function PetCard({ profileId, own, onVibe }: { profileId: string;
           <span className="block text-small mb-2">{t("Окрас")}</span>
           <CoatSwatches pack={pack} value={pet.color || pack.defaultCoat || ""} onPick={(id) => void setCoat(id)} />
         </div>
+      )}
+
+      {/* Звук на нажатие питомца: из паков уведомлений или свой файл. */}
+      {own && naming && (
+        <div className="mt-3 flex items-center gap-2">
+          <Volume2 className="w-4 h-4 text-subtle shrink-0" />
+          <div className="flex-1 min-w-0">
+            <span className="block text-small">{t("Звук при нажатии")}</span>
+            <span className="block text-caption text-subtle truncate">{pet.tap_sound_name || t("По умолчанию")}</span>
+          </div>
+          <button type="button" onClick={() => setSoundOpen(true)} className="h-8 px-2.5 rounded-md bg-surface-2 text-caption font-medium shrink-0 active:opacity-80">
+            {t("Из паков")}
+          </button>
+          <button type="button" disabled={soundUploading} onClick={() => soundInputRef.current?.click()} className="h-8 px-2.5 rounded-md bg-surface-2 text-caption font-medium shrink-0 inline-flex items-center gap-1 active:opacity-80 disabled:opacity-50">
+            <Upload className="w-3.5 h-3.5" />
+            {soundUploading ? "…" : t("Загрузить")}
+          </button>
+          {pet.tap_sound_url && (
+            <button type="button" onClick={() => void pickSound(null)} aria-label={t("Сбросить звук")} className="w-8 h-8 rounded-md bg-surface-2 grid place-items-center text-subtle shrink-0 active:opacity-80">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+          <input ref={soundInputRef} type="file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.webm,.flac" onChange={(e) => void uploadSound(e)} className="hidden" />
+        </div>
+      )}
+
+      {soundOpen && (
+        <SoundPicker
+          title={t("Звук при нажатии")}
+          current={pet.tap_sound_id || null}
+          noneLabel={t("По умолчанию")}
+          onPick={(s) => void pickSound(s)}
+          onClose={() => setSoundOpen(false)}
+        />
       )}
 
       {/* Где сейчас: в одном чате (позвать — в меню чата) или дома. */}

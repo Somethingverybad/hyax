@@ -345,7 +345,7 @@ function PetActor({ pet, group, feedRef, scrollRef }: { pet: PetBrief; group: bo
       return;
     }
     lastTap.current = now;
-    tapSound(pack);
+    tapSound(pack, pet.tap_sound_url);
     setPose("purr");
     window.setTimeout(() => setPose((p) => (p === "purr" ? doing.current : p)), 2600);
     pendingCare.current = window.setTimeout(() => { pendingCare.current = null; careOnce("pet"); }, DOUBLE_TAP);

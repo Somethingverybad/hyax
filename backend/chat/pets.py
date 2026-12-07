@@ -24,6 +24,7 @@ design/pets/README.md). Здесь только правила, которым �
 from __future__ import annotations
 
 import logging
+import os
 import re
 from datetime import timedelta
 
@@ -36,7 +37,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .i18n import L
-from .models import Chat, ChatParticipant, Pet, PetCare, Profile
+from .models import Chat, ChatParticipant, NotificationSound, Pet, PetCare, Profile
 
 logger = logging.getLogger(__name__)
 
@@ -136,6 +137,15 @@ def pet_json(pet: Pet, viewer: Profile | None = None, now=None, brief=False) -> 
         "color": pet.color,
         "sex": pet.sex,
         "accessories": pet.accessories,
+        "tap_sound_id": str(pet.tap_sound_id) if pet.tap_sound_id else None,
+        "tap_sound_name": (
+            pet.tap_sound.name if pet.tap_sound_id
+            else (os.path.basename(pet.custom_tap_sound.name) if pet.custom_tap_sound else None)
+        ),
+        "tap_sound_url": (
+            pet.custom_tap_sound.url if pet.custom_tap_sound
+            else (pet.tap_sound.file.url if pet.tap_sound_id and pet.tap_sound.file else None)
+        ),
     }
     if brief:
         return out
@@ -509,8 +519,19 @@ class MyPetView(APIView):
                 return Response({"error": "Нет такого окраса"}, status=400)
             recolored = color != pet.color
             pet.color = color
-        looks = {"color", "sex", "accessories", "species"} & set(request.data)
-        pet.save(update_fields=["name", "show_in_chats", "color", "sex", "accessories", "species"])
+        if "tap_sound_id" in request.data:
+            sid = request.data.get("tap_sound_id")
+            if not sid:
+                pet.tap_sound = None
+                pet.custom_tap_sound = None
+            else:
+                sound = NotificationSound.objects.filter(id=sid).first()
+                if not sound:
+                    return Response({"error": "Звук не найден"}, status=404)
+                pet.tap_sound = sound
+                pet.custom_tap_sound = None
+        looks = {"color", "sex", "accessories", "species", "tap_sound_id"} & set(request.data)
+        pet.save(update_fields=["name", "show_in_chats", "color", "sex", "accessories", "species", "tap_sound", "custom_tap_sound"])
         if (recolored or looks - {"color"}) and pet.chat_id:
             # Кот сейчас в чате — собеседники видят новый окрас сразу.
             _tell_members(pet, [pet.chat_id], pet.chat_id)
@@ -596,4 +617,33 @@ class PetGrantView(APIView):
             if species not in owned_species(target):
                 return Response({"error": "Этого питомца пока нельзя завести"}, status=403)
         pet, _ = Pet.objects.get_or_create(owner=target, defaults={"species": species})
+        return Response({"pet": pet_json(pet, me)})
+
+
+PET_SOUND_EXTS = {".mp3", ".wav", ".ogg", ".m4a", ".aac", ".webm", ".flac"}
+PET_SOUND_MAX_BYTES = 2 * 1024 * 1024
+
+
+class PetTapSoundUploadView(APIView):
+    """POST /api/pets/me/sound/ — загрузить свой звук на нажатие питомца."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        me = _me(request)
+        pet = Pet.objects.filter(owner=me).first() if me else None
+        if not pet:
+            return Response({"error": "Сначала заведите питомца"}, status=404)
+        f = request.FILES.get("file")
+        if not f:
+            return Response({"error": "Файл не передан"}, status=400)
+        if f.size > PET_SOUND_MAX_BYTES:
+            return Response({"error": "Файл слишком большой (максимум 2 МБ)"}, status=400)
+        ext = os.path.splitext(f.name or "")[1].lower()
+        if ext not in PET_SOUND_EXTS:
+            return Response({"error": "Поддерживаются mp3, wav, ogg, m4a, aac, webm, flac"}, status=400)
+        pet.custom_tap_sound = f
+        pet.tap_sound = None
+        pet.save(update_fields=["custom_tap_sound", "tap_sound"])
+        if pet.chat_id:
+            _tell_members(pet, [pet.chat_id], pet.chat_id)
         return Response({"pet": pet_json(pet, me)})

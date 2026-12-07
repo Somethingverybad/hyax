@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { api, type Pet, type PetBrief, type PetMood } from "@/api/client";
+import { api, mediaUrl, type Pet, type PetBrief, type PetMood } from "@/api/client";
 import { t } from "@/lib/i18n";
+import { playSfx } from "@/lib/sfx";
 import { onUserMessage } from "@/lib/userSocket";
 import { Capacitor } from "@capacitor/core";
 import { Haptics, ImpactStyle } from "@capacitor/haptics";
@@ -546,8 +547,12 @@ function purrHaptic(ms: number, every = 95): void {
  * Пак без звука (пёс) — только вибрация, а не чужое мурчание; пак ещё не
  * загрузился — мурчание, как раньше.
  */
-export function tapSound(pack: PetPack | null | undefined): void {
+export function tapSound(pack: PetPack | null | undefined, customUrl?: string | null): void {
   tapHaptic();
+  if (customUrl) {
+    void playSfx(mediaUrl(customUrl), { volume: 0.75, tap: true }).catch(() => {});
+    return;
+  }
   const s = pack?.sounds?.tap || pack?.sounds?.purr || (pack ? "" : "synth:purr");
   if (s === "synth:chatter") chatter();
   else if (s === "synth:purr") purr();

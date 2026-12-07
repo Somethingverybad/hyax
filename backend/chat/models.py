@@ -1172,6 +1172,9 @@ class Pet(models.Model):
     sex = models.CharField(max_length=1, default="m", db_default="m")
     # Надетые украшения (ключи manifest.accessories); null — по умолчанию для пола.
     accessories = models.JSONField(null=True, blank=True, default=None)
+    # Свой звук на нажатие: либо звук из паков уведомлений, либо загруженный файл.
+    tap_sound = models.ForeignKey("NotificationSound", null=True, blank=True, on_delete=models.SET_NULL, related_name="pets")
+    custom_tap_sound = models.FileField(upload_to="pet_sounds/", null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
 
 
