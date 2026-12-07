@@ -3,6 +3,7 @@
 .cc-layout{display:grid;grid-template-columns:minmax(260px,340px) minmax(0,1fr);gap:22px;align-items:start}
 .cc-preview-column{position:sticky;top:18px;text-align:center}
 .cc-stage{min-height:450px;display:grid;place-items:center;perspective:900px;overflow:visible;padding:22px}
+#ccPreview{width:min(100%,290px)}
 .cc-editor{min-width:0}
 .cc-editor-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;font-size:18px}
 .cc-pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
