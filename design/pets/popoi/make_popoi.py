@@ -412,14 +412,15 @@ def pose_sulk():
 
 
 def pose_dizzy():
-    """Фирменный прикол на встряску телефона: огромная зубастая пасть (правый нижний угол развёртки)."""
-    n = 36
+    """Фирменный прикол на встряску телефона: активно кусается огромной зубастой пастью."""
+    n = 30
     shake_p = loop(n, (0, [100, BASE]), (0.125, [96.5, BASE - 2.5]), (0.25, [103.5, BASE]),
                    (0.375, [97, BASE - 1.5]), (0.5, [103, BASE - 2.5]),
                    (0.625, [97.5, BASE]), (0.75, [102.5, BASE - 1.5]), (1, [100, BASE]))
     shake_r = loop(n, (0, -2.5), (0.25, 2.5), (0.5, -2.5), (0.75, 2.5), (1, -2.5))
+    body_s = loop(n, (0, [98, 103]), (0.25, [103, 97]), (0.5, [98, 103]), (0.75, [103, 97]), (1, [98, 103]))
 
-    # 8 верхних и 8 нижних острых клыков разной длины по дуге огромной пасти
+    # 7 верхних и 7 нижних острых клыков по дуге пасти
     upper_fangs = [
         (56, 118, 63, 138, 69, 113),
         (69, 113, 75, 137, 81, 108),
@@ -438,18 +439,21 @@ def pose_dizzy():
         (119, 184, 125, 155, 131, 179),
         (131, 179, 137, 154, 144, 174),
     ]
-    teeth_shapes = [
-        sh(poly([(x1, y1), (x2, y2), (x3, y3)], closed=True))
-        for (x1, y1, x2, y2, x3, y3) in upper_fangs + lower_fangs
-    ]
+    upper_shapes = [sh(poly([(x1, y1), (x2, y2), (x3, y3)], closed=True)) for (x1, y1, x2, y2, x3, y3) in upper_fangs]
+    lower_shapes = [sh(poly([(x1, y1), (x2, y2), (x3, y3)], closed=True)) for (x1, y1, x2, y2, x3, y3) in lower_fangs]
+
+    chomp_s = loop(n, (0, [104, 106]), (0.25, [108, 24]), (0.5, [104, 106]), (0.75, [108, 24]), (1, [104, 106]))
+    up_p = loop(n, (0, [0, 0]), (0.25, [0, 5]), (0.5, [0, 0]), (0.75, [0, 5]), (1, [0, 0]))
+    lo_p = loop(n, (0, [0, 0]), (0.25, [0, -5]), (0.5, [0, 0]), (0.75, [0, -5]), (1, [0, 0]))
 
     maw = stack("maw", [
         gr("maw-bg", [el(100, 146, 100, 96)], fl=MAW_BG),
         gr("uvula", [el(100, 132, 13, 18)], fl=MAW_UVULA),
         gr("maw-tongue", [el(100, 170, 52, 34)], fl=MAW_TONGUE),
-        gr("fangs", teeth_shapes, fl=FANG, stc=INK, sw=1.7),
+        gr("fangs-up", upper_shapes, fl=FANG, stc=INK, sw=1.7, t=tr(p=up_p)),
+        gr("fangs-lo", lower_shapes, fl=FANG, stc=INK, sw=1.7, t=tr(p=lo_p)),
         gr("maw-rim", [el(100, 146, 100, 96)], stc=INK, sw=3.2),
-    ])
+    ], t=pivot(100, 146, s=chomp_s))
 
     top_eyes = stack("eyes", eyes("intense", ey=84, ex=(72, 128)))
     speed_lines = gr("speed", [
@@ -461,9 +465,9 @@ def pose_dizzy():
         sh(poly([(176, 170), (190, 180)])),
         sh(poly([(56, 58), (44, 44)])),
         sh(poly([(144, 58), (156, 44)])),
-    ], stc=INK, sw=2.2, t=tr(o=loop(n, (0, 95), (0.5, 45), (1, 95))))
+    ], stc=INK, sw=2.2, t=tr(o=loop(n, (0, 40), (0.25, 100), (0.5, 40), (0.75, 100), (1, 40))))
 
-    fig = stack("popoi", [*puff_shell(wisp_mode=False), top_eyes, maw], t=pivot(100, BASE, r=shake_r, p=shake_p))
+    fig = stack("popoi", [*puff_shell(wisp_mode=False), top_eyes, maw], t=pivot(100, BASE, r=shake_r, s=body_s, p=shake_p))
     return doc("popoi-dizzy", n, [fig, speed_lines])
 
 
@@ -486,7 +490,7 @@ POSES = {
 MANIFEST = {
     "format": 2,
     "species": "popoi",
-    "rev": 1,
+    "rev": 2,
     "limited": {"edition": 100},
     "name": {"ru": "Попои", "en": "Popoi", "ko": "포포이"},
     "defaultName": {"ru": "Попои", "en": "Popoi", "ko": "포포이"},
