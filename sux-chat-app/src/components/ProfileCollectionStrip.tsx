@@ -14,17 +14,21 @@ export default function ProfileCollectionStrip({ profileId, onOpen }: { profileI
   }, [profileId]);
   if (!cards?.length) return null;
   return (
-    <button type="button" onClick={onOpen} className="w-full rounded-lg bg-surface-4 p-3 text-left active:opacity-90">
-      <div className="flex items-center justify-between mb-2">
+    <article className="relative w-full rounded-lg bg-surface-4 p-3.5 text-left transition-opacity active:opacity-90 focus-within:ring-2 focus-within:ring-primary/50">
+      <button
+        type="button"
+        onClick={onOpen}
+        className="w-full flex items-center justify-between mb-2.5 text-left outline-none after:content-[''] after:absolute after:inset-0"
+      >
         <span className="text-small font-semibold">{t("Коллекция")} · {cards.length}</span>
         <ChevronRight className="w-4 h-4 text-subtle" />
-      </div>
+      </button>
       <div className="grid grid-cols-4 gap-2">
         {cards.slice(0, 4).map((c) => (
           <img key={c.id} src={mediaUrl(c.series.artwork_url)} alt={c.series.title} draggable={false}
-            className="w-full aspect-[5/7] object-cover rounded-md border border-border" />
+            className="w-full aspect-[5/7] object-cover rounded-[10px] border border-white/15" />
         ))}
       </div>
-    </button>
+    </article>
   );
 }
