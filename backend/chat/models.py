@@ -216,6 +216,7 @@ class Story(models.Model):
     caption = models.CharField(max_length=2048, blank=True, default="")
     # NULL оставляет аудиторию открытой для всех подходящих собеседников.
     audience = models.JSONField(null=True, blank=True, default=None)
+    mentions = models.JSONField(default=list, blank=True)
 
     class Meta:
         ordering = ["author_id", "created_at"]

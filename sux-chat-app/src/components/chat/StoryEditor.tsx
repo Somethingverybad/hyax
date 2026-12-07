@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronDown, ChevronRight, Loader2, Maximize, Minimize, Pause, Pencil, Play, Scissors, Sticker, Trash2, Type, Undo2, Volume2, VolumeX, X, type LucideIcon } from "lucide-react";
-import type { StoryChannel, StoryEdits } from "@/api/client";
+import { AtSign, Check, ChevronDown, ChevronRight, Loader2, Maximize, Minimize, Pause, Pencil, Play, Scissors, Sticker, Trash2, Type, Undo2, Volume2, VolumeX, X, type LucideIcon } from "lucide-react";
+import { api, type StoryChannel, type StoryEdits, type StoryMention } from "@/api/client";
 import Identicon from "@/components/Identicon";
 import { COLORS, type Pt, type Stroke } from "@/components/PhotoEditor";
 import { t } from "@/lib/i18n";
@@ -20,7 +20,7 @@ import { MAX_ANIMATED_STICKERS, PHOTO_MOTION_SECONDS, STICKER_FPS, type StorySti
  * Внизу, под большим пальцем, — кто увидит и срок (шторка настроек) и
  * кнопка «Опубликовать».
  */
-type Tool = "text" | "draw" | "sticker" | "trim" | "caption" | "settings";
+type Tool = "text" | "draw" | "sticker" | "trim" | "caption" | "mentions" | "settings";
 type OverlayGesture = {
   points: Map<number, Pt>;
   current: Overlay;
@@ -100,6 +100,10 @@ export default function StoryEditor({ file, channels, onClose, onPublish, busy, 
   const [preparing, setPreparing] = useState(false);
   const [exportError, setExportError] = useState(false);
   const [caption, setCaption] = useState("");
+  const [mentions, setMentions] = useState<StoryMention[]>([]);
+  const [mentionQuery, setMentionQuery] = useState("");
+  const [mentionPool, setMentionPool] = useState<{ id: string; username: string; avatar_url: string | null }[]>([]);
+  const [mentionLoading, setMentionLoading] = useState(false);
   const [hours, setHours] = useState<typeof HOURS[number]>(24);
   const [audience, setAudience] = useState<string[] | null>(null);
   const [audienceOpen, setAudienceOpen] = useState(false);
@@ -156,6 +160,29 @@ export default function StoryEditor({ file, channels, onClose, onPublish, busy, 
   useEffect(() => () => window.clearTimeout(hintTimer.current), []);
 
   // Нижняя панель — ровно по ширине кадра (на компьютере кадр уже экрана).
+  useEffect(() => {
+    if (tool !== "mentions") return;
+    let off = false;
+    const q = mentionQuery.trim();
+    const timer = window.setTimeout(async () => {
+      setMentionLoading(true);
+      try {
+        if (q) {
+          const found = await api.searchUsers(q);
+          if (!off) setMentionPool(found.map((u) => ({ id: u.id, username: u.username, avatar_url: u.avatar_url ?? null })));
+        } else {
+          const contacts = await api.getStoryContacts();
+          if (!off) setMentionPool(contacts);
+        }
+      } catch {
+        if (!off) setMentionPool([]);
+      } finally {
+        if (!off) setMentionLoading(false);
+      }
+    }, q ? 220 : 0);
+    return () => { off = true; window.clearTimeout(timer); };
+  }, [tool, mentionQuery]);
+
   useLayoutEffect(() => {
     const target = stage.current;
     if (!target || typeof ResizeObserver === "undefined") return;
@@ -414,6 +441,7 @@ export default function StoryEditor({ file, channels, onClose, onPublish, busy, 
         hours,
         audience: channelId ? null : audience,
         channel_id: channelId,
+        mentions: mentions.length ? mentions : undefined,
       });
     } catch {
       setExportError(true);
@@ -426,6 +454,7 @@ export default function StoryEditor({ file, channels, onClose, onPublish, busy, 
     { id: "text", title: "Текст", Icon: Type, onClick: () => openTool("text") },
     { id: "sticker", title: "Стикеры", Icon: Sticker, onClick: () => openTool("sticker") },
     { id: "draw", title: "Кисть", Icon: Pencil, onClick: () => openTool("draw") },
+    { id: "mentions", title: "Отметить", Icon: AtSign, pressed: tool === "mentions" || mentions.length > 0, onClick: () => openTool("mentions") },
     { id: "frame", title: frame === "fit" ? "Заполнить кадр" : "Вписать целиком", label: "Кадр", Icon: frame === "fit" ? Maximize : Minimize, onClick: toggleFrame },
   ];
   if (isVideo && duration >= 0.5) tools.push({ id: "trim", title: "Обрезать видео", label: "Обрезка", Icon: Scissors, onClick: () => openTool("trim") });
@@ -576,6 +605,22 @@ export default function StoryEditor({ file, channels, onClose, onPublish, busy, 
             {playbackError && !mediaError && <p role="status" className="rounded-2xl bg-black/55 px-3 py-2 text-center text-[13px] backdrop-blur-md">
               {t("Не удалось воспроизвести видео. Нажмите «Воспроизвести» ещё раз.")}
             </p>}
+            {mentions.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {mentions.map((m) => (
+                  <button
+                    key={m.user_id}
+                    type="button"
+                    disabled={locked}
+                    onClick={() => setMentions((prev) => prev.filter((x) => x.user_id !== m.user_id))}
+                    className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-black/50 px-2.5 py-1 text-xs font-medium text-white backdrop-blur-md"
+                  >
+                    @{m.username}
+                    <X size={12} />
+                  </button>
+                ))}
+              </div>
+            )}
             {caption.trim()
               ? <button type="button" disabled={locked} aria-label={t("Изменить подпись")} onClick={() => openTool("caption")}
                   className="max-h-28 overflow-hidden whitespace-pre-wrap break-words rounded-2xl bg-black/60 px-4 py-3 text-left text-sm backdrop-blur-md">
@@ -670,6 +715,65 @@ export default function StoryEditor({ file, channels, onClose, onPublish, busy, 
           {caption.length > 1800 && <span className="text-right text-xs tabular-nums text-white/50">{caption.length} / 2048</span>}
         </div>
       </form>}
+
+      {tool === "mentions" && <Sheet title={t("Отметить людей")} label={t("Отметить людей")} onClose={() => setTool(undefined)}>
+        <div className="px-4 pb-2">
+          <input
+            value={mentionQuery}
+            onChange={(e) => setMentionQuery(e.target.value)}
+            placeholder={t("Поиск по нику…")}
+            className="w-full rounded-xl bg-white/10 px-3.5 py-2.5 text-sm text-white placeholder:text-white/45 outline-none focus:bg-white/[0.14]"
+          />
+          {mentions.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {mentions.map((m) => (
+                <button
+                  key={m.user_id}
+                  type="button"
+                  onClick={() => setMentions((prev) => prev.filter((x) => x.user_id !== m.user_id))}
+                  className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-black"
+                >
+                  @{m.username}
+                  <X size={12} />
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3">
+          {mentionLoading ? (
+            <Loader2 className="mx-auto my-4 animate-spin text-white/60" />
+          ) : mentionPool.length === 0 ? (
+            <p className="py-4 text-center text-sm text-white/60">{t("Никого не найдено")}</p>
+          ) : (
+            mentionPool.map((u) => {
+              const selected = mentions.some((m) => m.user_id === u.id);
+              return (
+                <button
+                  key={u.id}
+                  type="button"
+                  onClick={() => {
+                    setMentions((prev) =>
+                      prev.some((m) => m.user_id === u.id)
+                        ? prev.filter((m) => m.user_id !== u.id)
+                        : prev.length >= 20
+                          ? prev
+                          : [...prev, { user_id: u.id, username: u.username }],
+                    );
+                  }}
+                  className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2 text-left active:bg-white/10"
+                >
+                  <Identicon id={u.id} avatarUrl={u.avatar_url} className="size-8 shrink-0" />
+                  <span className="min-w-0 flex-1 truncate text-sm font-medium">@{u.username}</span>
+                  <span className={`grid size-5 shrink-0 place-items-center rounded-full border ${selected ? "border-white bg-white text-black" : "border-white/35"}`}>
+                    {selected && <Check size={12} strokeWidth={3} />}
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </Sheet>}
 
       {tool === "sticker" && <Sheet label={t("Стикеры")} onClose={() => setTool(undefined)}>
         <div className="mx-4 mb-3 mt-2 flex shrink-0 rounded-full bg-white/10 p-1" role="tablist">

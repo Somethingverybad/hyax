@@ -1342,6 +1342,8 @@ async function uploadWithProgress(
 }
 
 
+export type StoryMention = { user_id: string; username: string };
+
 export interface StoryInfo {
   id: string;
   author_id: string;
@@ -1360,6 +1362,7 @@ export interface StoryInfo {
   seen?: boolean;
   restricted_audience?: boolean;
   audience?: string[] | null;
+  mentions?: StoryMention[];
 }
 
 export interface StoryCommentInfo {
@@ -1387,12 +1390,13 @@ export type StoryEdits = {
   hours?: 6 | 12 | 24 | 48;
   audience?: string[] | null;
   channel_id?: string | null;
+  mentions?: StoryMention[];
 };
 
 export type StoryChannel = { id: string; name: string; avatar_url: string | null; my_role: string | null; tg_username?: string | null };
 
 export type StoryContact = { id: string; username: string; avatar_url: string | null };
-export type StoryViews = { count: number; viewers: (StoryContact & { viewed_at: string })[] };
+export type StoryViews = { count: number; viewers: (StoryContact & { viewed_at: string; liked?: boolean })[] };
 
 export type PremiumPlan = { periodicity: string; months: number; rub: number; badge: string };
 export type PremiumPlans = { enabled: boolean; currencies: string[]; plans: PremiumPlan[]; direct_url: string };
@@ -1438,6 +1442,7 @@ export const api = {
     if (edits?.hours) data.append("hours", String(edits.hours));
     if (edits?.audience) data.append("audience", JSON.stringify(edits.audience));
     if (edits?.channel_id) data.append("channel_id", edits.channel_id);
+    if (edits?.mentions?.length) data.append("mentions", JSON.stringify(edits.mentions));
     if (edits?.trim) {
       data.append("start", String(edits.trim.start));
       data.append("end", String(edits.trim.end));

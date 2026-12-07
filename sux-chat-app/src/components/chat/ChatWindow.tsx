@@ -111,6 +111,8 @@ import StickerView from "@/components/chat/StickerView";
 
 /** Сторона крупного эмодзи-сообщения: одно — 96 px, два — 72, три — 60. */
 const BIG_EMOJI_PX = [96, 72, 60];
+/** Уже проигранные звуки/аудио-стикеры, чтобы не повторялись при повторном входе в чат. */
+const playedSoundMsgIds = new Set<string>();
 
 /** Телефон/планшет: экранная клавиатура, Enter вставляет перенос строки. */
 const isTouchDevice = () =>
@@ -2198,10 +2200,20 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     // До первой синхронизации молчим: то, что пришло, пока чат был закрыт, —
     // не «прямо сейчас».
     const withSound = primedRef.current
-      ? newMessages.find(m => m.sender?.id !== userId && m.sound?.url && !m.silent)
+      ? newMessages.find(
+          (m) =>
+            m.sender?.id !== userId &&
+            m.sound?.url &&
+            !m.silent &&
+            !playedSoundMsgIds.has(m.id) &&
+            Date.now() - ts(m) < 30_000,
+        )
       : null;
     // Окно не в фокусе — звук сыграет уведомление (Chat.tsx), второй не нужен.
-    if (withSound?.sound?.url && activeRef.current && appOnScreen()) void playSfx(mediaUrl(withSound.sound.url), { volume: 0.6 });
+    if (withSound?.sound?.url && activeRef.current && appOnScreen()) {
+      playedSoundMsgIds.add(withSound.id);
+      void playSfx(mediaUrl(withSound.sound.url), { volume: 0.6 });
+    }
 
     const incoming = newMessages.filter(m => m.sender?.id !== userId);
     if (primedRef.current && incoming.length) setFreshIds(new Set(incoming.map(m => m.id)));

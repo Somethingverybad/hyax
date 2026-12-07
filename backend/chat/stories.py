@@ -102,7 +102,31 @@ def payload(story, owner=False):
             "liked_by_me": getattr(story, "liked_by_me", False),
             "caption": story.caption, "seen": owner or getattr(story, "seen", False),
             "restricted_audience": story.audience is not None,
+            "mentions": story.mentions or [],
             **({"audience": story.audience} if owner else {})}
+
+
+def parse_mentions(value):
+    if value is None or value == "":
+        return []
+    if isinstance(value, str):
+        value = json.loads(value)
+    if not isinstance(value, list) or len(value) > 20:
+        raise ValueError("Можно отметить не более 20 человек")
+    ids = []
+    seen_ids = set()
+    for item in value:
+        raw_id = item.get("user_id") if isinstance(item, dict) else item
+        if not isinstance(raw_id, str):
+            raise ValueError("Некорректное упоминание")
+        uid = str(uuid.UUID(raw_id))
+        if uid not in seen_ids:
+            seen_ids.add(uid)
+            ids.append(uid)
+    if not ids:
+        return []
+    by_id = {str(p.id): p for p in Profile.objects.filter(id__in=ids)}
+    return [{"user_id": uid, "username": by_id[uid].username} for uid in ids if uid in by_id]
 
 
 def parse_caption(value):
@@ -172,6 +196,7 @@ class StoriesView(APIView):
         try:
             caption = parse_caption(request.data.get("caption", ""))
             audience = None if channel else parse_audience(request.data.get("audience"), profile)
+            mentions = parse_mentions(request.data.get("mentions"))
             hours = str(request.data.get("hours", "24"))
             if hours not in ("6", "12", "24", "48"):
                 raise ValueError("Выберите срок 6, 12, 24 или 48 часов")
@@ -277,7 +302,7 @@ class StoriesView(APIView):
                 if os.path.exists(temporary):
                     os.remove(temporary)
         story = Story.objects.create(author=profile, channel=channel, media_url=f"{settings.MEDIA_URL}{rel}", kind=kind,
-                                     caption=caption, audience=audience,
+                                     caption=caption, audience=audience, mentions=mentions,
                                      expires_at=timezone.now() + timedelta(hours=int(hours)))
         return Response(payload(story, owner=True), status=201)
 
@@ -347,9 +372,10 @@ class StoryViewsView(APIView):
         if not story or not can_manage_story(story, profile):
             return Response(status=404)
         rows = story.views.select_related("viewer").order_by("-viewed_at")
+        liked_ids = set(story.likes.values_list("user_id", flat=True))
         return Response({"count": rows.count(), "viewers": [
             {"id": str(row.viewer_id), "username": row.viewer.username, "avatar_url": row.viewer.avatar_url,
-             "viewed_at": row.viewed_at.isoformat()}
+             "viewed_at": row.viewed_at.isoformat(), "liked": row.viewer_id in liked_ids}
             for row in rows[:200]
         ]})
 

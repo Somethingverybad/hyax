@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useNavigate } from "react-router-dom";
 import { Eye, Heart, Loader2, MessageCircle, Pencil, Send, Trash2, Users, Volume2, VolumeX, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, mediaUrl, type StoryCommentInfo, type StoryInfo, type StoryViews } from "@/api/client";
@@ -22,6 +23,7 @@ type Props = {
 
 /** Полноэкранный просмотр: зоны жестов находятся под всеми кнопками и шторками. */
 export default function StoryViewer({ stories, index, userId, onIndex, onClose, onDelete, onStoryChange }: Props) {
+  const navigate = useNavigate();
   const story = stories[index];
   const videoRef = useRef<HTMLVideoElement>(null);
   const progressRef = useRef(0);
@@ -351,6 +353,24 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
       </div>}
 
       <footer className="absolute inset-x-0 bottom-0 z-20 px-5 pt-12 pb-[max(18px,env(safe-area-inset-bottom))] bg-gradient-to-t from-black/80 to-transparent">
+        {!!story.mentions?.length && (
+          <div className="mb-2.5 flex flex-wrap gap-1.5">
+            {story.mentions.map((m) => (
+              <button
+                key={m.user_id}
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onClose();
+                  navigate(`/u/${encodeURIComponent(m.username)}`);
+                }}
+                className="rounded-full border border-white/15 bg-black/45 px-2.5 py-1 text-xs font-medium text-white backdrop-blur-md transition active:scale-95 hover:bg-black/65"
+              >
+                @{m.username}
+              </button>
+            ))}
+          </div>
+        )}
         {story.caption && <p className="mb-3 max-h-[24dvh] overflow-y-auto whitespace-pre-wrap break-words text-sm drop-shadow-sm">{story.caption}</p>}
         <div className="flex items-center justify-end gap-4">
         {(story.can_manage || story.author_id === userId) && <button type="button" onClick={() => void showViews()} aria-label={t("Просмотры")}
@@ -378,6 +398,7 @@ export default function StoryViewer({ stories, index, userId, onIndex, onClose, 
               : views.viewers.map((viewer) => <div key={viewer.id} className="flex min-h-12 items-center gap-3">
                 <Identicon id={viewer.id} avatarUrl={viewer.avatar_url} className="h-8 w-8" />
                 <span className="min-w-0 flex-1 truncate">{viewer.username}</span>
+                {viewer.liked && <Heart size={16} fill="currentColor" className="shrink-0 text-rose-500" aria-label={t("Понравилось")} />}
                 <time className="shrink-0 text-xs text-subtle" dateTime={viewer.viewed_at}>
                   {new Date(viewer.viewed_at).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}
                 </time>
