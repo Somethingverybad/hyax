@@ -154,6 +154,8 @@
       color: $("ccHoloColor").value,
       intensity: clamp(Number($("ccHoloIntensity").value) || 0.7, 0.15, 1)
     };
+    var designPayload = JSON.parse(JSON.stringify(design));
+    if (!hasLayerDesign) designPayload.layers = {};
     return {
       title: $("ccTitle").value.trim(), subtitle: $("ccSubtitle").value.trim(),
       description: $("ccDescription").value.trim(), back_content: $("ccBackContent").value.trim(),
@@ -161,7 +163,7 @@
       back_artwork_ref: backArtworkRef, font_ref: fontRef,
       effect: $("ccEffect").value, rarity: $("ccRarity").value,
       accent: $("ccAccent").value, edition_size: Number($("ccEdition").value),
-      design: JSON.parse(JSON.stringify(design))
+      design: designPayload
     };
   }
 
@@ -228,6 +230,20 @@
     $("ccLayerHide").textContent = found.type === "custom" ? "Удалить" : "Скрыть";
   }
 
+  function cardSerialLabel(card, compact) {
+    var n = card.serial || 1;
+    if (card.edition_size > 0) {
+      return compact ? ("#" + n + " / " + card.edition_size) : ("№" + n + "/" + card.edition_size);
+    }
+    if (card.issue_until) {
+      var dt = new Date(card.issue_until);
+      return compact
+        ? ("#" + n + " · до " + dt.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit", year: "2-digit" }))
+        : ("№" + n + " · до " + dt.toLocaleDateString("ru-RU"));
+    }
+    return compact ? ("#" + n) : ("№" + n);
+  }
+
   function cardMarkup(card) {
     var effect = ["prism","foil","cosmos","frost","none"].indexOf(card.effect) >= 0 ? card.effect : "prism";
     var color = /^#[0-9a-f]{6}$/i.test(card.accent || "") ? card.accent : "#a78bfa";
@@ -248,7 +264,8 @@
         ';--holo-color:' + escapeHtml(d.holo.color) + ';--holo-opacity:' + d.holo.intensity + '"></div>'
       : (card.holo_watermark ? '<div class="cc-card__holo-wyx"></div>' : '');
 
-    var serialStr = (card.serial ? "#" + card.serial + " / " : "#1 / ") + escapeHtml(card.edition_size || 25);
+    var serialStr = cardSerialLabel(card, true);
+    var serialBack = cardSerialLabel(card, false);
     var recipName = ($("ccRecipient").value.trim().replace(/^@/, "") || "username");
 
     var frontLayers = "";
@@ -286,10 +303,10 @@
       '" style="' + cardStyle + '" role="button" tabindex="0" aria-label="Карточка ' + title + '">' +
       '<div class="cc-card__rotor"><div class="cc-card__face cc-card__face--front"><div class="cc-card__base"></div>' + image + '<div class="cc-card__foil"></div>' + holoEl + '<div class="cc-card__shade"></div>' +
       '<div class="cc-card__glint"></div>' + frontLayers + '</div>' +
-      '<div class="cc-card__face cc-card__face--back">' + backImg + '<div class="cc-card__back-top"><b>WYX</b><span>№' + escapeHtml(card.serial || "—") + '/' + escapeHtml(card.edition_size || 25) +
+      '<div class="cc-card__face cc-card__face--back">' + backImg + '<div class="cc-card__back-top"><b>WYX</b><span>' + escapeHtml(serialBack) +
       '</span></div><div class="cc-card__back-body"><h2>' + title + '</h2><div class="cc-card__markdown">' + backMarkup(card.back_content || card.description || "Коллекционная карточка WYX") +
       '</div>' + (card.note ? '<div class="cc-card__note"><span>За что выдано</span><p>' + escapeHtml(card.note) + '</p></div>' : '') +
-      '</div><div class="cc-card__back-bottom">' + rarity + '</div>' + backCustomLayers + '</div></div></div>';
+      '</div><div class="cc-card__back-bottom">' + (card.creator ? '@' + escapeHtml(card.creator) : 'WYX') + ' · ' + rarity + '</div>' + backCustomLayers + '</div></div></div>';
   }
 
   function bindCardDrag(cardEl) {
@@ -342,6 +359,10 @@
   function renderPreview() {
     var data = formData(); data.artwork_url = artworkUrl;
     data.serial = selected && selected.issued_count ? selected.issued_count : null;
+    data.holo_watermark = selected ? !!selected.holo_watermark : false;
+    data.issue_until = selected ? selected.issue_until : null;
+    data.creator = selected ? selected.creator : null;
+    if (selected && selected.edition_size === 0) data.edition_size = 0;
     $("ccHoloTextWrap").style.display = data.design.holo.pattern === "text" ? "" : "none";
     $("ccHoloExtra").style.display = data.design.holo.pattern === "none" ? "none" : "";
     $("ccHoloIntWrap").style.display = data.design.holo.pattern === "none" ? "none" : "";
@@ -400,7 +421,7 @@
     if (previewObjectUrl) { URL.revokeObjectURL(previewObjectUrl); previewObjectUrl = ""; }
     if (backPreviewObjectUrl) { URL.revokeObjectURL(backPreviewObjectUrl); backPreviewObjectUrl = ""; }
     design = mergeDesign(item && item.design);
-    hasLayerDesign = !!(item && item.design && item.design.layers && Object.keys(item.design.layers).length);
+    hasLayerDesign = !item || !!(item.design && item.design.layers && Object.keys(item.design.layers).length);
     activeLayerKey = null;
     $("ccTitle").value = item ? item.title : "";
     $("ccSubtitle").value = item ? item.subtitle : "";
@@ -410,7 +431,7 @@
     $("ccEffect").value = item ? item.effect : "prism";
     $("ccRarity").value = item ? item.rarity : "rare";
     $("ccAccent").value = item ? item.accent : "#a78bfa";
-    $("ccEdition").value = item ? (item.edition_size || 25) : 25;
+    $("ccEdition").value = item ? item.edition_size : 25;
     $("ccFont").value = design.font;
     syncVisBoxes();
     $("ccHoloPattern").value = design.holo.pattern;
@@ -535,14 +556,16 @@
     ["ccTitle","ccSubtitle","ccDescription","ccBackContent","ccNote","ccEffect","ccRarity","ccAccent","ccEdition",
       "ccFont","ccVisBadge","ccVisTitle","ccVisSubtitle","ccVisSerial","ccShowRecipient","ccHideShade","ccFullBleed","ccFitContain",
       "ccHoloPattern","ccHoloText","ccHoloColor","ccHoloIntensity","ccRecipient"].forEach(function (id) {
-      $(id).addEventListener("input", renderPreview);
-      $(id).addEventListener("change", renderPreview);
+      var enableLayers = ["ccVisBadge","ccVisTitle","ccVisSubtitle","ccVisSerial","ccShowRecipient"].indexOf(id) >= 0;
+      var onEdit = function () { if (enableLayers) hasLayerDesign = true; renderPreview(); };
+      $(id).addEventListener("input", onEdit);
+      $(id).addEventListener("change", onEdit);
     });
     $("ccDragMode").addEventListener("click", function () {
       dragMode = !dragMode;
       this.classList.toggle("on", dragMode);
       this.textContent = dragMode ? "Готово (3D-просмотр)" : "Перетаскивать слои";
-      if (dragMode) { target = {x:0,y:0}; smooth = {x:0,y:0}; }
+      if (dragMode) { hasLayerDesign = true; target = {x:0,y:0}; smooth = {x:0,y:0}; }
       renderPreview();
     });
     $("ccFlipBtn").addEventListener("click", function () {
@@ -551,6 +574,7 @@
       if (card) card.classList.toggle("is-flipped", flipped);
     });
     $("ccResetPos").addEventListener("click", function () {
+      hasLayerDesign = true;
       design.layers = defaultDesign().layers;
       syncVisBoxes();
       activeLayerKey = null;

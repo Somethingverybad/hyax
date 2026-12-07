@@ -198,16 +198,17 @@ def clean_series(raw, creator, existing=None):
         edition_size = int(raw.get('edition_size', 25))
     except (TypeError, ValueError):
         return None, 'Укажите тираж числом'
-    if not 1 <= edition_size <= 1000 or (existing and edition_size < existing.issued_count):
+    allow_zero = bool(existing and existing.edition_size == 0 and edition_size == 0)
+    if (not allow_zero and not 1 <= edition_size <= 1000) or (existing and edition_size and edition_size < existing.issued_count):
         return None, 'Тираж: от 1 до 1000 и не меньше уже выданного'
     ref = str(raw.get('artwork_ref') or '').strip()
-    if not _valid_artwork_ref(ref, creator):
+    if not ((existing and ref == existing.artwork_ref) or _valid_artwork_ref(ref, creator)):
         return None, 'Загрузите изображение карточки'
     back_ref = str(raw.get('back_artwork_ref') or '').strip()
-    if back_ref and not _valid_artwork_ref(back_ref, creator):
+    if back_ref and not ((existing and back_ref == existing.back_artwork_ref) or _valid_artwork_ref(back_ref, creator)):
         return None, 'Некорректное изображение оборотной стороны'
     font_ref = str(raw.get('font_ref') or '').strip()
-    if font_ref and not _valid_font_ref(font_ref, creator):
+    if font_ref and not ((existing and font_ref == existing.font_ref) or _valid_font_ref(font_ref, creator)):
         return None, 'Некорректный файл шрифта'
     return {
         'title': title, 'subtitle': str(raw.get('subtitle') or '').strip()[:100],
@@ -347,7 +348,7 @@ class SeriesDetailView(APIView):
         series = self._mine(request, pk)
         if not series:
             return Response({'error': 'Карточка не найдена'}, status=404)
-        return Response(series_data(series))
+        return Response(series_data(series, request.user.profile))
 
     def patch(self, request, pk):
         series = self._mine(request, pk)
@@ -361,7 +362,7 @@ class SeriesDetailView(APIView):
         for key, value in data.items():
             setattr(series, key, value)
         series.save(update_fields=list(data))
-        return Response(series_data(series))
+        return Response(series_data(series, request.user.profile))
 
     def delete(self, request, pk):
         series = self._mine(request, pk)
