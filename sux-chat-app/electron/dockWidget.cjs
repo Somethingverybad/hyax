@@ -94,19 +94,19 @@ function html() {
       box-shadow:6px 0 18px rgba(0,0,0,.35);
     }
     .bg-img{
-      position:absolute;inset:-18px;
+      position:absolute;inset:-14px;
       background-position:right center;background-size:cover;
-      filter:blur(18px) saturate(140%);
+      filter:blur(14px) saturate(140%);
       opacity:0;transition:opacity 240ms ease;
       pointer-events:none;z-index:0;
     }
     .bg-tint{
       position:absolute;inset:0;
-      background:rgba(10,10,12,.42);
+      background:rgba(10,10,12,.3);
       opacity:0;transition:opacity 240ms ease;
       pointer-events:none;z-index:0;
     }
-    body.light .bg-tint{background:rgba(244,244,246,.56)}
+    body.light .bg-tint{background:rgba(244,244,246,.42)}
     .ear.has-wp .bg-img,.ear.has-wp .bg-tint{opacity:1}
     body.light .ear{
       background:#f4f4f6;color:rgba(20,20,24,.78);
@@ -264,7 +264,7 @@ function ensureWindow(main) {
     show: false,
     hasShadow: false,
     backgroundColor: '#00000000',
-    webPreferences: { nodeIntegration: true, contextIsolation: false, backgroundThrottling: false },
+    webPreferences: { nodeIntegration: true, contextIsolation: false, webSecurity: false, backgroundThrottling: false },
   });
   win.on('closed', () => {
     win = null;
@@ -321,7 +321,7 @@ function reposition(forceNotify = false) {
   if (!w.webContents.isLoading()) {
     w.webContents.send('state', state);
     if (!w.isVisible()) w.showInactive();
-    sendAttached(true, !!forceNotify);
+    sendAttached(true, true);
   }
 }
 

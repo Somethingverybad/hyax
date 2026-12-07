@@ -439,7 +439,7 @@ const ChatRowBgCard = () => {
 
   useEffect(() => {
     let off = false;
-    api.getCurrentProfile().then((p) => {
+    api.getCurrentUser().then((p) => {
       if (off) return;
       setMe(p);
       setBg(p.chat_row_bg || "");
