@@ -425,15 +425,17 @@
     var fixed = !!(item && item.issued_count);
     ["ccTitle","ccSubtitle","ccDescription","ccBackContent","ccEffect","ccRarity","ccAccent","ccEdition","ccArtwork","ccBackArtwork",
       "ccFont","ccCustomFont","ccVisBadge","ccVisTitle","ccVisSubtitle","ccVisSerial","ccShowRecipient","ccHideShade","ccFullBleed","ccFitContain",
-      "ccHoloPattern","ccHoloText","ccHoloColor","ccHoloIntensity","ccAddText"].forEach(function (id) {
+      "ccHoloPattern","ccHoloText","ccHoloColor","ccHoloIntensity","ccAddText","ccSave","ccDelete"].forEach(function (id) {
       $(id).disabled = fixed;
     });
     $("ccBackArtClear").disabled = fixed;
     $("ccFontClear").disabled = fixed;
     $("ccEditorTitle").textContent = item ? (fixed ? "Серия выпущена" : "Редактировать серию") : "Новая серия";
-    $("ccSave").hidden = fixed;
+    $("ccSave").hidden = false;
     $("ccSave").textContent = item ? "Сохранить" : "Создать серию";
-    $("ccDelete").hidden = !item || fixed;
+    $("ccSave").title = fixed ? "После первой выдачи серия не меняется" : "Сохранить изменения";
+    $("ccDelete").hidden = !item;
+    $("ccDelete").title = fixed ? "Выданную серию нельзя удалить" : "Удалить серию";
     $("ccIssueBox").hidden = !item;
     $("ccIssueInfo").textContent = item ? "Выдано " + item.issued_count + (item.edition_size ? " из " + item.edition_size : "") + ". Каждый экземпляр получает свой номер." : "";
     $("ccIssue").disabled = !!(item && item.edition_size && item.issued_count >= item.edition_size);
