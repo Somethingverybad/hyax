@@ -307,7 +307,10 @@ class MySeriesView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        rows = CollectibleSeries.objects.filter(creator=request.user.profile).select_related('creator')[:100]
+        rows = CollectibleSeries.objects.all().select_related('creator')
+        if not is_admin_profile(request.user.profile):
+            rows = rows.filter(creator=request.user.profile)
+        rows = rows[:100]
         return Response({'series': [series_data(s, request.user.profile) for s in rows]})
 
     def post(self, request):
