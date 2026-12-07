@@ -3,7 +3,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("chat", "0159_collectible_auto_until"),
+        ("chat", "0161_collectible_font"),
     ]
 
     operations = [
