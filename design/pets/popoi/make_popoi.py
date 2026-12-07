@@ -29,12 +29,11 @@ PALETTE = {
     "blush": "#FFB0BC",   # румянец
     "mouth": "#262B3B",   # линии рта, ресниц и бровей
     "tongue": "#F26E82",  # розовый язычок / открытый ротик
-    "paw": "#FEFEFF",     # лапки (перекрашиваются вместе с шерстью)
 }
 
-INK, FUR, FUR_SH, FUR_HI, EYE, EYE_LO, GLINT, BLUSH, MOUTH, TONGUE, PAW = (
+INK, FUR, FUR_SH, FUR_HI, EYE, EYE_LO, GLINT, BLUSH, MOUTH, TONGUE = (
     rgb(PALETTE[k]) for k in (
-        "ink", "fur", "fur_sh", "fur_hi", "eye", "eye_lo", "glint", "blush", "mouth", "tongue", "paw"
+        "ink", "fur", "fur_sh", "fur_hi", "eye", "eye_lo", "glint", "blush", "mouth", "tongue"
     )
 )
 
@@ -241,16 +240,6 @@ def face(eye_kind="open", mouth_kind="w_tongue", ey=126, my=149, cx=100, ex=(71,
     ]
 
 
-def paw(x, y, w=20, h=13):
-    return stack("paw", [
-        gr("paw-base", [el(x, y, w, h)], fl=PAW, stc=INK, sw=2.4),
-        gr("paw-toes", [
-            sh(poly([(x - w * 0.16, y + h * 0.1), (x - w * 0.16, y + h * 0.45)])),
-            sh(poly([(x + w * 0.16, y + h * 0.1), (x + w * 0.16, y + h * 0.45)])),
-        ], stc=INK, sw=1.5),
-    ])
-
-
 def popoi_front(n, eye_kind="open", mouth_kind="w_tongue", blink=None, spin=None, blush=1.0,
                 scale_t=None, pos_t=None, rot_t=None, extra_face=(), extra_top=()):
     body = puff_shell()
@@ -299,18 +288,17 @@ def pose_walk():
 
 
 def pose_lie():
-    """Сплющенный на краю пузыря с лапками (левый нижний угол развёртки)."""
+    """Сплющенный на краю пузыря (без лапок)."""
     n = 90
     body = puff_shell(FLAT_BODY, FLAT_SHADOW, hi_pts=None, wisp_mode=False, sharp=FLAT_SHARP)
     tuft = gr("tuft-lie", [sh(smooth([(92, 137), (100, 133), (108, 137)], closed=False, tension=0.35))], stc=INK, sw=1.7)
-    paws = [paw(66, 200, 22, 12), paw(134, 200, 22, 12)]
     f = stack("face", [
         gr("blush", [el(54, 180, 17, 8), el(146, 180, 17, 8)], fl=BLUSH),
         gr("eye-l", [sh(poly([(63, 165), (84, 173)])), sh(poly([(63, 178), (84, 173)]))], stc=EYE, sw=3.2),
         gr("eye-r", [sh(poly([(137, 165), (116, 173)])), sh(poly([(137, 178), (116, 173)]))], stc=EYE, sw=3.2),
         mouth("tiny", my=184, cx=100),
     ])
-    fig = stack("popoi", [*body, tuft, f, *paws], t=pivot(100, BASE, s=breathe(n, 2.0)))
+    fig = stack("popoi", [*body, tuft, f], t=pivot(100, BASE, s=breathe(n, 2.0)))
     return doc("popoi-lie", n, [fig])
 
 
@@ -357,14 +345,13 @@ def pose_scratch():
 
 
 def pose_bury():
-    """Выглядывает из-за верхнего края пузыря с двумя лапками (нижний ряд, 2-й слева)."""
+    """Выглядывает из-за верхнего края пузыря (без лапок)."""
     n = 90
     bob = loop(n, (0, [100, BASE]), (0.5, [100, BASE - 4]), (1, [100, BASE]))
     body = puff_shell(PEEK_BODY, PEEK_SHADOW, hi_pts=None, wisp_mode=False, sharp=PEEK_SHARP)
     tuft = gr("tuft-peek", [sh(smooth([(92, 125), (100, 120), (108, 124)], closed=False, tension=0.35))], stc=INK, sw=1.7)
     f = stack("face", face("open", "tiny", ey=168, my=191, ex=(74, 126), blink=blink_keys(n), blush=0.9))
-    paws = [paw(54, 198, 22, 13), paw(146, 198, 22, 13)]
-    fig = stack("popoi", [*body, tuft, f, *paws], t=pivot(100, BASE, p=bob))
+    fig = stack("popoi", [*body, tuft, f], t=pivot(100, BASE, p=bob))
     return doc("popoi-bury", n, [fig])
 
 
@@ -490,7 +477,7 @@ POSES = {
 MANIFEST = {
     "format": 2,
     "species": "popoi",
-    "rev": 2,
+    "rev": 3,
     "limited": {"edition": 100},
     "name": {"ru": "Попои", "en": "Popoi", "ko": "포포이"},
     "defaultName": {"ru": "Попои", "en": "Popoi", "ko": "포포이"},
@@ -516,15 +503,15 @@ MANIFEST = {
         "white": {"name": {"ru": "Белый", "en": "White", "ko": "화이트"}, "colors": {}},
         "peach": {
             "name": {"ru": "Персиковый", "en": "Peach", "ko": "피치"},
-            "colors": {"fur": "#FFE6D5", "fur_sh": "#F2C6AC", "fur_hi": "#FFF5EE", "paw": "#FFE6D5", "blush": "#FF8FA0"},
+            "colors": {"fur": "#FFE6D5", "fur_sh": "#F2C6AC", "fur_hi": "#FFF5EE", "blush": "#FF8FA0"},
         },
         "mint": {
             "name": {"ru": "Мятный", "en": "Mint", "ko": "민트"},
-            "colors": {"fur": "#D6F5E8", "fur_sh": "#A9DFC8", "fur_hi": "#EEFCF6", "paw": "#D6F5E8", "blush": "#FF9EB0"},
+            "colors": {"fur": "#D6F5E8", "fur_sh": "#A9DFC8", "fur_hi": "#EEFCF6", "blush": "#FF9EB0"},
         },
         "lavender": {
             "name": {"ru": "Лавандовый", "en": "Lavender", "ko": "라벤더"},
-            "colors": {"fur": "#EAE0FF", "fur_sh": "#C9B6F2", "fur_hi": "#F7F3FF", "paw": "#EAE0FF", "blush": "#FF9EC4"},
+            "colors": {"fur": "#EAE0FF", "fur_sh": "#C9B6F2", "fur_hi": "#F7F3FF", "blush": "#FF9EC4"},
         },
         "charcoal": {
             "name": {"ru": "Угольный · золото", "en": "Charcoal · gold", "ko": "차콜 · 골드"},
@@ -533,7 +520,6 @@ MANIFEST = {
                 "fur": "#333746",
                 "fur_sh": "#222531",
                 "fur_hi": "#4A4F63",
-                "paw": "#333746",
                 "eye": "#F4C244",
                 "eye_lo": "#FFE28A",
                 "mouth": "#F4C245",
@@ -547,7 +533,6 @@ MANIFEST = {
                 "fur": "#333746",
                 "fur_sh": "#222531",
                 "fur_hi": "#4A4F63",
-                "paw": "#333746",
                 "eye": "#60A5FA",
                 "eye_lo": "#BFDBFE",
                 "mouth": "#93C5FD",
@@ -561,7 +546,6 @@ MANIFEST = {
                 "fur": "#333746",
                 "fur_sh": "#222531",
                 "fur_hi": "#4A4F63",
-                "paw": "#333746",
                 "eye": "#F43F5E",
                 "eye_lo": "#FDA4AF",
                 "mouth": "#FB7185",
