@@ -10,6 +10,10 @@ interface ElectronAPI {
   onPlayerCmd?: (cb: (cmd: string) => void) => () => void;
   setPlayerWidget?: (on: boolean) => void;
   playerWidgetEnabled?: () => Promise<boolean>;
+  /** Выносная панель навигации справа от окна (electron/dockWidget.cjs). */
+  dockState?: (s: Record<string, unknown>) => void;
+  onDockCmd?: (cb: (cmd: { type: "nav"; to: string } | { type: "player" } | { type: "new" }) => void) => () => void;
+  onDockAttached?: (cb: (attached: boolean) => void) => () => void;
   /** ⌘/Ctrl+Shift+Y — перевести буфер обмена (TranslatorHost); нет в установщиках до 1.1.38. */
   onTranslateClipboard?: (cb: (text: string) => void) => () => void;
   /** Демонстрация экрана (установщики с этой версии): источники для выбора. */

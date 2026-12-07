@@ -1,0 +1,270 @@
+/**
+ * Внешнее «ухо» навигации (прилипшая панель справа от основного окна Electron).
+ *
+ * Когда главное окно не развёрнуто и справа на экране хватает места —
+ * показывается как продолжение правой кромки окна. Иначе прячется, и
+ * рендерер возвращает стандартную панель внутрь окна.
+ */
+const { BrowserWindow, ipcMain, screen } = require('electron');
+
+const W = 62;
+
+const ICONS = {
+  chat: {
+    vb: '0 0 84.5678 60.7775',
+    w: 24,
+    h: 18,
+    paths: '<path d="M35.1865 43.5625H43.5625C56.8625 43.5625 63.5125 36.9125 63.5125 23.6125V21.95C63.5125 16.2202 62.2783 11.7246 59.8098 8.4633C56.5485 4.15444 51.1327 2 43.5625 2H24.0281C9.34271 2 2 8.65 2 21.95C2 30.5396 6.71042 36.774 16.1312 40.6531V56.0693L28.6 43.5625H35.1865ZM59.8098 8.4633C73.1098 8.4633 82.5678 14.7023 82.5678 28.0023V29.6648C82.5678 42.9648 75.9178 49.6148 62.6178 49.6148H47.6553L35.1865 58.7775V43.5625" stroke="currentColor" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/>',
+  },
+  wall: {
+    vb: '0 0 62 62',
+    w: 18,
+    h: 18,
+    paths: '<path d="M12 2H50C56.4 2 60 5.6 60 12V50C60 56.4 56.4 60 50 60H12C5.6 60 2 56.4 2 50V12C2 5.6 5.6 2 12 2Z" stroke="currentColor" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M2 21H60M2 41H60M31 21V41M16.5 2V21M45.5 41V60" stroke="currentColor" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>',
+  },
+  saved: {
+    vb: '0 0 50.0387 64.9339',
+    w: 15,
+    h: 19,
+    paths: '<path d="M11.6263 2H38.4125C44.83 2 48.0387 4.604 48.0387 9.812V58.0426C48.0387 63.4771 45.5275 64.3828 40.5051 60.7598L30.0418 53.2875C26.6935 51.0232 23.3452 51.0232 19.997 53.2875L9.53361 60.7598C4.5112 64.3828 2 63.4771 2 58.0426V9.812C2 4.604 5.20876 2 11.6263 2Z" stroke="currentColor" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>',
+  },
+  music: {
+    vb: '0 0 53.875 65.7607',
+    w: 16,
+    h: 19,
+    paths: '<path d="M31.0937 45.0576C27.3531 41.317 22.3656 38.8232 16.5469 38.8232C8.51284 38.8232 2 44.4051 2 51.292C2 58.1789 8.51284 63.7607 16.5469 63.7607C24.5809 63.7607 31.0937 57.2479 31.0937 49.2139V2.00001C45.6406 4.07814 51.875 10.3125 51.875 20.7031" stroke="currentColor" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>',
+  },
+  profile: {
+    vb: '0 0 66.344 70.5001',
+    w: 18,
+    h: 19,
+    paths: '<path d="M33.1718 35.25C42.3535 35.25 49.7968 27.8067 49.7968 18.625C49.7968 9.44327 42.3535 2 33.1718 2C23.99 2 16.5468 9.44327 16.5468 18.625C16.5468 27.8067 23.99 35.25 33.1718 35.25Z" stroke="currentColor" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M2.00013 68.5C3.38554 53.2604 13.7762 45.6406 33.172 45.6406C52.5678 45.6406 62.9585 53.2604 64.3439 68.5" stroke="currentColor" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>',
+  },
+  settings: {
+    vb: '0 0 24 24',
+    w: 19,
+    h: 19,
+    paths: '<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.75"/>',
+  },
+};
+
+let deps = { getMainWindow: () => null };
+let win = null;
+let state = { visible: false, activePath: '/chat', items: [], light: false, newLabel: 'Новый чат', playerLabel: 'Музыка' };
+let attached = false;
+
+function calcHeight(itemsCount) {
+  const n = Math.max(1, itemsCount || 5);
+  return Math.max(260, Math.min(440, n * 44 + 111));
+}
+
+function notifyAttached(next) {
+  if (attached === next) return;
+  attached = next;
+  const main = deps.getMainWindow();
+  if (main && !main.isDestroyed() && !main.webContents.isDestroyed()) {
+    main.webContents.send('dock-attached', next);
+  }
+}
+
+function html() {
+  return `<!doctype html><html><head><meta charset="utf-8"><style>
+    *{box-sizing:border-box;margin:0;padding:0;user-select:none}
+    html,body{width:100%;height:100%;background:transparent;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}
+    .ear{
+      width:calc(100% - 2px);height:100%;
+      background:#0e0e11;color:rgba(255,255,255,.68);
+      border:1px solid rgba(255,255,255,.12);border-left:none;
+      border-radius:0 22px 22px 0;
+      display:flex;flex-direction:column;align-items:center;
+      padding:10px 0;gap:2px;
+      box-shadow:6px 0 18px rgba(0,0,0,.35);
+    }
+    body.light .ear{
+      background:#f4f4f6;color:rgba(20,20,24,.64);
+      border-color:rgba(0,0,0,.1);
+      box-shadow:4px 0 14px rgba(0,0,0,.12);
+    }
+    .tabs{display:flex;flex-direction:column;align-items:center;gap:2px;width:100%}
+    button{
+      position:relative;border:none;background:transparent;color:inherit;
+      cursor:pointer;display:grid;place-items:center;outline:none;
+      transition:background .15s,color .15s,transform .1s;
+    }
+    button:active{transform:scale(.92)}
+    .tab{width:44px;height:42px;border-radius:14px}
+    .tab:hover{background:rgba(255,255,255,.07);color:#fff}
+    body.light .tab:hover{background:rgba(0,0,0,.06);color:#111}
+    .tab.on{background:rgba(255,255,255,.14);color:#fff}
+    body.light .tab.on{background:rgba(0,0,0,.1);color:#111}
+    .badge{
+      position:absolute;top:5px;right:5px;min-width:15px;height:15px;padding:0 3px;
+      border-radius:999px;background:#ef4444;color:#fff;
+      font-size:9px;font-weight:700;line-height:15px;text-align:center;
+    }
+    .sep{width:24px;height:1px;background:rgba(255,255,255,.1);margin:4px 0}
+    body.light .sep{background:rgba(0,0,0,.1)}
+    .act{
+      width:38px;height:38px;border-radius:999px;
+      border:1px solid rgba(255,255,255,.14);
+      background:rgba(255,255,255,.04);color:rgba(255,255,255,.78);
+    }
+    .act:hover{background:rgba(255,255,255,.11);color:#fff}
+    body.light .act{
+      border-color:rgba(0,0,0,.12);
+      background:rgba(0,0,0,.04);color:rgba(20,20,24,.78);
+    }
+    body.light .act:hover{background:rgba(0,0,0,.09);color:#111}
+    .extra{display:flex;flex-direction:column;align-items:center;gap:6px}
+  </style></head><body>
+    <div class="ear">
+      <div class="tabs" id="tabs"></div>
+      <div class="sep"></div>
+      <div class="extra">
+        <button type="button" class="act" id="player"></button>
+        <button type="button" class="act" id="plus">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </div>
+    <script>
+      const { ipcRenderer } = require('electron');
+      const ICONS = ${JSON.stringify(ICONS)};
+      const tabsEl = document.getElementById('tabs');
+      const playerEl = document.getElementById('player');
+      const plusEl = document.getElementById('plus');
+      function svgOf(ic) {
+        const d = ICONS[ic] || ICONS.chat;
+        return '<svg width="' + d.w + '" height="' + d.h + '" viewBox="' + d.vb + '" fill="none">' + d.paths + '</svg>';
+      }
+      playerEl.innerHTML = svgOf('music');
+      playerEl.onclick = () => ipcRenderer.send('dock-widget-cmd', { type: 'player' });
+      plusEl.onclick = () => ipcRenderer.send('dock-widget-cmd', { type: 'new' });
+      ipcRenderer.on('state', (_e, s) => {
+        document.body.classList.toggle('light', !!s.light);
+        playerEl.title = s.playerLabel || 'Музыка';
+        plusEl.title = s.newLabel || 'Новый чат';
+        tabsEl.innerHTML = '';
+        for (const it of (s.items || [])) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'tab' + (s.activePath === it.to ? ' on' : '');
+          b.title = it.label || '';
+          b.innerHTML = svgOf(it.id) + (it.badge > 0 ? '<span class="badge">' + (it.badge > 99 ? '99+' : it.badge) + '</span>' : '');
+          b.onclick = () => ipcRenderer.send('dock-widget-cmd', { type: 'nav', to: it.to });
+          tabsEl.appendChild(b);
+        }
+      });
+    </script>
+  </body></html>`;
+}
+
+function ensureWindow(main) {
+  if (win && !win.isDestroyed()) return win;
+  const h = calcHeight(state.items.length);
+  const b = main.getBounds();
+  win = new BrowserWindow({
+    x: b.x + b.width,
+    y: Math.round(b.y + (b.height - h) / 2),
+    width: W,
+    height: h,
+    parent: main,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    show: false,
+    hasShadow: false,
+    backgroundColor: '#00000000',
+    webPreferences: { nodeIntegration: true, contextIsolation: false, backgroundThrottling: false },
+  });
+  win.on('closed', () => {
+    win = null;
+    notifyAttached(false);
+  });
+  win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html()));
+  win.webContents.once('did-finish-load', () => {
+    if (!win || win.isDestroyed()) return;
+    win.webContents.send('state', state);
+    reposition();
+  });
+  return win;
+}
+
+function hideEar() {
+  if (win && !win.isDestroyed() && win.isVisible()) win.hide();
+  notifyAttached(false);
+}
+
+function reposition() {
+  const main = deps.getMainWindow();
+  if (
+    !main || main.isDestroyed() ||
+    !state.visible || !state.items.length ||
+    !main.isVisible() || main.isMinimized() || main.isMaximized() || main.isFullScreen()
+  ) {
+    hideEar();
+    return;
+  }
+
+  const b = main.getBounds();
+  const wa = screen.getDisplayMatching(b).workArea;
+  const h = calcHeight(state.items.length);
+  if (b.x + b.width + W > wa.x + wa.width || b.height < h + 20) {
+    hideEar();
+    return;
+  }
+
+  const w = ensureWindow(main);
+  const x = b.x + b.width;
+  const y = Math.max(wa.y, Math.min(wa.y + wa.height - h, Math.round(b.y + (b.height - h) / 2)));
+  try {
+    w.setResizable(true);
+    w.setBounds({ x, y, width: W, height: h });
+    w.setResizable(false);
+  } catch { /* На части WM при сворачивании setBounds бросает ошибку */ }
+
+  if (!w.webContents.isLoading()) {
+    w.webContents.send('state', state);
+    if (!w.isVisible()) w.showInactive();
+    notifyAttached(true);
+  }
+}
+
+function attach(main) {
+  if (!main || main.isDestroyed()) return;
+  for (const ev of ['move', 'resize', 'maximize', 'unmaximize', 'minimize', 'restore', 'show', 'hide', 'enter-full-screen', 'leave-full-screen']) {
+    main.on(ev, reposition);
+  }
+  main.on('closed', () => {
+    if (win && !win.isDestroyed()) win.close();
+    win = null;
+    attached = false;
+  });
+}
+
+function init(d) {
+  deps = d;
+  ipcMain.on('dock-state', (_e, next) => {
+    state = {
+      visible: !!(next && next.visible),
+      activePath: (next && next.activePath) || '/chat',
+      items: Array.isArray(next && next.items) ? next.items : [],
+      light: !!(next && next.light),
+      newLabel: (next && next.newLabel) || 'Новый чат',
+      playerLabel: (next && next.playerLabel) || 'Музыка',
+    };
+    reposition();
+  });
+  ipcMain.on('dock-widget-cmd', (_e, cmd) => {
+    const main = deps.getMainWindow();
+    if (!main || main.isDestroyed()) return;
+    main.webContents.send('dock-cmd', cmd);
+    if (!main.isFocused()) main.focus();
+  });
+}
+
+module.exports = { init, attach, reposition };

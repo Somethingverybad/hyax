@@ -44,6 +44,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onPlayerCmd: (cb) => { const h = (_e, c) => cb(c); ipcRenderer.on('player-cmd', h); return () => ipcRenderer.removeListener('player-cmd', h); },
   setPlayerWidget: (on) => ipcRenderer.send('player-widget', !!on),
   playerWidgetEnabled: () => ipcRenderer.invoke('player-widget-enabled'),
+  // Выносная панель навигации справа от окна (electron/dockWidget.cjs).
+  dockState: (s) => ipcRenderer.send('dock-state', s),
+  onDockCmd: (cb) => { const h = (_e, cmd) => cb(cmd); ipcRenderer.on('dock-cmd', h); return () => ipcRenderer.removeListener('dock-cmd', h); },
+  onDockAttached: (cb) => { const h = (_e, on) => cb(!!on); ipcRenderer.on('dock-attached', h); return () => ipcRenderer.removeListener('dock-attached', h); },
   // ⌘/Ctrl+Shift+Y или пункт трея — перевести текст из буфера обмена.
   onTranslateClipboard: (cb) => { const h = (_e, text) => cb(text); ipcRenderer.on('translate-clipboard', h); return () => ipcRenderer.removeListener('translate-clipboard', h); },
   // Демонстрация экрана в звонке: список экранов и окон для выбора

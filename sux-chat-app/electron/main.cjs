@@ -9,6 +9,7 @@ const { autoUpdater } = require('electron-updater');
 const ota = require('./ota.cjs');
 const report = require('./report.cjs');
 const playerWidget = require('./playerWidget.cjs');
+const dockWidget = require('./dockWidget.cjs');
 
 // Каталог данных переименование не задело: Electron берёт его из поля name в
 // package.json (hyax-messenger), а не из productName, — проверено на сборке
@@ -129,6 +130,7 @@ function createWindow() {
 
   mainWindow.loadURL(isDev ? DEV_URL : 'app://hyax/');
   mainWindow.once('ready-to-show', () => mainWindow.show());
+  dockWidget.attach(mainWindow);
   mainWindow.on('closed', () => { mainWindow = null; });
 
   // Внешние ссылки — в системный браузер, а не в новое окно приложения.
@@ -767,6 +769,7 @@ if (!gotLock) {
       getMain: () => mainWindow, focusMain: focusMainWindow, readSettings, writeSettings, tr, getLang: getShellLang,
       onMenuChange: () => { if (tray) tray.setContextMenu(buildTrayMenu()); },
     });
+    dockWidget.init({ getMainWindow: () => mainWindow });
     createTray();
     // Сочетание может быть занято другой программой — тогда остаётся пункт трея.
     try {

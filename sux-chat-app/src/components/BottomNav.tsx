@@ -183,14 +183,68 @@ const NavRail = ({ mint }: { mint: boolean }) => {
   const items = useTabs(mint);
   const idx = items.findIndex((i) => pathname === i.to || pathname.startsWith(i.to + "/"));
   const [pos, setPos] = useState(lastMintIndex >= 0 ? lastMintIndex : idx);
+  const [earAttached, setEarAttached] = useState(false);
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
+
   useLayoutEffect(() => {
     if (idx < 0) return;
     const raf = requestAnimationFrame(() => setPos(idx));
     lastMintIndex = idx;
     return () => cancelAnimationFrame(raf);
   }, [idx]);
+
+  useEffect(() => {
+    const api = window.electronAPI;
+    if (!mint || !api?.dockState || !api.onDockCmd || !api.onDockAttached) {
+      setEarAttached(false);
+      api?.dockState?.({ visible: false });
+      return;
+    }
+    const offAttached = api.onDockAttached((on) => setEarAttached(on));
+    const offCmd = api.onDockCmd((cmd) => {
+      if (cmd.type === "nav") navigate(cmd.to);
+      else if (cmd.type === "player") navigate("/music");
+      else if (cmd.type === "new") {
+        if (pathnameRef.current === "/wall") window.dispatchEvent(new Event("hyax:desktop-new-post"));
+        else navigate("/chat", { state: { composeChat: true } });
+      }
+    });
+    return () => {
+      offAttached();
+      offCmd();
+      setEarAttached(false);
+      api.dockState?.({ visible: false });
+    };
+  }, [mint, navigate]);
+
+  useEffect(() => {
+    const api = window.electronAPI;
+    if (!mint || !api?.dockState) return;
+    const activeTo = items[idx]?.to || pathname;
+    const send = () => {
+      api.dockState?.({
+        visible: true,
+        activePath: activeTo,
+        items: items.map((it) => ({
+          id: it.id,
+          to: it.to,
+          label: t(it.id === "profile" ? "Профиль" : it.label),
+          badge: it.to === "/wall" ? wallNew : 0,
+        })),
+        light: document.documentElement.dataset.base === "light",
+        newLabel: t(pathname === "/wall" ? "Новый пост" : "Новый чат"),
+        playerLabel: t("Музыка"),
+      });
+    };
+    send();
+    const mo = new MutationObserver(send);
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-base"] });
+    return () => mo.disconnect();
+  }, [mint, pathname, idx, items, wallNew]);
+
   return (
-    <div className={cn("nav-rail-wrap", mint ? "mint-rail-wrap wyx-desktop-dock" : "ui-nav-rail border-r border-border bg-background")} data-pos={mint ? "middle" : railPos}>
+    <div className={cn("nav-rail-wrap", mint ? "mint-rail-wrap wyx-desktop-dock" : "ui-nav-rail border-r border-border bg-background", mint && earAttached && "hidden")} data-pos={mint ? "middle" : railPos}>
       {accounts.length > 1 && active && (
         <button
           type="button"
