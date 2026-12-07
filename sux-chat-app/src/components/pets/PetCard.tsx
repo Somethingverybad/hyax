@@ -42,6 +42,9 @@ export default function PetCard({ profileId, own, onVibe }: { profileId: string;
   const [, tick] = useState(0);
   const tapAt = useRef(0);
   const tapTimer = useRef<number | null>(null);
+  const [soundOpen, setSoundOpen] = useState(false);
+  const [soundUploading, setSoundUploading] = useState(false);
+  const soundInputRef = useRef<HTMLInputElement>(null);
   const available = usePetsAvailable();
   const navigate = useNavigate();
 
@@ -121,10 +124,6 @@ export default function PetCard({ profileId, own, onVibe }: { profileId: string;
   };
   const feed = async () => { if (await doCare("feed")) showReaction("eat", 3000); };
   const pat = async () => { tapSound(pack, pet.tap_sound_url); if (await doCare("pet")) showReaction("purr", 2600); };
-
-  const [soundOpen, setSoundOpen] = useState(false);
-  const [soundUploading, setSoundUploading] = useState(false);
-  const soundInputRef = useRef<HTMLInputElement>(null);
 
   const pickSound = async (s: NotificationSoundInfo | null) => {
     setSoundOpen(false);
