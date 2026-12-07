@@ -554,6 +554,21 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   // На iOS <video> без жеста не стартует (энергосбережение) — там анимацию
   // крутит WebP-картинка того же ролика: ей автозапуск не нужен.
   const wallpaperAnimSrc = useMediaUrl(Capacitor.getPlatform() === "ios" ? wallpaper?.anim || null : null);
+  const earWallpaperUrl = wallpaper && (wallpaperSrc || wallpaperPoster)
+    ? ((wallpaper.kind === "video" ? wallpaperPoster : wallpaperSrc) || wallpaperSrc || null)
+    : null;
+  useEffect(() => {
+    if (!active) return;
+    const w = window as unknown as { __hyaxActiveWallpaper?: string | null };
+    w.__hyaxActiveWallpaper = earWallpaperUrl;
+    window.dispatchEvent(new CustomEvent("hyax:active-wallpaper", { detail: { url: earWallpaperUrl } }));
+    return () => {
+      if (w.__hyaxActiveWallpaper === earWallpaperUrl) {
+        w.__hyaxActiveWallpaper = null;
+        window.dispatchEvent(new CustomEvent("hyax:active-wallpaper", { detail: { url: null } }));
+      }
+    };
+  }, [active, earWallpaperUrl]);
   // Профиль автора пересланного сообщения — по тапу на «Переслано от».
   const [viewProfileId, setViewProfileId] = useState<string | null>(null);
   const openMention = useCallback((id: string) => { if (id !== userId) setViewProfileId(id); }, [userId]);
