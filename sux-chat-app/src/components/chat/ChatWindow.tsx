@@ -201,7 +201,7 @@ interface Message {
   /** Секретный чат: сообщение расшифровано и (если есть файл) он уже готов. */
   _ready?: boolean;
   /** Секретное вложение, пока качается и расшифровывается. */
-  _sm?: (SecretMedia & { state: "loading" | "error" }) | null;
+  _sm?: (SecretMedia & { state: "loading" | "decrypting" | "error"; progress?: number; serverUrl?: string }) | null;
   /** Кто прочитал: вторая галочка — если здесь есть кто-то кроме автора. */
   read_by?: { id: string; username?: string; read_at: string }[];
   /** Клиентские поля оптимистичной отправки: pending — сервер ещё не
@@ -1140,6 +1140,16 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   const fetchSecretMedia = async (id: string, serverUrl: string, m: SecretMedia) => {
     if (inflightRef.current.has(id)) return;
     inflightRef.current.add(id);
+    const setProgress = (state: "loading" | "decrypting" | "error", progress?: number) => {
+      setMessages((prev) =>
+        prev.map((x) =>
+          x.id === id && x._sm
+            ? { ...x, _sm: { ...x._sm, state, ...(progress !== undefined ? { progress } : {}) } }
+            : x,
+        ),
+      );
+    };
+    setProgress("loading", 0);
     try {
       // Шифротекст с устройства, если уже качали; иначе с сервера — и в кэш.
       let data = await cachedCipherFile(serverUrl);
@@ -1147,15 +1157,48 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         const url = serverUrl.startsWith("s3://") ? await api.signMedia(serverUrl) : mediaUrl(serverUrl);
         const res = await fetch(url);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        data = await res.arrayBuffer();
+        const total = Number(res.headers.get("content-length")) || m.size || 0;
+        const reader = res.body?.getReader();
+        if (reader) {
+          const chunks: Uint8Array[] = [];
+          let loaded = 0;
+          let lastTs = 0;
+          let lastPct = -1;
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value) continue;
+            chunks.push(value);
+            loaded += value.byteLength;
+            if (total > 0) {
+              const pct = Math.min(99, Math.round((loaded / total) * 100));
+              const now = performance.now();
+              if (pct !== lastPct && (now - lastTs >= 100 || pct - lastPct >= 2)) {
+                lastTs = now;
+                lastPct = pct;
+                setProgress("loading", pct);
+              }
+            }
+          }
+          const buf = new Uint8Array(loaded);
+          let offset = 0;
+          for (const c of chunks) {
+            buf.set(c, offset);
+            offset += c.byteLength;
+          }
+          data = buf.buffer;
+        } else {
+          data = await res.arrayBuffer();
+        }
         void storeCipherFile(serverUrl, data.slice(0));
       }
+      setProgress("decrypting", 100);
       const blob = await decryptFile(data, m);
       const fields = secretMediaFields(m, URL.createObjectURL(blob));
       blobRef.current.set(id, fields);
       setMessages((prev) => prev.map((x) => (x.id === id ? { ...x, ...fields, _ready: true, _sm: null } : x)));
     } catch {
-      setMessages((prev) => prev.map((x) => (x.id === id && x._sm ? { ...x, _sm: { ...x._sm, state: "error" } } : x)));
+      setProgress("error");
     } finally {
       inflightRef.current.delete(id);
     }
@@ -1187,7 +1230,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         const ready = blobRef.current.get(m.id);
         if (ready) return { ...base, ...ready, _ready: true, _sm: null };
         if (m.file_url) downloads.push([m.id, m.file_url, p.m]);
-        return { ...base, _ready: false, _sm: { ...p.m, state: "loading" as const } };
+        return { ...base, _ready: false, _sm: { ...p.m, state: "loading" as const, progress: 0, serverUrl: m.file_url || undefined } };
       }));
       for (const [id, url, mm] of downloads) void fetchSecretMedia(id, url, mm);
     })();
@@ -5423,9 +5466,36 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                           {message._sm.th
                             ? <img src={`data:image/jpeg;base64,${message._sm.th}`} alt="" className="w-20 h-20 rounded-md object-cover shrink-0" />
                             : <span className="w-12 h-12 rounded-md bg-black/20 flex items-center justify-center shrink-0"><Lock className="w-5 h-5" /></span>}
-                          <span className="min-w-0">
-                            <span className="block text-small">{message._sm.state === "error" ? tr("Не удалось открыть файл") : tr("Загружаю…")}</span>
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center justify-between gap-2 text-small">
+                              <span>
+                                {message._sm.state === "error"
+                                  ? tr("Не удалось открыть файл")
+                                  : message._sm.state === "decrypting"
+                                    ? tr("Расшифровываю…")
+                                    : message._sm.progress != null
+                                      ? `${tr("Загружаю…")} ${message._sm.progress}%`
+                                      : tr("Загружаю…")}
+                              </span>
+                              {message._sm.state === "error" && message._sm.serverUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() => message._sm?.serverUrl && void fetchSecretMedia(message.id, message._sm.serverUrl, message._sm)}
+                                  className="text-caption font-medium underline underline-offset-2 hover:opacity-80 shrink-0"
+                                >
+                                  {tr("Повторить")}
+                                </button>
+                              )}
+                            </span>
                             <span className="block text-caption opacity-70 truncate">{message._sm.name} · {tr("{n} КБ", { n: Math.max(1, Math.round(message._sm.size / 1024)) })}</span>
+                            {message._sm.state !== "error" && (
+                              <span className="mt-1.5 block h-1 w-full rounded-full bg-black/25 overflow-hidden">
+                                <span
+                                  className="block h-full bg-primary transition-[width] duration-150"
+                                  style={{ width: `${message._sm.progress ?? 0}%` }}
+                                />
+                              </span>
+                            )}
                           </span>
                         </div>
                       )}
