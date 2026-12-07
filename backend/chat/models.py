@@ -1868,6 +1868,7 @@ class CollectibleSeries(models.Model):
     description = models.CharField(max_length=300, blank=True, default="")
     back_content = models.TextField(max_length=2000, blank=True, default="")
     artwork_ref = models.CharField(max_length=240)
+    back_artwork_ref = models.CharField(max_length=240, blank=True, default="")
     effect = models.CharField(max_length=16, default="prism")
     rarity = models.CharField(max_length=16, default="rare")
     accent = models.CharField(max_length=7, default="#a78bfa")
@@ -1876,6 +1877,7 @@ class CollectibleSeries(models.Model):
     auto = models.CharField(max_length=16, default="manual")
     issue_until = models.DateTimeField(null=True, blank=True)
     holo_watermark = models.BooleanField(default=False)
+    design = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
 
     class Meta:

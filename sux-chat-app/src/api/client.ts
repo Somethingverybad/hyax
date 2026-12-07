@@ -377,6 +377,38 @@ export interface Profile {
   is_premium?: boolean;
 }
 
+export interface CollectibleLayerPos {
+  x: number;
+  y: number;
+  size: number;
+  color: string;
+  align: "left" | "center" | "right";
+}
+
+export interface CollectibleTextItem {
+  id: string;
+  side: "front" | "back";
+  text: string;
+  x: number;
+  y: number;
+  size: number;
+  color: string;
+  weight: number;
+}
+
+export interface CollectibleDesign {
+  font?: "system" | "display" | "rounded" | "serif" | "mono" | "script";
+  show_recipient?: boolean;
+  holo?: {
+    pattern: "none" | "wyx" | "text" | "stars" | "grid";
+    text: string;
+    color: string;
+    intensity: number;
+  };
+  layers?: Partial<Record<"title" | "subtitle" | "serial" | "recipient", CollectibleLayerPos>>;
+  texts?: CollectibleTextItem[];
+}
+
 export interface CollectibleSeriesInfo {
   id: string;
   title: string;
@@ -384,13 +416,15 @@ export interface CollectibleSeriesInfo {
   description: string;
   back_content: string;
   artwork_url: string;
-  effect: "prism" | "foil" | "cosmos" | "frost";
+  back_artwork_url?: string | null;
+  effect: "prism" | "foil" | "cosmos" | "frost" | "none";
   rarity: "common" | "rare" | "epic" | "legendary";
   accent: string;
   edition_size: number;
   issued_count: number;
   issue_until?: string | null;
   holo_watermark?: boolean;
+  design?: CollectibleDesign | null;
   creator: string | null;
   created_at: string;
 }
@@ -399,6 +433,7 @@ export interface CollectibleCardInfo {
   id: string;
   serial: number;
   note: string;
+  owner_username?: string | null;
   reveal_revision: number;
   issued_at: string;
   series: CollectibleSeriesInfo;

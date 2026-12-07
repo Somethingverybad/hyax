@@ -475,27 +475,83 @@
     <div class="cc-layout">
       <div class="cc-preview-column">
         <div class="cc-stage" id="ccStage"><div id="ccPreview"></div></div>
-        <p class="hint" id="ccMotionHint">Нажмите на карточку, чтобы перевернуть. На компьютере двигайте курсор.</p>
+        <div class="cc-stage-bar">
+          <button type="button" class="btn sm" id="ccDragMode">Перетаскивать слои</button>
+          <button type="button" class="btn sm" id="ccFlipBtn">Перевернуть</button>
+          <button type="button" class="btn sm" id="ccResetPos">Сбросить позиции</button>
+        </div>
+        <div class="cc-layer-bar" id="ccLayerBar" hidden>
+          <span id="ccLayerName">Слой</span>
+          <label>Размер <input id="ccLayerSize" type="range" min="9" max="36" step="1"></label>
+          <input id="ccLayerColor" type="color" title="Цвет текста">
+          <select id="ccLayerAlign" title="Выравнивание"><option value="left">Слева</option><option value="center">Центр</option><option value="right">Справа</option></select>
+        </div>
+        <p class="hint" id="ccMotionHint">Нажмите на карточку, чтобы перевернуть. Включите «Перетаскивать слои», чтобы двигать надписи, номер и ник.</p>
       </div>
       <div class="cc-editor card">
         <div class="cc-editor-head"><b id="ccEditorTitle">Новая серия</b><span><button type="button" class="btn sm danger" id="ccDelete" hidden>Удалить</button> <button type="button" class="btn sm" id="ccNew">Новая</button></span></div>
         <div class="field"><label class="lbl" for="ccTitle">Название</label><input id="ccTitle" type="text" maxlength="60" placeholder="Название карточки"></div>
         <div class="field"><label class="lbl" for="ccSubtitle">Подпись</label><input id="ccSubtitle" type="text" maxlength="100" placeholder="Серия, персонаж или место"></div>
         <div class="field"><label class="lbl" for="ccDescription">Описание</label><textarea id="ccDescription" maxlength="300" rows="3" placeholder="История этой карточки"></textarea></div>
-        <div class="field"><label class="lbl" for="ccBackContent">Оборот карточки</label><textarea id="ccBackContent" maxlength="2000" rows="7" placeholder="# История питомца&#10;**Имя:** Пень&#10;- Любит музыку&#10;- Подарен за помощь"></textarea>
-          <div class="hint">Разметка: # заголовок, **жирный**, *курсив*, - список, &gt; цитата. Нажмите на предпросмотр, чтобы увидеть оборот.</div>
-        </div>
-        <div class="field"><label class="lbl" for="ccArtwork">Изображение</label>
-          <label class="btn sm file">Выбрать JPG, PNG или WebP<input id="ccArtwork" type="file" accept="image/jpeg,image/png,image/webp"></label>
-          <div class="hint" id="ccArtworkName">Вертикальная картинка, минимум 200 × 280 пикселей.</div>
+        <div class="field"><label class="lbl" for="ccBackContent">Оборот карточки</label><textarea id="ccBackContent" maxlength="2000" rows="5" placeholder="# История питомца&#10;**Имя:** Пень&#10;- Любит музыку&#10;- Подарен за помощь"></textarea>
+          <div class="hint">Разметка: # заголовок, **жирный**, *курсив*, - список, &gt; цитата. Нажмите «Перевернуть», чтобы увидеть оборот.</div>
         </div>
         <div class="cc-pair">
-          <div class="field"><label class="lbl" for="ccEffect">Голография</label><select id="ccEffect"><option value="prism">Призма</option><option value="foil">Золотая фольга</option><option value="cosmos">Космос</option><option value="frost">Иней</option></select></div>
+          <div class="field">
+            <label class="lbl" for="ccArtwork">Лицевая картинка</label>
+            <label class="cc-dropzone" id="ccArtDrop">
+              <span>Перетащите файл или нажмите</span>
+              <input id="ccArtwork" type="file" accept="image/jpeg,image/png,image/webp">
+            </label>
+            <div class="hint" id="ccArtworkName">Вертикальная картинка, от 200 × 280 px.</div>
+          </div>
+          <div class="field">
+            <label class="lbl" for="ccBackArtwork">Оборотная картинка</label>
+            <label class="cc-dropzone" id="ccBackArtDrop">
+              <span>Перетащите фон оборота или нажмите</span>
+              <input id="ccBackArtwork" type="file" accept="image/jpeg,image/png,image/webp">
+            </label>
+            <div class="hint" id="ccBackArtName">Необязательно. Полноразмерный фон оборота. <button type="button" class="btn sm" id="ccBackArtClear" hidden>Убрать</button></div>
+          </div>
+        </div>
+        <div class="cc-pair">
+          <div class="field"><label class="lbl" for="ccFont">Шрифт надписей</label>
+            <select id="ccFont">
+              <option value="system">Стандартный (Sans)</option>
+              <option value="display">Акцентный (Display)</option>
+              <option value="rounded">Округлый (Soft)</option>
+              <option value="serif">Книжный (Serif)</option>
+              <option value="mono">Технический (Mono)</option>
+              <option value="script">Рукописный (Script)</option>
+            </select>
+          </div>
           <div class="field"><label class="lbl" for="ccRarity">Редкость</label><select id="ccRarity"><option value="common">Обычная</option><option value="rare" selected>Редкая</option><option value="epic">Эпическая</option><option value="legendary">Легендарная</option></select></div>
+        </div>
+        <div class="field" style="margin-bottom:14px">
+          <label class="chk"><input type="checkbox" id="ccShowRecipient"> Показывать @ник получателя на карточке (можно перетащить в удобное место)</label>
+        </div>
+        <div class="cc-pair">
+          <div class="field"><label class="lbl" for="ccEffect">Эффект перелива</label><select id="ccEffect"><option value="prism">Призма</option><option value="foil">Золотая фольга</option><option value="cosmos">Космос</option><option value="frost">Иней</option><option value="none">Без перелива</option></select></div>
+          <div class="field"><label class="lbl" for="ccHoloPattern">Голограмма при наклоне</label><select id="ccHoloPattern"><option value="none">Без узора</option><option value="wyx">Надписи WYX</option><option value="text">Свой текст</option><option value="stars">Искры и звёзды</option><option value="grid">Микросетка</option></select></div>
+        </div>
+        <div class="cc-pair" id="ccHoloExtra">
+          <div class="field" id="ccHoloTextWrap"><label class="lbl" for="ccHoloText">Текст голограммы</label><input id="ccHoloText" type="text" maxlength="16" value="WYX" placeholder="WYX"></div>
+          <div class="field"><label class="lbl" for="ccHoloColor">Цвет голограммы</label><input id="ccHoloColor" type="color" value="#facc15"></div>
+        </div>
+        <div class="field" id="ccHoloIntWrap">
+          <label class="lbl" for="ccHoloIntensity">Яркость голограммы: <b id="ccHoloIntVal">70%</b></label>
+          <input id="ccHoloIntensity" type="range" min="0.15" max="1" step="0.05" value="0.7" style="width:100%">
         </div>
         <div class="cc-pair">
           <div class="field"><label class="lbl" for="ccAccent">Цвет рамки</label><input id="ccAccent" type="color" value="#a78bfa"></div>
           <div class="field"><label class="lbl" for="ccEdition">Тираж</label><input id="ccEdition" type="number" min="1" max="1000" value="25"></div>
+        </div>
+        <div class="field">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+            <label class="lbl" style="margin:0">Дополнительный текст</label>
+            <button type="button" class="btn sm" id="ccAddText">+ Добавить текст</button>
+          </div>
+          <div id="ccTextsList" class="cc-texts-list"></div>
         </div>
         <button class="btn primary wide" type="button" id="ccSave">Создать серию</button>
         <div class="result" id="ccResult"></div>

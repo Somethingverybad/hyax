@@ -26,8 +26,12 @@ from .s3 import presigned_get_cached, s3_enabled, upload_file
 
 logger = logging.getLogger(__name__)
 
-EFFECTS = {'prism', 'foil', 'cosmos', 'frost'}
+EFFECTS = {'prism', 'foil', 'cosmos', 'frost', 'none'}
 RARITIES = {'common', 'rare', 'epic', 'legendary'}
+FONTS = {'system', 'serif', 'mono', 'display', 'rounded', 'script'}
+HOLO_PATTERNS = {'none', 'wyx', 'text', 'stars', 'grid'}
+ALIGNS = {'left', 'center', 'right'}
+LAYER_KEYS = {'title', 'subtitle', 'serial', 'recipient'}
 HEX = re.compile(r'^#[0-9a-fA-F]{6}$')
 FORMATS = {
     'jpg': (b'\xff\xd8\xff', 'mjpeg', 'image/jpeg'),
@@ -37,9 +41,96 @@ FORMATS = {
 
 
 def artwork_url(ref):
+    if not ref:
+        return ''
     if ref.startswith('s3://'):
         return presigned_get_cached(ref[5:])
     return settings.MEDIA_URL + ref
+
+
+def _clamp_num(val, low, high, default):
+    try:
+        n = float(val)
+    except (TypeError, ValueError):
+        return default
+    if n != n:  # NaN
+        return default
+    return round(max(low, min(high, n)), 2)
+
+
+def _clean_hex(val, default):
+    s = str(val or '').strip().lower()
+    return s if HEX.fullmatch(s) else default
+
+
+def _clean_design(raw):
+    if not isinstance(raw, dict):
+        return {}
+    font = str(raw.get('font') or 'system')
+    if font not in FONTS:
+        font = 'system'
+    holo_raw = raw.get('holo') if isinstance(raw.get('holo'), dict) else {}
+    holo_pattern = str(holo_raw.get('pattern') or 'none')
+    if holo_pattern not in HOLO_PATTERNS:
+        holo_pattern = 'none'
+    holo = {
+        'pattern': holo_pattern,
+        'text': str(holo_raw.get('text') or 'WYX').strip()[:16] or 'WYX',
+        'color': _clean_hex(holo_raw.get('color'), '#facc15'),
+        'intensity': _clamp_num(holo_raw.get('intensity'), 0.1, 1.0, 0.7),
+    }
+    layers = {}
+    layers_raw = raw.get('layers') if isinstance(raw.get('layers'), dict) else {}
+    for key in LAYER_KEYS:
+        item = layers_raw.get(key)
+        if not isinstance(item, dict):
+            continue
+        align = str(item.get('align') or 'left')
+        if align not in ALIGNS:
+            align = 'left'
+        layers[key] = {
+            'x': _clamp_num(item.get('x'), 0, 100, 6),
+            'y': _clamp_num(item.get('y'), 0, 100, 80),
+            'size': int(_clamp_num(item.get('size'), 8, 42, 14)),
+            'color': _clean_hex(item.get('color'), '#ffffff'),
+            'align': align,
+        }
+    texts = []
+    texts_raw = raw.get('texts') if isinstance(raw.get('texts'), list) else []
+    for idx, t in enumerate(texts_raw[:8]):
+        if not isinstance(t, dict):
+            continue
+        txt = str(t.get('text') or '').strip()[:80]
+        if not txt:
+            continue
+        side = 'back' if t.get('side') == 'back' else 'front'
+        weight = int(_clamp_num(t.get('weight'), 400, 900, 700))
+        texts.append({
+            'id': str(t.get('id') or f't{idx + 1}')[:24],
+            'side': side,
+            'text': txt,
+            'x': _clamp_num(t.get('x'), 0, 100, 50),
+            'y': _clamp_num(t.get('y'), 0, 100, 50),
+            'size': int(_clamp_num(t.get('size'), 8, 42, 14)),
+            'color': _clean_hex(t.get('color'), '#ffffff'),
+            'weight': weight,
+        })
+    return {
+        'font': font,
+        'show_recipient': bool(raw.get('show_recipient', False)),
+        'holo': holo,
+        'layers': layers,
+        'texts': texts,
+    }
+
+
+def _valid_artwork_ref(ref, creator):
+    allowed = (f'cards/{creator.id}/', f's3://cards/{creator.id}/')
+    if not ref.startswith(allowed) or not re.fullmatch(r'(?:s3://)?cards/[0-9a-f-]+/[0-9a-f-]+\.(?:jpg|png|webp)', ref):
+        return False
+    if not ref.startswith('s3://') and not (Path(settings.MEDIA_ROOT) / ref).is_file():
+        return False
+    return True
 
 
 def series_data(series):
@@ -48,11 +139,14 @@ def series_data(series):
         'description': series.description, 'back_content': series.back_content,
         'artwork_ref': series.artwork_ref,
         'artwork_url': artwork_url(series.artwork_ref),
+        'back_artwork_ref': series.back_artwork_ref,
+        'back_artwork_url': artwork_url(series.back_artwork_ref) if series.back_artwork_ref else '',
         'effect': series.effect, 'rarity': series.rarity, 'accent': series.accent,
         'edition_size': series.edition_size, 'issued_count': series.issued_count,
         'auto': series.auto,
         'issue_until': series.issue_until.isoformat() if series.issue_until else None,
         'holo_watermark': bool(series.holo_watermark),
+        'design': series.design or {},
         'creator': series.creator.username if series.creator else None,
         'created_at': series.created_at.isoformat(),
     }
@@ -61,6 +155,7 @@ def series_data(series):
 def card_data(card):
     return {
         'id': str(card.id), 'serial': card.serial, 'note': card.note,
+        'owner_username': card.owner.username if card.owner else None,
         'reveal_revision': card.reveal_revision,
         'issued_at': card.issued_at.isoformat(), 'series': series_data(card.series),
     }
@@ -82,17 +177,19 @@ def clean_series(raw, creator, existing=None):
     if not 1 <= edition_size <= 1000 or (existing and edition_size < existing.issued_count):
         return None, 'Тираж: от 1 до 1000 и не меньше уже выданного'
     ref = str(raw.get('artwork_ref') or '').strip()
-    allowed = (f'cards/{creator.id}/', f's3://cards/{creator.id}/')
-    if not ref.startswith(allowed) or not re.fullmatch(r'(?:s3://)?cards/[0-9a-f-]+/[0-9a-f-]+\.(?:jpg|png|webp)', ref):
+    if not _valid_artwork_ref(ref, creator):
         return None, 'Загрузите изображение карточки'
-    if not ref.startswith('s3://') and not (Path(settings.MEDIA_ROOT) / ref).is_file():
-        return None, 'Сначала загрузите изображение карточки'
+    back_ref = str(raw.get('back_artwork_ref') or '').strip()
+    if back_ref and not _valid_artwork_ref(back_ref, creator):
+        return None, 'Некорректное изображение оборотной стороны'
     return {
         'title': title, 'subtitle': str(raw.get('subtitle') or '').strip()[:100],
         'description': str(raw.get('description') or '').strip()[:300],
         'back_content': str(raw.get('back_content') or '').strip()[:2000],
-        'artwork_ref': ref, 'effect': effect, 'rarity': rarity,
+        'artwork_ref': ref, 'back_artwork_ref': back_ref,
+        'effect': effect, 'rarity': rarity,
         'accent': accent, 'edition_size': edition_size,
+        'design': _clean_design(raw.get('design')),
     }, None
 
 

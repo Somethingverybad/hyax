@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { mediaUrl, type CollectibleCardInfo, type CollectibleSeriesInfo } from "@/api/client";
+import { mediaUrl, type CollectibleCardInfo, type CollectibleLayerPos, type CollectibleSeriesInfo } from "@/api/client";
 import { CARD_MOTION_READY, activateCardMotion, cardMotionReady } from "@/lib/cardMotion";
 import { t } from "@/lib/i18n";
 import CardBackText from "./CardBackText";
@@ -9,6 +9,37 @@ import "./CollectibleCard.css";
 const RARITY: Record<CollectibleSeriesInfo["rarity"], string> = {
   common: "Обычная", rare: "Редкая", epic: "Эпическая", legendary: "Легендарная",
 };
+
+function holoMask(pattern: string, text: string): { url: string; tile: string } | null {
+  if (pattern === "wyx" || pattern === "text") {
+    const label = (pattern === "wyx" ? "WYX" : (text || "WYX")).slice(0, 16)
+      .replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c] || c));
+    const w = Math.max(92, label.length * 16 + 44);
+    const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='${w}' height='58' viewBox='0 0 ${w} 58'><g fill='white' font-family='system-ui,-apple-system,sans-serif' font-weight='900' font-size='11' letter-spacing='2'><text x='8' y='22' transform='rotate(-24 22 18)'>${label}</text><text x='${Math.round(w * 0.5)}' y='48' transform='rotate(-24 ${Math.round(w * 0.5 + 14)} 44)'>${label}</text></g></svg>`;
+    return { url: `url("data:image/svg+xml,${encodeURIComponent(svg)}")`, tile: `${w}px 58px` };
+  }
+  if (pattern === "stars") {
+    const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='72' height='72' viewBox='0 0 72 72'><path fill='white' d='M20 8 L22 16 L30 18 L22 20 L20 28 L18 20 L10 18 L18 16 Z'/><path fill='white' opacity='0.7' d='M54 38 L55.5 44 L61 45.5 L55.5 47 L54 53 L52.5 47 L47 45.5 L52.5 44 Z'/><circle cx='14' cy='56' r='1.6' fill='white'/><circle cx='58' cy='14' r='1.4' fill='white'/></svg>`;
+    return { url: `url("data:image/svg+xml,${encodeURIComponent(svg)}")`, tile: "72px 72px" };
+  }
+  if (pattern === "grid") {
+    const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'><path stroke='white' stroke-width='1' fill='none' opacity='0.75' d='M0 16 H32 M16 0 V32 M0 0 L32 32 M32 0 L0 32'/></svg>`;
+    return { url: `url("data:image/svg+xml,${encodeURIComponent(svg)}")`, tile: "32px 32px" };
+  }
+  return null;
+}
+
+function layerCss(pos: CollectibleLayerPos): CSSProperties {
+  const tx = pos.align === "center" ? "-50%" : pos.align === "right" ? "-100%" : "0";
+  return {
+    left: `${pos.x}%`,
+    top: `${pos.y}%`,
+    fontSize: `${pos.size}px`,
+    color: pos.color,
+    textAlign: pos.align,
+    transform: `translateX(${tx})`,
+  };
+}
 
 export function cardSerialLabel(card: CollectibleCardInfo, compact = false): string {
   const { series } = card;
@@ -106,12 +137,19 @@ export default function CollectibleCard({ card }: { card: CollectibleCardInfo })
   }, [card.id]);
 
   const series = card.series;
+  const design = series.design || null;
+  const fontCls = design?.font ? `cc-font--${design.font}` : "cc-font--system";
+  const holo = design?.holo;
+  const customHolo = holo && holo.pattern && holo.pattern !== "none" ? holoMask(holo.pattern, holo.text) : null;
+  const layers = design?.layers && Object.keys(design.layers).length > 0 ? design.layers : null;
+  const frontTexts = (design?.texts || []).filter((item) => item.side !== "back" && item.text);
+  const backTexts = (design?.texts || []).filter((item) => item.side === "back" && item.text);
   const serialFront = cardSerialLabel(card, true);
   const serialBack = cardSerialLabel(card, false);
   return (
     <div className="flex flex-col items-center">
       <div className="w-full max-w-[290px]" style={{ perspective: 900 }}>
-        <div ref={ref} className={`cc-card cc-card--${series.effect}${flipped ? " is-flipped" : ""}${instant ? " cc-card--instant" : ""}`}
+        <div ref={ref} className={`cc-card cc-card--${series.effect} ${fontCls}${flipped ? " is-flipped" : ""}${instant ? " cc-card--instant" : ""}`}
           style={{ "--accent": series.accent } as CSSProperties}
           role="button" tabIndex={0} aria-pressed={flipped}
           aria-label={`${series.title}, ${t(RARITY[series.rarity])}, ${serialBack}. ${t("Нажмите, чтобы перевернуть")}`}
@@ -127,14 +165,43 @@ export default function CollectibleCard({ card }: { card: CollectibleCardInfo })
           <div className="cc-card__rotor"><div className="cc-card__face cc-card__face--front">
             <div className="cc-card__base" />
             <img className="cc-card__art" src={mediaUrl(series.artwork_url)} alt="" draggable={false} />
-            <div className="cc-card__foil" />{series.holo_watermark && <div className="cc-card__holo-wyx" />}<div className="cc-card__shade" /><div className="cc-card__glint" />
-            <div className="cc-card__content">
-              <div className="cc-card__top"><span>WYX · {t(RARITY[series.rarity])}</span><span>{serialFront}</span></div>
-              <div className="cc-card__title">{series.title}</div>
-              <div className="cc-card__subtitle">{series.subtitle || "WYX Collectibles"}</div>
-            </div>
+            <div className="cc-card__foil" />
+            {customHolo ? (
+              <div className="cc-card__holo-custom" style={{
+                "--holo-mask": customHolo.url,
+                "--holo-tile": customHolo.tile,
+                "--holo-color": holo?.color || "#facc15",
+                "--holo-opacity": String(holo?.intensity ?? 0.7),
+              } as CSSProperties} />
+            ) : (series.holo_watermark && <div className="cc-card__holo-wyx" />)}
+            <div className="cc-card__shade" /><div className="cc-card__glint" />
+            {layers ? (
+              <>
+                <div className="cc-layer" style={{ left: "6%", top: "5%", fontSize: 10, fontWeight: 800, letterSpacing: ".12em", textTransform: "uppercase", opacity: .88 }}>
+                  WYX · {t(RARITY[series.rarity])}
+                </div>
+                {layers.serial && <div className="cc-layer cc-layer--serial" style={{ ...layerCss(layers.serial), textTransform: "uppercase" }}>{serialFront}</div>}
+                {layers.title && <div className="cc-layer cc-layer--title" style={layerCss(layers.title)}>{series.title}</div>}
+                {layers.subtitle && <div className="cc-layer cc-layer--subtitle" style={layerCss(layers.subtitle)}>{series.subtitle || "WYX Collectibles"}</div>}
+                {design?.show_recipient && card.owner_username && layers.recipient && (
+                  <div className="cc-layer cc-layer--recipient" style={layerCss(layers.recipient)}>@{card.owner_username}</div>
+                )}
+              </>
+            ) : (
+              <div className="cc-card__content">
+                <div className="cc-card__top"><span>WYX · {t(RARITY[series.rarity])}</span><span>{serialFront}</span></div>
+                <div className="cc-card__title">{series.title}</div>
+                <div className="cc-card__subtitle">{series.subtitle || "WYX Collectibles"}</div>
+              </div>
+            )}
+            {frontTexts.map((txt) => (
+              <div key={txt.id} className="cc-layer" style={{ left: `${txt.x}%`, top: `${txt.y}%`, fontSize: txt.size, color: txt.color, fontWeight: txt.weight }}>
+                {txt.text}
+              </div>
+            ))}
           </div>
           <div className="cc-card__face cc-card__face--back">
+            {series.back_artwork_url && <><img className="cc-card__back-art" src={mediaUrl(series.back_artwork_url)} alt="" draggable={false} /><div className="cc-card__back-scrim" /></>}
             <div className="cc-card__back-top"><b>WYX</b><span>{serialBack}</span></div>
             <div className="cc-card__back-body">
               <h2>{series.title}</h2>
@@ -142,6 +209,11 @@ export default function CollectibleCard({ card }: { card: CollectibleCardInfo })
               {card.note && <div className="cc-card__note"><span>{t("За что выдано")}</span><p>{card.note}</p></div>}
             </div>
             <div className="cc-card__back-bottom">{series.creator ? `@${series.creator}` : "WYX"} · {t(RARITY[series.rarity])}</div>
+            {backTexts.map((txt) => (
+              <div key={txt.id} className="cc-layer" style={{ left: `${txt.x}%`, top: `${txt.y}%`, fontSize: txt.size, color: txt.color, fontWeight: txt.weight }}>
+                {txt.text}
+              </div>
+            ))}
           </div></div>
         </div>
       </div>
