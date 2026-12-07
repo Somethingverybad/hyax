@@ -524,3 +524,9 @@ def _premium_pet_gifts(profile_id):
         auto_give(Profile.objects.get(pk=profile_id))
     except Exception:
         logger.exception("premium: выдача аур-подарков упала")
+    # Коллекционные карточки подписчикам (открытые серии WYX Premium).
+    try:
+        from .collectibles import auto_issue_cards
+        auto_issue_cards(Profile.objects.get(pk=profile_id))
+    except Exception:
+        logger.exception("premium: выдача коллекционных карточек упала")

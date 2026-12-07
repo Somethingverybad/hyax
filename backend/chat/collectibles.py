@@ -7,12 +7,15 @@
 import re
 import uuid
 import json
+import logging
 import subprocess
 import tempfile
 from pathlib import Path
 
 from django.conf import settings
-from django.db import transaction
+from django.db import IntegrityError, transaction
+from django.db.models import F, Q
+from django.utils import timezone
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -20,6 +23,8 @@ from rest_framework.views import APIView
 
 from .models import CollectibleCard, CollectibleSeries, Profile
 from .s3 import presigned_get_cached, s3_enabled, upload_file
+
+logger = logging.getLogger(__name__)
 
 EFFECTS = {'prism', 'foil', 'cosmos', 'frost'}
 RARITIES = {'common', 'rare', 'epic', 'legendary'}
@@ -45,6 +50,9 @@ def series_data(series):
         'artwork_url': artwork_url(series.artwork_ref),
         'effect': series.effect, 'rarity': series.rarity, 'accent': series.accent,
         'edition_size': series.edition_size, 'issued_count': series.issued_count,
+        'auto': series.auto,
+        'issue_until': series.issue_until.isoformat() if series.issue_until else None,
+        'holo_watermark': bool(series.holo_watermark),
         'creator': series.creator.username if series.creator else None,
         'created_at': series.created_at.isoformat(),
     }
@@ -205,18 +213,63 @@ class IssueCardView(APIView):
                       .filter(pk=pk, creator=request.user.profile).select_related('creator').first())
             if not series:
                 return Response({'error': 'Карточка не найдена'}, status=404)
-            if series.issued_count >= series.edition_size:
+            if series.edition_size and series.issued_count >= series.edition_size:
                 return Response({'error': 'Тираж закончился'}, status=409)
+            if series.issue_until and timezone.now() > series.issue_until:
+                return Response({'error': 'Выпуск завершён'}, status=409)
             card = CollectibleCard.objects.create(series=series, owner=recipient, serial=series.issued_count + 1, note=note)
             series.issued_count += 1
             series.save(update_fields=['issued_count'])
         return Response(card_data(card), status=201)
 
 
+def auto_issue_cards(profile: Profile) -> list[CollectibleCard]:
+    """Выдать подписчикам WYX Premium (и при auto='all' — всем) открытые
+    автоматические серии карточек, срок которых (issue_until) ещё не истёк."""
+    if not profile or profile.is_bot:
+        return []
+    from .serializers import is_premium_profile
+    modes = ['all'] + (['premium'] if is_premium_profile(profile) else [])
+    now = timezone.now()
+    have_ids = set(CollectibleCard.objects.filter(owner=profile).values_list('series_id', flat=True))
+    eligible = (CollectibleSeries.objects
+                .filter(auto__in=modes)
+                .filter(Q(issue_until__isnull=True) | Q(issue_until__gte=now))
+                .exclude(id__in=have_ids))
+    issued: list[CollectibleCard] = []
+    for series in eligible:
+        try:
+            with transaction.atomic():
+                s = CollectibleSeries.objects.select_for_update().get(pk=series.pk)
+                existing = CollectibleCard.objects.filter(series=s, owner=profile).first()
+                if existing:
+                    continue
+                if s.issue_until and timezone.now() > s.issue_until:
+                    continue
+                if s.edition_size and s.issued_count >= s.edition_size:
+                    continue
+                note = 'Активная подписка WYX Premium' if s.auto == 'premium' else ''
+                card = CollectibleCard.objects.create(
+                    series=s,
+                    owner=profile,
+                    serial=s.issued_count + 1,
+                    note=note,
+                )
+                CollectibleSeries.objects.filter(pk=s.pk).update(issued_count=F('issued_count') + 1)
+                issued.append(card)
+                logger.info('collectible auto-issue: %s №%s → %s', s.title, card.serial, profile.username)
+        except IntegrityError:
+            continue
+        except Exception:
+            logger.exception('collectible auto-issue failed for series=%s user=%s', series.pk, profile.username)
+    return issued
+
+
 class MyCollectionView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        auto_issue_cards(request.user.profile)
         rows = (CollectibleCard.objects.filter(owner=request.user.profile)
                 .select_related('series', 'series__creator')[:500])
         return Response({'cards': [card_data(c) for c in rows]})

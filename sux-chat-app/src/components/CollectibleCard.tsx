@@ -9,6 +9,21 @@ import "./CollectibleCard.css";
 const RARITY: Record<CollectibleSeriesInfo["rarity"], string> = {
   common: "Обычная", rare: "Редкая", epic: "Эпическая", legendary: "Легендарная",
 };
+
+export function cardSerialLabel(card: CollectibleCardInfo, compact = false): string {
+  const { series } = card;
+  if (series.edition_size > 0) {
+    return compact ? `#${card.serial} / ${series.edition_size}` : `№${card.serial}/${series.edition_size}`;
+  }
+  if (series.issue_until) {
+    const dt = new Date(series.issue_until);
+    return compact
+      ? `#${card.serial} · до ${dt.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit", year: "2-digit" })}`
+      : `№${card.serial} · до ${dt.toLocaleDateString("ru-RU")}`;
+  }
+  return compact ? `#${card.serial}` : `№${card.serial}`;
+}
+
 const clamp = (n: number) => Math.max(-1, Math.min(1, n));
 /** Раз за запуск — в журнал, что гироскоп реально присылает наклоны. */
 let loggedMotion = false;
@@ -91,13 +106,15 @@ export default function CollectibleCard({ card }: { card: CollectibleCardInfo })
   }, [card.id]);
 
   const series = card.series;
+  const serialFront = cardSerialLabel(card, true);
+  const serialBack = cardSerialLabel(card, false);
   return (
     <div className="flex flex-col items-center">
       <div className="w-full max-w-[290px]" style={{ perspective: 900 }}>
         <div ref={ref} className={`cc-card cc-card--${series.effect}${flipped ? " is-flipped" : ""}${instant ? " cc-card--instant" : ""}`}
           style={{ "--accent": series.accent } as CSSProperties}
           role="button" tabIndex={0} aria-pressed={flipped}
-          aria-label={`${series.title}, ${t(RARITY[series.rarity])}, №${card.serial} / ${series.edition_size}. ${t("Нажмите, чтобы перевернуть")}`}
+          aria-label={`${series.title}, ${t(RARITY[series.rarity])}, ${serialBack}. ${t("Нажмите, чтобы перевернуть")}`}
           onClick={() => { if (!motion) void activateCardMotion(); setFlipped((value) => !value); }}
           onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); if (!motion) void activateCardMotion(); setFlipped((value) => !value); } }}
           onPointerMove={(event) => {
@@ -110,15 +127,15 @@ export default function CollectibleCard({ card }: { card: CollectibleCardInfo })
           <div className="cc-card__rotor"><div className="cc-card__face cc-card__face--front">
             <div className="cc-card__base" />
             <img className="cc-card__art" src={mediaUrl(series.artwork_url)} alt="" draggable={false} />
-            <div className="cc-card__foil" /><div className="cc-card__shade" /><div className="cc-card__glint" />
+            <div className="cc-card__foil" />{series.holo_watermark && <div className="cc-card__holo-wyx" />}<div className="cc-card__shade" /><div className="cc-card__glint" />
             <div className="cc-card__content">
-              <div className="cc-card__top"><span>WYX · {t(RARITY[series.rarity])}</span><span>#{card.serial} / {series.edition_size}</span></div>
+              <div className="cc-card__top"><span>WYX · {t(RARITY[series.rarity])}</span><span>{serialFront}</span></div>
               <div className="cc-card__title">{series.title}</div>
               <div className="cc-card__subtitle">{series.subtitle || "WYX Collectibles"}</div>
             </div>
           </div>
           <div className="cc-card__face cc-card__face--back">
-            <div className="cc-card__back-top"><b>WYX</b><span>№{card.serial}/{series.edition_size}</span></div>
+            <div className="cc-card__back-top"><b>WYX</b><span>{serialBack}</span></div>
             <div className="cc-card__back-body">
               <h2>{series.title}</h2>
               <CardBackText text={series.back_content || series.description || t("Коллекционная карточка WYX")} />

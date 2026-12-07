@@ -1873,6 +1873,9 @@ class CollectibleSeries(models.Model):
     accent = models.CharField(max_length=7, default="#a78bfa")
     edition_size = models.PositiveIntegerField(default=25)
     issued_count = models.PositiveIntegerField(default=0)
+    auto = models.CharField(max_length=16, default="manual")
+    issue_until = models.DateTimeField(null=True, blank=True)
+    holo_watermark = models.BooleanField(default=False)
     created_at = models.DateTimeField(default=timezone.now)
 
     class Meta:

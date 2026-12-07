@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { useParams } from "react-router-dom";
 import ScreenHeader from "@/components/ScreenHeader";
-import CollectibleCard from "@/components/CollectibleCard";
+import CollectibleCard, { cardSerialLabel } from "@/components/CollectibleCard";
 import { api, mediaUrl, type CollectibleCardInfo } from "@/api/client";
 import { t } from "@/lib/i18n";
 import { readCache } from "@/lib/session-cache";
@@ -152,7 +152,7 @@ export default function ProfileCollectibles() {
               ровно две строки места. Иначе сетка миниатюр ниже прыгала при листании. */}
           <div className="max-w-[360px] mx-auto text-center">
             <h2 className="text-lg font-semibold truncate">{active.series.title}</h2>
-            <p className="text-small text-subtle truncate">{t("Автор")}: @{active.series.creator || "—"} · №{active.serial}/{active.series.edition_size}</p>
+            <p className="text-small text-subtle truncate">{active.series.creator ? `${t("Автор")}: @${active.series.creator}` : "WYX"} · {cardSerialLabel(active)}</p>
             <p className="mt-3 text-small leading-5 h-10 line-clamp-2">{active.series.description || "\u00a0"}</p>
             <p className="mt-2 text-caption text-subtle h-4">{n > 1 ? `${t("Листайте влево и вправо")} · ${((index % n) + n) % n + 1} / ${n}` : "\u00a0"}</p>
             {/* Чужая коллекция — только смотреть: окна получения нет. Место держим, чтобы сетка не прыгала. */}

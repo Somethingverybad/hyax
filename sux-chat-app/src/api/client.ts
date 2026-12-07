@@ -389,6 +389,8 @@ export interface CollectibleSeriesInfo {
   accent: string;
   edition_size: number;
   issued_count: number;
+  issue_until?: string | null;
+  holo_watermark?: boolean;
   creator: string | null;
   created_at: string;
 }
