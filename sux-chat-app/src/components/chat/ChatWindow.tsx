@@ -4614,8 +4614,76 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
           </div>
         </div>
       )}
-      {!mintM && (onBack || title || peer || isGroup) && (
-        <div ref={headerRef} className={cn("chat-header relative z-20 shrink-0 flex items-center gap-2 md:gap-3 px-3 md:px-7 py-2 pad-safe-top border-b border-border bg-background min-h-14 md:min-h-[84px]", mintDesktop && "wyx-desktop-chat-head")}>
+      {!mintM && mintDesktop && (onBack || title || peer || isGroup) && (
+        <div
+          ref={headerRef}
+          className="chat-header wyx-desktop-chat-head relative z-[21] shrink-0 flex items-center justify-center gap-2.5 px-7 py-2.5"
+          style={{ marginBottom: "-74px" }}
+        >
+          <LiquidIsland
+            onClick={() => (peer ? setProfileOpen(true) : isGroup ? setGroupOpen(true) : undefined)}
+            className="ui-head-title wyx-desktop-island"
+            minWidth={180}
+            minHeight={48}
+            padX={14}
+            padY={4}
+            growDown
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              {peer ? (
+                <Aura active={!peer.is_bot && !!peer.is_online} owner={peer} size={38}>
+                  <Identicon id={peer.id} avatarUrl={peer.avatar_url} className="w-9 h-9" />
+                </Aura>
+              ) : isGroup ? (
+                group?.avatar_url ? (
+                  <CachedImg src={mediaUrl(group.avatar_url)} alt="" className="w-9 h-9 rounded-full object-cover shrink-0" />
+                ) : (
+                  <span className="w-9 h-9 rounded-full bg-surface-3 flex items-center justify-center shrink-0"><Users className="w-4 h-4 text-primary" /></span>
+                )
+              ) : saved ? (
+                <span className="w-9 h-9 rounded-full bg-surface-3 flex items-center justify-center shrink-0"><Bookmark className="w-4 h-4 text-amber" /></span>
+              ) : null}
+              <span className="min-w-0 flex flex-col text-left">
+                <span className="text-h1 truncate leading-tight flex items-center gap-1.5">
+                  {isSecret && <Lock className="w-3.5 h-3.5 shrink-0 text-online" aria-label={tr("Секретный чат")} />}
+                  <LiquidText className="min-w-0" text={headerTitle || peer?.username || group?.name || tr("Чат")} />
+                </span>
+                {(peer || isGroup || saved) && (
+                  <span className={cn("liquid-color text-[11.5px] leading-[15px]", activityText ? "text-primary font-medium" : peer?.is_online && !peer.is_bot ? "text-online" : "text-muted-foreground")}>
+                    <LiquidText
+                      wrap
+                      text={
+                        activityText
+                          ? activityText
+                          : peer
+                            ? (peer.is_bot ? tr("бот") : `${peer.is_online ? tr("в сети") : lastSeenText(peer.last_seen)} · @${peer.username}`)
+                            : isGroup
+                              ? tr("Группа")
+                              : tr("Сообщения для себя")
+                      }
+                    />
+                  </span>
+                )}
+              </span>
+            </span>
+          </LiquidIsland>
+          {(peer || isGroup) && (
+            <span className="relative">
+              <button
+                type="button"
+                onClick={() => setHeaderMenuOpen((v) => !v)}
+                className="p-2 text-foreground active:text-primary"
+                aria-label={tr("Меню чата")}
+              >
+                <MintIcon name="actMore" size={[20, 8]} />
+              </button>
+              {headerMenuOpen && headerMenu}
+            </span>
+          )}
+        </div>
+      )}
+      {!mintM && !mintDesktop && (onBack || title || peer || isGroup) && (
+        <div ref={headerRef} className="chat-header relative z-20 shrink-0 flex items-center gap-2 md:gap-3 px-3 md:px-7 py-2 pad-safe-top border-b border-border bg-background min-h-14 md:min-h-[84px]">
           {onBack && (
             <button
               type="button"

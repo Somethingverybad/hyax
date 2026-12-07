@@ -196,39 +196,42 @@
     justify-content: center;
     border: 0;
     background: transparent;
+    pointer-events: none;
   }
-  .wyx-desktop-chat-head .ui-head-title {
-    position: relative;
-    flex: 0 1 240px;
-    min-height: 49px;
-    padding: 3px 6px;
-    border-radius: 23px;
+  .wyx-desktop-chat-head .liquid-island-slot,
+  .wyx-desktop-chat-head .wyx-desktop-island,
+  .wyx-desktop-chat-head > span.relative {
+    pointer-events: auto;
+  }
+  .wyx-desktop-chat-head .wyx-desktop-island {
+    border-radius: 24px;
     background: hsl(var(--surface-1) / var(--wyx-glass-opacity, .18));
     border: 1px solid hsl(var(--foreground) / var(--wyx-glass-border-opacity, .16));
     -webkit-backdrop-filter: blur(var(--wyx-glass-blur, 14px)) saturate(155%);
     backdrop-filter: blur(var(--wyx-glass-blur, 14px)) saturate(155%);
+    box-shadow: 0 10px 28px -12px rgb(0 0 0 / calc(0.14 + var(--wyx-glass-opacity, .18) * 0.34));
   }
-  .wyx-desktop-chat-head .ui-head-title > span:last-child { flex: 1; text-align: center; }
-  .wyx-desktop-chat-head .ui-head-title :is(.text-h1, .text-small) { justify-content: center; }
-  .wyx-desktop-chat-head .ui-head-title .text-h1 { font-size: 16px; }
-  .wyx-desktop-chat-head > span.relative {
-    position: absolute;
-    left: calc(50% + min(138px, 34%));
+  .wyx-desktop-chat-head .wyx-desktop-island .liquid-island-inner {
+    max-width: min(460px, 60vw);
   }
+  .wyx-desktop-chat-head .ui-head-title .text-h1 { font-size: 15.5px; }
   .wyx-desktop-chat-head > span.relative > button {
     display: grid;
     place-items: center;
     margin: 0;
     width: 38px;
-    height: 28px;
+    height: 32px;
     border-radius: 99px;
     background: hsl(var(--surface-1) / var(--wyx-glass-opacity, .18));
     color: hsl(var(--foreground));
     border: 1px solid hsl(var(--foreground) / var(--wyx-glass-border-opacity, .16));
     -webkit-backdrop-filter: blur(var(--wyx-glass-blur, 14px)) saturate(155%);
     backdrop-filter: blur(var(--wyx-glass-blur, 14px)) saturate(155%);
+    box-shadow: 0 10px 28px -12px rgb(0 0 0 / calc(0.14 + var(--wyx-glass-opacity, .18) * 0.34));
   }
+  .wyx-desktop-chat .pinned-bar { top: 74px; }
   .wyx-desktop-chat .chat-scroll {
+    padding-top: 78px !important;
     padding-bottom: calc(var(--compose-h, 88px) + var(--compose-extra, 0px)) !important;
   }
   .wyx-desktop .wyx-desktop-chat .chat-compose,
