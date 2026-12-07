@@ -57,6 +57,7 @@ let state = {
   items: [],
   bg: '#0a0a0a',
   fg: '#ffffff',
+  accent: '#c7f964',
   light: false,
   newLabel: 'Новый чат',
   playerLabel: 'Музыка',
@@ -65,11 +66,11 @@ let attached = false;
 
 function calcHeight(itemsCount) {
   const n = Math.max(1, itemsCount || 5);
-  return Math.max(260, Math.min(440, n * 44 + 111));
+  return Math.max(290, Math.min(470, n * 50 + 115));
 }
 
-function notifyAttached(next) {
-  if (attached === next) return;
+function sendAttached(next, force = false) {
+  if (!force && attached === next) return;
   attached = next;
   const main = deps.getMainWindow();
   if (main && !main.isDestroyed() && !main.webContents.isDestroyed()) {
@@ -83,39 +84,37 @@ function html() {
     html,body{width:100%;height:100%;background:transparent;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}
     .ear{
       width:calc(100% - 2px);height:100%;
-      background:#0a0a0a;color:rgba(255,255,255,.68);
+      background:#0a0a0a;color:rgba(255,255,255,.78);
       border:1px solid rgba(255,255,255,.12);border-left:none;
-      border-radius:0 22px 22px 0;
+      border-radius:0 24px 24px 0;
       display:flex;flex-direction:column;align-items:center;
       padding:10px 0;gap:2px;
       box-shadow:6px 0 18px rgba(0,0,0,.35);
     }
     body.light .ear{
-      background:#f4f4f6;color:rgba(20,20,24,.64);
+      background:#f4f4f6;color:rgba(20,20,24,.78);
       border-color:rgba(0,0,0,.1);
       box-shadow:4px 0 14px rgba(0,0,0,.12);
     }
     .tabs{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;width:44px}
     .pill{
-      position:absolute;top:0;left:0;width:44px;height:42px;border-radius:14px;
-      background:rgba(255,255,255,.14);
+      position:absolute;top:0;left:0;width:44px;height:48px;border-radius:16px;
+      background:rgba(255,255,255,.16);
       pointer-events:none;z-index:0;opacity:0;
-      transition:transform .22s cubic-bezier(.22,1,.36,1),opacity .15s;
+      transition:transform 320ms cubic-bezier(.32,.72,0,1),opacity 150ms ease;
     }
-    body.light .pill{background:rgba(0,0,0,.09)}
+    body.light .pill{background:rgba(0,0,0,.1)}
     button{
       position:relative;z-index:1;border:none;background:transparent;color:inherit;
       cursor:pointer;display:grid;place-items:center;outline:none;
-      transition:color .15s,background .15s,transform .1s;
+      opacity:.86;transition:opacity 120ms ease;
     }
-    button:active{transform:scale(.92)}
-    .tab{width:44px;height:42px;border-radius:14px}
-    .tab:hover{color:#fff}
-    body.light .tab:hover{color:#111}
-    .tab.on{color:#fff}
-    body.light .tab.on{color:#111}
+    button:hover{opacity:1}
+    button:active{opacity:.65}
+    .tab{width:44px;height:48px;border-radius:16px}
+    .tab.on{opacity:1}
     .badge{
-      position:absolute;top:5px;right:5px;min-width:15px;height:15px;padding:0 3px;
+      position:absolute;top:7px;right:5px;min-width:15px;height:15px;padding:0 3px;
       border-radius:999px;background:#ef4444;color:#fff;
       font-size:9px;font-weight:700;line-height:15px;text-align:center;
     }
@@ -124,14 +123,14 @@ function html() {
     .act{
       width:38px;height:38px;border-radius:999px;
       border:1px solid rgba(255,255,255,.14);
-      background:rgba(255,255,255,.04);color:rgba(255,255,255,.78);
+      background:rgba(255,255,255,.04);color:inherit;
     }
-    .act:hover{background:rgba(255,255,255,.11);color:#fff}
+    .act:hover{background:rgba(255,255,255,.11)}
     body.light .act{
       border-color:rgba(0,0,0,.12);
-      background:rgba(0,0,0,.04);color:rgba(20,20,24,.78);
+      background:rgba(0,0,0,.04);
     }
-    body.light .act:hover{background:rgba(0,0,0,.09);color:#111}
+    body.light .act:hover{background:rgba(0,0,0,.09)}
     .extra{display:flex;flex-direction:column;align-items:center;gap:6px}
   </style></head><body>
     <div class="ear" id="ear">
@@ -166,6 +165,7 @@ function html() {
       ipcRenderer.on('state', (_e, s) => {
         document.body.classList.toggle('light', !!s.light);
         earEl.style.background = s.bg || (s.light ? '#f4f4f6' : '#0a0a0a');
+        earEl.style.color = s.accent || s.fg || (s.light ? 'rgba(20,20,24,.78)' : '#c7f964');
         playerEl.title = s.playerLabel || 'Музыка';
         plusEl.title = s.newLabel || 'Новый чат';
 
@@ -207,7 +207,7 @@ function html() {
 
         if (activeIdx >= 0) {
           pillEl.style.opacity = '1';
-          pillEl.style.transform = 'translateY(' + (activeIdx * 44) + 'px)';
+          pillEl.style.transform = 'translateY(' + (activeIdx * 50) + 'px)';
         } else {
           pillEl.style.opacity = '0';
         }
@@ -242,13 +242,13 @@ function ensureWindow(main) {
   win.on('closed', () => {
     win = null;
     lastBounds = null;
-    notifyAttached(false);
+    sendAttached(false, true);
   });
   win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html()));
   win.webContents.once('did-finish-load', () => {
     if (!win || win.isDestroyed()) return;
     win.webContents.send('state', state);
-    reposition();
+    reposition(true);
   });
   return win;
 }
@@ -256,10 +256,10 @@ function ensureWindow(main) {
 function hideEar() {
   if (win && !win.isDestroyed() && win.isVisible()) win.hide();
   lastBounds = null;
-  notifyAttached(false);
+  sendAttached(false);
 }
 
-function reposition() {
+function reposition(forceNotify = false) {
   const main = deps.getMainWindow();
   if (
     !main || main.isDestroyed() ||
@@ -294,14 +294,14 @@ function reposition() {
   if (!w.webContents.isLoading()) {
     w.webContents.send('state', state);
     if (!w.isVisible()) w.showInactive();
-    notifyAttached(true);
+    sendAttached(true, !!forceNotify);
   }
 }
 
 function attach(main) {
   if (!main || main.isDestroyed()) return;
   for (const ev of ['move', 'resize', 'maximize', 'unmaximize', 'minimize', 'restore', 'show', 'hide', 'enter-full-screen', 'leave-full-screen']) {
-    main.on(ev, reposition);
+    main.on(ev, () => reposition(false));
   }
   main.on('closed', () => {
     if (win && !win.isDestroyed()) win.close();
@@ -314,17 +314,19 @@ function attach(main) {
 function init(d) {
   deps = d;
   ipcMain.on('dock-state', (_e, next) => {
+    const wasVisible = state.visible;
     state = {
       visible: !!(next && next.visible),
       activePath: (next && next.activePath) || '/chat',
       items: Array.isArray(next && next.items) ? next.items : [],
       bg: (next && next.bg) || '#0a0a0a',
       fg: (next && next.fg) || '#ffffff',
+      accent: (next && next.accent) || (next && next.fg) || '#c7f964',
       light: !!(next && next.light),
       newLabel: (next && next.newLabel) || 'Новый чат',
       playerLabel: (next && next.playerLabel) || 'Музыка',
     };
-    reposition();
+    reposition(!wasVisible && state.visible);
   });
   ipcMain.on('dock-widget-cmd', (_e, cmd) => {
     const main = deps.getMainWindow();

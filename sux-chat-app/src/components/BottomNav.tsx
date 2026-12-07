@@ -172,6 +172,7 @@ const prefetchTab = (to: string) => {
 };
 
 const RAIL_ROUTES = new Set(["/chat", "/saved", "/wall", "/music", "/profile"]);
+let lastEarAttached = false;
 
 const NavRail = ({ mint }: { mint: boolean }) => {
   const { pathname } = useLocation();
@@ -183,9 +184,12 @@ const NavRail = ({ mint }: { mint: boolean }) => {
   const items = useTabs(mint);
   const idx = items.findIndex((i) => pathname === i.to || pathname.startsWith(i.to + "/"));
   const [pos, setPos] = useState(lastMintIndex >= 0 ? lastMintIndex : idx);
-  const [earAttached, setEarAttached] = useState(false);
+  const [earAttached, setEarAttached] = useState(() => lastEarAttached);
   const pathnameRef = useRef(pathname);
+  const navigateRef = useRef(navigate);
+  const railRef = useRef<HTMLDivElement>(null);
   pathnameRef.current = pathname;
+  navigateRef.current = navigate;
 
   useLayoutEffect(() => {
     if (idx < 0) return;
@@ -197,26 +201,29 @@ const NavRail = ({ mint }: { mint: boolean }) => {
   useEffect(() => {
     const api = window.electronAPI;
     if (!mint || !api?.dockState || !api.onDockCmd || !api.onDockAttached) {
+      lastEarAttached = false;
       setEarAttached(false);
       api?.dockState?.({ visible: false });
       return;
     }
-    const offAttached = api.onDockAttached((on) => setEarAttached(on));
+    const offAttached = api.onDockAttached((on) => {
+      lastEarAttached = on;
+      setEarAttached(on);
+    });
     const offCmd = api.onDockCmd((cmd) => {
-      if (cmd.type === "nav") navigate(cmd.to);
-      else if (cmd.type === "player") navigate("/music");
+      if (cmd.type === "nav") navigateRef.current(cmd.to);
+      else if (cmd.type === "player") navigateRef.current("/music");
       else if (cmd.type === "new") {
         if (pathnameRef.current === "/wall") window.dispatchEvent(new Event("hyax:desktop-new-post"));
-        else navigate("/chat", { state: { composeChat: true } });
+        else navigateRef.current("/chat", { state: { composeChat: true } });
       }
     });
     return () => {
       offAttached();
       offCmd();
-      setEarAttached(false);
       api.dockState?.({ visible: false });
     };
-  }, [mint, navigate]);
+  }, [mint]);
 
   useEffect(() => {
     const api = window.electronAPI;
@@ -236,6 +243,10 @@ const NavRail = ({ mint }: { mint: boolean }) => {
       const fg = getComputedStyle(document.body).color || (fallbackDark ? "#ffffff" : "#141418");
       const m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
       const light = m ? (0.299 * +m[1] + 0.587 * +m[2] + 0.114 * +m[3]) > 140 : !fallbackDark;
+      const sampleItem = railRef.current?.querySelector<HTMLElement>(".mint-rail-item");
+      const accent = (sampleItem && getComputedStyle(sampleItem).color)
+        || getComputedStyle(document.documentElement).getPropertyValue("--mint-ink").trim()
+        || fg;
       api.dockState?.({
         visible: true,
         activePath: activeTo,
@@ -247,6 +258,7 @@ const NavRail = ({ mint }: { mint: boolean }) => {
         })),
         bg,
         fg,
+        accent,
         light,
         newLabel: t(pathname === "/wall" ? "Новый пост" : "Новый чат"),
         playerLabel: t("Музыка"),
@@ -254,13 +266,14 @@ const NavRail = ({ mint }: { mint: boolean }) => {
     };
     send();
     const mo = new MutationObserver(send);
-    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-base", "class", "style"] });
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-base", "data-theme", "class", "style"] });
     mo.observe(document.body, { attributes: true, attributeFilter: ["class", "style"] });
     return () => mo.disconnect();
   }, [mint, pathname, idx, items, wallNew]);
 
   return (
     <div
+      ref={railRef}
       className={cn("nav-rail-wrap", mint ? "mint-rail-wrap wyx-desktop-dock" : "ui-nav-rail border-r border-border bg-background")}
       style={mint && earAttached ? { display: "none" } : undefined}
       data-pos={mint ? "middle" : railPos}
