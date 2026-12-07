@@ -226,6 +226,8 @@ class ArtworkUploadView(APIView):
     parser_classes = [MultiPartParser, FormParser]
 
     def post(self, request):
+        if not is_admin_profile(request.user.profile):
+            return Response({'error': 'Создавать карточки может только администратор'}, status=403)
         file = request.FILES.get('file')
         if not file or file.size > 10 * 1024 * 1024:
             return Response({'error': 'Нужна картинка до 10 МБ'}, status=400)
@@ -276,6 +278,8 @@ class FontUploadView(APIView):
     parser_classes = [MultiPartParser, FormParser]
 
     def post(self, request):
+        if not is_admin_profile(request.user.profile):
+            return Response({'error': 'Создавать карточки может только администратор'}, status=403)
         file = request.FILES.get('file')
         if not file or file.size > 3 * 1024 * 1024:
             return Response({'error': 'Нужен шрифт .ttf, .otf, .woff или .woff2 до 3 МБ'}, status=400)
@@ -307,6 +311,8 @@ class MySeriesView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        if not is_admin_profile(request.user.profile):
+            return Response({'error': 'Студия карточек доступна только администратору'}, status=403)
         rows = CollectibleSeries.objects.all().select_related('creator')
         if not is_admin_profile(request.user.profile):
             rows = rows.filter(creator=request.user.profile)
@@ -314,6 +320,8 @@ class MySeriesView(APIView):
         return Response({'series': [series_data(s, request.user.profile) for s in rows]})
 
     def post(self, request):
+        if not is_admin_profile(request.user.profile):
+            return Response({'error': 'Создавать карточки может только администратор'}, status=403)
         creator = request.user.profile
         if CollectibleSeries.objects.filter(creator=creator).count() >= 100:
             return Response({'error': 'Не больше 100 серий на автора'}, status=400)
@@ -328,6 +336,8 @@ class SeriesDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
     def _mine(self, request, pk):
+        if not is_admin_profile(request.user.profile):
+            return None
         query = CollectibleSeries.objects.filter(pk=pk).select_related('creator')
         if not is_admin_profile(request.user.profile):
             query = query.filter(creator=request.user.profile)
@@ -370,6 +380,8 @@ class IssueCardView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, pk):
+        if not is_admin_profile(request.user.profile):
+            return Response({'error': 'Выдавать карточки может только администратор'}, status=403)
         username = str(request.data.get('username') or '').strip().lstrip('@')
         note = str(request.data.get('note') or '').strip()[:500]
         recipient = Profile.objects.filter(username__iexact=username, user__is_active=True).first()
@@ -377,7 +389,7 @@ class IssueCardView(APIView):
             return Response({'error': 'Пользователь не найден'}, status=404)
         with transaction.atomic():
             series = (CollectibleSeries.objects.select_for_update()
-                      .filter(pk=pk, creator=request.user.profile).select_related('creator').first())
+                      .filter(pk=pk).select_related('creator').first())
             if not series:
                 return Response({'error': 'Карточка не найдена'}, status=404)
             if series.edition_size and series.issued_count >= series.edition_size:
