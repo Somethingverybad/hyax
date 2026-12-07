@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ChangeEvent, type MouseEvent } from "react";
 import { toast } from "sonner";
-import { Hand, Pencil, Utensils, PawPrint, ChevronRight, Volume2, Upload, X } from "lucide-react";
+import { Crown, Hand, Pencil, Utensils, PawPrint, ChevronRight, Volume2, Upload, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { api, type NotificationSoundInfo, type Pet, type PetAction } from "@/api/client";
+import { hasPremiumProfile } from "@/lib/accounts";
 import { getLang, t } from "@/lib/i18n";
 import { bySex, cachedPetOf, forgetPet, moodInfo, peekPack, storePetOf, packText, petDisplayName, profilePose, rememberPet, tapSound, usePetsAvailable, warmPurr, wornAccessories, type PetPack, type PetSex, type PoseName } from "@/lib/pets";
 import { readCache } from "@/lib/session-cache";
@@ -47,6 +48,7 @@ export default function PetCard({ profileId, own, onVibe }: { profileId: string;
   const soundInputRef = useRef<HTMLInputElement>(null);
   const available = usePetsAvailable();
   const navigate = useNavigate();
+  const isPremium = hasPremiumProfile(readCache<{ is_premium?: boolean; username?: string }>("user"));
 
   useEffect(() => {
     if (!available) return;
@@ -332,8 +334,20 @@ export default function PetCard({ profileId, own, onVibe }: { profileId: string;
           <button type="button" onClick={() => setSoundOpen(true)} className="h-8 px-2.5 rounded-md bg-surface-2 text-caption font-medium shrink-0 active:opacity-80">
             {t("Из паков")}
           </button>
-          <button type="button" disabled={soundUploading} onClick={() => soundInputRef.current?.click()} className="h-8 px-2.5 rounded-md bg-surface-2 text-caption font-medium shrink-0 inline-flex items-center gap-1 active:opacity-80 disabled:opacity-50">
-            <Upload className="w-3.5 h-3.5" />
+          <button
+            type="button"
+            disabled={soundUploading}
+            onClick={() => {
+              if (!isPremium) {
+                toast(t("Свой звук питомца доступен только с WYX Premium"));
+                navigate("/profile/premium");
+                return;
+              }
+              soundInputRef.current?.click();
+            }}
+            className="h-8 px-2.5 rounded-md bg-surface-2 text-caption font-medium shrink-0 inline-flex items-center gap-1 active:opacity-80 disabled:opacity-50"
+          >
+            {isPremium ? <Upload className="w-3.5 h-3.5" /> : <Crown className="w-3.5 h-3.5 text-amber-400" />}
             {soundUploading ? "…" : t("Загрузить")}
           </button>
           {pet.tap_sound_url && (

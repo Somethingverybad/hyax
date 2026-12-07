@@ -629,8 +629,12 @@ class PetTapSoundUploadView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
+        from .serializers import is_premium_profile
+
         me = _me(request)
-        pet = Pet.objects.filter(owner=me).first() if me else None
+        if not me or not is_premium_profile(me):
+            return Response({"error": "Свой звук питомца доступен только с WYX Premium"}, status=403)
+        pet = Pet.objects.filter(owner=me).first()
         if not pet:
             return Response({"error": "Сначала заведите питомца"}, status=404)
         f = request.FILES.get("file")
