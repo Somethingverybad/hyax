@@ -25,36 +25,56 @@ type Me = { id: string; avatar_url?: string | null; aura_color?: string | null }
 export default function CollectibleGiftHost() {
   const location = useLocation();
   const navigate = useNavigate();
-  const checked = useRef(false);
+  const inFlight = useRef(false);
   const [ownerId, setOwnerId] = useState("");
   const [me, setMe] = useState<Me | null>(null);
   const [queue, setQueue] = useState<Present[]>([]);
+  const hasQueueRef = useRef(false);
+  hasQueueRef.current = queue.length > 0;
   const [packs, setPacks] = useState<Record<string, PetPack>>({});
   const [busy, setBusy] = useState(false);
   const present = queue[0];
 
   useEffect(() => {
-    if (location.pathname === "/auth" || !localStorage.getItem("access_token") || checked.current) return;
-    checked.current = true;
+    if (location.pathname === "/auth" || !localStorage.getItem("access_token")) return;
     let active = true;
-    Promise.all([api.getProfile(), api.listCollectibles(), api.listPetGifts().catch(() => ({ gifts: [] as PetGift[] })),
-      api.listAuraGifts().catch(() => [] as AuraGift[])]).then(([profile, cards, pets, auras]) => {
-      if (!active) return;
-      const key = `hyax:collectibles:seen:${profile.id}`;
-      let seen: string[] = [];
-      try { seen = JSON.parse(localStorage.getItem(key) || "[]"); } catch { /* пустой список */ }
-      setOwnerId(profile.id);
-      setMe(profile as unknown as Me);
-      const newPets = pets.gifts.filter((g) => !g.seen);
-      for (const g of newPets) loadPack(g.species).then((p) => setPacks((m) => ({ ...m, [g.species]: p }))).catch(() => {});
-      setQueue([
-        ...newPets.map((gift): Present => ({ kind: "pet", gift })),
-        // Старые сверху: неон раньше пламени, как выданы.
-        ...auras.filter((g) => !g.seen).reverse().map((gift): Present => ({ kind: "aura", gift })),
-        ...cards.filter((item) => !seen.includes(seenId(item))).reverse().map((card): Present => ({ kind: "card", card })),
-      ]);
-    }).catch(() => { checked.current = false; });
-    return () => { active = false; checked.current = false; };
+    const checkGifts = () => {
+      if (!active || inFlight.current || hasQueueRef.current) return;
+      if (location.pathname === "/auth" || !localStorage.getItem("access_token")) return;
+      inFlight.current = true;
+      Promise.all([api.getProfile(), api.listCollectibles(), api.listPetGifts().catch(() => ({ gifts: [] as PetGift[] })),
+        api.listAuraGifts().catch(() => [] as AuraGift[])]).then(([profile, cards, pets, auras]) => {
+        if (!active || hasQueueRef.current) return;
+        const key = `hyax:collectibles:seen:${profile.id}`;
+        let seen: string[] = [];
+        try { seen = JSON.parse(localStorage.getItem(key) || "[]"); } catch { /* пустой список */ }
+        setOwnerId(profile.id);
+        setMe(profile as unknown as Me);
+        const newPets = pets.gifts.filter((g) => !g.seen);
+        for (const g of newPets) loadPack(g.species).then((p) => setPacks((m) => ({ ...m, [g.species]: p }))).catch(() => {});
+        const nextQueue: Present[] = [
+          ...newPets.map((gift): Present => ({ kind: "pet", gift })),
+          // Старые сверху: неон раньше пламени, как выданы.
+          ...auras.filter((g) => !g.seen).reverse().map((gift): Present => ({ kind: "aura", gift })),
+          ...cards.filter((item) => !seen.includes(seenId(item))).reverse().map((card): Present => ({ kind: "card", card })),
+        ];
+        if (nextQueue.length > 0) setQueue(nextQueue);
+      }).catch(() => {}).finally(() => { inFlight.current = false; });
+    };
+
+    checkGifts();
+    const onFocus = () => checkGifts();
+    const onVisibility = () => { if (!document.hidden) checkGifts(); };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    const interval = window.setInterval(() => { if (!document.hidden) checkGifts(); }, 45_000);
+    return () => {
+      active = false;
+      inFlight.current = false;
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.clearInterval(interval);
+    };
   }, [location.pathname]);
 
   useEffect(() => {

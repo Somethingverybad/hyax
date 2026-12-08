@@ -175,17 +175,14 @@ export default function ProfileCollectibles() {
             </div>
           </div>
           {/* Высота блока не зависит от карточки: название в одну строку, описание —
-              ровно две строки места. Иначе сетка миниатюр ниже прыгала при листании. */}
+              с фиксированной прокручиваемой областью, чтобы сетка миниатюр ниже не прыгала при листании. */}
           <div className="max-w-[360px] mx-auto text-center">
             <h2 className="text-lg font-semibold truncate">{active.series.title}</h2>
             <p className="text-small text-subtle truncate">{active.series.creator ? `${t("Автор")}: @${active.series.creator}` : "WYX"} · {cardSerialLabel(active)}</p>
-            <p className="mt-3 text-small leading-5 h-10 line-clamp-2">{active.series.description || "\u00a0"}</p>
+            <div className="mt-3 h-16 overflow-y-auto px-1 text-small leading-5 [scrollbar-width:thin]">
+              {active.series.description || "\u00a0"}
+            </div>
             <p className="mt-2 text-caption text-subtle h-4">{n > 1 ? `${t("Листайте влево и вправо")} · ${((index % n) + n) % n + 1} / ${n}` : "\u00a0"}</p>
-            {/* Чужая коллекция — только смотреть: окна получения нет. Место держим, чтобы сетка не прыгала. */}
-            {foreign ? <div className="mt-4 h-5" /> : <button type="button" className="mt-4 text-small text-primary font-medium"
-              onClick={() => window.dispatchEvent(new CustomEvent("hyax:collectible-gift-preview", { detail: active }))}>
-              {t("Посмотреть получение")}
-            </button>}
           </div>
         </section>}
         {!!cards?.length && <section className="max-w-[520px] mx-auto">
