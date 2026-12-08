@@ -398,8 +398,19 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   const [chatInfo, setChatInfo] = useState<ChatFull | null>(() => (chatId && (chatInfoCache.get(chatId) || chatFromList)) || null);
   const chatInfoReqRef = useRef(0);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
-  // Поиск по сообщениям этого чата (ChatSearchPanel) — из меню шапки.
+  // Поиск по сообщениям этого чата (ChatSearchPanel) — из меню шапки или Ctrl/Cmd+F.
   const [searchOpen, setSearchOpen] = useState(false);
+  useEffect(() => {
+    if (!active || !chatId || isSecret) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.code === "KeyF" || e.key.toLowerCase() === "f")) {
+        e.preventDefault();
+        setSearchOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [active, chatId, isSecret]);
   // Увеличенный треугольник: рядом с ним кнопку «Аа» не показываем — управление в плашке.
   const bigNoteId = useVideoNoteSlice((st) => (st.mode === "big" ? st.note?.id ?? null : null));
   const [wallpaperOpen, setWallpaperOpen] = useState(false);

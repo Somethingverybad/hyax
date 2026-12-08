@@ -1390,13 +1390,16 @@ def _you_blocked_peer(chat, profile):
 
 # Разделы «Медиа и файлы» чата: по расширению вложения (оно есть и в s3://,
 # и в /media/...). Видео-сообщения («треугольники») — к видео.
-MEDIA_KINDS = ("photo", "video", "music", "voice", "file")
+MEDIA_KINDS = ("photo", "video", "music", "voice", "file", "link")
 _IMG_RE = r"\.(jpe?g|png|webp|gif|heic|heif|bmp|avif)(\?.*)?$"
 _VID_RE = r"\.(mp4|mov|m4v|webm|mkv|3gp)(\?.*)?$"
 _AUD_RE = r"\.(mp3|m4a|aac|ogg|oga|opus|flac|wav|weba|aiff?)(\?.*)?$"
+_LINK_RE = r'https?://[^\s<>"]+'
 
 
 def _media_q(kind):
+    if kind == "link":
+        return models.Q(content__isnull=False) & ~models.Q(content="") & models.Q(content__iregex=_LINK_RE)
     has_file = models.Q(file_url__isnull=False) & ~models.Q(file_url="")
     img = has_file & models.Q(file_url__iregex=_IMG_RE)
     vid = has_file & models.Q(file_url__iregex=_VID_RE)

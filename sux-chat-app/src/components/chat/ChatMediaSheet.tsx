@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronLeft, Play, Pause, Mic, FileText, Download, Music2, MessageSquare, X } from "lucide-react";
+import { ChevronLeft, Play, Pause, Mic, FileText, Download, Link2, Music2, MessageSquare, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, type MediaKind } from "@/api/client";
 import { primeSigned, useMediaUrl } from "@/hooks/use-media-url";
@@ -15,6 +15,7 @@ import { MintIcon } from "@/themes/mint";
 interface MediaMsg {
   id: string;
   created_at: string;
+  content?: string | null;
   file_url?: string | null;
   file_name?: string | null;
   file_size?: number | null;
@@ -33,6 +34,7 @@ const TABS: { kind: MediaKind; label: string }[] = [
   { kind: "music", label: "Музыка" },
   { kind: "voice", label: "Голосовые" },
   { kind: "file", label: "Файлы" },
+  { kind: "link", label: "Ссылки" },
 ];
 
 const EMPTY: Record<MediaKind, string> = {
@@ -41,6 +43,7 @@ const EMPTY: Record<MediaKind, string> = {
   music: "Музыки пока нет",
   voice: "Голосовых пока нет",
   file: "Файлов пока нет",
+  link: "Ссылок пока нет",
 };
 
 const fmtDur = (s?: number | null) => (s || s === 0 ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}` : "");
@@ -254,18 +257,21 @@ const Row = ({ m, kind, onPlay, onJump }: { m: MediaMsg; kind: MediaKind; onPlay
   const cur = currentTrack();
   const mine = !!cur && cur.id === m.id;
   const playing = mine && s.playing;
-  const name = kind === "voice" ? t("Голосовое") : (m.file_name || (kind === "music" ? t("Аудио") : t("Файл")));
+  const linkUrl = kind === "link" ? (m.content?.match(/https?:\/\/[^\s<>"]+/)?.[0] || "") : "";
+  const name = kind === "link" ? (linkUrl || m.content || t("Ссылка")) : kind === "voice" ? t("Голосовое") : (m.file_name || (kind === "music" ? t("Аудио") : t("Файл")));
   const sub = [m.sender?.username, dayTime(m.created_at), kind === "voice" ? fmtDur(m.voice_duration) : fmtSize(m.file_size)].filter(Boolean).join(" · ");
   const main = () => {
+    if (kind === "link") { if (linkUrl) window.open(linkUrl, "_blank", "noopener,noreferrer"); return; }
     if (kind === "file") { if (src) void saveFileToDevice(src, m.file_name || "file"); return; }
     if (mine) void togglePlay(); else onPlay();
   };
   return (
     <div className="flex items-center gap-3 px-4 py-2.5">
       <button type="button" onClick={main} className={cn("w-11 h-11 rounded-full shrink-0 flex items-center justify-center",
-        kind === "file" ? "bg-surface-2 text-foreground" : "bg-primary text-primary-foreground")}
-        aria-label={kind === "file" ? t("Сохранить файл") : playing ? t("Пауза") : t("Слушать")}>
-        {kind === "file" ? <FileText className="w-5 h-5" />
+        kind === "file" || kind === "link" ? "bg-surface-2 text-foreground" : "bg-primary text-primary-foreground")}
+        aria-label={kind === "link" ? t("Открыть ссылку") : kind === "file" ? t("Сохранить файл") : playing ? t("Пауза") : t("Слушать")}>
+        {kind === "link" ? <Link2 className="w-5 h-5" />
+          : kind === "file" ? <FileText className="w-5 h-5" />
           : playing ? <Pause className="w-5 h-5 fill-current" />
           : kind === "voice" ? <Mic className="w-5 h-5" />
           : <Music2 className="w-5 h-5" />}

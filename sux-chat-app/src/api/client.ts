@@ -724,7 +724,7 @@ export interface PinnedInfo {
 }
 
 /** Разделы «Медиа и файлы» (GET messages/media/). */
-export type MediaKind = "photo" | "video" | "music" | "voice" | "file";
+export type MediaKind = "photo" | "video" | "music" | "voice" | "file" | "link";
 
 export interface ChatWallpaper { url: string | null; kind: "image" | "video" | "none" | string; poster?: string | null; anim?: string | null }
 
