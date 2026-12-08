@@ -79,6 +79,64 @@ function StoriesArt() {
   );
 }
 
+function AurasArt() {
+  return (
+    <svg viewBox="0 0 240 190" className="h-44 w-56 drop-shadow-[0_14px_28px_rgba(0,224,198,0.28)]" aria-hidden>
+      <defs>
+        <linearGradient id="au-neon" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#00f5d4" />
+          <stop offset="50%" stopColor="#38bdf8" />
+          <stop offset="100%" stopColor="#a855f7" />
+        </linearGradient>
+      </defs>
+      {/* Левый аватар: Неон */}
+      <circle cx="70" cy="84" r="38" fill="none" stroke="url(#au-neon)" strokeWidth="5" opacity="0.4" />
+      <circle cx="70" cy="84" r="34" fill="none" stroke="url(#au-neon)" strokeWidth="2.5" />
+      <circle cx="70" cy="84" r="24" fill="#0f172a" stroke="#38bdf8" strokeWidth="1.5" />
+      <circle cx="70" cy="78" r="7" fill="#a5f3fc" />
+      <path d="M56 98 Q70 88 84 98" fill="none" stroke="#a5f3fc" strokeWidth="3.5" strokeLinecap="round" />
+      <text x="70" y="142" textAnchor="middle" fill="#a5f3fc" fontSize="11" fontWeight="700">Неон</text>
+
+      {/* Правый аватар: Пиксельное пламя */}
+      <rect x="132" y="42" width="12" height="12" rx="2" fill="#ff2d2d" opacity="0.7" />
+      <rect x="150" y="34" width="12" height="12" rx="2" fill="#ff6a00" opacity="0.85" />
+      <rect x="168" y="30" width="12" height="12" rx="2" fill="#ffd400" opacity="0.9" />
+      <rect x="186" y="40" width="12" height="12" rx="2" fill="#ff6a00" opacity="0.8" />
+      <rect x="196" y="56" width="12" height="12" rx="2" fill="#ff2d2d" opacity="0.75" />
+      <rect x="128" y="60" width="12" height="12" rx="2" fill="#ff6a00" opacity="0.85" />
+      <rect x="130" y="96" width="10" height="10" rx="2" fill="#ff6a00" opacity="0.7" />
+      <rect x="194" y="96" width="10" height="10" rx="2" fill="#ffd400" opacity="0.75" />
+      <circle cx="168" cy="84" r="30" fill="#ff6a00" opacity="0.22" />
+      <circle cx="168" cy="84" r="24" fill="#1c1917" stroke="#fb923c" strokeWidth="1.8" />
+      <circle cx="168" cy="78" r="7" fill="#fed7aa" />
+      <path d="M154 98 Q168 88 182 98" fill="none" stroke="#fed7aa" strokeWidth="3.5" strokeLinecap="round" />
+      <text x="168" y="142" textAnchor="middle" fill="#fdba74" fontSize="11" fontWeight="700">Пиксельное пламя</text>
+    </svg>
+  );
+}
+
+function VpnArt() {
+  return (
+    <svg viewBox="0 0 240 190" className="h-44 w-56 drop-shadow-[0_14px_28px_rgba(52,211,153,0.28)]" aria-hidden>
+      <defs>
+        <linearGradient id="vpn-shield" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#34d399" />
+          <stop offset="55%" stopColor="#10b981" />
+          <stop offset="100%" stopColor="#0ea5e9" />
+        </linearGradient>
+      </defs>
+      <circle cx="120" cy="84" r="58" fill="rgba(52,211,153,0.09)" stroke="#34d399" strokeWidth="1.5" strokeDasharray="5 5" />
+      <path d="M120 26 L168 46 V86 C168 118 147 142 120 152 C93 142 72 118 72 86 V46 Z" fill="url(#vpn-shield)" opacity="0.92" />
+      <path d="M120 34 L160 51 V86 C160 112 143 133 120 142 Z" fill="#ffffff" opacity="0.16" />
+      <circle cx="120" cy="86" r="18" fill="none" stroke="#06281e" strokeWidth="2.5" />
+      <ellipse cx="120" cy="86" rx="8" ry="18" fill="none" stroke="#06281e" strokeWidth="2" />
+      <line x1="102" y1="86" x2="138" y2="86" stroke="#06281e" strokeWidth="2" />
+      <rect x="52" y="156" width="136" height="22" rx="11" fill="#0f172a" opacity="0.9" stroke="#34d399" strokeWidth="1.2" />
+      <text x="120" y="170" textAnchor="middle" fill="#a7f3d0" fontSize="10" fontWeight="700">nemilf.hyax.ru/bypen</text>
+    </svg>
+  );
+}
+
 function StyleArt() {
   return (
     <svg viewBox="0 0 240 190" className="h-44 w-56 drop-shadow-[0_14px_28px_rgba(167,139,250,0.3)]" aria-hidden>
@@ -111,27 +169,36 @@ function StyleArt() {
   );
 }
 
-function PetsAccountsArt() {
+function KoshkozhenaAccountsArt() {
   return (
     <svg viewBox="0 0 240 190" className="h-44 w-56 drop-shadow-[0_14px_28px_rgba(251,191,36,0.25)]" aria-hidden>
-      <circle cx="92" cy="96" r="46" fill="#fbbf24" opacity="0.16" stroke="#fbbf24" strokeWidth="2" />
-      {/* Милый котик-питомец */}
-      <polygon points="66,76 74,50 90,68" fill="#fde68a" />
-      <polygon points="118,76 110,50 94,68" fill="#fde68a" />
-      <circle cx="92" cy="96" r="28" fill="#fef3c7" />
-      <circle cx="82" cy="92" r="3.5" fill="#1e293b" />
-      <circle cx="102" cy="92" r="3.5" fill="#1e293b" />
-      <polygon points="92,98 88,103 96,103" fill="#f43f5e" />
-      <path d="M84 107 Q92 113 100 107" fill="none" stroke="#1e293b" strokeWidth="2" strokeLinecap="round" />
+      {/* Кошкожена с мятными волосами и кошачьими ушками */}
+      <circle cx="84" cy="96" r="46" fill="#6ee7b7" opacity="0.14" stroke="#6ee7b7" strokeWidth="1.8" />
+      {/* Ушки */}
+      <polygon points="56,74 64,44 79,64" fill="#6ee7b7" />
+      <polygon points="61,70 66,52 74,64" fill="#fbcfe8" />
+      <polygon points="112,74 104,44 89,64" fill="#6ee7b7" />
+      <polygon points="107,70 102,52 94,64" fill="#fbcfe8" />
+      {/* Волосы и лицо */}
+      <circle cx="84" cy="88" r="25" fill="#6ee7b7" />
+      <circle cx="84" cy="92" r="20" fill="#fef3c7" />
+      <path d="M64 84 Q84 72 104 84" fill="#6ee7b7" />
+      <circle cx="76" cy="92" r="3" fill="#1e293b" />
+      <circle cx="92" cy="92" r="3" fill="#1e293b" />
+      <circle cx="70" cy="98" r="3" fill="#fda4af" opacity="0.65" />
+      <circle cx="98" cy="98" r="3" fill="#fda4af" opacity="0.65" />
+      <path d="M80 100 Q84 104 88 100" fill="none" stroke="#1e293b" strokeWidth="1.8" strokeLinecap="round" />
+      {/* Кремовое худи */}
+      <path d="M64 114 Q84 106 104 114 L108 134 H60 Z" fill="#fef9c3" />
 
       {/* Переключатель аккаунтов */}
-      <rect x="134" y="48" width="76" height="94" rx="18" fill="#0f172a" opacity="0.88" stroke="#c7f964" strokeWidth="1.8" />
-      <circle cx="154" cy="74" r="9" fill="#c7f964" />
-      <rect x="169" y="70" width="30" height="6" rx="3" fill="#ffffff" opacity="0.88" />
-      <circle cx="154" cy="100" r="9" fill="#38bdf8" />
-      <rect x="169" y="96" width="26" height="6" rx="3" fill="#ffffff" opacity="0.7" />
-      <circle cx="154" cy="126" r="9" fill="#f472b6" />
-      <rect x="169" y="122" width="22" height="6" rx="3" fill="#ffffff" opacity="0.55" />
+      <rect x="136" y="48" width="76" height="94" rx="18" fill="#0f172a" opacity="0.88" stroke="#c7f964" strokeWidth="1.8" />
+      <circle cx="156" cy="74" r="9" fill="#c7f964" />
+      <rect x="171" y="70" width="30" height="6" rx="3" fill="#ffffff" opacity="0.88" />
+      <circle cx="156" cy="100" r="9" fill="#38bdf8" />
+      <rect x="171" y="96" width="26" height="6" rx="3" fill="#ffffff" opacity="0.7" />
+      <circle cx="156" cy="126" r="9" fill="#f472b6" />
+      <rect x="171" y="122" width="22" height="6" rx="3" fill="#ffffff" opacity="0.55" />
     </svg>
   );
 }
@@ -158,10 +225,10 @@ const SLIDES: Slide[] = [
     id: "intro",
     badge: "WYX PREMIUM",
     title: "Больше свободы в WYX",
-    subtitle: "Открой все визуальные фишки, сторис, питомцев и мультиаккаунт в одной подписке.",
+    subtitle: "Сторис, новые ауры, доступ к VPN Бупень, кошкожена и мультиаккаунт в одной подписке.",
     bg: "radial-gradient(circle at 22% 18%, rgba(199,249,100,0.28), transparent 52%), radial-gradient(circle at 84% 78%, rgba(16,185,129,0.28), transparent 55%), linear-gradient(160deg, #0b1610 0%, #091318 55%, #07090f 100%)",
     glow: "rgba(199,249,100,0.22)",
-    pills: ["Истории", "Стиль чатов", "Питомцы", "Мультиаккаунт"],
+    pills: ["Истории", "Новые ауры", "VPN Бупень", "Кошкожена"],
     art: HeroArt,
   },
   {
@@ -175,24 +242,44 @@ const SLIDES: Slide[] = [
     art: StoriesArt,
   },
   {
+    id: "auras",
+    badge: "НОВЫЕ АУРЫ",
+    title: "Эксклюзивные ауры",
+    subtitle: "Кроме обычного пламени открываются подарочные стили свечения: «Неон» и «Пиксельное пламя».",
+    bg: "radial-gradient(circle at 24% 24%, rgba(56,189,248,0.26), transparent 52%), radial-gradient(circle at 80% 76%, rgba(255,106,0,0.26), transparent 55%), linear-gradient(160deg, #091722 0%, #1a110b 55%, #07090f 100%)",
+    glow: "rgba(0,224,198,0.22)",
+    pills: ["Неон", "Пиксельное пламя", "Любой цвет"],
+    art: AurasArt,
+  },
+  {
+    id: "vpn",
+    badge: "VPN ДОСТУП",
+    title: "Доступ к VPN — Бупень",
+    subtitle: "После покупки премиум-бот сразу пришлёт ссылку на Бупень (nemilf.hyax.ru/bypen) — быстрый доступ без лишних настроек.",
+    bg: "radial-gradient(circle at 50% 20%, rgba(52,211,153,0.28), transparent 55%), radial-gradient(circle at 80% 80%, rgba(14,165,233,0.24), transparent 55%), linear-gradient(160deg, #071b16 0%, #091724 55%, #06090e 100%)",
+    glow: "rgba(52,211,153,0.24)",
+    pills: ["Бупень VPN", "Ссылка от бота", "nemilf.hyax.ru/bypen"],
+    art: VpnArt,
+  },
+  {
     id: "style",
     badge: "ВИЗУАЛЬНЫЙ СТИЛЬ",
-    title: "Оформление под себя",
-    subtitle: "Ставь свои или готовые фоны строк в списке чатов с кропом, видео-обои, ауры профиля и свои эмодзи.",
+    title: "Фоны в списке чатов",
+    subtitle: "Ставь свои картинки с кропом или готовые фоны для строк списка чатов, анимированные обои и кастомные темы.",
     bg: "radial-gradient(circle at 25% 22%, rgba(236,72,153,0.26), transparent 52%), radial-gradient(circle at 80% 75%, rgba(99,102,241,0.3), transparent 55%), linear-gradient(160deg, #160d24 0%, #101126 55%, #080910 100%)",
     glow: "rgba(167,139,250,0.24)",
-    pills: ["Фон строки чата + кроп", "Анимации и ауры", "Свои темы"],
+    pills: ["Фоны строк + кроп", "Видео-обои", "Свои темы"],
     art: StyleArt,
   },
   {
     id: "pets",
-    badge: "ПИТОМЦЫ И АККАУНТЫ",
-    title: "Питомцы и мультиаккаунт",
-    subtitle: "Переключайся между несколькими аккаунтами в один тап и бери питомца с собой по чатам («Ходит со мной»).",
-    bg: "radial-gradient(circle at 78% 22%, rgba(251,191,36,0.26), transparent 52%), radial-gradient(circle at 20% 80%, rgba(16,185,129,0.24), transparent 55%), linear-gradient(160deg, #1b1508 0%, #0d1a16 58%, #070a0c 100%)",
-    glow: "rgba(251,191,36,0.2)",
-    pills: ["Несколько аккаунтов", "Эксклюзивные питомцы", "«Ходит со мной»"],
-    art: PetsAccountsArt,
+    badge: "КОШКОЖЕНА И АККАУНТЫ",
+    title: "Кошкожена и мультиаккаунт",
+    subtitle: "Даём эксклюзивную кошкожену, а в дальнейшем появятся и другие редкие питомцы — плюс быстрое переключение между аккаунтами.",
+    bg: "radial-gradient(circle at 78% 22%, rgba(110,231,183,0.26), transparent 52%), radial-gradient(circle at 20% 80%, rgba(251,191,36,0.22), transparent 55%), linear-gradient(160deg, #0b1b15 0%, #19150b 58%, #070a0c 100%)",
+    glow: "rgba(110,231,183,0.22)",
+    pills: ["Эксклюзив кошкожена", "Будут новые питомцы", "Несколько аккаунтов"],
+    art: KoshkozhenaAccountsArt,
   },
   {
     id: "cta",
@@ -203,9 +290,9 @@ const SLIDES: Slide[] = [
     glow: "rgba(199,249,100,0.28)",
     pills: [
       "Сторис с фото, видео и стикерами",
-      "Фоны в списке чатов, темы и ауры",
-      "Мультиаккаунт и питомцы с собой",
-      "Ранний доступ к новым функциям",
+      "Ауры «Неон» и «Пиксельное пламя»",
+      "VPN Бупень (nemilf.hyax.ru/bypen)",
+      "Кошкожена, фоны чатов и мультиаккаунт",
     ],
     art: FinalCtaArt,
   },
