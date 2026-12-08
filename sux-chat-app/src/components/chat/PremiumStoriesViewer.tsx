@@ -1,7 +1,8 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowRight, Check, Sparkles, X } from "lucide-react";
+import { ArrowRight, Check, X } from "lucide-react";
 import { Aura } from "@/components/Aura";
+import Identicon from "@/components/Identicon";
 import PetSprite from "@/components/pets/PetSprite";
 
 type PremiumStoriesViewerProps = {
@@ -23,6 +24,8 @@ type Slide = {
 };
 
 const SLIDE_MS = 6000;
+const WYX_CHANNEL_ID = "c6e7f716-fbf6-425e-89b9-7630f1b6c540";
+const WYX_CHANNEL_AVATAR = "/media/messages/e6f9bb1c-fc76-42ed-93de-3aab68b97dc0.png";
 
 function HeroArt() {
   return (
@@ -418,11 +421,9 @@ export default function PremiumStoriesViewer({ open, onClose, onComplete, onOpen
         {/* Шапка */}
         <div className="relative z-10 flex items-center justify-between px-4 pt-3 pb-2">
           <div className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-lime-300 via-emerald-400 to-cyan-400 text-zinc-950 shadow-md">
-              <Sparkles size={18} strokeWidth={2.3} />
-            </span>
+            <Identicon id={WYX_CHANNEL_ID} avatarUrl={WYX_CHANNEL_AVATAR} className="h-9 w-9 shrink-0 !rounded-full object-cover shadow-md" />
             <div>
-              <div className="text-[14px] font-bold leading-tight text-white">WYX_official</div>
+              <div className="text-[14px] font-bold leading-tight text-white">WYX</div>
               <div className="text-[11px] font-medium text-white/65">Premium · {index + 1} / {SLIDES.length}</div>
             </div>
           </div>

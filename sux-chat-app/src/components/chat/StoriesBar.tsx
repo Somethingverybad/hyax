@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
-import { EyeOff, Layers, Loader2, Lock, Plus, Sparkles, X } from "lucide-react";
+import { EyeOff, Layers, Loader2, Lock, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, type StoryChannel, type StoryEdits, type StoryInfo } from "@/api/client";
 import Identicon from "@/components/Identicon";
@@ -15,6 +15,8 @@ const StoryEditor = lazy(() => import("./StoryEditor"));
 const MINUTE = 60_000;
 const DEFAULT_LIFETIME = 24 * 60 * MINUTE;
 const PREMIUM_STORY_EXPIRES_AT = Date.parse("2026-12-15T18:55:00Z");
+const WYX_CHANNEL_ID = "c6e7f716-fbf6-425e-89b9-7630f1b6c540";
+const WYX_CHANNEL_AVATAR = "/media/messages/e6f9bb1c-fc76-42ed-93de-3aab68b97dc0.png";
 const STORY_TILE = "flex min-w-[62px] shrink-0 touch-manipulation flex-col items-center gap-1.5 rounded-xl text-[11px] font-medium leading-4 text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary active:[--story-press-scale:0.96]";
 const STORY_CIRCLE = "story-circle-motion relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full";
 type HiddenAuthor = { id: string; username: string };
@@ -170,7 +172,7 @@ export default function StoriesBar({ userId, premium, allowAdult, previewTarget,
           type="button"
           onClick={() => setPremiumStoryOpen(true)}
           className={`${STORY_TILE} w-[62px]`}
-          aria-label="WYX_official"
+          aria-label="WYX"
         >
           <span className={`${STORY_CIRCLE} p-[3px]`}>
             <span
@@ -184,11 +186,9 @@ export default function StoriesBar({ userId, premium, allowAdult, previewTarget,
                 WebkitMaskImage: "radial-gradient(circle closest-side, transparent calc(100% - 2px), black calc(100% - 1.5px))",
               }}
             />
-            <span className="flex h-full w-full items-center justify-center rounded-full bg-gradient-to-br from-zinc-900 via-emerald-950 to-zinc-950 text-lime-300 shadow-inner">
-              <Sparkles size={20} strokeWidth={2.2} />
-            </span>
+            <Identicon id={WYX_CHANNEL_ID} avatarUrl={WYX_CHANNEL_AVATAR} className="w-full h-full !rounded-full object-cover" />
           </span>
-          <span className="story-label-motion w-full truncate text-center">WYX_official</span>
+          <span className="story-label-motion w-full truncate text-center">WYX</span>
         </button>
       )}
       {authors.map((author) => {
