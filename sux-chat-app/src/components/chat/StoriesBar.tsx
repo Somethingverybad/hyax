@@ -14,6 +14,7 @@ import PremiumStoriesViewer from "./PremiumStoriesViewer";
 const StoryEditor = lazy(() => import("./StoryEditor"));
 const MINUTE = 60_000;
 const DEFAULT_LIFETIME = 24 * 60 * MINUTE;
+const PREMIUM_STORY_EXPIRES_AT = Date.parse("2026-12-15T18:55:00Z");
 const STORY_TILE = "flex min-w-[62px] shrink-0 touch-manipulation flex-col items-center gap-1.5 rounded-xl text-[11px] font-medium leading-4 text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary active:[--story-press-scale:0.96]";
 const STORY_CIRCLE = "story-circle-motion relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full";
 type HiddenAuthor = { id: string; username: string };
@@ -149,6 +150,8 @@ export default function StoriesBar({ userId, premium, allowAdult, previewTarget,
     try { await api.deleteStory(id); setStories((all) => all.filter((s) => s.id !== id)); setActiveStory(null); }
     catch (e) { toast.error((e as Error).message); }
   };
+  const showPremiumStory = now < PREMIUM_STORY_EXPIRES_AT;
+  if (!allowAdult && authors.length === 0 && !showPremiumStory) return null;
   return <>
     {/* Полоска занимает место обычной строки и скрывается за счёт прокрутки. */}
     <section aria-label={t("Истории")} className="flex items-start gap-3 overflow-x-auto px-4 pb-3 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -162,30 +165,32 @@ export default function StoriesBar({ userId, premium, allowAdult, previewTarget,
         <span className="story-label-motion">{busy ? progress === 100 ? t("Обработка…") : progress === null ? t("Загрузка…") : `${progress}%` : t("Моя история")}</span>
         {!premium && <span className="story-label-motion rounded-full bg-surface-3 px-2 text-[10px] text-subtle">{t("Доступно для премиум")}</span>}
       </button>}
-      <button
-        type="button"
-        onClick={() => setPremiumStoryOpen(true)}
-        className={`${STORY_TILE} w-[62px]`}
-        aria-label="WYX Premium"
-      >
-        <span className={`${STORY_CIRCLE} p-[3px]`}>
-          <span
-            aria-hidden
-            className="pointer-events-none absolute inset-0"
-            style={{
-              background: premiumSeen
-                ? "hsl(var(--foreground) / 0.3)"
-                : "conic-gradient(from 0deg, #c7f964, #34d399, #38bdf8, #c7f964)",
-              maskImage: "radial-gradient(circle closest-side, transparent calc(100% - 2px), black calc(100% - 1.5px))",
-              WebkitMaskImage: "radial-gradient(circle closest-side, transparent calc(100% - 2px), black calc(100% - 1.5px))",
-            }}
-          />
-          <span className="flex h-full w-full items-center justify-center rounded-full bg-gradient-to-br from-zinc-900 via-emerald-950 to-zinc-950 text-lime-300 shadow-inner">
-            <Sparkles size={20} strokeWidth={2.2} />
+      {showPremiumStory && (
+        <button
+          type="button"
+          onClick={() => setPremiumStoryOpen(true)}
+          className={`${STORY_TILE} w-[62px]`}
+          aria-label="WYX_official"
+        >
+          <span className={`${STORY_CIRCLE} p-[3px]`}>
+            <span
+              aria-hidden
+              className="pointer-events-none absolute inset-0"
+              style={{
+                background: premiumSeen
+                  ? "hsl(var(--foreground) / 0.3)"
+                  : "conic-gradient(from 0deg, #c7f964, #34d399, #38bdf8, #c7f964)",
+                maskImage: "radial-gradient(circle closest-side, transparent calc(100% - 2px), black calc(100% - 1.5px))",
+                WebkitMaskImage: "radial-gradient(circle closest-side, transparent calc(100% - 2px), black calc(100% - 1.5px))",
+              }}
+            />
+            <span className="flex h-full w-full items-center justify-center rounded-full bg-gradient-to-br from-zinc-900 via-emerald-950 to-zinc-950 text-lime-300 shadow-inner">
+              <Sparkles size={20} strokeWidth={2.2} />
+            </span>
           </span>
-        </span>
-        <span className="story-label-motion w-full truncate text-center">Premium</span>
-      </button>
+          <span className="story-label-motion w-full truncate text-center">WYX_official</span>
+        </button>
+      )}
       {authors.map((author) => {
         const owner = !!author.can_manage || author.author_id === userId;
         const expires = Date.parse(author.expires_at);

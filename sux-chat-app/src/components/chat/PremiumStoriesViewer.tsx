@@ -193,7 +193,7 @@ function KoshkozhenaAccountsArt() {
 
 function FinalCtaArt() {
   return (
-    <svg viewBox="0 0 240 150" className="h-32 w-52 drop-shadow-[0_12px_28px_rgba(199,249,100,0.3)]" aria-hidden>
+    <svg viewBox="0 0 240 150" className="h-20 w-36 drop-shadow-[0_12px_28px_rgba(199,249,100,0.3)]" aria-hidden>
       <defs>
         <linearGradient id="cta-crown" x1="0" y1="0" x2="1" y2="1">
           <stop offset="0%" stopColor="#ecfccb" />
@@ -253,7 +253,7 @@ const SLIDES: Slide[] = [
     id: "cards",
     badge: "КАРТОЧКИ И ОФОРМЛЕНИЕ",
     title: "Коллекционные карточки и стиль",
-    subtitle: "Собирай и дари редкие номерные карточки в профиле, ставь свои фоны строк чатов с кропом и видео-обои.",
+    subtitle: "Собирай редкие номерные карточки в профиле, ставь свои фоны строк чатов с кропом и видео-обои.",
     bg: "radial-gradient(circle at 25% 22%, rgba(236,72,153,0.26), transparent 52%), radial-gradient(circle at 80% 75%, rgba(99,102,241,0.3), transparent 55%), linear-gradient(160deg, #160d24 0%, #101126 55%, #080910 100%)",
     glow: "rgba(167,139,250,0.24)",
     pills: ["Коллекционные карточки", "Фоны строк + кроп", "Видео-обои"],
@@ -422,8 +422,8 @@ export default function PremiumStoriesViewer({ open, onClose, onComplete, onOpen
               <Sparkles size={18} strokeWidth={2.3} />
             </span>
             <div>
-              <div className="text-[14px] font-bold leading-tight text-white">WYX Premium</div>
-              <div className="text-[11px] font-medium text-white/65">{index + 1} / {SLIDES.length}</div>
+              <div className="text-[14px] font-bold leading-tight text-white">WYX_official</div>
+              <div className="text-[11px] font-medium text-white/65">Premium · {index + 1} / {SLIDES.length}</div>
             </div>
           </div>
           <button
@@ -437,28 +437,28 @@ export default function PremiumStoriesViewer({ open, onClose, onComplete, onOpen
         </div>
 
         {/* Контент слайда */}
-        <div className="relative z-10 flex flex-1 flex-col items-center justify-between px-6 pt-3 pb-[max(26px,env(safe-area-inset-bottom))] text-center">
-          <div className="flex flex-1 flex-col items-center justify-center gap-4">
+        <div className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-between px-5 pt-2 pb-[max(20px,env(safe-area-inset-bottom))] text-center">
+          <div className={`flex min-h-0 w-full flex-1 flex-col items-center justify-center overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${isLast ? "gap-2 py-1" : "gap-4"}`}>
             <div
-              className="flex items-center justify-center rounded-3xl p-3"
+              className={`flex shrink-0 items-center justify-center rounded-3xl ${isLast ? "p-1" : "p-3"}`}
               style={{ boxShadow: `0 0 60px ${slide.glow}` }}
             >
               <Art />
             </div>
 
-            <span className="rounded-full border border-lime-300/35 bg-lime-300/15 px-3 py-1 text-[11px] font-bold tracking-wider text-lime-200">
+            <span className="shrink-0 rounded-full border border-lime-300/35 bg-lime-300/15 px-3 py-1 text-[11px] font-bold tracking-wider text-lime-200">
               {slide.badge}
             </span>
 
-            <h2 className="text-[24px] font-extrabold leading-tight text-white">{slide.title}</h2>
-            <p className="max-w-[320px] text-[14.5px] leading-relaxed text-white/80">{slide.subtitle}</p>
+            <h2 className={`shrink-0 font-extrabold leading-tight text-white ${isLast ? "text-[21px]" : "text-[24px]"}`}>{slide.title}</h2>
+            <p className={`max-w-[320px] shrink-0 text-white/80 ${isLast ? "text-[13.5px] leading-snug" : "text-[14.5px] leading-relaxed"}`}>{slide.subtitle}</p>
 
             {isLast ? (
-              <ul className="mt-1 flex w-full max-w-[320px] flex-col gap-2 text-left">
+              <ul className="mt-0.5 flex w-full max-w-[320px] shrink-0 flex-col gap-1.5 text-left">
                 {slide.pills.map((item) => (
-                  <li key={item} className="flex items-center gap-2.5 rounded-xl border border-white/10 bg-white/5 px-3.5 py-2 text-[13.5px] font-medium text-white/90">
-                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-lime-300/20 text-lime-300">
-                      <Check size={13} strokeWidth={2.6} />
+                  <li key={item} className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-[12.5px] font-medium text-white/90">
+                    <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-lime-300/20 text-lime-300">
+                      <Check size={11} strokeWidth={2.6} />
                     </span>
                     <span>{item}</span>
                   </li>
@@ -475,24 +475,26 @@ export default function PremiumStoriesViewer({ open, onClose, onComplete, onOpen
             )}
           </div>
 
-          {isLast ? (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onComplete();
-                onOpenPremium();
-              }}
-              className="mt-4 flex w-full max-w-[320px] items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-lime-300 via-emerald-300 to-teal-300 px-5 py-3.5 text-[15px] font-bold text-zinc-950 shadow-[0_10px_28px_rgba(199,249,100,0.35)] transition active:scale-[0.98]"
-            >
-              <span>Оформить WYX Premium</span>
-              <ArrowRight size={18} strokeWidth={2.4} />
-            </button>
-          ) : (
-            <div className="mt-2 text-[11.5px] text-white/45">
-              Нажмите справа, чтобы продолжить
-            </div>
-          )}
+          <div className="flex w-full max-w-[320px] shrink-0 justify-center pt-3">
+            {isLast ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onComplete();
+                  onOpenPremium();
+                }}
+                className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-lime-300 via-emerald-300 to-teal-300 px-5 py-3.5 text-[15px] font-bold text-zinc-950 shadow-[0_10px_28px_rgba(199,249,100,0.35)] transition active:scale-[0.98]"
+              >
+                <span>Оформить WYX Premium</span>
+                <ArrowRight size={18} strokeWidth={2.4} />
+              </button>
+            ) : (
+              <div className="text-[11.5px] text-white/45">
+                Нажмите справа, чтобы продолжить
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>,
