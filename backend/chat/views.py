@@ -3879,16 +3879,21 @@ class MediaSignView(APIView):
         from .models import Idea
         is_idea_voice = Idea.objects.filter(Q(message__voice_url=marker) | Q(message__video_url=marker)).exclude(status="hidden").exists()
         if not is_wallpaper and not in_my_playlist and not is_idea_voice and not any(can_see_saved(owner_id, profile.id) for owner_id in saved_owners):
-            # Один файл может лежать в нескольких сообщениях: переслали, отправили
-            # в два чата. Право на скачивание — если он виден хотя бы в одном чате,
-            # где человек участник. Раньше брали first() (порядок по UUID —
-            # случайный), и участники второго чата получали 403.
+            # Один файл может лежать в нескольких сообщениях или комментариях к посту:
+            # переслали, отправили в два чата или прикрепили в комментарии. Право на
+            # скачивание — если он виден хотя бы в одном чате/канале, где человек
+            # участник. Раньше брали first() (порядок по UUID — случайный), а
+            # PostComment не проверяли вообще, из-за чего картинки в комментах давали 404.
             msgs = list(Message.objects.filter(
                 Q(file_url=marker) | Q(video_url=marker) | Q(voice_url=marker)
             ).exclude(deleted_for_all=True).select_related('chat'))
-            if not msgs:
+            comments = list(PostComment.objects.filter(
+                file_url=marker, deleted=False
+            ).exclude(post__deleted_for_all=True).select_related('post__chat'))
+            chats = [m.chat for m in msgs] + [c.post.chat for c in comments]
+            if not chats:
                 return Response({"error": "not found"}, status=404)
-            if not any(_can_see_chat(m.chat, profile) for m in msgs):
+            if not any(_can_see_chat(ch, profile) for ch in chats):
                 return Response({"error": "forbidden"}, status=403)
 
         try:

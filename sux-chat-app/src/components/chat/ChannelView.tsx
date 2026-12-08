@@ -289,6 +289,19 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
   // Стена: бан, админ ли я, скрытые авторы — приходит с GET /wall/.
   // Состояние Стены — сразу из кэша сессии, сервер потом уточнит.
   const [wallState, setWallState] = useState<WallState | null>(() => (wall ? readCache<WallState>("wall") : null));
+  const markWallSeenNow = useCallback(() => {
+    void api.markWallSeen();
+    const cached = readCache<WallState>("wall");
+    if (cached && cached.new_count) {
+      const next = { ...cached, new_count: 0 };
+      writeCache("wall", next);
+      window.dispatchEvent(new CustomEvent("hyax:wall", { detail: next }));
+    }
+    setWallState((prev) => (prev && prev.new_count ? { ...prev, new_count: 0 } : prev));
+  }, []);
+  useEffect(() => {
+    if (wall && active) markWallSeenNow();
+  }, [wall, active, markWallSeenNow]);
   useEffect(() => {
     if (!wall) return;
     const on = (e: Event) => setWallState((w) => (w ? { ...w, ban: (e as CustomEvent).detail || null } : w));
@@ -1034,8 +1047,14 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
           const cachedWall = readCache<WallState>("wall");
           if (cachedWall && alive) setChannel({ id: cachedWall.id, name: cachedWall.name || "Стена", sign_posts: true, my_role: "subscriber" });
           const w = await api.getWall();
-          if (alive) { setWallState(w); writeCache("wall", w); setChannel({ id: w.id, name: w.name || "Стена", sign_posts: true, my_role: "subscriber" }); }
-          void api.markWallSeen();
+          if (alive) {
+            const nextW = active ? { ...w, new_count: 0 } : w;
+            setWallState(nextW);
+            writeCache("wall", nextW);
+            window.dispatchEvent(new CustomEvent("hyax:wall", { detail: nextW }));
+            setChannel({ id: w.id, name: w.name || "Стена", sign_posts: true, my_role: "subscriber" });
+            if (active) void api.markWallSeen();
+          }
         } else {
           const ch = await api.getChannel(channelId);
           if (alive) setChannel(ch);
