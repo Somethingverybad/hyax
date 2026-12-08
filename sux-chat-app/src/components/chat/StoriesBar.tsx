@@ -149,7 +149,6 @@ export default function StoriesBar({ userId, premium, allowAdult, previewTarget,
     try { await api.deleteStory(id); setStories((all) => all.filter((s) => s.id !== id)); setActiveStory(null); }
     catch (e) { toast.error((e as Error).message); }
   };
-  if (!allowAdult && authors.length === 0 && premium) return null;
   return <>
     {/* Полоска занимает место обычной строки и скрывается за счёт прокрутки. */}
     <section aria-label={t("Истории")} className="flex items-start gap-3 overflow-x-auto px-4 pb-3 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -163,32 +162,30 @@ export default function StoriesBar({ userId, premium, allowAdult, previewTarget,
         <span className="story-label-motion">{busy ? progress === 100 ? t("Обработка…") : progress === null ? t("Загрузка…") : `${progress}%` : t("Моя история")}</span>
         {!premium && <span className="story-label-motion rounded-full bg-surface-3 px-2 text-[10px] text-subtle">{t("Доступно для премиум")}</span>}
       </button>}
-      {!premium && (
-        <button
-          type="button"
-          onClick={() => setPremiumStoryOpen(true)}
-          className={`${STORY_TILE} w-[62px]`}
-          aria-label="WYX Premium"
-        >
-          <span className={`${STORY_CIRCLE} p-[3px]`}>
-            <span
-              aria-hidden
-              className="pointer-events-none absolute inset-0"
-              style={{
-                background: premiumSeen
-                  ? "hsl(var(--foreground) / 0.3)"
-                  : "conic-gradient(from 0deg, #c7f964, #34d399, #38bdf8, #c7f964)",
-                maskImage: "radial-gradient(circle closest-side, transparent calc(100% - 2px), black calc(100% - 1.5px))",
-                WebkitMaskImage: "radial-gradient(circle closest-side, transparent calc(100% - 2px), black calc(100% - 1.5px))",
-              }}
-            />
-            <span className="flex h-full w-full items-center justify-center rounded-full bg-gradient-to-br from-zinc-900 via-emerald-950 to-zinc-950 text-lime-300 shadow-inner">
-              <Sparkles size={20} strokeWidth={2.2} />
-            </span>
+      <button
+        type="button"
+        onClick={() => setPremiumStoryOpen(true)}
+        className={`${STORY_TILE} w-[62px]`}
+        aria-label="WYX Premium"
+      >
+        <span className={`${STORY_CIRCLE} p-[3px]`}>
+          <span
+            aria-hidden
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background: premiumSeen
+                ? "hsl(var(--foreground) / 0.3)"
+                : "conic-gradient(from 0deg, #c7f964, #34d399, #38bdf8, #c7f964)",
+              maskImage: "radial-gradient(circle closest-side, transparent calc(100% - 2px), black calc(100% - 1.5px))",
+              WebkitMaskImage: "radial-gradient(circle closest-side, transparent calc(100% - 2px), black calc(100% - 1.5px))",
+            }}
+          />
+          <span className="flex h-full w-full items-center justify-center rounded-full bg-gradient-to-br from-zinc-900 via-emerald-950 to-zinc-950 text-lime-300 shadow-inner">
+            <Sparkles size={20} strokeWidth={2.2} />
           </span>
-          <span className="story-label-motion w-full truncate text-center">Premium</span>
-        </button>
-      )}
+        </span>
+        <span className="story-label-motion w-full truncate text-center">Premium</span>
+      </button>
       {authors.map((author) => {
         const owner = !!author.can_manage || author.author_id === userId;
         const expires = Date.parse(author.expires_at);
