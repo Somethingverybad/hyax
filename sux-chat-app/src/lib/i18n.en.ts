@@ -2712,5 +2712,10 @@ const en: Record<string, string> = {
   "Плотное": "Solid",
   "Сбросить": "Reset",
   "Обои теперь видны под меню": "Wallpaper shows behind the menu",
+  "Ходит со мной": "Follows me",
+  "Питомец сам приходит в чат, который вы открываете": "Pet automatically joins the chat you open",
+  "Оставить питомца здесь": "Leave pet here",
+  "Питомец останется в этом чате": "Pet will stay in this chat",
+  "В этом чате не нашлось места для питомца": "No room for your pet in this chat",
 };
 export default en;

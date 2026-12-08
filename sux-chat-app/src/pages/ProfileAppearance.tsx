@@ -25,6 +25,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { DEFAULT_DESKTOP_GLASS, setDesktopGlassTransparency, useDesktopGlassTransparency } from "@/lib/desktopGlass";
 import { animationsOn, getNavAnimChoice, navAnimTrialVisible, reducedMotion, setAnimationsOn, setNavAnim, NAV_ANIMS, NAV_ANIM_LABELS, NAV_TRIAL, type NavAnim } from "@/lib/navAnim";
 import DockEditor from "@/components/DockEditor";
+import ImageCropper from "@/components/ImageCropper";
 
 /** Образец темы: фон, полоса шапки, акцент и обводка — цветами самой темы. */
 export const Swatch = ({ theme }: { theme: ThemeDef }) => {
@@ -434,6 +435,7 @@ const ChatRowBgCard = () => {
   const [me, setMe] = useState(cached);
   const [bg, setBg] = useState(cached?.chat_row_bg || "");
   const [busy, setBusy] = useState(false);
+  const [croppingFile, setCroppingFile] = useState<File | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const isPremium = hasPremiumProfile(me);
 
@@ -474,10 +476,8 @@ const ChatRowBgCard = () => {
     }
   };
 
-  const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file || busy || !requirePremium()) return;
+  const uploadFile = async (file: File) => {
+    if (busy || !requirePremium()) return;
     setBusy(true);
     try {
       const r = await api.uploadChatRowBg(file);
@@ -488,6 +488,13 @@ const ChatRowBgCard = () => {
     } finally {
       setBusy(false);
     }
+  };
+
+  const onFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || busy || !requirePremium()) return;
+    setCroppingFile(file);
   };
 
   const resetBg = async () => {
@@ -566,8 +573,17 @@ const ChatRowBgCard = () => {
                 {tr("Сбросить")}
               </button>
             )}
-            <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(e) => void onFile(e)} className="hidden" />
+            <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={onFile} className="hidden" />
           </div>
+          {croppingFile && (
+            <ImageCropper
+              file={croppingFile}
+              aspect={4.8}
+              outWidth={960}
+              onCancel={() => setCroppingFile(null)}
+              onDone={(cropped) => { setCroppingFile(null); void uploadFile(cropped); }}
+            />
+          )}
           <p className="text-caption text-subtle">
             {tr("Тестовая функция для WYX Premium: выбранная обложка видна собеседникам под вашим именем в общем списке чатов.")}
           </p>

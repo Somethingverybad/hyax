@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { api, mediaUrl, type Pet, type PetBrief, type PetMood } from "@/api/client";
+import { ACCOUNT_CHANGED_EVENT, accountKey } from "@/lib/accounts";
 import { t } from "@/lib/i18n";
 import { playSfx } from "@/lib/sfx";
 import { onUserMessage } from "@/lib/userSocket";
@@ -712,3 +713,20 @@ export function purr(volume = 0.22): void {
     lfo.stop(t0 + dur); src.stop(t0 + dur);
   } catch { /* без звука */ }
 }
+
+const petFollowSubs = new Set<() => void>();
+export function getPetFollow(): boolean {
+  try { return localStorage.getItem(accountKey("pet_follow")) === "1"; }
+  catch { return false; }
+}
+export function setPetFollow(on: boolean): void {
+  try { localStorage.setItem(accountKey("pet_follow"), on ? "1" : "0"); } catch { /* приватный режим */ }
+  petFollowSubs.forEach((f) => f());
+}
+function subscribePetFollow(f: () => void) {
+  petFollowSubs.add(f);
+  const onAcct = () => f();
+  window.addEventListener(ACCOUNT_CHANGED_EVENT, onAcct);
+  return () => { petFollowSubs.delete(f); window.removeEventListener(ACCOUNT_CHANGED_EVENT, onAcct); };
+}
+export const usePetFollow = () => useSyncExternalStore(subscribePetFollow, getPetFollow, () => false);

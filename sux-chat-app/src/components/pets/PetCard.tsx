@@ -5,7 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { api, type NotificationSoundInfo, type Pet, type PetAction } from "@/api/client";
 import { hasPremiumProfile } from "@/lib/accounts";
 import { getLang, t } from "@/lib/i18n";
-import { bySex, cachedPetOf, forgetPet, moodInfo, peekPack, storePetOf, packText, petDisplayName, profilePose, rememberPet, tapSound, usePetsAvailable, warmPurr, wornAccessories, type PetPack, type PetSex, type PoseName } from "@/lib/pets";
+import { bySex, cachedPetOf, forgetPet, moodInfo, peekPack, storePetOf, packText, petDisplayName, profilePose, rememberPet, setPetFollow, tapSound, usePetFollow, usePetsAvailable, warmPurr, wornAccessories, type PetPack, type PetSex, type PoseName } from "@/lib/pets";
 import { readCache } from "@/lib/session-cache";
 import { confirmDialog } from "@/lib/confirm";
 import Identicon from "@/components/Identicon";
@@ -32,6 +32,7 @@ function untilText(iso: string | null): string {
  * Хозяин даёт кличку и решает, гулять ли питомцу по его чатам.
  */
 export default function PetCard({ profileId, own, onVibe }: { profileId: string; own?: boolean; onVibe?: (vibe: number) => void }) {
+  const petFollow = usePetFollow();
   // С прошлого раза — сразу, свежий придёт запросом ниже (lib/pets cachedPetOf).
   const [pet, setPetState] = useState<Pet | null | undefined>(() => cachedPetOf(profileId, own));
   const setPet = (p: Pet | null) => { setPetState(p); storePetOf(profileId, p, own); };
@@ -367,6 +368,22 @@ export default function PetCard({ profileId, own, onVibe }: { profileId: string;
           onPick={(s) => void pickSound(s)}
           onClose={() => setSoundOpen(false)}
         />
+      )}
+
+      {/* Режим «Ходит со мной»: питомец автоматически следует за вами по чатам. */}
+      {own && (
+        <label className="mt-3 flex items-center gap-3 cursor-pointer">
+          <span className="flex-1 min-w-0">
+            <span className="block text-small">{t("Ходит со мной")}</span>
+            <span className="block text-caption text-subtle">{t("Питомец сам приходит в чат, который вы открываете")}</span>
+          </span>
+          <input
+            type="checkbox"
+            className="w-5 h-5 accent-primary shrink-0"
+            checked={petFollow}
+            onChange={(e) => setPetFollow(e.target.checked)}
+          />
+        </label>
       )}
 
       {/* Где сейчас: в одном чате (позвать — в меню чата) или дома. */}

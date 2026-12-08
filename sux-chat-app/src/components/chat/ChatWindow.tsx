@@ -75,7 +75,7 @@ import WallpaperSheet from "./WallpaperSheet";
 import ChatMediaSheet from "./ChatMediaSheet";
 import ChatPets from "@/components/pets/ChatPets";
 import { setBlockedLocal, useBlocked } from "@/lib/blocks";
-import { rememberPet, useMyPet, usePetsAvailable } from "@/lib/pets";
+import { rememberPet, setPetFollow, useMyPet, usePetFollow, usePetsAvailable } from "@/lib/pets";
 import { WallpaperVideo } from "./ChatWallpaper";
 import MessageEffect from "./MessageEffect";
 import EffectMenu from "./EffectMenu";
@@ -654,7 +654,24 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   // Мой питомец: позвать сюда или отправить домой — пункт меню чата (chat/pets.py move).
   const petsOn = usePetsAvailable();
   const myPet = useMyPet(petsOn ? userId : null);
+  const petFollow = usePetFollow();
   const petHereMine = !!myPet && myPet.chat_id === chatId;
+  const followTriedRef = useRef<string | null>(null);
+  useEffect(() => { followTriedRef.current = null; }, [chatId, petFollow]);
+  useEffect(() => {
+    if (!active || !chatId || !petFollow || !myPet || reqPending || saved) return;
+    if (myPet.chat_id === chatId) return;
+    if (followTriedRef.current === chatId) return;
+    followTriedRef.current = chatId;
+    if (isGroup && group?.pet_limit === 0) {
+      toast(tr("В этом чате не нашлось места для питомца"));
+      return;
+    }
+    api.updateMyPet({ chat_id: chatId })
+      .then((p) => { rememberPet(p); })
+      .catch(() => { toast(tr("В этом чате не нашлось места для питомца")); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, chatId, petFollow, myPet?.id, reqPending, saved]);
   const togglePet = async () => {
     if (!myPet || !chatId) return;
     const name = myPet.name || tr("Питомец");
@@ -4607,8 +4624,13 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                         <Music2 className="w-5 h-5 text-foreground/80" />{tr("Мой звук в этом чате")}</button>
                     )}
                     {myPet && !reqPending && !(isGroup && group?.pet_limit === 0 && !petHereMine) && (
-                      <button type="button" onClick={() => { setHeaderMenuOpen(false); void togglePet(); }} className="h-11 px-4 text-left text-body flex items-center gap-3 active:bg-surface-3">
-                        <PawPrint className="w-5 h-5 text-foreground/80" />{petHereMine ? tr("Отправить питомца домой") : tr("Позвать питомца")}</button>
+                      petFollow && petHereMine ? (
+                        <button type="button" onClick={() => { setHeaderMenuOpen(false); setPetFollow(false); toast.success(tr("Питомец останется в этом чате")); }} className="h-11 px-4 text-left text-body flex items-center gap-3 active:bg-surface-3">
+                          <PawPrint className="w-5 h-5 text-foreground/80" />{tr("Оставить питомца здесь")}</button>
+                      ) : (
+                        <button type="button" onClick={() => { setHeaderMenuOpen(false); void togglePet(); }} className="h-11 px-4 text-left text-body flex items-center gap-3 active:bg-surface-3">
+                          <PawPrint className="w-5 h-5 text-foreground/80" />{petHereMine ? tr("Отправить питомца домой") : tr("Позвать питомца")}</button>
+                      )
                     )}
                     {isSecret && skey && (
                       <button type="button" onClick={() => { setHeaderMenuOpen(false); setKeyOpen(true); }} className="h-11 px-4 text-left text-body flex items-center gap-3 active:bg-surface-3">
