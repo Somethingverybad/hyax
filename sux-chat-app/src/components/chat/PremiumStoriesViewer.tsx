@@ -1,9 +1,11 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowRight, Check, X } from "lucide-react";
+import { ArrowRight, Check, Eye, X } from "lucide-react";
+import { api, type StoryViews } from "@/api/client";
 import { Aura } from "@/components/Aura";
 import Identicon from "@/components/Identicon";
 import PetSprite from "@/components/pets/PetSprite";
+import { readCache } from "@/lib/session-cache";
 
 type PremiumStoriesViewerProps = {
   open: boolean;
@@ -24,6 +26,7 @@ type Slide = {
 };
 
 const SLIDE_MS = 6000;
+const PROMO_STORY_SLUG = "wyx-premium-2026";
 const WYX_CHANNEL_ID = "c6e7f716-fbf6-425e-89b9-7630f1b6c540";
 const WYX_CHANNEL_AVATAR = "/media/messages/e6f9bb1c-fc76-42ed-93de-3aab68b97dc0.png";
 
@@ -290,9 +293,13 @@ const SLIDES: Slide[] = [
 ];
 
 export default function PremiumStoriesViewer({ open, onClose, onComplete, onOpenPremium }: PremiumStoriesViewerProps) {
+  const isAdmin = !!readCache<{ is_admin?: boolean }>("user")?.is_admin;
   const [index, setIndex] = useState(0);
   const [elapsed, setElapsed] = useState(0);
   const [paused, setPaused] = useState(false);
+  const [viewsOpen, setViewsOpen] = useState(false);
+  const [views, setViews] = useState<StoryViews | null>(null);
+  const [viewsLoading, setViewsLoading] = useState(false);
   const dragY = useRef<number | null>(null);
   const [dragOffset, setDragOffset] = useState(0);
 
@@ -301,8 +308,17 @@ export default function PremiumStoriesViewer({ open, onClose, onComplete, onOpen
     setIndex(0);
     setElapsed(0);
     setPaused(false);
+    setViewsOpen(false);
     setDragOffset(0);
-  }, [open]);
+    api.markPromoStoryViewed(PROMO_STORY_SLUG).catch(() => {});
+    if (isAdmin) {
+      setViewsLoading(true);
+      api.getPromoStoryViews(PROMO_STORY_SLUG)
+        .then(setViews)
+        .catch(() => {})
+        .finally(() => setViewsLoading(false));
+    }
+  }, [open, isAdmin]);
 
   const goTo = useCallback((nextIdx: number) => {
     if (nextIdx < 0) {
@@ -323,7 +339,7 @@ export default function PremiumStoriesViewer({ open, onClose, onComplete, onOpen
   }, [open, index, onComplete]);
 
   useEffect(() => {
-    if (!open || paused) return;
+    if (!open || paused || viewsOpen) return;
     let last = performance.now();
     const id = window.setInterval(() => {
       const now = performance.now();
@@ -340,18 +356,22 @@ export default function PremiumStoriesViewer({ open, onClose, onComplete, onOpen
       });
     }, 50);
     return () => window.clearInterval(id);
-  }, [open, paused, index]);
+  }, [open, paused, viewsOpen, index]);
 
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        if (viewsOpen) setViewsOpen(false);
+        else onClose();
+      }
+      else if (viewsOpen) return;
       else if (e.key === "ArrowLeft") goTo(index - 1);
       else if (e.key === "ArrowRight") goTo(index + 1);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, index, goTo, onClose]);
+  }, [open, viewsOpen, index, goTo, onClose]);
 
   if (!open) return null;
 
@@ -375,6 +395,7 @@ export default function PremiumStoriesViewer({ open, onClose, onComplete, onOpen
           transition: dragOffset > 0 ? "none" : "transform 200ms ease",
         }}
         onPointerDown={(e) => {
+          if (viewsOpen) return;
           dragY.current = e.clientY;
           setPaused(true);
         }}
@@ -388,6 +409,7 @@ export default function PremiumStoriesViewer({ open, onClose, onComplete, onOpen
           const dy = dragY.current !== null ? e.clientY - dragY.current : 0;
           dragY.current = null;
           setDragOffset(0);
+          if (viewsOpen) return;
           if (dy > 90) {
             onClose();
             return;
@@ -427,14 +449,38 @@ export default function PremiumStoriesViewer({ open, onClose, onComplete, onOpen
               <div className="text-[11px] font-medium text-white/65">Premium · {index + 1} / {SLIDES.length}</div>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={(e) => { e.stopPropagation(); onClose(); }}
-            aria-label="Закрыть"
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white backdrop-blur-md transition hover:bg-white/20"
-          >
-            <X size={18} />
-          </button>
+          <div className="flex items-center gap-2">
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const next = !viewsOpen;
+                  setViewsOpen(next);
+                  if (next) {
+                    setViewsLoading(true);
+                    api.getPromoStoryViews(PROMO_STORY_SLUG)
+                      .then(setViews)
+                      .catch(() => {})
+                      .finally(() => setViewsLoading(false));
+                  }
+                }}
+                aria-label="Просмотры"
+                className="flex h-9 items-center gap-1.5 rounded-full bg-white/10 px-3 text-[12px] font-semibold text-white backdrop-blur-md transition hover:bg-white/20"
+              >
+                <Eye size={15} />
+                <span>{views?.count ?? "…"}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); onClose(); }}
+              aria-label="Закрыть"
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white backdrop-blur-md transition hover:bg-white/20"
+            >
+              <X size={18} />
+            </button>
+          </div>
         </div>
 
         {/* Контент слайда */}
@@ -497,6 +543,51 @@ export default function PremiumStoriesViewer({ open, onClose, onComplete, onOpen
             )}
           </div>
         </div>
+
+        {isAdmin && viewsOpen && (
+          <div
+            className="absolute inset-0 z-30 flex flex-col justify-end bg-black/60 backdrop-blur-sm"
+            onClick={(e) => { e.stopPropagation(); if (e.target === e.currentTarget) setViewsOpen(false); }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onPointerUp={(e) => e.stopPropagation()}
+          >
+            <div className="flex max-h-[70%] flex-col rounded-t-3xl border-t border-white/15 bg-zinc-950/95 px-4 pt-4 pb-[max(20px,env(safe-area-inset-bottom))] text-white shadow-2xl">
+              <div className="mb-3 flex items-center justify-between">
+                <div className="flex items-center gap-2 text-[15px] font-bold">
+                  <Eye size={17} className="text-lime-300" />
+                  <span>Просмотры · {views?.count ?? 0}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setViewsOpen(false)}
+                  aria-label="Закрыть просмотры"
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white/80 hover:bg-white/20"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
+                {viewsLoading && !views ? (
+                  <p className="py-6 text-center text-[13px] text-white/60">Загрузка…</p>
+                ) : !views || views.viewers.length === 0 ? (
+                  <p className="py-6 text-center text-[13px] text-white/60">Пока никто не посмотрел</p>
+                ) : (
+                  views.viewers.map((viewer) => (
+                    <div key={viewer.id} className="flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-white/5">
+                      <Identicon id={viewer.id} avatarUrl={viewer.avatar_url || undefined} className="h-9 w-9 shrink-0 !rounded-full object-cover" />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[13.5px] font-semibold text-white">{viewer.username}</div>
+                      </div>
+                      <time className="shrink-0 text-[11.5px] text-white/55" dateTime={viewer.viewed_at}>
+                        {new Date(viewer.viewed_at).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}
+                      </time>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>,
     document.body

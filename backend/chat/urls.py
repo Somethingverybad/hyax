@@ -24,7 +24,7 @@ from .bypen_login import LoginStartView, LoginPollView
 from .premium import PremiumPlansView, PremiumLookupView, PremiumCheckoutView, PremiumOrderStatusView, LavaWebhookView
 from .collectibles import ArtworkUploadView, FontUploadView, MySeriesView, SeriesDetailView, IssueCardView, MyCollectionView, CollectionOfView
 from .wall import WallView, WallSeenView, WallPostsView, WallPostsCheckView, WallMuteView, WallNotifyMuteView, WallRepostView, WallAdminPostView, WallAdminBansView
-from .stories import StoriesView, StoryView, StoryLikeView, StoryCommentsView, StoryCommentView, StoryContactsView, StoryViewsView
+from .stories import PromoStoryViewsView, StoriesView, StoryView, StoryLikeView, StoryCommentsView, StoryCommentView, StoryContactsView, StoryViewsView
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from .serializers import CustomTokenObtainPairSerializer
 
@@ -41,6 +41,7 @@ router.register(r'stickers', StickerViewSet, basename='sticker')
 urlpatterns = [
     path('stories/', StoriesView.as_view(), name='stories'),
     path('stories/contacts/', StoryContactsView.as_view(), name='story-contacts'),
+    path('stories/promo/<slug:slug>/views/', PromoStoryViewsView.as_view(), name='promo-story-views'),
     path('stories/<uuid:pk>/views/', StoryViewsView.as_view(), name='story-views'),
     path('stories/<uuid:pk>/like/', StoryLikeView.as_view(), name='story-like'),
     path('stories/<uuid:pk>/comments/', StoryCommentsView.as_view(), name='story-comments'),

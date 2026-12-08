@@ -15,8 +15,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import Block, Chat, ChatParticipant, Message, Profile, Story, StoryComment, StoryLike, StorySeen
-from .serializers import is_premium_profile
+from .models import Block, Chat, ChatParticipant, Message, Profile, PromoStoryView, Story, StoryComment, StoryLike, StorySeen
+from .serializers import is_admin_profile, is_premium_profile
 from .story_motion import MOTION_ERROR, PHOTO_MOTION_SECONDS, STICKER_FPS, motion_filters, read_motion
 
 WYX_CHANNEL_ID = uuid.UUID("c6e7f716-fbf6-425e-89b9-7630f1b6c540")
@@ -431,3 +431,29 @@ class StoryCommentView(APIView):
             return Response(status=404)
         comment.delete()
         return Response(status=204)
+
+
+class PromoStoryViewsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, slug):
+        PromoStoryView.objects.get_or_create(slug=slug, viewer=request.user.profile)
+        return Response({"ok": True})
+
+    def get(self, request, slug):
+        if not is_admin_profile(request.user.profile):
+            return Response({"error": "Forbidden"}, status=403)
+        qs = PromoStoryView.objects.filter(slug=slug)
+        rows = qs.select_related("viewer").order_by("-viewed_at")[:500]
+        return Response({
+            "count": qs.count(),
+            "viewers": [
+                {
+                    "id": str(v.viewer_id),
+                    "username": v.viewer.username,
+                    "avatar_url": v.viewer.avatar_url or "",
+                    "viewed_at": v.viewed_at.isoformat(),
+                }
+                for v in rows
+            ],
+        })

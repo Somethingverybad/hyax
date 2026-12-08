@@ -1483,6 +1483,18 @@ export const api = {
     if (!res.ok) throw new LError("Не удалось загрузить просмотры");
     return res.json();
   },
+  markPromoStoryViewed: async (slug: string): Promise<void> => {
+    const res = await fetchWithAuth(`${API_URL}/stories/promo/${encodeURIComponent(slug)}/views/`, {
+      method: "POST",
+      headers: authHeaders(),
+    });
+    if (!res.ok) throw new LError("Не удалось отметить просмотр");
+  },
+  getPromoStoryViews: async (slug: string): Promise<StoryViews> => {
+    const res = await fetchWithAuth(`${API_URL}/stories/promo/${encodeURIComponent(slug)}/views/`, { headers: authHeaders() });
+    if (!res.ok) throw new LError("Не удалось загрузить просмотры");
+    return res.json();
+  },
   likeStory: async (id: string, liked: boolean): Promise<Pick<StoryInfo, "likes_count" | "liked_by_me">> => {
     const res = await fetchWithAuth(`${API_URL}/stories/${id}/like/`, { method: liked ? "POST" : "DELETE", headers: authHeaders() });
     if (!res.ok) throw new LError("Не удалось поставить лайк");

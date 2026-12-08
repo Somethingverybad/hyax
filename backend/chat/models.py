@@ -1959,3 +1959,14 @@ class AuraGift(models.Model):
     class Meta:
         ordering = ("-issued_at",)
         constraints = [models.UniqueConstraint(fields=("owner", "style"), name="unique_aura_gift_owner_style")]
+
+
+class PromoStoryView(models.Model):
+    """Уникальный просмотр системной промо-истории (например, WYX Premium)."""
+    slug = models.CharField(max_length=64, db_index=True)
+    viewer = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="promo_story_views")
+    viewed_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ("-viewed_at",)
+        constraints = [models.UniqueConstraint(fields=("slug", "viewer"), name="unique_promo_story_view")]
