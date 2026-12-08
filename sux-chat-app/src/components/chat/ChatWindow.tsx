@@ -400,17 +400,6 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   // Поиск по сообщениям этого чата (ChatSearchPanel) — из меню шапки или Ctrl/Cmd+F.
   const [searchOpen, setSearchOpen] = useState(false);
-  useEffect(() => {
-    if (!active || !chatId || isSecret) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.code === "KeyF" || e.key.toLowerCase() === "f")) {
-        e.preventDefault();
-        setSearchOpen(true);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [active, chatId, isSecret]);
   // Увеличенный треугольник: рядом с ним кнопку «Аа» не показываем — управление в плашке.
   const bigNoteId = useVideoNoteSlice((st) => (st.mode === "big" ? st.note?.id ?? null : null));
   const [wallpaperOpen, setWallpaperOpen] = useState(false);
@@ -463,6 +452,17 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   // Ключ живёт только на устройстве. Нет ключа — читать и писать нельзя:
   // вместо поля ввода плашка (принять / ждём собеседника / другое устройство).
   const isSecret = chatInfo?.kind === "secret";
+  useEffect(() => {
+    if (!active || !chatId || isSecret) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.code === "KeyF" || e.key.toLowerCase() === "f")) {
+        e.preventDefault();
+        setSearchOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [active, chatId, isSecret]);
   const secretInfo = (chatInfo?.secret ?? null) as SecretInfo | null;
   // Запрос на переписку (у собеседника «Подтверждать новые чаты»): пока не
   // принят, писать и звонить нельзя никому; принимает тот, кого ждёт чат.
