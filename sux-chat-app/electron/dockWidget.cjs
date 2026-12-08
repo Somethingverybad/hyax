@@ -8,6 +8,8 @@
 const { BrowserWindow, ipcMain, screen } = require('electron');
 
 const W = 62;
+const IS_MAC = process.platform === 'darwin';
+const IS_GLASS = IS_MAC || process.platform === 'win32';
 
 const ICONS = {
   chat: {
@@ -80,38 +82,26 @@ function sendAttached(next, force = false) {
 }
 
 function html() {
+  const earBgCss = IS_GLASS
+    ? `background:rgba(18,18,22,.52);backdrop-filter:blur(18px) saturate(150%);-webkit-backdrop-filter:blur(18px) saturate(150%);color:rgba(255,255,255,.78);border:1px solid rgba(255,255,255,.16);border-left:none;`
+    : `background:#0a0a0a;color:rgba(255,255,255,.78);border:1px solid rgba(255,255,255,.12);border-left:none;`;
+  const earLightCss = IS_GLASS
+    ? `background:rgba(244,244,248,.58);color:rgba(20,20,24,.78);border-color:rgba(0,0,0,.12);box-shadow:4px 0 14px rgba(0,0,0,.12);`
+    : `background:#f4f4f6;color:rgba(20,20,24,.78);border-color:rgba(0,0,0,.1);box-shadow:4px 0 14px rgba(0,0,0,.12);`;
   return `<!doctype html><html><head><meta charset="utf-8"><style>
     *{box-sizing:border-box;margin:0;padding:0;user-select:none}
     html,body{width:100%;height:100%;background:transparent;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}
     .ear{
       position:relative;overflow:hidden;
       width:calc(100% - 2px);height:100%;
-      background:#0a0a0a;color:rgba(255,255,255,.78);
-      border:1px solid rgba(255,255,255,.12);border-left:none;
+      ${earBgCss}
       border-radius:0 24px 24px 0;
       display:flex;flex-direction:column;align-items:center;
       padding:10px 0;gap:2px;
       box-shadow:6px 0 18px rgba(0,0,0,.35);
     }
-    .bg-img{
-      position:absolute;inset:-14px;
-      background-position:right center;background-size:cover;
-      filter:blur(14px) saturate(140%);
-      opacity:0;transition:opacity 240ms ease;
-      pointer-events:none;z-index:0;
-    }
-    .bg-tint{
-      position:absolute;inset:0;
-      background:rgba(10,10,12,.3);
-      opacity:0;transition:opacity 240ms ease;
-      pointer-events:none;z-index:0;
-    }
-    body.light .bg-tint{background:rgba(244,244,246,.42)}
-    .ear.has-wp .bg-img,.ear.has-wp .bg-tint{opacity:1}
     body.light .ear{
-      background:#f4f4f6;color:rgba(20,20,24,.78);
-      border-color:rgba(0,0,0,.1);
-      box-shadow:4px 0 14px rgba(0,0,0,.12);
+      ${earLightCss}
     }
     .tabs{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:2px;width:44px}
     .pill{
@@ -151,8 +141,6 @@ function html() {
     .extra{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:6px}
   </style></head><body>
     <div class="ear" id="ear">
-      <div class="bg-img" id="bgImg"></div>
-      <div class="bg-tint"></div>
       <div class="tabs" id="tabs"><div class="pill" id="pill"></div></div>
       <div class="sep"></div>
       <div class="extra">
@@ -165,14 +153,13 @@ function html() {
     <script>
       const { ipcRenderer } = require('electron');
       const ICONS = ${JSON.stringify(ICONS)};
+      const IS_GLASS = ${JSON.stringify(IS_GLASS)};
       const earEl = document.getElementById('ear');
-      const bgImgEl = document.getElementById('bgImg');
       const tabsEl = document.getElementById('tabs');
       const pillEl = document.getElementById('pill');
       const playerEl = document.getElementById('player');
       const plusEl = document.getElementById('plus');
       let layoutKey = '';
-      let lastWp = '';
       const btnMap = new Map();
 
       function svgOf(ic) {
@@ -185,14 +172,10 @@ function html() {
 
       ipcRenderer.on('state', (_e, s) => {
         document.body.classList.toggle('light', !!s.light);
-        earEl.style.background = s.bg || (s.light ? '#f4f4f6' : '#0a0a0a');
-        earEl.style.color = s.accent || s.fg || (s.light ? 'rgba(20,20,24,.78)' : '#c7f964');
-        const wp = s.wallpaper || '';
-        if (wp !== lastWp) {
-          lastWp = wp;
-          bgImgEl.style.backgroundImage = wp ? 'url(' + JSON.stringify(wp) + ')' : 'none';
+        if (!IS_GLASS) {
+          earEl.style.background = s.bg || (s.light ? '#f4f4f6' : '#0a0a0a');
         }
-        earEl.classList.toggle('has-wp', !!wp);
+        earEl.style.color = s.accent || s.fg || (s.light ? 'rgba(20,20,24,.78)' : '#c7f964');
         playerEl.title = s.playerLabel || 'Музыка';
         plusEl.title = s.newLabel || 'Новый чат';
 
@@ -286,7 +269,7 @@ function hideEar() {
   sendAttached(false);
 }
 
-function reposition(forceNotify = false) {
+function reposition(forceNotify = false, isMoveEvent = false) {
   const main = deps.getMainWindow();
   if (
     !main || main.isDestroyed() ||
@@ -305,17 +288,26 @@ function reposition(forceNotify = false) {
     return;
   }
 
+  if (IS_MAC && isMoveEvent && win && !win.isDestroyed() && win.isVisible()) {
+    return;
+  }
+
   const w = ensureWindow(main);
   const x = b.x + b.width;
   const y = Math.max(wa.y, Math.min(wa.y + wa.height - h, Math.round(b.y + (b.height - h) / 2)));
 
-  if (!lastBounds || lastBounds.x !== x || lastBounds.y !== y || lastBounds.width !== W || lastBounds.height !== h) {
+  if (!lastBounds || lastBounds.width !== W || lastBounds.height !== h) {
     lastBounds = { x, y, width: W, height: h };
     try {
       w.setResizable(true);
-      w.setBounds(lastBounds);
+      w.setBounds(lastBounds, false);
       w.setResizable(false);
     } catch { /* На части WM при сворачивании setBounds бросает ошибку */ }
+  } else if (lastBounds.x !== x || lastBounds.y !== y) {
+    lastBounds = { x, y, width: W, height: h };
+    try {
+      w.setPosition(x, y, false);
+    } catch { /* На части WM при сворачивании setPosition бросает ошибку */ }
   }
 
   if (!w.webContents.isLoading()) {
@@ -327,8 +319,9 @@ function reposition(forceNotify = false) {
 
 function attach(main) {
   if (!main || main.isDestroyed()) return;
-  for (const ev of ['move', 'resize', 'maximize', 'unmaximize', 'minimize', 'restore', 'show', 'hide', 'enter-full-screen', 'leave-full-screen']) {
-    main.on(ev, () => reposition(false));
+  main.on('move', () => reposition(false, true));
+  for (const ev of ['moved', 'resize', 'resized', 'maximize', 'unmaximize', 'minimize', 'restore', 'show', 'hide', 'enter-full-screen', 'leave-full-screen']) {
+    main.on(ev, () => reposition(false, false));
   }
   main.on('closed', () => {
     if (win && !win.isDestroyed()) win.close();
