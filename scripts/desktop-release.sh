@@ -105,7 +105,7 @@ else
   echo "==> Использую существующий worktree $WORK ($(git -C "$WORK" rev-parse --short HEAD))"
 fi
 
-if [ ! -d "$APP_DIR/node_modules" ] && [ "$ONLY" != "linux" ] && [ "$ONLY" != "deploy" ]; then
+if { [ ! -x "$APP_DIR/node_modules/.bin/tsc" ] || [ ! -x "$APP_DIR/node_modules/.bin/electron-builder" ]; } && [ "$ONLY" != "linux" ] && [ "$ONLY" != "deploy" ]; then
   echo "==> Установка зависимостей (npm ci) в $APP_DIR"
   (cd "$APP_DIR" && npm ci --no-audit --no-fund)
 fi
