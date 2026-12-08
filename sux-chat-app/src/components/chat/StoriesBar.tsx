@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { EyeOff, Layers, Loader2, Lock, Plus, X } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { EyeOff, Layers, Loader2, Lock, Plus, Sparkles, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, type StoryChannel, type StoryEdits, type StoryInfo } from "@/api/client";
 import Identicon from "@/components/Identicon";
@@ -8,6 +9,7 @@ import { t, tn } from "@/lib/i18n";
 import { applog } from "@/lib/applog";
 import { accountKey } from "@/lib/accounts";
 import StoryViewer from "./StoryViewer";
+import PremiumStoriesViewer from "./PremiumStoriesViewer";
 
 const StoryEditor = lazy(() => import("./StoryEditor"));
 const MINUTE = 60_000;
@@ -35,10 +37,20 @@ function readHidden(key: string): HiddenAuthor[] {
 
 /** Истории видны над чатами. Несколько публикаций одного автора листаются подряд. */
 export default function StoriesBar({ userId, premium, allowAdult, previewTarget, compact, onExpand }: StoriesBarProps) {
+  const navigate = useNavigate();
   const [stories, setStories] = useState<StoryInfo[]>([]);
   const [channels, setChannels] = useState<StoryChannel[]>([]);
   const [now, setNow] = useState(Date.now);
   const [activeStory, setActiveStory] = useState<string | null>(null);
+  const [premiumStoryOpen, setPremiumStoryOpen] = useState(false);
+  const premiumSeenKey = accountKey("premium-story-seen", userId);
+  const [premiumSeen, setPremiumSeen] = useState(() => {
+    try { return localStorage.getItem(premiumSeenKey) === "1"; } catch { return false; }
+  });
+  const markPremiumSeen = () => {
+    setPremiumSeen(true);
+    try { localStorage.setItem(premiumSeenKey, "1"); } catch { /* storage unavailable */ }
+  };
   const hiddenKey = accountKey("hidden-story-authors", userId);
   const [hidden, setHidden] = useState(() => readHidden(hiddenKey));
   const [menu, setMenu] = useState<{ kind: "hide"; author: HiddenAuthor } | { kind: "hidden" } | null>(null);
@@ -137,13 +149,13 @@ export default function StoriesBar({ userId, premium, allowAdult, previewTarget,
     try { await api.deleteStory(id); setStories((all) => all.filter((s) => s.id !== id)); setActiveStory(null); }
     catch (e) { toast.error((e as Error).message); }
   };
-  if (!allowAdult && authors.length === 0) return null;
+  if (!allowAdult && authors.length === 0 && premium) return null;
   return <>
     {/* Полоска занимает место обычной строки и скрывается за счёт прокрутки. */}
     <section aria-label={t("Истории")} className="flex items-start gap-3 overflow-x-auto px-4 pb-3 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {allowAdult && <button type="button" disabled={busy} onClick={() => {
         if (premium) input.current?.click();
-        else toast.info(t("Доступно для премиум"));
+        else setPremiumStoryOpen(true);
       }} className={STORY_TILE}>
         <span className={`${STORY_CIRCLE} ${premium ? "bg-primary/10 text-primary" : "bg-surface-3 text-subtle"}`}>
           {!premium ? <Lock size={18} /> : busy ? <Loader2 size={21} className="animate-spin" /> : <Plus size={23} />}
@@ -151,6 +163,32 @@ export default function StoriesBar({ userId, premium, allowAdult, previewTarget,
         <span className="story-label-motion">{busy ? progress === 100 ? t("Обработка…") : progress === null ? t("Загрузка…") : `${progress}%` : t("Моя история")}</span>
         {!premium && <span className="story-label-motion rounded-full bg-surface-3 px-2 text-[10px] text-subtle">{t("Доступно для премиум")}</span>}
       </button>}
+      {!premium && (
+        <button
+          type="button"
+          onClick={() => setPremiumStoryOpen(true)}
+          className={`${STORY_TILE} w-[62px]`}
+          aria-label="WYX Premium"
+        >
+          <span className={`${STORY_CIRCLE} p-[3px]`}>
+            <span
+              aria-hidden
+              className="pointer-events-none absolute inset-0"
+              style={{
+                background: premiumSeen
+                  ? "hsl(var(--foreground) / 0.3)"
+                  : "conic-gradient(from 0deg, #c7f964, #34d399, #38bdf8, #c7f964)",
+                maskImage: "radial-gradient(circle closest-side, transparent calc(100% - 2px), black calc(100% - 1.5px))",
+                WebkitMaskImage: "radial-gradient(circle closest-side, transparent calc(100% - 2px), black calc(100% - 1.5px))",
+              }}
+            />
+            <span className="flex h-full w-full items-center justify-center rounded-full bg-gradient-to-br from-zinc-900 via-emerald-950 to-zinc-950 text-lime-300 shadow-inner">
+              <Sparkles size={20} strokeWidth={2.2} />
+            </span>
+          </span>
+          <span className="story-label-motion w-full truncate text-center">Premium</span>
+        </button>
+      )}
       {authors.map((author) => {
         const owner = !!author.can_manage || author.author_id === userId;
         const expires = Date.parse(author.expires_at);
@@ -261,5 +299,14 @@ export default function StoriesBar({ userId, premium, allowAdult, previewTarget,
     {activeIndex >= 0 && <StoryViewer stories={visible} index={activeIndex} userId={userId}
       onIndex={(index) => setActiveStory(visible[index]?.id ?? null)} onClose={() => setActiveStory(null)} onDelete={remove}
       onStoryChange={(id, patch) => setStories((all) => all.map((item) => item.id === id ? { ...item, ...patch } : item))} />}
+    <PremiumStoriesViewer
+      open={premiumStoryOpen}
+      onClose={() => setPremiumStoryOpen(false)}
+      onComplete={markPremiumSeen}
+      onOpenPremium={() => {
+        setPremiumStoryOpen(false);
+        navigate("/profile/premium");
+      }}
+    />
   </>;
 }
