@@ -94,7 +94,7 @@ class ProfileViewSet(viewsets.ModelViewSet):
             raise
 
     def get_queryset(self):
-        queryset = Profile.objects.all()
+        queryset = Profile.objects.filter(deactivated_at__isnull=True)
         search_query = (self.request.query_params.get('search') or '').strip()
 
         # Каталога людей нет: подстрочный поиск (icontains) позволял перебирать
@@ -244,6 +244,7 @@ class ChatViewSet(viewsets.ModelViewSet):
             return (
                 Chat.objects
                 .filter(participants=profile)
+                .exclude(kind='direct', is_group=False, participants__deactivated_at__isnull=False)
                 # Звук уведомлений участника и его пак — сразу: иначе запрос
                 # на каждого участника со своим звуком (см. notify_sound_payload).
                 .prefetch_related(Prefetch('participants', queryset=Profile.objects.select_related('notify_sound__pack')))

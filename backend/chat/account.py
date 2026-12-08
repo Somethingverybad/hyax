@@ -13,7 +13,7 @@ from rest_framework import permissions
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import Chat, EmailCode, Message, NotificationSound, Profile, SoundPack, Sticker
+from .models import Chat, EmailCode, Message, NotificationSound, Profile, PushToken, SoundPack, Sticker
 from .serializers import OwnProfileSerializer
 
 logger = logging.getLogger(__name__)
@@ -66,14 +66,58 @@ def _collect_files(profile):
     return local, s3_keys, sounds
 
 
-class DeleteAccountView(APIView):
-    """POST {password} — удалить свой аккаунт безвозвратно.
+def deactivate_profile(profile):
+    """Мягко отключить профиль: скрыть личные чаты у собеседников, сбросить
+    все активные сессии (sessions_valid_from) и удалить пуш-токены.
+    Восстанавливается при входе по паролю или через сброс пароля;
+    через 30 дней purge_deactivated_accounts окончательно сносит профиль и медиа."""
+    now = timezone.now()
+    profile.deactivated_at = now
+    profile.sessions_valid_from = now
+    profile.save(update_fields=["deactivated_at", "sessions_valid_from"])
+    deleted_tokens, _ = PushToken.objects.filter(user=profile).delete()
+    logger.warning("Профиль отключён: %s (push-токенов удалено: %d)", profile.username, deleted_tokens)
+    return deleted_tokens
 
-    Уходит всё, что держится на профиле: сообщения, личные чаты, «Избранное»,
-    созданные каналы, стикерпаки, паки звуков, боты, пуш-токены, блокировки.
-    Группы остаются участникам (без сообщений удалённого). Жалобы на него и от
-    него остаются модераторам обезличенными (SET_NULL).
-    """
+
+def purge_profile(profile):
+    """Полное безвозвратное удаление профиля, чатов, медиа и ботов."""
+    user = profile.user
+    local, s3_keys, sounds = _collect_files(profile)
+    username = profile.username
+
+    with transaction.atomic():
+        Chat.objects.filter(participants=profile, kind__in=["direct", "saved"], is_group=False).delete()
+        Chat.objects.filter(creator=profile, kind="channel").delete()
+        NotificationSound.objects.filter(pack__creator=profile).delete()
+        SoundPack.objects.filter(creator=profile).delete()
+        bot_user_ids = list(Profile.objects.filter(bot_owner=profile).values_list("user_id", flat=True))
+        user.__class__.objects.filter(id__in=bot_user_ids).delete()
+        user.delete()  # каскад: Profile → сообщения, участия, токены, подписки…
+
+    for url in local:
+        _remove_local(url)
+    for snd in sounds:
+        from .views import _delete_sound_files
+        _delete_sound_files(snd)
+    if s3_keys:
+        try:
+            log_dir = os.path.join(settings.BASE_DIR, "private")
+            os.makedirs(log_dir, exist_ok=True)
+            with open(os.path.join(log_dir, "s3_orphans.log"), "a", encoding="utf-8") as f:
+                stamp = timezone.now().isoformat(timespec="seconds")
+                f.writelines(f"{stamp}\t{key}\n" for key in s3_keys)
+        except OSError:
+            logger.exception("Удаление аккаунта: не записался журнал ключей S3")
+
+    logger.warning("Аккаунт окончательно удалён: %s (файлов: %d, ключей S3: %d)",
+                   username, len(local), len(s3_keys))
+
+
+class DeleteAccountView(APIView):
+    """POST {password} — отключить аккаунт на 30 дней с возможностью
+    восстановления при повторном входе или сбросе пароля. Через 30 дней
+    профиль, история и медиа удаляются окончательно."""
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
@@ -87,46 +131,8 @@ class DeleteAccountView(APIView):
             # Единственный вход в админку не должен исчезнуть от тапа в приложении.
             return Response({"error": "Аккаунт администратора удаляется через админку"}, status=400)
 
-        local, s3_keys, sounds = _collect_files(profile)
-        username = profile.username
-
-        with transaction.atomic():
-            # Личка без собеседника и «Избранное» никому не нужны; каналы —
-            # контент владельца, уходят вместе с ним. kind — источник истины,
-            # у старых личек он тоже direct (значение по умолчанию).
-            Chat.objects.filter(participants=profile, kind__in=["direct", "saved"], is_group=False).delete()
-            Chat.objects.filter(creator=profile, kind="channel").delete()
-            # creator у пака звуков — SET_NULL: без явного удаления паки остались
-            # бы бесхозными. Звуки пака — тоже SET_NULL, удаляем сами.
-            NotificationSound.objects.filter(pack__creator=profile).delete()
-            SoundPack.objects.filter(creator=profile).delete()
-            # Профили ботов уйдут каскадом по bot_owner, их User — нет.
-            bot_user_ids = list(Profile.objects.filter(bot_owner=profile).values_list("user_id", flat=True))
-            user.__class__.objects.filter(id__in=bot_user_ids).delete()
-            user.delete()  # каскад: Profile → сообщения, участия, токены, подписки…
-
-        for url in local:
-            _remove_local(url)
-        for snd in sounds:
-            from .views import _delete_sound_files
-            _delete_sound_files(snd)
-        if s3_keys:
-            # У роли приложения в S3 нет права на удаление объектов. Без строки
-            # Message подписанную ссылку на них уже не получить; сами ключи
-            # складываем в журнал — чистит администратор.
-            try:
-                # Не в media: тот каталог nginx раздаёт наружу.
-                log_dir = os.path.join(settings.BASE_DIR, "private")
-                os.makedirs(log_dir, exist_ok=True)
-                with open(os.path.join(log_dir, "s3_orphans.log"), "a", encoding="utf-8") as f:
-                    stamp = timezone.now().isoformat(timespec="seconds")
-                    f.writelines(f"{stamp}\t{key}\n" for key in s3_keys)
-            except OSError:
-                logger.exception("Удаление аккаунта: не записался журнал ключей S3")
-
-        logger.warning("Аккаунт удалён по запросу владельца: %s (файлов: %d, ключей S3: %d)",
-                       username, len(local), len(s3_keys))
-        return Response({"ok": True})
+        deactivate_profile(profile)
+        return Response({"ok": True, "deactivated": True, "purge_after_days": 30})
 
 
 # ---------------------------------------------------------------------------
@@ -280,5 +286,8 @@ class PasswordResetView(APIView):
         user = profile.user
         user.set_password(password)
         user.save(update_fields=["password"])
+        if profile.deactivated_at is not None:
+            profile.deactivated_at = None
+            profile.save(update_fields=["deactivated_at"])
         EmailCode.objects.filter(profile=profile, purpose="reset").delete()
         return Response({"ok": True})

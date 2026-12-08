@@ -106,6 +106,10 @@ class Profile(models.Model):
     # привязанной и для восстановления не годится.
     email = models.EmailField(blank=True, default="")
     email_verified_at = models.DateTimeField(blank=True, null=True)
+    # Мягкое отключение аккаунта (по запросу владельца или модератора).
+    # Личные чаты скрываются у собеседников; вход по паролю или его сброс
+    # возвращает профиль. Через 30 дней purge_deactivated_accounts сносит всё.
+    deactivated_at = models.DateTimeField(null=True, blank=True, db_index=True)
     # «Выйти со всех устройств»: токены, выданные раньше этого момента,
     # не принимаются (chat/devices.py) — в том числе старые, без device_id.
     sessions_valid_from = models.DateTimeField(blank=True, null=True)

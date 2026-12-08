@@ -968,6 +968,11 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
         logger.info(f"[JWT] Попытка аутентификации с username: {username}")
         try:
             data = super().validate(attrs)
+            profile = getattr(self.user, 'profile', None)
+            if profile and profile.deactivated_at is not None:
+                profile.deactivated_at = None
+                profile.save(update_fields=['deactivated_at'])
+                logger.info(f"[JWT] Восстановлен отключённый профиль username={username}")
             # Устройство входа → claim did в обоих токенах (chat/devices.py).
             from .devices import attach_device
             did = attach_device(self.user, self.initial_data if isinstance(self.initial_data, dict) else {})
