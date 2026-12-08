@@ -45,7 +45,8 @@ logger = logging.getLogger(__name__)
 # сменить вид своему может каждый. Лимитированные (Миса-Миса) — только у тех,
 # кому выдан экземпляр (chat/pet_editions.py).
 STARTER_SPECIES = ("cat", "rabbit", "frog", "kitty", "bunny", "dog")
-LIMITED_SPECIES = ("misa", "popoi")
+LIMITED_SPECIES = ("misa", "popoi", "snowman")
+LIMITED_ACCESSORIES = ("santa_hat",)
 # Фокусы по встряске телефона (премиум-питомцы): у вида должна быть такая поза в паке.
 TRICKS = {"dizzy": ("misa", "popoi")}
 TRICK_COOLDOWN = 5  # секунд между фокусами одного питомца
@@ -498,6 +499,15 @@ class MyPetView(APIView):
             if acc is not None and (not isinstance(acc, list) or len(acc) > ACC_MAX
                                     or not all(isinstance(a, str) and COLOR_RE.match(a) and a for a in acc)):
                 return Response({"error": "Нет таких украшений"}, status=400)
+            if acc:
+                locked = [a for a in acc if a in LIMITED_ACCESSORIES]
+                if locked:
+                    from .serializers import is_admin_profile
+                    if not is_admin_profile(me):
+                        from .pet_editions import owned_species
+                        have = owned_species(me)
+                        if any(f"acc:{a}" not in have for a in locked):
+                            return Response({"error": "Это украшение пока нельзя надеть"}, status=403)
             pet.accessories = list(dict.fromkeys(acc)) if acc is not None else None
         if "species" in request.data:
             # Стартовые виды меняет любой хозяин, остальные — только админ.

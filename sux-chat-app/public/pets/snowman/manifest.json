@@ -1,0 +1,195 @@
+{
+  "format": 2,
+  "species": "snowman",
+  "rev": 2,
+  "name": {
+    "ru": "Снеговик",
+    "en": "Snowman",
+    "ko": "눈사람"
+  },
+  "defaultName": {
+    "ru": "Снежок",
+    "en": "Snowy",
+    "ko": "눈송이"
+  },
+  "defaultNameBySex": {
+    "f": {
+      "ru": "Снежинка",
+      "en": "Snowflake",
+      "ko": "눈꽃"
+    }
+  },
+  "sexes": [
+    "m",
+    "f"
+  ],
+  "accessories": {
+    "top_hat": {
+      "name": {
+        "ru": "Шляпа",
+        "en": "Top hat",
+        "ko": "모자"
+      },
+      "slot": "head",
+      "sex": [
+        "m",
+        "f"
+      ],
+      "default": true
+    },
+    "santa_hat": {
+      "name": {
+        "ru": "Новогодний колпак",
+        "en": "Santa hat",
+        "ko": "산타 모자"
+      },
+      "slot": "head",
+      "sex": [
+        "m",
+        "f"
+      ],
+      "default": false
+    }
+  },
+  "canvas": [
+    200,
+    240
+  ],
+  "anchor": [
+    100,
+    200
+  ],
+  "scale": 0.3,
+  "author": "WYX",
+  "sounds": {
+    "purr": "synth:purr",
+    "tap": "synth:purr"
+  },
+  "texts": {
+    "tap": {
+      "ru": "{name} радостно машет веточками — +1 к вайбу",
+      "en": "{name} happily waves twig arms — +1 vibe"
+    }
+  },
+  "palette": {
+    "ink": "#1A1A1A",
+    "snow": "#FFFFFF",
+    "snow_dk": "#E8F0F4",
+    "scarf": "#2F5B53",
+    "hat": "#FFFFFE",
+    "eye": "#1A1A1B",
+    "nose": "#1A1B1A",
+    "mouth": "#1B1A1A",
+    "button": "#1A1A1C",
+    "blush": "#F7A8B1"
+  },
+  "swatch": [
+    "scarf",
+    "snow"
+  ],
+  "defaultCoat": "classic",
+  "coats": {
+    "classic": {
+      "name": {
+        "ru": "Классический",
+        "en": "Classic"
+      },
+      "colors": {}
+    },
+    "newyear": {
+      "name": {
+        "ru": "Новогодний",
+        "en": "New Year"
+      },
+      "colors": {
+        "scarf": "#C83232",
+        "nose": "#F27D24",
+        "hat": "#2C2C32"
+      }
+    },
+    "icy": {
+      "name": {
+        "ru": "Ледяной",
+        "en": "Icy"
+      },
+      "colors": {
+        "snow": "#DFF2FF",
+        "snow_dk": "#B8DDF5",
+        "scarf": "#2B6CB0",
+        "hat": "#EBF7FF",
+        "ink": "#1B2E45",
+        "eye": "#1B2E46",
+        "mouth": "#1C2E45",
+        "button": "#1B2E47",
+        "nose": "#38A1D6"
+      }
+    },
+    "ginger": {
+      "name": {
+        "ru": "Пряничный",
+        "en": "Gingerbread"
+      },
+      "colors": {
+        "snow": "#FFF4E0",
+        "snow_dk": "#EBD5B3",
+        "scarf": "#C9822B",
+        "hat": "#F5DEB3",
+        "nose": "#D96B27",
+        "button": "#4A2E1B"
+      }
+    }
+  },
+  "poses": {
+    "sit": {
+      "file": "sit.json",
+      "loop": true
+    },
+    "purr": {
+      "file": "purr.json",
+      "loop": true,
+      "sound": "synth:purr"
+    },
+    "walk": {
+      "file": "walk.json",
+      "loop": true,
+      "speed": 32,
+      "facing": "right"
+    },
+    "lie": {
+      "file": "lie.json",
+      "loop": true
+    },
+    "sleep": {
+      "file": "sleep.json",
+      "loop": true
+    },
+    "belly": {
+      "file": "belly.json",
+      "loop": true
+    },
+    "scratch": {
+      "file": "scratch.json",
+      "loop": true
+    },
+    "bury": {
+      "file": "bury.json",
+      "loop": true
+    },
+    "eat": {
+      "file": "eat.json",
+      "loop": true
+    },
+    "sad": {
+      "file": "sad.json",
+      "loop": true
+    },
+    "sick": {
+      "file": "sick.json",
+      "loop": true
+    },
+    "sulk": {
+      "file": "sulk.json",
+      "loop": true
+    }
+  }
+}

@@ -1,7 +1,7 @@
 {
   "format": 2,
   "species": "frog",
-  "rev": 2,
+  "rev": 3,
   "name": {
     "ru": "Жаба",
     "en": "Frog",
@@ -78,6 +78,19 @@
       "sex": [
         "m"
       ]
+    },
+    "santa_hat": {
+      "name": {
+        "ru": "Новогодний колпак",
+        "en": "Santa hat",
+        "ko": "산타 모자"
+      },
+      "slot": "head",
+      "sex": [
+        "m",
+        "f"
+      ],
+      "default": false
     }
   },
   "texts": {

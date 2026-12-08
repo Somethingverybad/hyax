@@ -1,7 +1,7 @@
 {
   "format": 2,
   "species": "bunny",
-  "rev": 11,
+  "rev": 12,
   "name": {
     "ru": "Зайчик",
     "en": "Bunny",
@@ -85,6 +85,19 @@
         "ko": "왕관"
       },
       "slot": "head"
+    },
+    "santa_hat": {
+      "name": {
+        "ru": "Новогодний колпак",
+        "en": "Santa hat",
+        "ko": "산타 모자"
+      },
+      "slot": "head",
+      "sex": [
+        "m",
+        "f"
+      ],
+      "default": false
     }
   },
   "texts": {

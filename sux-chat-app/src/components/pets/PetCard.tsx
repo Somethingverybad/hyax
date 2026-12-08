@@ -5,7 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { api, type NotificationSoundInfo, type Pet, type PetAction } from "@/api/client";
 import { hasPremiumProfile } from "@/lib/accounts";
 import { getLang, t } from "@/lib/i18n";
-import { bySex, cachedPetOf, forgetPet, moodInfo, peekPack, storePetOf, packText, petDisplayName, profilePose, rememberPet, setPetFollow, tapSound, usePetFollow, usePetsAvailable, warmPurr, wornAccessories, type PetPack, type PetSex, type PoseName } from "@/lib/pets";
+import { bySex, cachedPetOf, forgetPet, LIMITED_ACCESSORIES, moodInfo, peekPack, storePetOf, packText, petDisplayName, profilePose, rememberPet, setPetFollow, tapSound, usePetFollow, usePetsAvailable, warmPurr, wornAccessories, type PetPack, type PetSex, type PoseName } from "@/lib/pets";
 import { readCache } from "@/lib/session-cache";
 import { confirmDialog } from "@/lib/confirm";
 import Identicon from "@/components/Identicon";
@@ -39,6 +39,15 @@ export default function PetCard({ profileId, own, onVibe }: { profileId: string;
   const [pack, setPack] = useState<PetPack | null>(() => peekPack(cachedPetOf(profileId, own)?.species));
   const [busy, setBusy] = useState(false);
   const [react, setReact] = useState<PoseName | null>(null);
+  const [ownedGifts, setOwnedGifts] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    if (!own) return;
+    let alive = true;
+    api.listPetGifts().then((r) => {
+      if (alive) setOwnedGifts(new Set(r.editions.filter((e) => e.owned).map((e) => e.species)));
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [own]);
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState("");
   const [, tick] = useState(0);
@@ -285,7 +294,7 @@ export default function PetCard({ profileId, own, onVibe }: { profileId: string;
       {/* Украшения своего пола: кнопки-переключатели, одно на место (голова, шея…). */}
       {own && naming && pack?.accessories && (() => {
         const sex = pet.sex || "m";
-        const list = Object.entries(pack.accessories).filter(([, a]) => !a.sex || a.sex.includes(sex));
+        const list = Object.entries(pack.accessories).filter(([id, a]) => (!a.sex || a.sex.includes(sex)) && (!LIMITED_ACCESSORIES.includes(id) || ownedGifts.has(`acc:${id}`)));
         if (!list.length) return null;
         const worn = wornAccessories(pack, { sex: pet.sex, acc: pet.accessories });
         return (

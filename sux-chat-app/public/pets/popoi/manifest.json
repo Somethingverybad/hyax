@@ -1,7 +1,7 @@
 {
   "format": 2,
   "species": "popoi",
-  "rev": 3,
+  "rev": 4,
   "limited": {
     "edition": 100
   },
@@ -224,6 +224,21 @@
     "dizzy": {
       "file": "dizzy.json",
       "loop": true
+    }
+  },
+  "accessories": {
+    "santa_hat": {
+      "name": {
+        "ru": "Новогодний колпак",
+        "en": "Santa hat",
+        "ko": "산타 모자"
+      },
+      "slot": "head",
+      "sex": [
+        "m",
+        "f"
+      ],
+      "default": false
     }
   }
 }

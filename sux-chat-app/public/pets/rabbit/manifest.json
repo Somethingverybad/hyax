@@ -1,7 +1,7 @@
 {
   "format": 2,
   "species": "rabbit",
-  "rev": 1,
+  "rev": 2,
   "name": {
     "ru": "Кролик",
     "en": "Rabbit",
@@ -57,6 +57,19 @@
         "f"
       ],
       "default": true
+    },
+    "santa_hat": {
+      "name": {
+        "ru": "Новогодний колпак",
+        "en": "Santa hat",
+        "ko": "산타 모자"
+      },
+      "slot": "head",
+      "sex": [
+        "m",
+        "f"
+      ],
+      "default": false
     }
   },
   "texts": {

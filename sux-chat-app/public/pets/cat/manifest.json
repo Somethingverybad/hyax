@@ -1,7 +1,7 @@
 {
   "format": 2,
   "species": "cat",
-  "rev": 4,
+  "rev": 5,
   "name": {
     "ru": "Кот",
     "en": "Cat",
@@ -47,6 +47,19 @@
         "f"
       ],
       "default": true
+    },
+    "santa_hat": {
+      "name": {
+        "ru": "Новогодний колпак",
+        "en": "Santa hat",
+        "ko": "산타 모자"
+      },
+      "slot": "head",
+      "sex": [
+        "m",
+        "f"
+      ],
+      "default": false
     }
   },
   "texts": {
