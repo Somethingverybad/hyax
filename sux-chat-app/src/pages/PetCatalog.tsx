@@ -509,11 +509,14 @@ const PetCatalog = () => {
 
   return (
     <div className="h-screen flex flex-col bg-background nav-rail-pad select-none">
-      <ScreenHeader title={t("Питомцы")} />
-      <div className="flex-1 overflow-y-auto px-4 pt-3 pb-8 flex flex-col items-center">
+      <div className="shrink-0 relative z-20">
+        <ScreenHeader title={t("Питомцы")} />
+      </div>
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 pt-4 pb-[calc(var(--sab,0px)+32px)]">
+        <div className="mx-auto w-full max-w-[420px] flex flex-col items-center">
         <div
           ref={wheelRef}
-          className="relative w-full max-w-[340px] h-[250px] flex items-center justify-center touch-pan-y overflow-visible"
+          className="relative shrink-0 isolate w-full max-w-[340px] h-[252px] flex items-center justify-center touch-pan-y overflow-visible"
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
@@ -565,7 +568,7 @@ const PetCatalog = () => {
           })}
         </div>
 
-        <div className="mt-1 flex items-center gap-3">
+        <div className="mt-2 shrink-0 flex items-center gap-3">
           <button type="button" onClick={() => spin(-1)} aria-label={t("Назад")} className="w-9 h-9 rounded-full bg-surface-2 grid place-items-center active:scale-95">
             <ChevronLeft className="w-5 h-5" />
           </button>
@@ -575,7 +578,7 @@ const PetCatalog = () => {
           </button>
         </div>
 
-        <div className="mt-4 w-full max-w-[380px] space-y-3">
+        <div className="mt-4 shrink-0 w-full max-w-[380px] space-y-3">
           <div className="text-center">
             <p className="text-h2 font-semibold">{title}</p>
             {defaultName && (
@@ -637,7 +640,7 @@ const PetCatalog = () => {
         </div>
 
         {pet && mi && (
-          <div className="mt-5 w-full max-w-[380px] rounded-2xl bg-surface-4 p-4 space-y-3">
+          <div className="mt-5 shrink-0 w-full max-w-[380px] rounded-2xl bg-surface-4 p-4 space-y-3">
             <div className="flex items-center gap-2">
               <span className="text-body font-semibold flex-1 truncate">{myTitle}</span>
               {!naming && (
@@ -762,7 +765,7 @@ const PetCatalog = () => {
           </div>
         )}
 
-        <div className="mt-6 w-full max-w-[420px] grid grid-cols-4 sm:grid-cols-5 gap-2">
+        <div className="mt-6 shrink-0 w-full max-w-[420px] grid grid-cols-4 sm:grid-cols-5 gap-2">
           {PET_KINDS.map((sp, i) => {
             const p = packs[sp];
             const selected = sp === species;
@@ -785,6 +788,7 @@ const PetCatalog = () => {
               </button>
             );
           })}
+        </div>
         </div>
       </div>
     </div>
