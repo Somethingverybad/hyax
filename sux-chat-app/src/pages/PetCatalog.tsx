@@ -8,7 +8,7 @@ import PetSprite from "@/components/pets/PetSprite";
 import CoatSwatches from "@/components/pets/CoatSwatches";
 import { api, type Pet, type PetEditionInfo } from "@/api/client";
 import { getLang, t } from "@/lib/i18n";
-import { cachedPetOf, LIMITED_KINDS, loadPack, PET_KINDS, rememberMyPet, storePetOf, type PetPack, type PetSex } from "@/lib/pets";
+import { cachedPetOf, LIMITED_KINDS, loadPack, PET_KINDS, rememberMyPet, storePetOf, type PetPack, type PetSex, type PoseName } from "@/lib/pets";
 import { readCache } from "@/lib/session-cache";
 import { cn } from "@/lib/utils";
 
@@ -27,6 +27,14 @@ const ORIGIN = "50% 230%";
 const SPIN_MS = 440;
 const SWIPE_PX = 260;
 const OFFSETS = [-2, -1, 0, 1, 2] as const;
+
+function pickRandomPose(pack: PetPack, current?: PoseName): PoseName {
+  const keys = Object.keys(pack.poses || {}) as PoseName[];
+  const pool = keys.length > 1 ? keys.filter((k) => k !== "sick") : keys;
+  const candidates = pool.length > 1 && current ? pool.filter((k) => k !== current) : pool;
+  if (!candidates.length) return "sit";
+  return candidates[Math.floor(Math.random() * candidates.length)];
+}
 
 /**
  * «Питомцы» — колесо выбора вида (как в коллекции карточек):
@@ -56,6 +64,7 @@ const PetCatalog = () => {
   const [sex, setSex] = useState<PetSex>("m");
   const [coat, setCoat] = useState<string>("");
   const [busy, setBusy] = useState(false);
+  const [posesBySpecies, setPosesBySpecies] = useState<Record<string, PoseName>>({});
 
   useEffect(() => {
     for (const sp of PET_KINDS) loadPack(sp).then((p) => setPacks((m) => ({ ...m, [sp]: p }))).catch(() => {});
@@ -88,7 +97,39 @@ const PetCatalog = () => {
     setCoat(nextCoat);
   }, [species, pack]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => {
+    const entries = Object.entries(packs);
+    if (!entries.length) return;
+    setPosesBySpecies((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const [sp, p] of entries) {
+        if (!next[sp]) {
+          next[sp] = pickRandomPose(p);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+    const id = window.setInterval(() => {
+      setPosesBySpecies((prev) => {
+        const next: Record<string, PoseName> = { ...prev };
+        for (const [sp, p] of entries) next[sp] = pickRandomPose(p, prev[sp]);
+        return next;
+      });
+    }, 3800);
+    return () => window.clearInterval(id);
+  }, [packs]);
+
   const name = (p?: PetPack) => (p ? p.name[lang] || p.name.ru : "");
+
+  const jumpTo = (targetIdx: number) => {
+    window.clearTimeout(timer.current);
+    setSpinning(false);
+    setTurn(0);
+    setIndex(targetIdx);
+    tickHaptic();
+  };
 
   const settle = () => {
     setSpinning(true);
@@ -240,7 +281,7 @@ const PetCatalog = () => {
                 <div className="relative flex-1 flex items-center justify-center">
                   <PetSprite
                     species={sp}
-                    pose={isCenter ? "purr" : "sit"}
+                    pose={posesBySpecies[sp] || (isCenter ? "purr" : "sit")}
                     sex={isCenter ? sex : undefined}
                     coat={isCenter ? coat : undefined}
                     scale={0.58}
@@ -299,6 +340,31 @@ const PetCatalog = () => {
               <Check className="w-5 h-5" />{!pet ? t("Завести") : mine ? t("Сохранить пол и окрас") : t("Выбрать")}
             </button>
           )}
+        </div>
+
+        <div className="mt-6 w-full max-w-[420px] grid grid-cols-4 sm:grid-cols-5 gap-2">
+          {PET_KINDS.map((sp, i) => {
+            const p = packs[sp];
+            const selected = sp === species;
+            const isMine = pet?.species === sp;
+            return (
+              <button
+                key={sp}
+                type="button"
+                onClick={() => jumpTo(i)}
+                className={cn(
+                  "relative rounded-xl bg-surface-2 border border-border p-1.5 flex flex-col items-center gap-1 transition-transform active:scale-95",
+                  selected && "ring-2 ring-primary bg-surface-3",
+                )}
+              >
+                {isMine && <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-primary" aria-hidden />}
+                <div className="h-12 flex items-center justify-center">
+                  <PetSprite species={sp} pose="sit" scale={0.26} />
+                </div>
+                <span className="text-[11px] font-medium truncate w-full text-center">{name(p) || "…"}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
     </div>
