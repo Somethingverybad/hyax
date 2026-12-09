@@ -356,7 +356,7 @@ def pose_sulk():
 MANIFEST = {
     "format": 2,
     "species": "tree",
-    "rev": 5,
+    "rev": 6,
     "name": {"ru": "Ёлка", "en": "Christmas Tree", "ko": "크리스마스 트리"},
     "defaultName": {"ru": "Ёла Пална", "en": "Yola Palna", "ko": "욜라 팔나"},
     "defaultNameBySex": {"f": {"ru": "Ёла Пална", "en": "Yola Palna", "ko": "욜라 팔나"}},
@@ -402,6 +402,10 @@ MANIFEST = {
         "gold": {
             "name": {"ru": "Золотая", "en": "Golden"},
             "colors": {"pine": "#C99A2E", "trunk": "#854D27"},
+        },
+        "white": {
+            "name": {"ru": "Белая", "en": "White"},
+            "colors": {"pine": "#EEF4F6", "trunk": "#9D6B4F", "ink": "#26333A"},
         },
     },
 }

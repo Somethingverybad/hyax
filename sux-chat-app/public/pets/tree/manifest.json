@@ -1,7 +1,7 @@
 {
   "format": 2,
   "species": "tree",
-  "rev": 6,
+  "rev": 7,
   "name": {
     "ru": "Ёлка",
     "en": "Christmas Tree",
@@ -133,6 +133,17 @@
       "colors": {
         "pine": "#C99A2E",
         "trunk": "#854D27"
+      }
+    },
+    "white": {
+      "name": {
+        "ru": "Белая",
+        "en": "White"
+      },
+      "colors": {
+        "pine": "#EEF4F6",
+        "trunk": "#9D6B4F",
+        "ink": "#26333A"
       }
     }
   },
