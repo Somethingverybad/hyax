@@ -3786,6 +3786,7 @@ CHAT_ROW_BG_PRESETS = {"sky", "sky_parallax", "gloss", "holo", "retrowave", "aur
 def _save_chat_row_video(uploaded_file, profile):
     import subprocess
     import tempfile
+    import time
 
     if uploaded_file.size > 20 * 1024 * 1024:
         return Response({"error": "Видео слишком большое (макс. 20 МБ)"}, status=400)
