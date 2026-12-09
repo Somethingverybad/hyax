@@ -215,6 +215,11 @@
     -webkit-backdrop-filter: blur(var(--wyx-glass-blur, 14px)) saturate(155%);
     backdrop-filter: blur(var(--wyx-glass-blur, 14px)) saturate(155%);
     box-shadow: 0 10px 28px -12px rgb(0 0 0 / calc(0.14 + var(--wyx-glass-opacity, .18) * 0.34));
+    transform: translateZ(0);
+    -webkit-backface-visibility: hidden;
+    backface-visibility: hidden;
+    isolation: isolate;
+    contain: paint;
   }
   .wyx-desktop-chat-head .wyx-desktop-island .liquid-island-inner {
     max-width: min(460px, 60vw);
@@ -233,6 +238,11 @@
     -webkit-backdrop-filter: blur(var(--wyx-glass-blur, 14px)) saturate(155%);
     backdrop-filter: blur(var(--wyx-glass-blur, 14px)) saturate(155%);
     box-shadow: 0 10px 28px -12px rgb(0 0 0 / calc(0.14 + var(--wyx-glass-opacity, .18) * 0.34));
+    transform: translateZ(0);
+    -webkit-backface-visibility: hidden;
+    backface-visibility: hidden;
+    isolation: isolate;
+    contain: paint;
   }
   .wyx-desktop-chat .pinned-bar { top: 74px; }
   .wyx-desktop-chat .chat-scroll {
