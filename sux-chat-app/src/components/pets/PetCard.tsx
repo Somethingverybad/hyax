@@ -5,7 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { api, type NotificationSoundInfo, type Pet, type PetAction } from "@/api/client";
 import { hasPremiumProfile } from "@/lib/accounts";
 import { getLang, t } from "@/lib/i18n";
-import { bySex, cachedPetOf, forgetPet, LIMITED_ACCESSORIES, moodInfo, peekPack, storePetOf, packText, petDisplayName, profilePose, rememberPet, setPetFollow, tapSound, usePetFollow, usePetsAvailable, warmPurr, wornAccessories, type PetPack, type PetSex, type PoseName } from "@/lib/pets";
+import { bySex, cachedPetOf, forgetPet, LIMITED_ACCESSORIES, moodInfo, peekPack, storePetOf, packText, petDisplayName, profilePose, rememberPet, setPetFollow, tapSound, useMyPet, usePetFollow, usePetsAvailable, warmPurr, wornAccessories, type PetPack, type PetSex, type PoseName } from "@/lib/pets";
 import { readCache } from "@/lib/session-cache";
 import { confirmDialog } from "@/lib/confirm";
 import Identicon from "@/components/Identicon";
@@ -66,6 +66,28 @@ export default function PetCard({ profileId, own, onVibe }: { profileId: string;
     api.getPetOf(profileId).then((p) => { if (!off) setPet(p); }).catch(() => { if (!off) setPet(null); });
     return () => { off = true; };
   }, [profileId, available]);
+  const liveMyPet = useMyPet(own ? profileId : null);
+  useEffect(() => {
+    if (!own || !liveMyPet) return;
+    setPetState((cur) => {
+      if (!cur && !("cares_total" in liveMyPet)) return cur;
+      const merged = ("cares_total" in liveMyPet ? liveMyPet : { ...cur, ...liveMyPet }) as Pet;
+      if (
+        cur &&
+        cur.id === merged.id &&
+        cur.species === merged.species &&
+        cur.color === merged.color &&
+        cur.sex === merged.sex &&
+        cur.name === merged.name &&
+        cur.chat_id === merged.chat_id &&
+        (cur.accessories?.join(",") ?? "") === (merged.accessories?.join(",") ?? "")
+      ) {
+        return cur;
+      }
+      storePetOf(profileId, merged, true);
+      return merged;
+    });
+  }, [own, profileId, liveMyPet]);
   // «через N ч» — пересчитать раз в минуту.
   useEffect(() => { const id = setInterval(() => tick((n) => n + 1), 60_000); return () => clearInterval(id); }, []);
   // Своему без клички — сразу предложить назвать.

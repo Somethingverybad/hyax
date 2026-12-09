@@ -437,7 +437,7 @@ export default function ChatPets({ chatId, group = false, feedRef, scrollRef, ac
   const myId = readCache<{ id?: string }>("user")?.id;
   const mine = pets.find((p) => p.owner_id === myId);
   return <>
-    {pets.map((p) => <PetActor key={p.id} pet={p} group={group} feedRef={feedRef} scrollRef={scrollRef} />)}
+    {pets.map((p) => <PetActor key={`${p.id}:${p.species}`} pet={p} group={group} feedRef={feedRef} scrollRef={scrollRef} />)}
     {mine && <ShakeWatcher pet={mine} />}
   </>;
 }
