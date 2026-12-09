@@ -16,7 +16,8 @@
 .cc-gift-pet-name{font-size:20px;font-weight:900;margin-top:10px}
 .cc-gift-pet-serial{display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:800;letter-spacing:.06em;color:hsl(var(--primary-foreground));background:hsl(var(--primary))}
 .cc-gift-pet-note{font-size:13px;color:hsl(var(--foreground) / .7);margin-top:6px;white-space:pre-wrap}
-.cc-gift-action{position:relative;width:100%;margin-top:17px;padding:13px 18px;border-radius:13px;background:hsl(var(--primary));color:hsl(var(--primary-foreground));font-weight:800;touch-action:manipulation;transition:opacity .15s ease}
+.cc-gift-action{position:relative;width:100%;margin-top:17px;padding:13px 18px;border-radius:13px;background:hsl(var(--primary));color:hsl(var(--primary-foreground));font-weight:800;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;transition:opacity .15s ease,transform .1s ease}
+.cc-gift-action:active:not(:disabled){transform:scale(.98);opacity:.85}
 .cc-gift-action:disabled{opacity:.6;cursor:default}
 @keyframes cc-gift-enter{from{opacity:0;transform:translateY(25px) scale(.92)}to{opacity:1;transform:none}}
 @keyframes cc-gift-card{from{opacity:0;transform:translateY(28px) rotateY(-26deg) scale(.75)}to{opacity:1;transform:none}}

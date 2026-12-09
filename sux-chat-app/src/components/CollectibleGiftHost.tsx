@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type TouchEvent as ReactTouchEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { X, Gift } from "lucide-react";
 import { api, type AuraGift, type CollectibleCardInfo, type PetGift } from "@/api/client";
@@ -33,6 +33,8 @@ export default function CollectibleGiftHost() {
   hasQueueRef.current = queue.length > 0;
   const [packs, setPacks] = useState<Record<string, PetPack>>({});
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const present = queue[0];
 
   useEffect(() => {
@@ -101,25 +103,51 @@ export default function CollectibleGiftHost() {
 
   /** Питомец: «Принять» делает его текущим питомцем, крестик — только отмечает подарок. */
   const dismissPet = async (gift: PetGift, apply: boolean) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       const pet = await api.acceptPetGift(gift.id, apply);
       if (apply && pet) { rememberMyPet(pet); if (ownerId) storePetOf(ownerId, pet, true); }
-    } catch { /* сеть: покажем снова при следующем входе */ }
-    setBusy(false);
+    } catch { /* сеть: покажем снова при следующем входе */ } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
     setQueue((items) => items.slice(1));
   };
 
   /** Аура: «Надеть» — сразу на аватар, крестик — только отмечает подарок (надеть можно в «Профиль → Аура»). */
   const dismissAura = async (gift: AuraGift, apply: boolean) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       const style = await api.acceptAuraGift(gift.id, apply);
       if (apply) writeCache("user", { ...(readCache<object>("user") || {}), aura_style: style });
-    } catch { /* сеть: покажем снова при следующем входе */ }
-    setBusy(false);
+    } catch { /* сеть: покажем снова при следующем входе */ } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
     setQueue((items) => items.slice(1));
   };
+
+  const tapProps = (fn: () => void) => ({
+    onTouchStart: (e: ReactTouchEvent<HTMLButtonElement>) => {
+      const touch = e.changedTouches[0];
+      touchStartRef.current = touch ? { x: touch.clientX, y: touch.clientY } : null;
+    },
+    onTouchEnd: (e: ReactTouchEvent<HTMLButtonElement>) => {
+      const start = touchStartRef.current;
+      touchStartRef.current = null;
+      const touch = e.changedTouches[0];
+      if (!start || !touch) return;
+      if (Math.hypot(touch.clientX - start.x, touch.clientY - start.y) < 18) {
+        e.preventDefault();
+        if (!busyRef.current) fn();
+      }
+    },
+    onClick: fn,
+  });
 
   if (!present) return null;
   const lang = getLang();
@@ -134,7 +162,7 @@ export default function CollectibleGiftHost() {
     {/* Салют с виброоткликом — заново на каждый подарок в очереди. */}
     <GiftFireworks runKey={present.kind === "card" ? `c:${present.card.id}` : `${present.kind[0]}:${present.gift.id}`} />
     <div className="cc-gift-panel">
-      <button type="button" className="cc-gift-close" aria-label={t("Закрыть")} disabled={busy} onClick={close}><X size={20} /></button>
+      <button type="button" className="cc-gift-close" aria-label={t("Закрыть")} disabled={busy} {...tapProps(close)}><X size={20} /></button>
       <div className="cc-gift-fx" aria-hidden="true">
         <div className="cc-gift-rays" />
         {Array.from({ length: 10 }, (_, i) => <i key={i} className="cc-gift-spark" style={{ "--i": i, "--x": `${(i * 79) % 80 + 10}%`, "--y": `${(i * 43) % 62 + 22}%` } as CSSProperties} />)}
@@ -144,7 +172,7 @@ export default function CollectibleGiftHost() {
         <h2>{t("Новая карточка в подарок")}</h2>
         <p>{t("Тебе выдали коллекционную карточку")}</p>
         <div className="cc-gift-reveal"><CollectibleCard card={present.card} /></div>
-        <button type="button" className="cc-gift-action" onClick={() => { void activateCardMotion().finally(() => dismissCard(present.card, true)); }}>{t("Принять подарок")}</button>
+        <button type="button" className="cc-gift-action" {...tapProps(() => { void activateCardMotion().finally(() => dismissCard(present.card, true)); })}>{t("Принять подарок")}</button>
       </> : present.kind === "aura" ? <>
         <h2>{t("Новая аура в подарок")}</h2>
         <p>{present.gift.source === "premium" ? t("Аура для WYX Premium — остаётся навсегда") : t("Тебе подарили ауру — она остаётся навсегда")}</p>
@@ -157,7 +185,7 @@ export default function CollectibleGiftHost() {
           <div className="cc-gift-pet-name">{t(AURA_STYLE_NAMES[present.gift.style])}</div>
           {present.gift.note && <div className="cc-gift-pet-note">{present.gift.note}</div>}
         </div>
-        <button type="button" className="cc-gift-action" disabled={busy} onClick={() => void dismissAura(present.gift, true)}>{busy ? `${t("Надеть ауру")}…` : t("Надеть ауру")}</button>
+        <button type="button" className="cc-gift-action" disabled={busy} {...tapProps(() => void dismissAura(present.gift, true))}>{busy ? `${t("Надеть ауру")}…` : t("Надеть ауру")}</button>
       </> : <>
         <h2>{t("Новый питомец в подарок")}</h2>
         <p>{present.gift.source === "premium" ? t("Лимитированный питомец для WYX Premium") : t("Тебе подарили лимитированного питомца")}</p>
@@ -169,7 +197,7 @@ export default function CollectibleGiftHost() {
           )}
           {present.gift.note && <div className="cc-gift-pet-note">{present.gift.note}</div>}
         </div>
-        <button type="button" className="cc-gift-action" disabled={busy} onClick={() => void dismissPet(present.gift, true)}>{busy ? `${t("Принять подарок")}…` : t("Принять подарок")}</button>
+        <button type="button" className="cc-gift-action" disabled={busy} {...tapProps(() => void dismissPet(present.gift, true))}>{busy ? `${t("Принять подарок")}…` : t("Принять подарок")}</button>
       </>}
     </div>
   </div>;
