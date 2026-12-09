@@ -1,14 +1,18 @@
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { Capacitor } from "@capacitor/core";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
-import { Check, ChevronLeft, ChevronRight } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Crown, Hand, Pencil, Upload, Utensils, Volume2, X } from "lucide-react";
 import ScreenHeader from "@/components/ScreenHeader";
+import Identicon from "@/components/Identicon";
+import SoundPicker from "@/components/SoundPicker";
 import PetSprite from "@/components/pets/PetSprite";
 import CoatSwatches from "@/components/pets/CoatSwatches";
-import { api, type Pet, type PetEditionInfo } from "@/api/client";
+import { api, type NotificationSoundInfo, type Pet, type PetAction, type PetEditionInfo } from "@/api/client";
+import { hasPremiumProfile } from "@/lib/accounts";
+import { confirmDialog } from "@/lib/confirm";
 import { getLang, t } from "@/lib/i18n";
-import { cachedPetOf, LIMITED_KINDS, loadPack, PET_KINDS, rememberMyPet, storePetOf, type PetPack, type PetSex, type PoseName } from "@/lib/pets";
+import { bySex, cachedPetOf, forgetPet, LIMITED_ACCESSORIES, LIMITED_KINDS, loadPack, moodInfo, packText, PET_KINDS, petDisplayName, rememberMyPet, rememberPet, setPetFollow, storePetOf, tapSound, usePetFollow, wornAccessories, type PetPack, type PetSex, type PoseName } from "@/lib/pets";
 import { readCache } from "@/lib/session-cache";
 import { cn } from "@/lib/utils";
 
@@ -22,10 +26,18 @@ function tickHaptic() {
   } catch { /* не поддерживается */ }
 }
 
+function untilText(iso: string | null): string {
+  if (!iso) return "";
+  const ms = new Date(iso).getTime() - Date.now();
+  if (ms <= 0) return "";
+  const h = Math.floor(ms / 3_600_000);
+  return h >= 1 ? t("через {n} ч", { n: h }) : t("через {n} мин", { n: Math.max(1, Math.round(ms / 60_000)) });
+}
+
 const STEP = 18;
 const ORIGIN = "50% 230%";
-const SPIN_MS = 440;
-const SWIPE_PX = 260;
+const SPIN_MS = 320;
+const SWIPE_PX = 220;
 const OFFSETS = [-2, -1, 0, 1, 2] as const;
 
 function pickRandomPose(pack: PetPack, current?: PoseName): PoseName {
@@ -37,16 +49,20 @@ function pickRandomPose(pack: PetPack, current?: PoseName): PoseName {
 }
 
 /**
- * «Питомцы» — колесо выбора вида (как в коллекции карточек):
- * свайп / стрелки крутят колесо, ниже — пол, окрас и кнопка выбора.
+ * «Питомцы» — колесо выбора вида (плавный свайп на телефоне и десктопе)
+ * + все настройки, уход, звук, следование и удаление питомца.
  */
 const PetCatalog = () => {
   const navigate = useNavigate();
   const lang = getLang();
-  const me = readCache<{ id?: string }>("user");
+  const me = readCache<{ id?: string; is_premium?: boolean; username?: string }>("user");
+  const isPremium = hasPremiumProfile(me);
+  const petFollow = usePetFollow();
+
   const [packs, setPacks] = useState<Record<string, PetPack>>({});
   const [pet, setPet] = useState<Pet | null>(() => (me?.id ? cachedPetOf(me.id, true) ?? null : null));
   const [editions, setEditions] = useState<Record<string, PetEditionInfo>>({});
+  const [ownedGifts, setOwnedGifts] = useState<Set<string>>(() => new Set());
 
   const [index, setIndex] = useState(() => {
     const cur = me?.id ? cachedPetOf(me.id, true)?.species : undefined;
@@ -55,20 +71,42 @@ const PetCatalog = () => {
   });
   const [turn, setTurn] = useState(0);
   const [spinning, setSpinning] = useState(false);
-  const drag = useRef<{ x: number; y: number; moved: boolean; horizontal: boolean | null; detented: boolean } | null>(null);
-  const moveRaf = useRef(0);
-  const nextTurn = useRef(0);
+
+  const wheelRef = useRef<HTMLDivElement>(null);
+  const cardRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const drag = useRef<{
+    x: number;
+    y: number;
+    lastX: number;
+    lastT: number;
+    vx: number;
+    moved: boolean;
+    horizontal: boolean | null;
+    detented: boolean;
+  } | null>(null);
+  const pendingIndex = useRef<number | null>(null);
   const swallowClick = useRef(false);
   const timer = useRef(0);
 
   const [sex, setSex] = useState<PetSex>("m");
   const [coat, setCoat] = useState<string>("");
+  const [acc, setAcc] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const [careBusy, setCareBusy] = useState(false);
   const [posesBySpecies, setPosesBySpecies] = useState<Record<string, PoseName>>({});
+
+  const [naming, setNaming] = useState(false);
+  const [nameInput, setNameInput] = useState("");
+  const [soundOpen, setSoundOpen] = useState(false);
+  const [soundUploading, setSoundUploading] = useState(false);
+  const soundInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     for (const sp of PET_KINDS) loadPack(sp).then((p) => setPacks((m) => ({ ...m, [sp]: p }))).catch(() => {});
-    api.listPetGifts().then(({ editions: list }) => setEditions(Object.fromEntries(list.map((e) => [e.species, e])))).catch(() => {});
+    api.listPetGifts().then(({ editions: list }) => {
+      setEditions(Object.fromEntries(list.map((e) => [e.species, e])));
+      setOwnedGifts(new Set(list.filter((e) => e.owned).map((e) => e.species)));
+    }).catch(() => {});
     if (me?.id) {
       api.getPetOf(me.id).then((p) => {
         setPet(p);
@@ -79,7 +117,7 @@ const PetCatalog = () => {
         }
       }).catch(() => {});
     }
-    return () => { window.clearTimeout(timer.current); cancelAnimationFrame(moveRaf.current); };
+    return () => { window.clearTimeout(timer.current); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const n = PET_KINDS.length;
@@ -91,10 +129,13 @@ const PetCatalog = () => {
 
   useEffect(() => {
     if (!pack) return;
-    const nextSex = pet?.species === species && pet.sex && sexes.includes(pet.sex as PetSex) ? (pet.sex as PetSex) : sexes[0];
-    const nextCoat = pet?.species === species && pet.color ? pet.color : pack.defaultCoat || Object.keys(pack.coats || {})[0] || "";
+    const isMine = pet?.species === species;
+    const nextSex = isMine && pet.sex && sexes.includes(pet.sex as PetSex) ? (pet.sex as PetSex) : sexes[0];
+    const nextCoat = isMine && pet.color ? pet.color : pack.defaultCoat || Object.keys(pack.coats || {})[0] || "";
+    const nextAcc = isMine ? (pet.accessories ?? null) : null;
     setSex(nextSex);
     setCoat(nextCoat);
+    setAcc(nextAcc);
   }, [species, pack]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -117,77 +158,199 @@ const PetCatalog = () => {
         for (const [sp, p] of entries) next[sp] = pickRandomPose(p, prev[sp]);
         return next;
       });
-    }, 3800);
+    }, 4000);
     return () => window.clearInterval(id);
   }, [packs]);
 
-  const name = (p?: PetPack) => (p ? p.name[lang] || p.name.ru : "");
+  const applyAngleToDom = useCallback((angleOffset: number) => {
+    OFFSETS.forEach((offset, idx) => {
+      const el = cardRefs.current[idx];
+      if (!el) return;
+      const angle = offset * STEP + angleOffset;
+      const abs = Math.abs(angle);
+      const scale = Math.max(0.76, 1 - abs * 0.008);
+      const opacity = Math.max(0, 1 - abs / (STEP * 2));
+      el.style.transition = "none";
+      el.style.transform = `translate3d(0,0,0) rotate(${angle}deg) scale(${scale})`;
+      el.style.opacity = String(opacity);
+      el.style.zIndex = String(Math.round(50 - abs));
+    });
+  }, []);
+
+  const commitPendingSpin = useCallback(() => {
+    if (pendingIndex.current !== null) {
+      window.clearTimeout(timer.current);
+      const target = pendingIndex.current;
+      pendingIndex.current = null;
+      setSpinning(false);
+      setTurn(0);
+      setIndex(target);
+    }
+  }, []);
+
+  const settle = useCallback(() => {
+    setSpinning(true);
+    setTurn(0);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setSpinning(false), SPIN_MS);
+  }, []);
+
+  const spin = useCallback((dir: number) => {
+    if (!n || dir === 0) { settle(); return; }
+    commitPendingSpin();
+    tickHaptic();
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduce) { setIndex((i) => i + dir); setTurn(0); return; }
+    pendingIndex.current = index + dir;
+    setSpinning(true);
+    setTurn(-dir * STEP);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      pendingIndex.current = null;
+      setSpinning(false);
+      setIndex((i) => i + dir);
+      setTurn(0);
+    }, SPIN_MS);
+  }, [n, index, settle, commitPendingSpin]);
 
   const jumpTo = (targetIdx: number) => {
     window.clearTimeout(timer.current);
+    pendingIndex.current = null;
     setSpinning(false);
     setTurn(0);
     setIndex(targetIdx);
     tickHaptic();
   };
 
-  const settle = () => {
-    setSpinning(true);
-    setTurn(0);
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setSpinning(false), SPIN_MS);
+  // Нативные non-passive touch-события: вертикальный скролл не перехватывает горизонтальный свайп на iOS/Android.
+  useEffect(() => {
+    const el = wheelRef.current;
+    if (!el || n < 2) return;
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      commitPendingSpin();
+      const touch = e.touches[0];
+      const now = performance.now();
+      drag.current = {
+        x: touch.clientX,
+        y: touch.clientY,
+        lastX: touch.clientX,
+        lastT: now,
+        vx: 0,
+        moved: false,
+        horizontal: null,
+        detented: false,
+      };
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      const d = drag.current;
+      if (!d || e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      const dx = touch.clientX - d.x;
+      const dy = touch.clientY - d.y;
+      if (d.horizontal === null && Math.abs(dx) + Math.abs(dy) > 6) {
+        d.horizontal = Math.abs(dx) >= Math.abs(dy);
+      }
+      if (!d.horizontal) return;
+      e.preventDefault();
+      d.moved = true;
+      const now = performance.now();
+      const dt = Math.max(1, now - d.lastT);
+      d.vx = (touch.clientX - d.lastX) / dt;
+      d.lastX = touch.clientX;
+      d.lastT = now;
+      const angle = Math.max(-STEP * 1.15, Math.min(STEP * 1.15, (dx / SWIPE_PX) * STEP));
+      if (!d.detented && Math.abs(angle) >= STEP * 0.25) {
+        d.detented = true;
+        tickHaptic();
+      }
+      applyAngleToDom(angle);
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      const d = drag.current;
+      drag.current = null;
+      if (!d || !d.moved) return;
+      swallowClick.current = true;
+      window.setTimeout(() => { swallowClick.current = false; }, 0);
+      const touch = e.changedTouches[0];
+      const dx = (touch ? touch.clientX : d.lastX) - d.x;
+      if (Math.abs(dx) > 36 || Math.abs(d.vx) > 0.35) {
+        const dir = (Math.abs(d.vx) > 0.35 ? d.vx : dx) < 0 ? 1 : -1;
+        spin(dir);
+      } else {
+        settle();
+      }
+    };
+
+    el.addEventListener("touchstart", onTouchStart, { passive: true });
+    el.addEventListener("touchmove", onTouchMove, { passive: false });
+    el.addEventListener("touchend", onTouchEnd, { passive: true });
+    el.addEventListener("touchcancel", onTouchEnd, { passive: true });
+    return () => {
+      el.removeEventListener("touchstart", onTouchStart);
+      el.removeEventListener("touchmove", onTouchMove);
+      el.removeEventListener("touchend", onTouchEnd);
+      el.removeEventListener("touchcancel", onTouchEnd);
+    };
+  }, [n, applyAngleToDom, commitPendingSpin, settle, spin]);
+
+  // Мышь на десктопе
+  const onPointerDown = (e: ReactPointerEvent) => {
+    if (e.pointerType === "touch" || n < 2) return;
+    commitPendingSpin();
+    const now = performance.now();
+    drag.current = {
+      x: e.clientX,
+      y: e.clientY,
+      lastX: e.clientX,
+      lastT: now,
+      vx: 0,
+      moved: false,
+      horizontal: null,
+      detented: false,
+    };
   };
 
-  const spin = (dir: number) => {
-    if (!n || spinning) return;
-    if (n < 2 || dir === 0) { settle(); return; }
-    tickHaptic();
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduce) { setIndex((i) => i + dir); setTurn(0); return; }
-    setSpinning(true);
-    setTurn(-dir * STEP);
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => {
-      setSpinning(false);
-      setIndex((i) => i + dir);
-      setTurn(0);
-    }, SPIN_MS);
-  };
-
-  const onDown = (e: ReactPointerEvent) => {
-    if (n < 2 || spinning) return;
-    drag.current = { x: e.clientX, y: e.clientY, moved: false, horizontal: null, detented: false };
-  };
-  const onMove = (e: ReactPointerEvent) => {
+  const onPointerMove = (e: ReactPointerEvent) => {
+    if (e.pointerType === "touch") return;
     const d = drag.current;
     if (!d) return;
-    const dx = e.clientX - d.x, dy = e.clientY - d.y;
-    if (d.horizontal === null && Math.abs(dx) + Math.abs(dy) > 8) d.horizontal = Math.abs(dx) > Math.abs(dy);
+    const dx = e.clientX - d.x;
+    const dy = e.clientY - d.y;
+    if (d.horizontal === null && Math.abs(dx) + Math.abs(dy) > 6) d.horizontal = Math.abs(dx) >= Math.abs(dy);
     if (!d.horizontal) return;
     d.moved = true;
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    const now = performance.now();
+    const dt = Math.max(1, now - d.lastT);
+    d.vx = (e.clientX - d.lastX) / dt;
+    d.lastX = e.clientX;
+    d.lastT = now;
     const angle = Math.max(-STEP * 1.15, Math.min(STEP * 1.15, (dx / SWIPE_PX) * STEP));
     if (!d.detented && Math.abs(angle) >= STEP * 0.25) {
       d.detented = true;
       tickHaptic();
     }
-    nextTurn.current = angle;
-    if (!moveRaf.current) {
-      moveRaf.current = requestAnimationFrame(() => {
-        moveRaf.current = 0;
-        setTurn(nextTurn.current);
-      });
-    }
+    applyAngleToDom(angle);
   };
-  const onUp = (e: ReactPointerEvent) => {
+
+  const onPointerUp = (e: ReactPointerEvent) => {
+    if (e.pointerType === "touch") return;
     const d = drag.current;
     drag.current = null;
     if (!d || !d.moved) return;
     swallowClick.current = true;
     window.setTimeout(() => { swallowClick.current = false; }, 0);
     const dx = e.clientX - d.x;
-    if (Math.abs(dx) > 48) spin(dx < 0 ? 1 : -1);
-    else settle();
+    if (Math.abs(dx) > 36 || Math.abs(d.vx) > 0.35) {
+      const dir = (Math.abs(d.vx) > 0.35 ? d.vx : dx) < 0 ? 1 : -1;
+      spin(dir);
+    } else {
+      settle();
+    }
   };
 
   useEffect(() => {
@@ -197,26 +360,37 @@ const PetCatalog = () => {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  });
+  }, [spin]);
 
   const look = (offset: number): CSSProperties => {
     const angle = offset * STEP + turn;
     const abs = Math.abs(angle);
     return {
       transformOrigin: ORIGIN,
-      transform: `rotate(${angle}deg) scale(${Math.max(0.76, 1 - abs * 0.008)})`,
+      transform: `translate3d(0,0,0) rotate(${angle}deg) scale(${Math.max(0.76, 1 - abs * 0.008)})`,
       opacity: Math.max(0, 1 - abs / (STEP * 2)),
-      filter: abs > 1 ? `brightness(${Math.max(0.7, 1 - abs * 0.014)})` : undefined,
       zIndex: Math.round(50 - abs),
-      transition: spinning ? `transform ${SPIN_MS}ms cubic-bezier(.22,1,.36,1), opacity ${SPIN_MS}ms ease, filter ${SPIN_MS}ms ease` : "none",
+      willChange: "transform, opacity",
+      transition: spinning ? `transform ${SPIN_MS}ms cubic-bezier(.22,1,.36,1), opacity ${SPIN_MS}ms ease` : "none",
       pointerEvents: spinning ? "none" : undefined,
     };
   };
 
+  const name = (p?: PetPack) => (p ? p.name[lang] || p.name.ru : "");
   const title = name(pack) || "…";
   const defaultName = (sex === "f" ? pack?.defaultNameBySex?.f : undefined) || pack?.defaultName;
   const mine = pet?.species === species;
   const lockedLimited = LIMITED_KINDS.includes(species) && !edition?.owned;
+
+  const toggleAcc = (id: string) => {
+    if (!pack?.accessories) return;
+    const worn = wornAccessories(pack, { sex, acc });
+    const slot = pack.accessories[id]?.slot;
+    const next = worn.includes(id)
+      ? worn.filter((x) => x !== id)
+      : [...worn.filter((x) => pack.accessories![x]?.slot !== slot), id];
+    setAcc(next);
+  };
 
   const choose = async () => {
     setBusy(true);
@@ -225,16 +399,111 @@ const PetCatalog = () => {
         if (!me?.id) throw new Error(t("Не получилось"));
         await api.grantPet(me.id, species);
       }
-      const next = await api.updateMyPet({ species, sex, color: coat, accessories: null });
+      const next = await api.updateMyPet({ species, sex, color: coat, accessories: acc });
       setPet(next);
       rememberMyPet(next);
       if (me?.id) storePetOf(me.id, next, true);
-      toast.success(t("Теперь у вас {name}", { name: title }));
-      navigate(-1);
+      toast.success(mine ? t("Настройки сохранены") : t("Теперь у вас {name}", { name: title }));
     } catch (e) {
       toast.error((e as Error)?.message || t("Не удалось сохранить"));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const myTitle = pet ? petDisplayName(pet, packs[pet.species] ?? null, lang) : "";
+  const mi = pet ? moodInfo(pet.mood, pet.sex) : null;
+  const later = pet ? untilText(pet.next_care_at) : "";
+
+  const doCare = async (action: PetAction) => {
+    if (!pet || careBusy || !pet.can_care) return;
+    setCareBusy(true);
+    try {
+      const r = await api.carePet(pet.id, action);
+      setPet(r.pet);
+      rememberPet(r.pet);
+      if (me?.id) storePetOf(me.id, r.pet, true);
+      toast.success(action === "feed"
+        ? t(bySex(pet.sex, "{name} накормлен — +{n} к вайбу", "{name} накормлена — +{n} к вайбу"), { name: myTitle, n: r.vibe_gain })
+        : t(bySex(pet.sex, "{name} доволен — +{n} к вайбу", "{name} довольна — +{n} к вайбу"), { name: myTitle, n: r.vibe_gain }));
+    } catch (e) {
+      toast.error((e as Error).message || t("Не получилось"));
+    } finally {
+      setCareBusy(false);
+    }
+  };
+
+  const saveName = async () => {
+    const v = nameInput.trim();
+    if (!v || !pet) return;
+    if (v === pet.name) { setNaming(false); return; }
+    try {
+      const p = await api.updateMyPet({ name: v });
+      setPet(p);
+      rememberMyPet(p);
+      if (me?.id) storePetOf(me.id, p, true);
+      setNaming(false);
+    } catch (e) {
+      toast.error((e as Error).message || t("Не получилось"));
+    }
+  };
+
+  const pickSound = async (s: NotificationSoundInfo | null) => {
+    setSoundOpen(false);
+    try {
+      const p = await api.updateMyPet({ tap_sound_id: s ? s.id : null });
+      setPet(p);
+      rememberMyPet(p);
+      if (me?.id) storePetOf(me.id, p, true);
+      tapSound(packs[p.species] ?? null, p.tap_sound_url);
+    } catch (e) {
+      toast.error((e as Error).message || t("Не получилось"));
+    }
+  };
+
+  const uploadSound = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setSoundUploading(true);
+    try {
+      const p = await api.uploadMyPetSound(file);
+      setPet(p);
+      rememberMyPet(p);
+      if (me?.id) storePetOf(me.id, p, true);
+      tapSound(packs[p.species] ?? null, p.tap_sound_url);
+    } catch (err) {
+      toast.error((err as Error).message || t("Не получилось загрузить звук"));
+    } finally {
+      setSoundUploading(false);
+    }
+  };
+
+  const goHome = async () => {
+    if (!pet) return;
+    try {
+      const p = await api.updateMyPet({ chat_id: null });
+      setPet(p);
+      rememberMyPet(p);
+      if (me?.id) storePetOf(me.id, p, true);
+      toast.success(t(bySex(pet.sex, "{name} ушёл домой", "{name} ушла домой"), { name: myTitle }));
+    } catch (e) {
+      toast.error((e as Error).message || t("Не получилось"));
+    }
+  };
+
+  const release = async () => {
+    if (!pet) return;
+    const msg = t("{name} будет скучать по вам. Удалить питомца насовсем?", { name: myTitle });
+    if (!(await confirmDialog(msg, { ok: t("Удалить"), danger: true }))) return;
+    try {
+      await api.deleteMyPet();
+      forgetPet(pet.id);
+      setPet(null);
+      if (me?.id) storePetOf(me.id, null, true);
+      toast.success(t(bySex(pet.sex, "{name} ушёл. Мы тоже будем скучать", "{name} ушла. Мы тоже будем скучать"), { name: myTitle }));
+    } catch (e) {
+      toast.error((e as Error).message || t("Не получилось"));
     }
   };
 
@@ -243,13 +512,14 @@ const PetCatalog = () => {
       <ScreenHeader title={t("Питомцы")} />
       <div className="flex-1 overflow-y-auto px-4 pt-3 pb-8 flex flex-col items-center">
         <div
+          ref={wheelRef}
           className="relative w-full max-w-[340px] h-[250px] flex items-center justify-center touch-pan-y overflow-visible"
-          onPointerDown={onDown}
-          onPointerMove={onMove}
-          onPointerUp={onUp}
-          onPointerCancel={onUp}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
         >
-          {OFFSETS.map((offset) => {
+          {OFFSETS.map((offset, idx) => {
             const sp = at(index + offset);
             const p = packs[sp];
             const isCenter = offset === 0;
@@ -258,6 +528,7 @@ const PetCatalog = () => {
             return (
               <div
                 key={sp}
+                ref={(el) => { cardRefs.current[idx] = el; }}
                 style={look(offset)}
                 onClick={() => {
                   if (swallowClick.current) return;
@@ -284,6 +555,7 @@ const PetCatalog = () => {
                     pose={posesBySpecies[sp] || (isCenter ? "purr" : "sit")}
                     sex={isCenter ? sex : undefined}
                     coat={isCenter ? coat : undefined}
+                    acc={isCenter ? acc : undefined}
                     scale={0.58}
                   />
                 </div>
@@ -303,7 +575,7 @@ const PetCatalog = () => {
           </button>
         </div>
 
-        <div className="mt-4 w-full max-w-[360px] space-y-3">
+        <div className="mt-4 w-full max-w-[380px] space-y-3">
           <div className="text-center">
             <p className="text-h2 font-semibold">{title}</p>
             {defaultName && (
@@ -314,13 +586,35 @@ const PetCatalog = () => {
           {sexes.length > 1 && (
             <div className="flex rounded-md bg-surface-2 p-0.5">
               {sexes.map((s) => (
-                <button key={s} type="button" onClick={() => setSex(s)} aria-pressed={sex === s}
+                <button key={s} type="button" onClick={() => { setSex(s); setAcc(null); }} aria-pressed={sex === s}
                   className={cn("flex-1 h-9 rounded text-small font-medium", sex === s ? "bg-primary text-primary-foreground" : "text-subtle")}>
                   {s === "f" ? t("Девочка") : t("Мальчик")}
                 </button>
               ))}
             </div>
           )}
+
+          {pack?.accessories && (() => {
+            const list = Object.entries(pack.accessories).filter(([id, a]) => (!a.sex || a.sex.includes(sex)) && (!LIMITED_ACCESSORIES.includes(id) || ownedGifts.has(`acc:${id}`)));
+            if (!list.length) return null;
+            const worn = wornAccessories(pack, { sex, acc });
+            return (
+              <div>
+                <span className="block text-small mb-2">{t("Украшения")}</span>
+                <div className="flex flex-wrap gap-2">
+                  {list.map(([id, a]) => {
+                    const on = worn.includes(id);
+                    return (
+                      <button key={id} type="button" onClick={() => toggleAcc(id)} aria-pressed={on}
+                        className={`h-8 px-3 rounded-full text-small font-medium ${on ? "bg-primary text-primary-foreground" : "bg-surface-2 text-foreground"}`}>
+                        {a.name[lang] || a.name.ru || id}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
 
           {pack?.coats && Object.keys(pack.coats).length > 1 && (
             <CoatSwatches pack={pack} value={coat} onPick={setCoat} />
@@ -337,10 +631,136 @@ const PetCatalog = () => {
           ) : (
             <button type="button" disabled={busy || !pack} onClick={() => void choose()}
               className="w-full h-12 rounded-md bg-primary text-primary-foreground font-semibold flex items-center justify-center gap-2 disabled:opacity-60 active:opacity-90">
-              <Check className="w-5 h-5" />{!pet ? t("Завести") : mine ? t("Сохранить пол и окрас") : t("Выбрать")}
+              <Check className="w-5 h-5" />{!pet ? t("Завести") : mine ? t("Сохранить") : t("Выбрать")}
             </button>
           )}
         </div>
+
+        {pet && mi && (
+          <div className="mt-5 w-full max-w-[380px] rounded-2xl bg-surface-4 p-4 space-y-3">
+            <div className="flex items-center gap-2">
+              <span className="text-body font-semibold flex-1 truncate">{myTitle}</span>
+              {!naming && (
+                <button type="button" onClick={() => { setNameInput(pet.name); setNaming(true); }} className="p-1 text-subtle" aria-label={t("Изменить")} title={t("Изменить")}>
+                  <Pencil className="w-4 h-4" />
+                </button>
+              )}
+              <span className="px-2 h-6 rounded-full text-caption font-semibold flex items-center"
+                style={{ color: mi.color, background: `color-mix(in srgb, ${mi.color} 16%, transparent)` }}>{mi.label}</span>
+            </div>
+
+            {naming && (
+              <div className="flex gap-2">
+                <input autoFocus value={nameInput} onChange={(e) => setNameInput(e.target.value)} maxLength={40}
+                  onKeyDown={(e) => { if (e.key === "Enter") void saveName(); if (e.key === "Escape" && pet.name) setNaming(false); }}
+                  placeholder={t("Как назовёте?")} className="flex-1 min-w-0 h-10 px-3 rounded-md bg-surface-2 outline-none text-body" />
+                <button type="button" onClick={() => void saveName()} disabled={!nameInput.trim()}
+                  className="h-10 px-3 rounded-md bg-primary text-primary-foreground text-small font-medium disabled:opacity-50">{t("Готово")}</button>
+              </div>
+            )}
+
+            <div className="h-2 rounded-full bg-surface-2" aria-label={t("Состояние: {n}%", { n: pet.level })}>
+              <div className="h-full rounded-full transition-[width] duration-500" style={{ width: `${Math.max(3, pet.level)}%`, background: mi.color }} />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => void doCare("feed")} disabled={careBusy || !pet.can_care}
+                className="h-10 rounded-md bg-primary text-primary-foreground text-small font-medium flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50">
+                <Utensils className="w-4 h-4" />{t("Покормить")}
+              </button>
+              <button type="button" onClick={() => void doCare("pet")} disabled={careBusy || !pet.can_care}
+                className="h-10 rounded-md bg-surface-2 text-foreground text-small font-medium flex items-center justify-center gap-2 active:opacity-80 disabled:opacity-50">
+                <Hand className="w-4 h-4" />{t("Погладить")}
+              </button>
+            </div>
+            <p className="text-caption text-subtle">
+              {pet.can_care ? t("Одно действие в сутки — и +1 к вайбу") : later ? t("Сегодня вы уже ухаживали — снова {when}", { when: later }) : t("Сегодня вы уже ухаживали")}
+            </p>
+
+            {pet.today.length > 0 && (
+              <div className="flex items-center gap-2">
+                <div className="flex -space-x-2">
+                  {pet.today.slice(0, 6).map((c) => (
+                    <div key={c.who.id + c.at} className="w-7 h-7 rounded-full ring-2 ring-surface-4 overflow-hidden" title={c.who.username}>
+                      <Identicon id={c.who.id} avatarUrl={c.who.avatar_url} className="w-full h-full" />
+                    </div>
+                  ))}
+                </div>
+                <span className="text-caption text-subtle truncate">{t("Сегодня ухаживали: {n}", { n: pet.today.length })}</span>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2 pt-1">
+              <Volume2 className="w-4 h-4 text-subtle shrink-0" />
+              <div className="flex-1 min-w-0">
+                <span className="block text-small">{t("Звук при нажатии")}</span>
+                <span className="block text-caption text-subtle truncate">{pet.tap_sound_name || t("По умолчанию")}</span>
+              </div>
+              <button type="button" onClick={() => setSoundOpen(true)} className="h-8 px-2.5 rounded-md bg-surface-2 text-caption font-medium shrink-0 active:opacity-80">
+                {t("Из паков")}
+              </button>
+              <button
+                type="button"
+                disabled={soundUploading}
+                onClick={() => {
+                  if (!isPremium) {
+                    toast(t("Свой звук питомца доступен только с WYX Premium"));
+                    navigate("/profile/premium");
+                    return;
+                  }
+                  soundInputRef.current?.click();
+                }}
+                className="h-8 px-2.5 rounded-md bg-surface-2 text-caption font-medium shrink-0 inline-flex items-center gap-1 active:opacity-80 disabled:opacity-50"
+              >
+                {isPremium ? <Upload className="w-3.5 h-3.5" /> : <Crown className="w-3.5 h-3.5 text-amber-400" />}
+                {soundUploading ? "…" : t("Загрузить")}
+              </button>
+              {pet.tap_sound_url && (
+                <button type="button" onClick={() => void pickSound(null)} aria-label={t("Сбросить звук")} className="w-8 h-8 rounded-md bg-surface-2 grid place-items-center text-subtle shrink-0 active:opacity-80">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <input ref={soundInputRef} type="file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.webm,.flac" onChange={(e) => void uploadSound(e)} className="hidden" />
+            </div>
+
+            {soundOpen && (
+              <SoundPicker
+                title={t("Звук при нажатии")}
+                current={pet.tap_sound_id || null}
+                noneLabel={t("По умолчанию")}
+                onPick={(s) => void pickSound(s)}
+                onClose={() => setSoundOpen(false)}
+              />
+            )}
+
+            <label className="flex items-center gap-3 cursor-pointer">
+              <span className="flex-1 min-w-0">
+                <span className="block text-small">{t("Ходит со мной")}</span>
+                <span className="block text-caption text-subtle">{t("Питомец сам приходит в чат, который вы открываете")}</span>
+              </span>
+              <input
+                type="checkbox"
+                className="w-5 h-5 accent-primary shrink-0"
+                checked={petFollow}
+                onChange={(e) => setPetFollow(e.target.checked)}
+              />
+            </label>
+
+            <div className="flex items-center gap-3">
+              <span className="flex-1 min-w-0">
+                <span className="block text-small truncate">{pet.chat ? t("Сейчас в чате: {title}", { title: pet.chat.title || t("Чат") }) : t("Сейчас дома")}</span>
+                <span className="block text-caption text-subtle">{pet.chat ? t("Его видят все в этом чате — спит на сообщениях, царапает их, если голоден") : t("Позвать в чат — в меню чата: «Позвать питомца»")}</span>
+              </span>
+              {pet.chat && (
+                <button type="button" onClick={() => void goHome()} className="h-9 px-3 rounded-md bg-surface-2 text-small font-medium shrink-0 active:opacity-80">{t("Домой")}</button>
+              )}
+            </div>
+
+            <button type="button" onClick={() => void release()} className="w-full h-10 rounded-md text-small font-medium text-destructive active:bg-destructive/10">
+              {t("Удалить питомца")}
+            </button>
+          </div>
+        )}
 
         <div className="mt-6 w-full max-w-[420px] grid grid-cols-4 sm:grid-cols-5 gap-2">
           {PET_KINDS.map((sp, i) => {
