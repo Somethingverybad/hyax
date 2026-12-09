@@ -1,4 +1,4 @@
-import { useId, useSyncExternalStore } from "react";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import { mediaUrl } from "@/api/client";
 
 export type ChatRowPresetId = "sky" | "sky_parallax" | "gloss" | "holo" | "retrowave" | "aurora" | "sakura" | "cyber";
@@ -339,6 +339,94 @@ function PresetArtwork({ preset, tilt }: { preset: ChatRowPresetId; tilt: Tilt }
   );
 }
 
+const TRANSPARENT_POSTER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+const VIDEO_CACHE_NAME = "hyax-chat-row-bg-v1";
+const videoBlobCache = new Map<string, string>();
+const videoInFlight = new Map<string, Promise<string>>();
+
+async function loadCachedVideoUrl(url: string): Promise<string> {
+  const hit = videoBlobCache.get(url);
+  if (hit) return hit;
+  const inflight = videoInFlight.get(url);
+  if (inflight) return inflight;
+
+  const task = (async () => {
+    try {
+      const cache = typeof caches !== "undefined" ? await caches.open(VIDEO_CACHE_NAME).catch(() => null) : null;
+      if (cache) {
+        const cachedRes = await cache.match(url);
+        if (cachedRes) {
+          const blob = await cachedRes.blob();
+          const blobUrl = URL.createObjectURL(blob);
+          videoBlobCache.set(url, blobUrl);
+          return blobUrl;
+        }
+      }
+      const res = await fetch(url);
+      if (!res.ok) return url;
+      if (cache) {
+        await cache.put(url, res.clone()).catch(() => {});
+      }
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      videoBlobCache.set(url, blobUrl);
+      return blobUrl;
+    } catch {
+      return url;
+    } finally {
+      videoInFlight.delete(url);
+    }
+  })();
+
+  videoInFlight.set(url, task);
+  return task;
+}
+
+function ChatRowVideo({ url }: { url: string }) {
+  const [src, setSrc] = useState<string | null>(() => videoBlobCache.get(url) ?? null);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    const cached = videoBlobCache.get(url);
+    if (cached) {
+      setSrc(cached);
+      return;
+    }
+    let alive = true;
+    setSrc(null);
+    setReady(false);
+    void loadCachedVideoUrl(url).then((resolved) => {
+      if (alive) setSrc(resolved);
+    });
+    return () => { alive = false; };
+  }, [url]);
+
+  if (!src) return null;
+
+  return (
+    <video
+      ref={(el) => {
+        if (!el) return;
+        el.defaultMuted = true;
+        el.muted = true;
+        if (el.readyState >= 2) setReady(true);
+        void el.play().catch(() => {});
+      }}
+      src={src}
+      poster={TRANSPARENT_POSTER}
+      autoPlay
+      loop
+      muted
+      playsInline
+      preload="auto"
+      disablePictureInPicture
+      onLoadedData={() => setReady(true)}
+      onPlaying={() => setReady(true)}
+      className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-200 ${ready ? "opacity-100" : "opacity-0"}`}
+    />
+  );
+}
+
 /** Фон карточки диалога в списке чатов (пресет, картинка или видео) с мягкой подложкой под текст. */
 export default function ChatRowBg({ value, roundedClass = "md:rounded-r-lg" }: { value?: string | null; roundedClass?: string }) {
   const preset = isChatRowPreset(value) ? value : null;
@@ -349,21 +437,7 @@ export default function ChatRowBg({ value, roundedClass = "md:rounded-r-lg" }: {
       {preset ? (
         <PresetArtwork preset={preset} tilt={tilt} />
       ) : isVideoBg(value) ? (
-        <video
-          ref={(el) => {
-            if (!el) return;
-            el.defaultMuted = true;
-            el.muted = true;
-            void el.play().catch(() => {});
-          }}
-          src={mediaUrl(value)}
-          autoPlay
-          loop
-          muted
-          playsInline
-          preload="metadata"
-          className="absolute inset-0 w-full h-full object-cover"
-        />
+        <ChatRowVideo url={mediaUrl(value)} />
       ) : (
         <img src={mediaUrl(value)} alt="" className="absolute inset-0 w-full h-full object-cover" decoding="async" />
       )}
