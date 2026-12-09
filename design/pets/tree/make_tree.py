@@ -227,9 +227,10 @@ def tree_doc(n, *, eye="open", mouth="smile", blink=None, blush=False,
     if show_face:
         layers.append(face(n, eye_kind=eye, mouth_kind=mouth, blink=blink, blush=blush, dx=dx, jiggle=jiggle))
     layers.append(star_group())
+    top = [stack("head", layers, t=pivot(100, BASE, r=rot, s=scale, p=pos))]
     if extras:
-        layers.extend(extras)
-    return doc("tree", n, [stack("head", layers, t=pivot(100, BASE, r=rot, s=scale, p=pos))])
+        top.extend(extras)
+    return doc("tree", n, top)
 
 
 # ---------- позы ----------
@@ -354,7 +355,7 @@ def pose_sulk():
 MANIFEST = {
     "format": 2,
     "species": "tree",
-    "rev": 2,
+    "rev": 3,
     "name": {"ru": "Ёлка", "en": "Christmas Tree", "ko": "크리스마스 트리"},
     "defaultName": {"ru": "Ёла Пална", "en": "Yola Palna", "ko": "욜라 팔나"},
     "defaultNameBySex": {"f": {"ru": "Ёла Пална", "en": "Yola Palna", "ko": "욜라 팔나"}},
