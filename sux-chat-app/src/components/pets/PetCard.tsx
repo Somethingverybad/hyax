@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type MouseEvent } from "react";
+import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { Crown, Hand, Pencil, Utensils, PawPrint, ChevronRight, Volume2, Upload, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
@@ -54,6 +55,7 @@ export default function PetCard({ profileId, own, onVibe }: { profileId: string;
   const tapAt = useRef(0);
   const tapTimer = useRef<number | null>(null);
   const [soundOpen, setSoundOpen] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
   const [soundUploading, setSoundUploading] = useState(false);
   const soundInputRef = useRef<HTMLInputElement>(null);
   const available = usePetsAvailable();
@@ -236,18 +238,64 @@ export default function PetCard({ profileId, own, onVibe }: { profileId: string;
   const later = untilText(pet.next_care_at);
 
   return (
-    <div className="rounded-lg bg-surface-4 p-4">
-      <div className="flex items-center gap-2">
-        <PawPrint className="w-4 h-4 text-primary shrink-0" />
-        <span className="text-h2 flex-1 truncate">{title}</span>
-        {own && !naming && (
-          <button type="button" onClick={() => { setName(pet.name); setNaming(true); }} className="p-1 text-subtle" aria-label={t("Изменить")} title={t("Изменить")}>
-            <Pencil className="w-4 h-4" />
-          </button>
-        )}
-        <span className="px-2 h-6 rounded-full text-caption font-semibold flex items-center"
-          style={{ color: mi.color, background: `color-mix(in srgb, ${mi.color} 16%, transparent)` }}>{mi.label}</span>
-      </div>
+    <>
+      <button
+        type="button"
+        onClick={() => setModalOpen(true)}
+        className="w-full rounded-xl bg-surface-4 px-3.5 py-2.5 flex items-center gap-3 text-left active:scale-[0.99] transition-transform"
+      >
+        <div className="w-14 h-14 rounded-lg bg-surface-2 shrink-0 flex items-center justify-center overflow-hidden">
+          <PetSprite species={pet.species} pose={pose} coat={pet.color} sex={pet.sex} acc={pet.accessories} scale={0.32} onPack={setPack} />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <span className="text-body font-semibold truncate">{title}</span>
+            <span
+              className="px-2 h-5 rounded-full text-[11px] font-semibold flex items-center shrink-0"
+              style={{ color: mi.color, background: `color-mix(in srgb, ${mi.color} 16%, transparent)` }}
+            >
+              {mi.label}
+            </span>
+          </div>
+          <div className="mt-1.5 h-1.5 rounded-full bg-surface-2 overflow-hidden" aria-label={t("Состояние: {n}%", { n: pet.level })}>
+            <div className="h-full rounded-full transition-[width] duration-500" style={{ width: `${Math.max(3, pet.level)}%`, background: mi.color }} />
+          </div>
+          <p className="mt-1 text-caption text-subtle truncate">
+            {own
+              ? (pet.chat ? t("Сейчас в чате: {title}", { title: pet.chat.title || t("Чат") }) : t("Сейчас дома"))
+              : (pet.today.length > 0 ? t("Сегодня ухаживали: {n}", { n: pet.today.length }) : t("Нажмите, чтобы погладить или покормить"))}
+          </p>
+        </div>
+        <ChevronRight className="w-5 h-5 text-subtle shrink-0" />
+      </button>
+
+      {modalOpen && createPortal(
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={title}
+          className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setModalOpen(false)}
+        >
+          <div
+            className="w-full sm:max-w-md max-h-[88dvh] overflow-y-auto rounded-t-[24px] sm:rounded-[24px] bg-surface-4 p-4 pb-[calc(var(--sab,0px)+16px)] sm:pb-4 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto mb-3 w-10 h-1 rounded-full bg-foreground/20 sm:hidden" aria-hidden />
+            <div className="flex items-center gap-2">
+              <PawPrint className="w-4 h-4 text-primary shrink-0" />
+              <span className="text-h2 flex-1 truncate">{title}</span>
+              {own && !naming && (
+                <button type="button" onClick={() => { setName(pet.name); setNaming(true); }} className="p-1 text-subtle" aria-label={t("Изменить")} title={t("Изменить")}>
+                  <Pencil className="w-4 h-4" />
+                </button>
+              )}
+              <span className="px-2 h-6 rounded-full text-caption font-semibold flex items-center"
+                style={{ color: mi.color, background: `color-mix(in srgb, ${mi.color} 16%, transparent)` }}>{mi.label}</span>
+              <button type="button" onClick={() => setModalOpen(false)} className="w-8 h-8 rounded-full grid place-items-center text-subtle active:bg-surface-2" aria-label={t("Закрыть")}>
+                <X className="w-4 h-4" />
+              </button>
+            </div>
 
       {naming && own && (
         <div className="mt-3 flex gap-2">
@@ -430,11 +478,15 @@ export default function PetCard({ profileId, own, onVibe }: { profileId: string;
         </div>
       )}
 
-      {own && (
-        <button type="button" onClick={() => void release()} className="mt-4 w-full h-10 rounded-md text-small font-medium text-destructive active:bg-destructive/10">
-          {t("Удалить питомца")}
-        </button>
+          {own && (
+            <button type="button" onClick={() => { setModalOpen(false); void release(); }} className="mt-4 w-full h-10 rounded-md text-small font-medium text-destructive active:bg-destructive/10">
+              {t("Удалить питомца")}
+            </button>
+          )}
+          </div>
+        </div>,
+        document.body,
       )}
-    </div>
+    </>
   );
 }
