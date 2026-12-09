@@ -56,7 +56,7 @@ export default function CollectibleGiftHost() {
           ...newPets.map((gift): Present => ({ kind: "pet", gift })),
           // Старые сверху: неон раньше пламени, как выданы.
           ...auras.filter((g) => !g.seen).reverse().map((gift): Present => ({ kind: "aura", gift })),
-          ...cards.filter((item) => !seen.includes(seenId(item))).reverse().map((card): Present => ({ kind: "card", card })),
+          ...cards.filter((item) => !item.seen && !seen.includes(seenId(item))).reverse().map((card): Present => ({ kind: "card", card })),
         ];
         if (nextQueue.length > 0) setQueue(nextQueue);
       }).catch(() => {}).finally(() => { inFlight.current = false; });
@@ -87,6 +87,7 @@ export default function CollectibleGiftHost() {
   }, []);
 
   const dismissCard = (card: CollectibleCardInfo, openCollection = false) => {
+    void api.markCollectibleSeen(card.id).catch(() => {});
     if (ownerId) {
       const key = `hyax:collectibles:seen:${ownerId}`;
       try {

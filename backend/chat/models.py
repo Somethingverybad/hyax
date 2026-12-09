@@ -1900,6 +1900,7 @@ class CollectibleCard(models.Model):
     serial = models.PositiveIntegerField()
     note = models.CharField(max_length=500, blank=True, default="")
     reveal_revision = models.PositiveIntegerField(default=0)
+    seen_revision = models.PositiveIntegerField(null=True, blank=True)
     issued_at = models.DateTimeField(default=timezone.now)
 
     class Meta:

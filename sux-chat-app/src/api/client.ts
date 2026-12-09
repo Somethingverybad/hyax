@@ -442,6 +442,7 @@ export interface CollectibleCardInfo {
   note: string;
   owner_username?: string | null;
   reveal_revision: number;
+  seen?: boolean;
   issued_at: string;
   series: CollectibleSeriesInfo;
 }
@@ -3674,6 +3675,10 @@ export const api = {
     const res = await fetchWithAuth(`${API_URL}/collectibles/`, { method: "GET", headers: authHeaders() });
     if (!res.ok) throw new LError("Не удалось загрузить карточки");
     return (await res.json()).cards || [];
+  },
+  markCollectibleSeen: async (id: string): Promise<void> => {
+    const res = await fetchWithAuth(`${API_URL}/collectibles/${id}/seen/`, { method: "POST", headers: authHeaders() });
+    if (!res.ok) throw new LError("Не удалось отметить подарок");
   },
 
   /** Баг-репорт: multipart с описанием, скриншотом, логом и meta. */

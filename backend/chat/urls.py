@@ -22,7 +22,7 @@ from .graffiti import GraffitiView
 from .vpn import VpnDirectShareView, VpnDirectView, VpnProfileView, VpnReportView
 from .bypen_login import LoginStartView, LoginPollView
 from .premium import PremiumPlansView, PremiumLookupView, PremiumCheckoutView, PremiumOrderStatusView, LavaWebhookView
-from .collectibles import ArtworkUploadView, FontUploadView, MySeriesView, SeriesDetailView, IssueCardView, MyCollectionView, CollectionOfView
+from .collectibles import ArtworkUploadView, FontUploadView, MySeriesView, SeriesDetailView, IssueCardView, MyCollectionView, CollectionOfView, CardSeenView
 from .wall import WallView, WallSeenView, WallPostsView, WallPostsCheckView, WallMuteView, WallNotifyMuteView, WallRepostView, WallAdminPostView, WallAdminBansView
 from .stories import PromoStoryViewsView, StoriesView, StoryView, StoryLikeView, StoryCommentsView, StoryCommentView, StoryContactsView, StoryViewsView
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
@@ -48,6 +48,7 @@ urlpatterns = [
     path('stories/<uuid:pk>/comments/<uuid:comment_id>/', StoryCommentView.as_view(), name='story-comment'),
     path('stories/<uuid:pk>/', StoryView.as_view(), name='story'),
     path('collectibles/', MyCollectionView.as_view(), name='collectibles-mine'),
+    path('collectibles/<uuid:pk>/seen/', CardSeenView.as_view(), name='collectibles-seen'),
     path('collectibles/of/<uuid:profile_id>/', CollectionOfView.as_view(), name='collectibles-of'),
     path('collectibles/series/', MySeriesView.as_view(), name='collectibles-series'),
     path('collectibles/series/<uuid:pk>/', SeriesDetailView.as_view(), name='collectibles-series-detail'),

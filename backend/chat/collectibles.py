@@ -181,6 +181,7 @@ def card_data(card):
         'id': str(card.id), 'serial': card.serial, 'note': card.note,
         'owner_username': card.owner.username if card.owner else None,
         'reveal_revision': card.reveal_revision,
+        'seen': card.seen_revision is not None and card.seen_revision >= card.reveal_revision,
         'issued_at': card.issued_at.isoformat(), 'series': series_data(card.series),
     }
 
@@ -472,3 +473,17 @@ class CollectionOfView(APIView):
             for c in cards:
                 c['note'] = ''
         return Response({'cards': cards, 'owner': {'id': str(owner.id), 'username': owner.username}})
+
+
+class CardSeenView(APIView):
+    """POST /api/collectibles/<pk>/seen/ — отметить получение карточки показанным для всех устройств."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        card = CollectibleCard.objects.filter(pk=pk, owner=request.user.profile).first()
+        if not card:
+            return Response(status=404)
+        if card.seen_revision is None or card.seen_revision < card.reveal_revision:
+            card.seen_revision = card.reveal_revision
+            card.save(update_fields=['seen_revision'])
+        return Response({'ok': True, 'seen': True})
