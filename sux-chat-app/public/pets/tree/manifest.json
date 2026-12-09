@@ -1,7 +1,7 @@
 {
   "format": 2,
   "species": "tree",
-  "rev": 4,
+  "rev": 6,
   "name": {
     "ru": "Ёлка",
     "en": "Christmas Tree",
@@ -20,7 +20,6 @@
     }
   },
   "sexes": [
-    "m",
     "f"
   ],
   "accessories": {
@@ -32,7 +31,6 @@
       },
       "slot": "head",
       "sex": [
-        "m",
         "f"
       ],
       "default": true
@@ -45,7 +43,6 @@
       },
       "slot": "body",
       "sex": [
-        "m",
         "f"
       ],
       "default": false

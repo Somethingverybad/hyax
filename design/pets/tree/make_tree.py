@@ -127,8 +127,8 @@ STAR_OX, STAR_OY = 93.0, -69.0
 
 EYE_L_XY = pt(99, 209)
 EYE_R_XY = pt(241, 200)
-PUPIL_L_XY = pt(93, 222)
-PUPIL_R_XY = pt(249, 187)
+PUPIL_L_XY = (round(EYE_L_XY[0] - 3.8, 1), round(EYE_L_XY[1] + 3.2, 1))
+PUPIL_R_XY = (round(EYE_R_XY[0] + 3.8, 1), round(EYE_R_XY[1] - 3.2, 1))
 EYE_D = round(71.0 * S, 1)    # 25.6
 PUPIL_D = round(26.0 * S, 1)  # 9.4
 
@@ -147,11 +147,26 @@ def garland_group():
 
 
 def _pupil_tr(n, s, amp):
-    if not amp:
-        return None
+    amp = max(float(amp or 0), 2.8)
+    dx = round(min(amp, 2.2), 1)
+    dy = round(min(amp * 0.85, 2.2), 1)
     if s < 0:
-        return tr(p=loop(n, (0, [0, 0]), (0.25, [-amp, round(amp * 0.7, 1)]), (0.5, [round(amp * 0.8, 1), round(-amp * 0.9, 1)]), (0.75, [round(-amp * 0.5, 1), round(-amp * 0.6, 1)]), (1, [0, 0])))
-    return tr(p=loop(n, (0, [0, 0]), (0.25, [round(amp * 0.9, 1), round(-amp * 0.8, 1)]), (0.5, [round(-amp * 0.7, 1), round(amp * 0.9, 1)]), (0.75, [round(amp * 0.6, 1), round(amp * 0.5, 1)]), (1, [0, 0])))
+        return tr(p=loop(
+            n,
+            (0, [0, 0]),
+            (0.25, [-dx, dy]),
+            (0.5, [round(dx * 0.7, 1), -dy]),
+            (0.75, [round(-dx * 0.6, 1), round(-dy * 0.6, 1)]),
+            (1, [0, 0]),
+        ))
+    return tr(p=loop(
+        n,
+        (0, [0, 0]),
+        (0.25, [dx, -dy]),
+        (0.5, [round(-dx * 0.7, 1), dy]),
+        (0.75, [round(dx * 0.6, 1), round(dy * 0.6, 1)]),
+        (1, [0, 0]),
+    ))
 
 
 def face(n, eye_kind="open", mouth_kind="smile", blink=None, blush=False, dx=0, dy=0, jiggle=0.0):
@@ -176,40 +191,26 @@ def face(n, eye_kind="open", mouth_kind="smile", blink=None, blush=False, dx=0, 
         elif mouth_kind == "o":
             out.append(gr("mouth", [el(mx, my, 7, 7)], stc=MOUTH, sw=SW_THIN))
 
-    # Глаза
+    # Глаза: во всех бодрых позах большие белки со зрачками в разные стороны и постоянным шатанием
     eyes_data = [
         (EYE_L_XY[0] + dx, EYE_L_XY[1] + dy, PUPIL_L_XY[0] + dx, PUPIL_L_XY[1] + dy, -1),
         (EYE_R_XY[0] + dx, EYE_R_XY[1] + dy, PUPIL_R_XY[0] + dx, PUPIL_R_XY[1] + dy, 1),
     ]
     for cx, cy, px, py, s in eyes_data:
-        if eye_kind == "open":
-            out.append(stack("eye", [
-                gr("sclera", [el(cx, cy, EYE_D, EYE_D)], fl=EYE_BG, stc=INK, sw=SW_MAIN),
-                gr("pupil", [el(px, py, PUPIL_D, PUPIL_D)], fl=EYE, t=_pupil_tr(n, s, jiggle)),
-            ], t=pivot(cx, cy, s=blink)))
-        elif eye_kind == "happy":
-            out.append(gr("eye", [sh(smooth([(cx - 8, cy + 3), (cx, cy - 5), (cx + 8, cy + 3)], closed=False, tension=0.6))], stc=EYE, sw=SW_MAIN))
-        elif eye_kind == "closed":
+        if eye_kind == "closed":
             out.append(gr("eye", [sh(smooth([(cx - 8, cy), (cx, cy + 4), (cx + 8, cy)], closed=False, tension=0.6))], stc=EYE, sw=SW_MAIN))
-        elif eye_kind == "half":
-            out.append(gr("eye", [sh(poly([(cx - 8, cy), (cx + 8, cy)]))], stc=EYE, sw=SW_MAIN))
-        elif eye_kind == "sad":
-            out.append(stack("eye", [
-                gr("sclera", [el(cx, cy, EYE_D, EYE_D)], fl=EYE_BG, stc=INK, sw=SW_MAIN),
-                gr("pupil", [el(px, py + 2, PUPIL_D, PUPIL_D)], fl=EYE, t=_pupil_tr(n, s, jiggle)),
-            ]))
+            continue
+        out.append(stack("eye", [
+            gr("sclera", [el(cx, cy, EYE_D, EYE_D)], fl=EYE_BG, stc=INK, sw=SW_MAIN),
+            gr("pupil", [el(px, py + (2 if eye_kind == "sad" else 0), PUPIL_D, PUPIL_D)], fl=EYE, t=_pupil_tr(n, s, jiggle)),
+        ], t=pivot(cx, cy, s=blink if eye_kind == "open" else None)))
+        if eye_kind == "sad":
             out.append(gr("brow", [sh(poly([(cx - 8 * s, cy - 16), (cx + 6 * s, cy - 12)]))], stc=MOUTH, sw=SW_THIN))
         elif eye_kind == "grumpy":
-            out.append(stack("eye", [
-                gr("sclera", [el(cx, cy, EYE_D, EYE_D)], fl=EYE_BG, stc=INK, sw=SW_MAIN),
-                gr("pupil", [el(px, py, PUPIL_D, PUPIL_D)], fl=EYE, t=_pupil_tr(n, s, jiggle)),
-            ]))
             out.append(gr("brow", [sh(poly([(cx - 8 * s, cy - 12), (cx + 6 * s, cy - 17)]))], stc=MOUTH, sw=SW_THIN))
-        elif eye_kind == "wince":
-            out.append(gr("eye", [sh(poly([(cx + 5 * s, cy - 5), (cx - 4 * s, cy), (cx + 5 * s, cy + 5)]))], stc=EYE, sw=SW_MAIN - 0.6))
 
-    if eye_kind in ("open", "sad", "grumpy"):
-        out.append(gr("sex:f", [
+    if eye_kind != "closed":
+        out.append(gr("lashes", [
             sh(poly([(EYE_L_XY[0] - 10 + dx, EYE_L_XY[1] - 8 + dy), (EYE_L_XY[0] - 15 + dx, EYE_L_XY[1] - 13 + dy)])),
             sh(poly([(EYE_R_XY[0] + 10 + dx, EYE_R_XY[1] - 8 + dy), (EYE_R_XY[0] + 15 + dx, EYE_R_XY[1] - 13 + dy)])),
         ], stc=EYE, sw=2.4))
@@ -355,22 +356,22 @@ def pose_sulk():
 MANIFEST = {
     "format": 2,
     "species": "tree",
-    "rev": 3,
+    "rev": 5,
     "name": {"ru": "Ёлка", "en": "Christmas Tree", "ko": "크리스마스 트리"},
     "defaultName": {"ru": "Ёла Пална", "en": "Yola Palna", "ko": "욜라 팔나"},
     "defaultNameBySex": {"f": {"ru": "Ёла Пална", "en": "Yola Palna", "ko": "욜라 팔나"}},
-    "sexes": ["m", "f"],
+    "sexes": ["f"],
     "accessories": {
         "star": {
             "name": {"ru": "Звезда", "en": "Star", "ko": "별"},
             "slot": "head",
-            "sex": ["m", "f"],
+            "sex": ["f"],
             "default": True,
         },
         "garland": {
             "name": {"ru": "Гирлянда", "en": "Garland", "ko": "가랜드"},
             "slot": "body",
-            "sex": ["m", "f"],
+            "sex": ["f"],
             "default": False,
         },
     },
