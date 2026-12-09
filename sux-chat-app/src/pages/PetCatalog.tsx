@@ -26,6 +26,7 @@ const STEP = 18;
 const ORIGIN = "50% 230%";
 const SPIN_MS = 440;
 const SWIPE_PX = 260;
+const OFFSETS = [-2, -1, 0, 1, 2] as const;
 
 /**
  * «Питомцы» — колесо выбора вида (как в коллекции карточек):
@@ -46,7 +47,6 @@ const PetCatalog = () => {
   });
   const [turn, setTurn] = useState(0);
   const [spinning, setSpinning] = useState(false);
-  const [reach, setReach] = useState(1);
   const drag = useRef<{ x: number; y: number; moved: boolean; horizontal: boolean | null; detented: boolean } | null>(null);
   const moveRaf = useRef(0);
   const nextTurn = useRef(0);
@@ -103,7 +103,6 @@ const PetCatalog = () => {
     tickHaptic();
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (reduce) { setIndex((i) => i + dir); setTurn(0); return; }
-    setReach(Math.max(1, Math.min(2, Math.abs(dir))));
     setSpinning(true);
     setTurn(-dir * STEP);
     window.clearTimeout(timer.current);
@@ -111,7 +110,6 @@ const PetCatalog = () => {
       setSpinning(false);
       setIndex((i) => i + dir);
       setTurn(0);
-      setReach(1);
     }, SPIN_MS);
   };
 
@@ -160,14 +158,13 @@ const PetCatalog = () => {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const offsets = Array.from({ length: reach * 2 + 1 }, (_, k) => k - reach);
   const look = (offset: number): CSSProperties => {
     const angle = offset * STEP + turn;
     const abs = Math.abs(angle);
     return {
       transformOrigin: ORIGIN,
       transform: `rotate(${angle}deg) scale(${Math.max(0.76, 1 - abs * 0.008)})`,
-      opacity: Math.max(0, 1 - abs / (STEP * 1.9)),
+      opacity: Math.max(0, 1 - abs / (STEP * 2)),
       filter: abs > 1 ? `brightness(${Math.max(0.7, 1 - abs * 0.014)})` : undefined,
       zIndex: Math.round(50 - abs),
       transition: spinning ? `transform ${SPIN_MS}ms cubic-bezier(.22,1,.36,1), opacity ${SPIN_MS}ms ease, filter ${SPIN_MS}ms ease` : "none",
@@ -211,7 +208,7 @@ const PetCatalog = () => {
           onPointerUp={onUp}
           onPointerCancel={onUp}
         >
-          {offsets.map((offset) => {
+          {OFFSETS.map((offset) => {
             const sp = at(index + offset);
             const p = packs[sp];
             const isCenter = offset === 0;
@@ -219,7 +216,7 @@ const PetCatalog = () => {
             const isLimited = LIMITED_KINDS.includes(sp);
             return (
               <div
-                key={`${index + offset}-${sp}`}
+                key={sp}
                 style={look(offset)}
                 onClick={() => {
                   if (swallowClick.current) return;
@@ -242,7 +239,6 @@ const PetCatalog = () => {
                 </div>
                 <div className="relative flex-1 flex items-center justify-center">
                   <PetSprite
-                    key={isCenter ? `${sp}-${sex}-${coat}` : sp}
                     species={sp}
                     pose={isCenter ? "purr" : "sit"}
                     sex={isCenter ? sex : undefined}
