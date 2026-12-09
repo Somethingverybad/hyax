@@ -135,8 +135,10 @@ export default function CollectibleGiftHost() {
     <GiftFireworks runKey={present.kind === "card" ? `c:${present.card.id}` : `${present.kind[0]}:${present.gift.id}`} />
     <div className="cc-gift-panel">
       <button type="button" className="cc-gift-close" aria-label={t("Закрыть")} disabled={busy} onClick={close}><X size={20} /></button>
-      <div className="cc-gift-rays" aria-hidden="true" />
-      {Array.from({ length: 10 }, (_, i) => <i key={i} className="cc-gift-spark" style={{ "--i": i, "--x": `${(i * 79) % 80 + 10}%`, "--y": `${(i * 43) % 62 + 22}%` } as CSSProperties} aria-hidden="true" />)}
+      <div className="cc-gift-fx" aria-hidden="true">
+        <div className="cc-gift-rays" />
+        {Array.from({ length: 10 }, (_, i) => <i key={i} className="cc-gift-spark" style={{ "--i": i, "--x": `${(i * 79) % 80 + 10}%`, "--y": `${(i * 43) % 62 + 22}%` } as CSSProperties} />)}
+      </div>
       <div className="cc-gift-kicker"><Gift size={16} /> WYX</div>
       {present.kind === "card" ? <>
         <h2>{t("Новая карточка в подарок")}</h2>
@@ -155,7 +157,7 @@ export default function CollectibleGiftHost() {
           <div className="cc-gift-pet-name">{t(AURA_STYLE_NAMES[present.gift.style])}</div>
           {present.gift.note && <div className="cc-gift-pet-note">{present.gift.note}</div>}
         </div>
-        <button type="button" className="cc-gift-action" disabled={busy} onClick={() => void dismissAura(present.gift, true)}>{t("Надеть ауру")}</button>
+        <button type="button" className="cc-gift-action" disabled={busy} onClick={() => void dismissAura(present.gift, true)}>{busy ? `${t("Надеть ауру")}…` : t("Надеть ауру")}</button>
       </> : <>
         <h2>{t("Новый питомец в подарок")}</h2>
         <p>{present.gift.source === "premium" ? t("Лимитированный питомец для WYX Premium") : t("Тебе подарили лимитированного питомца")}</p>
@@ -167,7 +169,7 @@ export default function CollectibleGiftHost() {
           )}
           {present.gift.note && <div className="cc-gift-pet-note">{present.gift.note}</div>}
         </div>
-        <button type="button" className="cc-gift-action" disabled={busy} onClick={() => void dismissPet(present.gift, true)}>{t("Принять подарок")}</button>
+        <button type="button" className="cc-gift-action" disabled={busy} onClick={() => void dismissPet(present.gift, true)}>{busy ? `${t("Принять подарок")}…` : t("Принять подарок")}</button>
       </>}
     </div>
   </div>;

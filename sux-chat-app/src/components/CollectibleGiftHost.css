@@ -1,12 +1,13 @@
-.cc-gift-backdrop{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;padding:calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));background:rgba(5,7,17,.76);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
+.cc-gift-backdrop{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;padding:calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));background:rgba(5,7,17,.76);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);overscroll-behavior:none;touch-action:none}
 .cc-gift-fireworks{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
-.cc-gift-panel{position:relative;z-index:1;isolation:isolate;width:min(100%,390px);max-height:100%;overflow:auto;padding:28px 20px 24px;text-align:center;border-radius:26px;color:hsl(var(--foreground));background:radial-gradient(circle at 50% 35%,hsl(var(--primary) / .16),transparent 58%),hsl(var(--surface-1));border:1px solid hsl(var(--border));box-shadow:0 28px 80px rgba(0,0,0,.45);animation:cc-gift-enter .48s cubic-bezier(.2,.8,.2,1) both}
+.cc-gift-panel{position:relative;z-index:1;isolation:isolate;width:min(100%,390px);max-height:100%;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;padding:28px 20px 24px;text-align:center;border-radius:26px;color:hsl(var(--foreground));background:radial-gradient(circle at 50% 35%,hsl(var(--primary) / .16),transparent 58%),hsl(var(--surface-1));border:1px solid hsl(var(--border));box-shadow:0 28px 80px rgba(0,0,0,.45);animation:cc-gift-enter .48s cubic-bezier(.2,.8,.2,1) both}
+.cc-gift-fx{position:absolute;inset:0;border-radius:inherit;overflow:hidden;pointer-events:none;z-index:-1}
 .cc-gift-panel h2{position:relative;font-size:23px;font-weight:800;line-height:1.13;margin:9px 28px 6px}
 .cc-gift-panel p{position:relative;color:hsl(var(--foreground) / .64);font-size:13px;margin:0 0 16px}
 .cc-gift-kicker{position:relative;display:flex;align-items:center;justify-content:center;gap:6px;color:hsl(var(--primary));font-size:12px;font-weight:900;letter-spacing:.18em}
 .cc-gift-close{position:absolute;right:13px;top:13px;z-index:5;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:hsl(var(--foreground) / .1);color:hsl(var(--foreground))}
-.cc-gift-rays{position:absolute;z-index:-1;inset:5% -20%;background:conic-gradient(from 0deg,transparent 0 12deg,hsl(var(--primary) / .15) 16deg,transparent 27deg 43deg,hsl(var(--primary) / .12) 49deg,transparent 60deg);filter:blur(13px);animation:cc-gift-spin 14s linear infinite}
-.cc-gift-spark{position:absolute;left:var(--x);top:var(--y);width:4px;height:4px;border-radius:50%;background:hsl(var(--primary));box-shadow:0 0 10px 3px hsl(var(--primary) / .65);animation:cc-gift-twinkle 2s ease-in-out infinite alternate;animation-delay:calc(var(--i) * -.19s)}
+.cc-gift-rays{position:absolute;z-index:-1;inset:5% -20%;pointer-events:none;background:conic-gradient(from 0deg,transparent 0 12deg,hsl(var(--primary) / .15) 16deg,transparent 27deg 43deg,hsl(var(--primary) / .12) 49deg,transparent 60deg);filter:blur(13px);animation:cc-gift-spin 14s linear infinite}
+.cc-gift-spark{position:absolute;left:var(--x);top:var(--y);width:4px;height:4px;border-radius:50%;pointer-events:none;background:hsl(var(--primary));box-shadow:0 0 10px 3px hsl(var(--primary) / .65);animation:cc-gift-twinkle 2s ease-in-out infinite alternate;animation-delay:calc(var(--i) * -.19s)}
 .cc-gift-reveal{position:relative;display:grid;place-items:center;animation:cc-gift-card .75s .1s cubic-bezier(.18,.75,.2,1) both}
 .cc-gift-reveal .cc-card{width:min(100%,230px)}
 /* Питомец в подарке: живая анимация на «подиуме», имя и номер экземпляра. */
@@ -15,7 +16,8 @@
 .cc-gift-pet-name{font-size:20px;font-weight:900;margin-top:10px}
 .cc-gift-pet-serial{display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:800;letter-spacing:.06em;color:hsl(var(--primary-foreground));background:hsl(var(--primary))}
 .cc-gift-pet-note{font-size:13px;color:hsl(var(--foreground) / .7);margin-top:6px;white-space:pre-wrap}
-.cc-gift-action{position:relative;width:100%;margin-top:17px;padding:13px 18px;border-radius:13px;background:hsl(var(--primary));color:hsl(var(--primary-foreground));font-weight:800}
+.cc-gift-action{position:relative;width:100%;margin-top:17px;padding:13px 18px;border-radius:13px;background:hsl(var(--primary));color:hsl(var(--primary-foreground));font-weight:800;touch-action:manipulation;transition:opacity .15s ease}
+.cc-gift-action:disabled{opacity:.6;cursor:default}
 @keyframes cc-gift-enter{from{opacity:0;transform:translateY(25px) scale(.92)}to{opacity:1;transform:none}}
 @keyframes cc-gift-card{from{opacity:0;transform:translateY(28px) rotateY(-26deg) scale(.75)}to{opacity:1;transform:none}}
 @keyframes cc-gift-spin{to{transform:rotate(360deg)}}
