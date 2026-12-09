@@ -60,6 +60,26 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, style: string, text?:
 /** Показать окошко отправки лога (хоткей, экран ошибки RootBoundary, crashGuard). */
 export function showBugReportDialog(o?: ReportOptions) { show(o); }
 
+/** Автоматически отправить отчёт о падении экрана (с защитой от спама для одной и той же ошибки). */
+export async function sendAutoCrashReport(error: Error, stack?: string): Promise<boolean> {
+  const msg = error?.message || String(error);
+  const key = `hyax:auto-crash:${APP_VERSION}-${APP_BUILD}`;
+  try {
+    const prev = JSON.parse(localStorage.getItem(key) || "null") as { msg?: string; at?: number } | null;
+    if (prev && prev.msg === msg && Date.now() - (prev.at || 0) < 10 * 60_000) return false;
+    localStorage.setItem(key, JSON.stringify({ msg, at: Date.now() }));
+  } catch { /* приватный режим или переполнен storage */ }
+  try {
+    await send(`Автоматический отчёт о падении: ${msg}`, {
+      note: "Отправлено автоматически при падении экрана",
+      meta: { auto_crash: true, hotkey: false, ...(stack ? { component_stack: stack } : {}) },
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function show(o: ReportOptions = {}) {
   if (open) return;
   open = true;

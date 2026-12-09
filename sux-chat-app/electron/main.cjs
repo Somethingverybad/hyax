@@ -503,6 +503,7 @@ ipcMain.handle('ota-check', (event) =>
 ipcMain.handle('ota-test-channel', (event, enabled) =>
   !isDev && event.sender === mainWindow?.webContents ? ota.setTestChannel(enabled) : null);
 ipcMain.handle('ota-apply', () => (isDev ? false : ota.applyNow(mainWindow)));
+ipcMain.handle('ota-rollback', () => (isDev ? false : ota.rollbackNow(mainWindow)));
 ipcMain.on('minimize-window', () => mainWindow?.minimize());
 ipcMain.on('close-window', () => mainWindow?.close());
 

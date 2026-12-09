@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   otaSetTestChannel: (enabled) => ipcRenderer.invoke('ota-test-channel', enabled),
   // Применить скачанный бандл сейчас (перезагрузка окна, без перезапуска).
   otaApply: () => ipcRenderer.invoke('ota-apply'),
+  otaRollback: () => ipcRenderer.invoke('ota-rollback'),
   // Аварийный отчёт из меню оболочки (electron/report.cjs): журнал оболочки и
   // ошибки страницы, перезагрузить главное окно, отметка «отправлен».
   reportInfo: () => ipcRenderer.invoke('report-info'),

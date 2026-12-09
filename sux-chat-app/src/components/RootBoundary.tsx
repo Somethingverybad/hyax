@@ -1,6 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { applog } from "@/lib/applog";
-import { showBugReportDialog } from "@/lib/bugHotkey";
+import { sendAutoCrashReport, showBugReportDialog } from "@/lib/bugHotkey";
+import { rollbackOtaOnCrash } from "@/lib/ota";
 import { t } from "@/lib/i18n";
 
 /**
@@ -9,13 +10,13 @@ import { t } from "@/lib/i18n";
  * экран с «Перезагрузить» и «Отправить лог», а сама ошибка уже в журнале
  * (lib/applog перехватывает uncaught).
  */
-type State = { error: Error | null };
+type State = { error: Error | null; rollingBack?: boolean };
 
 export default class RootBoundary extends Component<{ children: ReactNode }, State> {
-  state: State = { error: null };
+  state: State = { error: null, rollingBack: false };
 
   static getDerivedStateFromError(error: Error): State {
-    return { error };
+    return { error, rollingBack: false };
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
@@ -23,10 +24,25 @@ export default class RootBoundary extends Component<{ children: ReactNode }, Sta
     // не понять, чей эффект зациклился (React #185, баг-репорт 2a50a6c9).
     const stack = info.componentStack?.split("\n").map((s) => s.trim()).filter(Boolean).slice(0, 8).join(" < ");
     applog.error(`render: ${error?.message || error}${stack ? ` @${stack}` : ""}`);
+    const reportDone = sendAutoCrashReport(error, stack).catch(() => false);
+    void Promise.race([reportDone, new Promise((r) => setTimeout(r, 2500))]).then(async () => {
+      const rolled = await rollbackOtaOnCrash().catch(() => false);
+      if (rolled) this.setState({ rollingBack: true });
+    });
   }
 
   render() {
     if (!this.state.error) return this.props.children;
+    if (this.state.rollingBack) {
+      return (
+        <div className="fixed inset-0 flex items-center justify-center bg-background text-foreground p-6">
+          <div className="max-w-sm w-full text-center">
+            <p className="text-h1 mb-2">{t("Обнаружен сбой")}</p>
+            <p className="text-small text-subtle">{t("Откатываем обновление…")}</p>
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="fixed inset-0 flex items-center justify-center bg-background text-foreground p-6">
         <div className="max-w-sm w-full text-center">

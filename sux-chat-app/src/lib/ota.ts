@@ -77,6 +77,28 @@ export const otaTestChannel = () => {
   const flag = read<boolean>(TEST_CHANNEL_KEY);
   return typeof flag === "boolean" ? flag : BUILT_CHANNEL === "test";
 };
+
+/** Аварийный откат OTA на предыдущий/встроенный бандл при падении экрана. */
+export async function rollbackOtaOnCrash(): Promise<boolean> {
+  const desktop = (window as { electronAPI?: { otaRollback?: () => Promise<boolean> } }).electronAPI;
+  if (desktop?.otaRollback) {
+    try { return await desktop.otaRollback(); } catch { return false; }
+  }
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const cur = await CapacitorUpdater.current();
+      if (cur?.bundle?.id && cur.bundle.id !== "builtin") {
+        const prev = read<string[]>(FAILED_KEY) || [];
+        if (!prev.includes(BUNDLE_VERSION)) {
+          try { localStorage.setItem(FAILED_KEY, JSON.stringify([...prev, BUNDLE_VERSION].slice(-10))); } catch {}
+        }
+        await CapacitorUpdater.reset();
+        return true;
+      }
+    } catch { /* ignore */ }
+  }
+  return false;
+}
 /** Флажок «Тестовый канал обновлений»: сразу проверить. Выключили — при
  *  проверке вернётся общий бандл, даже если он старее тестового. */
 export async function setOtaTestChannel(on: boolean): Promise<OtaCheckResult> {

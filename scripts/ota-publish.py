@@ -124,6 +124,10 @@ def main():
         if a.test_build:
             env["HYAX_TEST_BUILD"] = str(a.test_build)
         env.pop("VITE_DISTRIBUTION", None)  # сборка для Play по воздуху не обновляется
+        print(f"==> проверка типов {bundle}")
+        tc = subprocess.run([os.path.join(APP, "node_modules", ".bin", "tsc"), "--noEmit"], cwd=APP, env=env, capture_output=True, text=True)
+        if tc.returncode:
+            raise SystemExit("✗ проверка типов не прошла:\n" + (tc.stdout + tc.stderr)[-1500:])
         print(f"==> сборка {bundle}{' (канал ' + a.channel + ')' if a.channel else ''}")
         r = subprocess.run(["npm", "run", "build"], cwd=APP, env=env, capture_output=True, text=True)
         if r.returncode:

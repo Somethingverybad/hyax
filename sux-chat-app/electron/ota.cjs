@@ -282,6 +282,16 @@ function applyNow(win) {
   return true;
 }
 
+/** Аварийный откат из рендерера при падении интерфейса (RootBoundary). */
+function rollbackNow(win) {
+  if (!state || !state.current) return false;
+  log('ota: аварийный откат после падения экрана', state.current.version);
+  fail();
+  prune();
+  if (win && !win.isDestroyed()) win.reload();
+  return true;
+}
+
 /** Для профиля и плашки обновления: работает ли бандл по воздуху, ждёт ли
  *  новый и какой встроенный. */
 function info() {
@@ -290,4 +300,4 @@ function info() {
            builtinVersion: app.getVersion(), builtinBuild: builtin.build };
 }
 
-module.exports = { init, root, watch, ready, startChecks, info, check, setTestChannel, applyNow };
+module.exports = { init, root, watch, ready, startChecks, info, check, setTestChannel, applyNow, rollbackNow };

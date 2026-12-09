@@ -14,6 +14,8 @@ interface ElectronAPI {
   dockState?: (s: Record<string, unknown>) => void;
   onDockCmd?: (cb: (cmd: { type: "nav"; to: string } | { type: "player" } | { type: "new" }) => void) => () => void;
   onDockAttached?: (cb: (attached: boolean) => void) => () => void;
+  /** Аварийный откат OTA при падении экрана. */
+  otaRollback?: () => Promise<boolean>;
   /** ⌘/Ctrl+Shift+Y — перевести буфер обмена (TranslatorHost); нет в установщиках до 1.1.38. */
   onTranslateClipboard?: (cb: (text: string) => void) => () => void;
   /** Демонстрация экрана (установщики с этой версии): источники для выбора. */
