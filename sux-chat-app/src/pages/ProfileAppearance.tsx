@@ -494,7 +494,7 @@ const ChatRowBgCard = () => {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file || busy || !requirePremium()) return;
-    if (file.type.startsWith("video/") || /\.(mp4|webm)$/i.test(file.name)) {
+    if (file.type.startsWith("video/") || file.type === "image/gif" || /\.(mp4|webm|gif)$/i.test(file.name)) {
       void uploadFile(file);
       return;
     }

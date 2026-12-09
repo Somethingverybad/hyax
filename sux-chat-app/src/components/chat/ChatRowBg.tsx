@@ -350,6 +350,12 @@ export default function ChatRowBg({ value, roundedClass = "md:rounded-r-lg" }: {
         <PresetArtwork preset={preset} tilt={tilt} />
       ) : isVideoBg(value) ? (
         <video
+          ref={(el) => {
+            if (!el) return;
+            el.defaultMuted = true;
+            el.muted = true;
+            void el.play().catch(() => {});
+          }}
           src={mediaUrl(value)}
           autoPlay
           loop

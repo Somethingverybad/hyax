@@ -3790,8 +3790,9 @@ def _save_chat_row_video(uploaded_file, profile):
     if uploaded_file.size > 20 * 1024 * 1024:
         return Response({"error": "Видео слишком большое (макс. 20 МБ)"}, status=400)
     ext = os.path.splitext(uploaded_file.name or "")[1].lower()
-    if ext not in (".mp4", ".webm"):
-        ext = ".webm" if "webm" in (uploaded_file.content_type or "") else ".mp4"
+    if ext not in (".mp4", ".webm", ".gif"):
+        ctype = (uploaded_file.content_type or "").lower()
+        ext = ".gif" if "gif" in ctype else ".webm" if "webm" in ctype else ".mp4"
     target_dir = os.path.join(settings.MEDIA_ROOT, "chat_row_bgs")
     os.makedirs(target_dir, exist_ok=True)
     filename = f"rowbg_{profile.id}_{int(time.time())}.mp4"
@@ -3843,7 +3844,7 @@ class ChatRowBgView(APIView):
             uploaded = request.FILES["file"]
             ctype = (uploaded.content_type or "").lower()
             ext = os.path.splitext(uploaded.name or "")[1].lower()
-            if ctype in ("video/mp4", "video/webm") or ext in (".mp4", ".webm"):
+            if ctype in ("video/mp4", "video/webm", "image/gif") or ext in (".mp4", ".webm", ".gif"):
                 result = _save_chat_row_video(uploaded, profile)
             else:
                 result = _save_profile_image(
