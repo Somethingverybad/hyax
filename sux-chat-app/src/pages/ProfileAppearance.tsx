@@ -494,6 +494,10 @@ const ChatRowBgCard = () => {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file || busy || !requirePremium()) return;
+    if (file.type.startsWith("video/") || /\.(mp4|webm)$/i.test(file.name)) {
+      void uploadFile(file);
+      return;
+    }
     setCroppingFile(file);
   };
 
@@ -560,7 +564,7 @@ const ChatRowBgCard = () => {
               className="flex-1 h-10 rounded-lg border border-border bg-surface-2 px-3 text-small font-medium flex items-center justify-center gap-2 active:bg-surface-3 disabled:opacity-50"
             >
               {isPremium ? <ImagePlus className="w-4 h-4" /> : <Crown className="w-4 h-4 text-amber-400" />}
-              {tr("Своя картинка")}
+              {tr("Картинка или видео")}
             </button>
             {bg && (
               <button
@@ -573,7 +577,7 @@ const ChatRowBgCard = () => {
                 {tr("Сбросить")}
               </button>
             )}
-            <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={onFile} className="hidden" />
+            <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm" onChange={onFile} className="hidden" />
           </div>
           {croppingFile && (
             <ImageCropper

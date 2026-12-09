@@ -1,10 +1,13 @@
-import { useId } from "react";
+import { useId, useSyncExternalStore } from "react";
 import { mediaUrl } from "@/api/client";
 
-export type ChatRowPresetId = "sky" | "retrowave" | "aurora" | "sakura" | "cyber";
+export type ChatRowPresetId = "sky" | "sky_parallax" | "gloss" | "holo" | "retrowave" | "aurora" | "sakura" | "cyber";
 
 export const CHAT_ROW_PRESETS: { id: ChatRowPresetId; label: string }[] = [
   { id: "sky", label: "Облачка и небо" },
+  { id: "sky_parallax", label: "Облака (параллакс)" },
+  { id: "gloss", label: "Глянец" },
+  { id: "holo", label: "Голограмма" },
   { id: "retrowave", label: "Ретровейв" },
   { id: "aurora", label: "Северное сияние" },
   { id: "sakura", label: "Сакура" },
@@ -12,10 +15,163 @@ export const CHAT_ROW_PRESETS: { id: ChatRowPresetId; label: string }[] = [
 ];
 
 export const isChatRowPreset = (v?: string | null): v is ChatRowPresetId =>
-  v === "sky" || v === "retrowave" || v === "aurora" || v === "sakura" || v === "cyber";
+  v === "sky" || v === "sky_parallax" || v === "gloss" || v === "holo" || v === "retrowave" || v === "aurora" || v === "sakura" || v === "cyber";
 
-function PresetArtwork({ preset }: { preset: ChatRowPresetId }) {
+const isTiltPreset = (v: ChatRowPresetId): boolean => v === "sky_parallax" || v === "gloss" || v === "holo";
+const isVideoBg = (v: string): boolean => /\.(mp4|webm)(\?|$)/i.test(v);
+
+type Tilt = { x: number; y: number };
+let tiltState: Tilt = { x: 0, y: 0 };
+let pendingTilt: Tilt = { x: 0, y: 0 };
+let tiltRaf = 0;
+const tiltListeners = new Set<() => void>();
+let tiltListening = false;
+
+const clampTilt = (v: number) => Math.max(-1, Math.min(1, v));
+
+const scheduleTilt = (x: number, y: number) => {
+  pendingTilt = { x: clampTilt(x), y: clampTilt(y) };
+  if (tiltRaf) return;
+  tiltRaf = requestAnimationFrame(() => {
+    tiltRaf = 0;
+    if (Math.abs(pendingTilt.x - tiltState.x) < 0.004 && Math.abs(pendingTilt.y - tiltState.y) < 0.004) return;
+    tiltState = pendingTilt;
+    tiltListeners.forEach((cb) => cb());
+  });
+};
+
+const onDeviceOrientation = (e: DeviceOrientationEvent) => {
+  const gx = (e.gamma ?? 0) / 30;
+  const by = ((e.beta ?? 35) - 35) / 30;
+  scheduleTilt(gx, by);
+};
+
+const onPointerMove = (e: PointerEvent) => {
+  if (e.pointerType === "touch") return;
+  const w = window.innerWidth || 1;
+  const h = window.innerHeight || 1;
+  scheduleTilt((e.clientX / w - 0.5) * 2, (e.clientY / h - 0.5) * 2);
+};
+
+const subscribeTilt = (cb: () => void) => {
+  tiltListeners.add(cb);
+  if (!tiltListening && typeof window !== "undefined") {
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    if (!reduce) {
+      tiltListening = true;
+      window.addEventListener("deviceorientation", onDeviceOrientation, { passive: true });
+      window.addEventListener("pointermove", onPointerMove, { passive: true });
+    }
+  }
+  return () => {
+    tiltListeners.delete(cb);
+    if (tiltListeners.size === 0 && tiltListening) {
+      tiltListening = false;
+      window.removeEventListener("deviceorientation", onDeviceOrientation);
+      window.removeEventListener("pointermove", onPointerMove);
+      if (tiltRaf) {
+        cancelAnimationFrame(tiltRaf);
+        tiltRaf = 0;
+      }
+    }
+  };
+};
+
+const getTiltSnapshot = () => tiltState;
+
+function useSharedTilt(active: boolean): Tilt {
+  return useSyncExternalStore(
+    active ? subscribeTilt : () => () => {},
+    getTiltSnapshot,
+    getTiltSnapshot,
+  );
+}
+
+function PresetArtwork({ preset, tilt }: { preset: ChatRowPresetId; tilt: Tilt }) {
   const uid = useId().replace(/:/g, "");
+  if (preset === "sky_parallax") {
+    const px = (d: number) => `translate3d(${(tilt.x * d).toFixed(2)}px, ${(tilt.y * d * 0.45).toFixed(2)}px, 0)`;
+    return (
+      <div className="absolute inset-0 overflow-hidden" aria-hidden>
+        <div
+          className="absolute inset-0"
+          style={{ background: "linear-gradient(135deg, #125699 0%, #38bdf8 55%, #bae6fd 100%)" }}
+        />
+        <svg
+          className="absolute -inset-x-4 -inset-y-2 w-[calc(100%+32px)] h-[calc(100%+16px)] transition-transform duration-150 ease-out will-change-transform"
+          style={{ transform: px(5) }}
+          viewBox="0 0 400 96"
+          preserveAspectRatio="xMidYMid slice"
+        >
+          <radialGradient id={`sp-sun-${uid}`} cx="0.86" cy="0.22" r="0.34">
+            <stop offset="0%" stopColor="#fef9c3" stopOpacity="0.95" />
+            <stop offset="60%" stopColor="#fde047" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="#fde047" stopOpacity="0" />
+          </radialGradient>
+          <rect width="400" height="96" fill={`url(#sp-sun-${uid})`} />
+          <g fill="#ffffff" fillOpacity="0.45">
+            <ellipse cx="185" cy="74" rx="38" ry="12" />
+            <circle cx="176" cy="66" r="14" />
+            <ellipse cx="352" cy="40" rx="34" ry="11" />
+            <circle cx="342" cy="33" r="12" />
+          </g>
+        </svg>
+        <svg
+          className="absolute -inset-x-6 -inset-y-3 w-[calc(100%+48px)] h-[calc(100%+24px)] transition-transform duration-150 ease-out will-change-transform"
+          style={{ transform: px(12) }}
+          viewBox="0 0 400 96"
+          preserveAspectRatio="xMidYMid slice"
+        >
+          <g fill="#ffffff" fillOpacity="0.86">
+            <ellipse cx="268" cy="64" rx="46" ry="16" />
+            <circle cx="246" cy="54" r="17" />
+            <circle cx="272" cy="48" r="21" />
+            <circle cx="296" cy="56" r="15" />
+          </g>
+        </svg>
+        <svg
+          className="absolute -inset-x-8 -inset-y-4 w-[calc(100%+64px)] h-[calc(100%+32px)] transition-transform duration-150 ease-out will-change-transform"
+          style={{ transform: px(19) }}
+          viewBox="0 0 400 96"
+          preserveAspectRatio="xMidYMid slice"
+        >
+          <path d="M214 26q5-5 10 0q5-5 10 0M298 18q4-4 8 0q4-4 8 0" fill="none" stroke="#1e3a8a" strokeOpacity="0.38" strokeWidth="1.5" strokeLinecap="round" />
+          <g fill="#ffffff" fillOpacity="0.94">
+            <ellipse cx="364" cy="76" rx="32" ry="11" />
+            <circle cx="352" cy="69" r="12" />
+            <circle cx="372" cy="67" r="13" />
+          </g>
+        </svg>
+      </div>
+    );
+  }
+  if (preset === "gloss") {
+    const gx = 50 + tilt.x * 38;
+    const gy = 50 + tilt.y * 32;
+    return (
+      <div
+        className="absolute inset-0"
+        style={{
+          background: `radial-gradient(circle at ${gx.toFixed(1)}% ${gy.toFixed(1)}%, rgba(255,255,255,0.42) 0%, rgba(255,255,255,0.12) 26%, transparent 56%), linear-gradient(125deg, #0f172a 0%, #1e293b 48%, #334155 100%)`,
+        }}
+        aria-hidden
+      />
+    );
+  }
+  if (preset === "holo") {
+    const gx = 50 + tilt.x * 42;
+    const gy = 50 + tilt.y * 35;
+    const angle = 115 + tilt.x * 28;
+    return (
+      <div
+        className="absolute inset-0"
+        style={{
+          background: `radial-gradient(circle at ${gx.toFixed(1)}% ${gy.toFixed(1)}%, rgba(255,255,255,0.5) 0%, rgba(255,255,255,0.14) 24%, transparent 52%), linear-gradient(${angle.toFixed(1)}deg, #0ea5e9 0%, #a855f7 32%, #ec4899 64%, #f59e0b 100%)`,
+        }}
+        aria-hidden
+      />
+    );
+  }
   if (preset === "sky") {
     return (
       <svg className="absolute inset-0 w-full h-full" viewBox="0 0 400 96" preserveAspectRatio="xMidYMid slice" aria-hidden>
@@ -183,13 +339,25 @@ function PresetArtwork({ preset }: { preset: ChatRowPresetId }) {
   );
 }
 
-/** Фон карточки диалога в списке чатов (пресет или загруженная картинка) с мягкой подложкой под текст. */
+/** Фон карточки диалога в списке чатов (пресет, картинка или видео) с мягкой подложкой под текст. */
 export default function ChatRowBg({ value, roundedClass = "md:rounded-r-lg" }: { value?: string | null; roundedClass?: string }) {
+  const preset = isChatRowPreset(value) ? value : null;
+  const tilt = useSharedTilt(Boolean(preset && isTiltPreset(preset)));
   if (!value) return null;
   return (
     <div className={`pointer-events-none absolute inset-0 overflow-hidden ${roundedClass}`} aria-hidden>
-      {isChatRowPreset(value) ? (
-        <PresetArtwork preset={value} />
+      {preset ? (
+        <PresetArtwork preset={preset} tilt={tilt} />
+      ) : isVideoBg(value) ? (
+        <video
+          src={mediaUrl(value)}
+          autoPlay
+          loop
+          muted
+          playsInline
+          preload="metadata"
+          className="absolute inset-0 w-full h-full object-cover"
+        />
       ) : (
         <img src={mediaUrl(value)} alt="" className="absolute inset-0 w-full h-full object-cover" decoding="async" />
       )}

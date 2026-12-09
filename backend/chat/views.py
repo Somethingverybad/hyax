@@ -3780,7 +3780,49 @@ class CoverUploadView(APIView):
         return Response({"cover_url": None})
 
 
-CHAT_ROW_BG_PRESETS = {"sky", "retrowave", "aurora", "sakura", "cyber"}
+CHAT_ROW_BG_PRESETS = {"sky", "sky_parallax", "gloss", "holo", "retrowave", "aurora", "sakura", "cyber"}
+
+
+def _save_chat_row_video(uploaded_file, profile):
+    import subprocess
+    import tempfile
+
+    if uploaded_file.size > 20 * 1024 * 1024:
+        return Response({"error": "Видео слишком большое (макс. 20 МБ)"}, status=400)
+    ext = os.path.splitext(uploaded_file.name or "")[1].lower()
+    if ext not in (".mp4", ".webm"):
+        ext = ".webm" if "webm" in (uploaded_file.content_type or "") else ".mp4"
+    target_dir = os.path.join(settings.MEDIA_ROOT, "chat_row_bgs")
+    os.makedirs(target_dir, exist_ok=True)
+    filename = f"rowbg_{profile.id}_{int(time.time())}.mp4"
+    out_path = os.path.join(target_dir, filename)
+    with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
+        for chunk in uploaded_file.chunks():
+            tmp.write(chunk)
+        src_path = tmp.name
+    try:
+        res = subprocess.run(
+            [
+                "ffmpeg", "-y", "-v", "error", "-i", src_path,
+                "-t", "10", "-an",
+                "-vf", "scale=960:200:force_original_aspect_ratio=increase,crop=960:200",
+                "-r", "30", "-c:v", "libx264", "-crf", "26", "-preset", "veryfast",
+                "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+                out_path,
+            ],
+            capture_output=True, text=True, timeout=45,
+        )
+        if res.returncode != 0 or not os.path.exists(out_path):
+            return Response({"error": "Не удалось обработать видео"}, status=400)
+    finally:
+        try:
+            os.remove(src_path)
+        except OSError:
+            pass
+    _remove_media(profile.chat_row_bg)
+    profile.chat_row_bg = f"/media/chat_row_bgs/{filename}"
+    profile.save(update_fields=["chat_row_bg"])
+    return profile.chat_row_bg
 
 
 class ChatRowBgView(APIView):
@@ -3798,10 +3840,16 @@ class ChatRowBgView(APIView):
         if not is_premium_profile(profile):
             return Response({"error": "Фон в списке чатов доступен только с WYX Premium"}, status=403)
         if request.FILES.get("file"):
-            result = _save_profile_image(
-                request, field="chat_row_bg", subdir="chat_row_bgs", prefix="rowbg",
-                max_mb=5, stamped=True, profile=profile,
-            )
+            uploaded = request.FILES["file"]
+            ctype = (uploaded.content_type or "").lower()
+            ext = os.path.splitext(uploaded.name or "")[1].lower()
+            if ctype in ("video/mp4", "video/webm") or ext in (".mp4", ".webm"):
+                result = _save_chat_row_video(uploaded, profile)
+            else:
+                result = _save_profile_image(
+                    request, field="chat_row_bg", subdir="chat_row_bgs", prefix="rowbg",
+                    max_mb=5, stamped=True, profile=profile,
+                )
             if isinstance(result, Response):
                 return result
             return Response({"chat_row_bg": result})
