@@ -1,22 +1,22 @@
 {
   "format": 2,
   "species": "tree",
-  "rev": 1,
+  "rev": 3,
   "name": {
     "ru": "Ёлка",
     "en": "Christmas Tree",
     "ko": "크리스마스 트리"
   },
   "defaultName": {
-    "ru": "Ёлочка",
-    "en": "Piney",
-    "ko": "소나무"
+    "ru": "Ёла Пална",
+    "en": "Yola Palna",
+    "ko": "욜라 팔나"
   },
   "defaultNameBySex": {
     "f": {
-      "ru": "Ёлочка",
-      "en": "Piney",
-      "ko": "소나무"
+      "ru": "Ёла Пална",
+      "en": "Yola Palna",
+      "ko": "욜라 팔나"
     }
   },
   "sexes": [
@@ -37,19 +37,6 @@
       ],
       "default": true
     },
-    "santa_hat": {
-      "name": {
-        "ru": "Новогодний колпак",
-        "en": "Santa hat",
-        "ko": "산타 모자"
-      },
-      "slot": "head",
-      "sex": [
-        "m",
-        "f"
-      ],
-      "default": false
-    },
     "garland": {
       "name": {
         "ru": "Гирлянда",
@@ -57,6 +44,19 @@
         "ko": "가랜드"
       },
       "slot": "body",
+      "sex": [
+        "m",
+        "f"
+      ],
+      "default": false
+    },
+    "santa_hat": {
+      "name": {
+        "ru": "Новогодний колпак",
+        "en": "Santa hat",
+        "ko": "산타 모자"
+      },
+      "slot": "head",
       "sex": [
         "m",
         "f"

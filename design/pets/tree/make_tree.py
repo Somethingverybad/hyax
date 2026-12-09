@@ -11,7 +11,6 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from kit import *  # noqa: E402,F401,F403
-from tools.santa_hat import santa_hat_group  # noqa: E402
 from tree.svg_data import (  # noqa: E402
     FACE_LINES_D, GARLAND_BULBS, GARLAND_WIRE_D, PINE_D, STAR_D, TRUNK_D,
 )
@@ -228,10 +227,9 @@ def tree_doc(n, *, eye="open", mouth="smile", blink=None, blush=False,
     if show_face:
         layers.append(face(n, eye_kind=eye, mouth_kind=mouth, blink=blink, blush=blush, dx=dx, jiggle=jiggle))
     layers.append(star_group())
-    layers.append(santa_hat_group(tx(148), ty(22), 56))
     if extras:
         layers.extend(extras)
-    return doc("tree", n, [stack("root", layers, t=pivot(100, BASE, r=rot, s=scale, p=pos))])
+    return doc("tree", n, [stack("head", layers, t=pivot(100, BASE, r=rot, s=scale, p=pos))])
 
 
 # ---------- позы ----------
@@ -356,10 +354,10 @@ def pose_sulk():
 MANIFEST = {
     "format": 2,
     "species": "tree",
-    "rev": 1,
+    "rev": 2,
     "name": {"ru": "Ёлка", "en": "Christmas Tree", "ko": "크리스마스 트리"},
-    "defaultName": {"ru": "Ёлочка", "en": "Piney", "ko": "소나무"},
-    "defaultNameBySex": {"f": {"ru": "Ёлочка", "en": "Piney", "ko": "소나무"}},
+    "defaultName": {"ru": "Ёла Пална", "en": "Yola Palna", "ko": "욜라 팔나"},
+    "defaultNameBySex": {"f": {"ru": "Ёла Пална", "en": "Yola Palna", "ko": "욜라 팔나"}},
     "sexes": ["m", "f"],
     "accessories": {
         "star": {
@@ -367,12 +365,6 @@ MANIFEST = {
             "slot": "head",
             "sex": ["m", "f"],
             "default": True,
-        },
-        "santa_hat": {
-            "name": {"ru": "Новогодний колпак", "en": "Santa hat", "ko": "산타 모자"},
-            "slot": "head",
-            "sex": ["m", "f"],
-            "default": False,
         },
         "garland": {
             "name": {"ru": "Гирлянда", "en": "Garland", "ko": "가랜드"},

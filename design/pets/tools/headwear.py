@@ -52,6 +52,7 @@ SPECIES_ANCHOR_TUNING = {
     "bunny":  {"width": 52.0, "dy": 3.0,  "tilt": -3.0, "sw": 3.2},
     "misa":   {"width": 58.0, "dy": 10.0, "tilt": 3.0,  "sw": 3.2},
     "popoi":  {"width": 56.0, "dy": 7.0,  "tilt": -3.0, "sw": 3.2},
+    "tree":   {"width": 52.0, "dy": 8.0,  "tilt": -3.0, "sw": 3.2},
 }
 
 
