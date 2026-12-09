@@ -45,7 +45,7 @@ def owned_styles(profile: Profile) -> set[str]:
     return set(AuraGift.objects.filter(owner=profile).values_list("style", flat=True))
 
 
-def give(profile: Profile, style: str, source: str = "grant", note: str = "") -> AuraGift:
+def give(profile: Profile, style: str, source: str = "grant", note: str = "", notify: bool = True) -> AuraGift:
     """Выдать стиль (уже есть — вернуть имеющийся подарок)."""
     have = AuraGift.objects.filter(owner=profile, style=style).first()
     if have:
@@ -56,10 +56,13 @@ def give(profile: Profile, style: str, source: str = "grant", note: str = "") ->
     except IntegrityError:  # гонка двух запросов одного человека
         return AuraGift.objects.get(owner=profile, style=style)
     logger.info("aura gift: %s → %s (%s)", style, profile.username, source)
+    if notify:
+        from .gift_notify import notify_aura_gift
+        notify_aura_gift(profile, style, gift.note)
     return gift
 
 
-def auto_give(profile: Profile) -> list[AuraGift]:
+def auto_give(profile: Profile, notify: bool = False) -> list[AuraGift]:
     """Выдать положенное сейчас: стили «всем» и «премиум» (если подписка активна)."""
     if not profile or profile.is_bot:
         return []
@@ -70,7 +73,7 @@ def auto_give(profile: Profile) -> list[AuraGift]:
     for style, mode in GIFT_STYLES.items():
         if mode in modes and style not in have:
             try:
-                out.append(give(profile, style, source=mode))
+                out.append(give(profile, style, source=mode, notify=notify))
             except Exception:
                 logger.exception("aura gift: автовыдача %s упала", style)
     return out

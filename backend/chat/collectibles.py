@@ -401,6 +401,8 @@ class IssueCardView(APIView):
             card = CollectibleCard.objects.create(series=series, owner=recipient, serial=series.issued_count + 1, note=note)
             series.issued_count += 1
             series.save(update_fields=['issued_count'])
+        from .gift_notify import notify_card_gift
+        notify_card_gift(recipient, series.title, card.serial, note)
         return Response(card_data(card), status=201)
 
 

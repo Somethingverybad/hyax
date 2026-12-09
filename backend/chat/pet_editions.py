@@ -44,7 +44,7 @@ def owned_species(profile: Profile) -> set[str]:
     return set(PetUnlock.objects.filter(owner=profile).values_list("edition__species", flat=True))
 
 
-def issue(edition: PetEdition, profile: Profile, source: str = "grant", note: str = "") -> PetUnlock:
+def issue(edition: PetEdition, profile: Profile, source: str = "grant", note: str = "", notify: bool = True) -> PetUnlock:
     """Выдать экземпляр: номер — следующий в тираже. Уже есть — вернуть его.
     Тираж кончился — SoldOut. Номер и счётчик меняются под блокировкой вида."""
     with transaction.atomic():
@@ -62,10 +62,13 @@ def issue(edition: PetEdition, profile: Profile, source: str = "grant", note: st
             return PetUnlock.objects.get(edition=ed, owner=profile)
         PetEdition.objects.filter(pk=ed.pk).update(issued_count=F("issued_count") + 1)
     logger.info("pet edition: %s №%s → %s (%s)", ed.species, unlock.serial, profile.username, source)
+    if notify:
+        from .gift_notify import notify_pet_gift
+        notify_pet_gift(profile, ed.species, unlock.serial, unlock.note)
     return unlock
 
 
-def auto_issue(profile: Profile) -> list[PetUnlock]:
+def auto_issue(profile: Profile, notify: bool = False) -> list[PetUnlock]:
     """Выдать всё, что положено человеку сейчас: виды «всем» и «премиум» (если подписка
     активна), которых у него нет и тираж не кончился. Ошибки не роняют вызывающего."""
     if not profile or profile.is_bot:
@@ -78,7 +81,7 @@ def auto_issue(profile: Profile) -> list[PetUnlock]:
         if ed.edition_size and ed.issued_count >= ed.edition_size:
             continue
         try:
-            out.append(issue(ed, profile, source=ed.auto))
+            out.append(issue(ed, profile, source=ed.auto, notify=notify))
         except SoldOut:
             continue
         except Exception:

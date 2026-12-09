@@ -1,0 +1,76 @@
+"""Пуш-уведомления о выдаче подарков: аур, лимитированных питомцев и коллекционных карточек."""
+from __future__ import annotations
+
+import logging
+
+from .models import Profile
+
+logger = logging.getLogger(__name__)
+
+AURA_NAMES = {
+    "neon": "Неон",
+    "pixel_fire": "Пиксельное пламя",
+    "garland": "Гирлянда",
+}
+
+
+def _first_note_line(note: str) -> str:
+    for line in (note or "").splitlines():
+        clean = line.strip()
+        if clean:
+            return clean
+    return ""
+
+
+def _send_gift_push(profile: Profile | None, title: str, body: str, extra: dict[str, str], note: str = "") -> None:
+    if not profile or profile.is_bot:
+        return
+    try:
+        from .fcm import notify_profiles
+        from .i18n import clip
+
+        note_line = _first_note_line(note)
+        full_body = f"{body} — {note_line}" if note_line else body
+        notify_profiles([profile], title=title, body=clip(full_body, 150), extra=extra)
+    except Exception:
+        logger.exception("gift push failed for user=%s extra=%s", getattr(profile, "username", None), extra)
+
+
+def notify_aura_gift(profile: Profile, style: str, note: str = "") -> None:
+    """Отправить пуш о подаренной ауре."""
+    name = AURA_NAMES.get(style, style)
+    _send_gift_push(
+        profile,
+        title="🎁 Новый подарок в WYX",
+        body=f"Тебе подарили ауру «{name}»",
+        extra={"kind": "gift", "gift_kind": "aura", "style": style},
+        note=note,
+    )
+
+
+def notify_pet_gift(profile: Profile, species: str, serial: int = 0, note: str = "") -> None:
+    """Отправить пуш о подаренном лимитированном питомце."""
+    extra = {"kind": "gift", "gift_kind": "pet", "species": species}
+    if serial:
+        extra["serial"] = str(serial)
+    _send_gift_push(
+        profile,
+        title="🎁 Новый питомец в подарок",
+        body="Тебе подарили лимитированного питомца",
+        extra=extra,
+        note=note,
+    )
+
+
+def notify_card_gift(profile: Profile, title: str, serial: int = 0, note: str = "") -> None:
+    """Отправить пуш о выданной коллекционной карточке."""
+    extra = {"kind": "gift", "gift_kind": "card"}
+    if serial:
+        extra["serial"] = str(serial)
+    _send_gift_push(
+        profile,
+        title="🎁 Новая карточка в подарок",
+        body=f"Тебе выдали коллекционную карточку «{title}»",
+        extra=extra,
+        note=note,
+    )
