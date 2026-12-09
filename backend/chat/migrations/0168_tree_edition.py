@@ -10,7 +10,7 @@ def seed(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("chat", "0164_snowman_edition"),
+        ("chat", "0167_collectible_card_seen"),
     ]
 
     operations = [
