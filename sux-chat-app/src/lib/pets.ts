@@ -167,16 +167,41 @@ function hexLuma(hex: string): number {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
+export function customPrimarySlot(pal?: Record<string, string>): string | null {
+  if (!pal) return null;
+  for (const key of ["fur", "hoodie", "hair", "scarf", "pine", "skin"]) {
+    if (pal[key]) return key;
+  }
+  return null;
+}
+
 function customCoatColors(pal: Record<string, string>, body: string, eye: string): Record<string, string> {
   const colors: Record<string, string> = {};
-  if (pal.fur) colors.fur = body;
-  if (pal.skin && !pal.fur) colors.skin = body;
-  if (pal.paw) colors.paw = body;
-  if (pal.fur_sh) colors.fur_sh = shadeHex(body, -0.15);
-  if (pal.fur_hi) colors.fur_hi = shadeHex(body, 0.12);
+  let recoloredBody = false;
+  if (pal.fur) {
+    colors.fur = body;
+    if (pal.paw) colors.paw = body;
+    if (pal.fur_sh) colors.fur_sh = shadeHex(body, -0.15);
+    if (pal.fur_hi) colors.fur_hi = shadeHex(body, 0.12);
+    recoloredBody = true;
+  } else if (pal.hoodie || pal.hair) {
+    if (pal.hoodie) colors.hoodie = body;
+    if (pal.hoodie_dk) colors.hoodie_dk = shadeHex(body, -0.15);
+    if (pal.hair) colors.hair = shadeHex(body, 0.12);
+    if (pal.hair_hi) colors.hair_hi = shadeHex(body, 0.28);
+    if (pal.hair_dk) colors.hair_dk = shadeHex(body, -0.15);
+  } else if (pal.scarf) {
+    colors.scarf = body;
+    if (pal.hat) colors.hat = shadeHex(body, -0.15);
+  } else if (pal.pine) {
+    colors.pine = body;
+  } else if (pal.skin) {
+    colors.skin = body;
+    recoloredBody = true;
+  }
   if (pal.eye) colors.eye = eye;
   if (pal.eye_lo) colors.eye_lo = shadeHex(eye, 0.28);
-  if (hexLuma(body) < 0.25) {
+  if (recoloredBody && hexLuma(body) < 0.25) {
     if (pal.ink) colors.ink = "#14161F";
     if (pal.mouth) colors.mouth = hexLuma(eye) >= 0.25 ? eye : "#E5E7EB";
   }

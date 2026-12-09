@@ -347,7 +347,7 @@ export default function PetCard({ profileId, own, onVibe }: { profileId: string;
       {/* Пол, украшения и окрас — только в режиме правки (карандаш у клички, «Готово»
           закрывает): в обычном виде карточка — сам питомец и уход за ним. */}
       {/* Пол: меняет украшения и фразы (позже — и анимации). */}
-      {own && naming && pack?.sexes && pack.sexes.length > 1 && (
+      {own && pack?.sexes && pack.sexes.length > 1 && (
         <div className="mt-3 flex items-center gap-3">
           <span className="flex-1 text-small">{t("Пол")}</span>
           <div className="flex rounded-md bg-surface-2 p-0.5">
@@ -362,7 +362,7 @@ export default function PetCard({ profileId, own, onVibe }: { profileId: string;
       )}
 
       {/* Украшения своего пола: кнопки-переключатели, одно на место (голова, шея…). */}
-      {own && naming && pack?.accessories && (() => {
+      {own && pack?.accessories && (() => {
         const sex = pet.sex || "m";
         const list = Object.entries(pack.accessories).filter(([id, a]) => (!a.sex || a.sex.includes(sex)) && (!LIMITED_ACCESSORIES.includes(id) || ownedGifts.has(`acc:${id}`)));
         if (!list.length) return null;
@@ -387,7 +387,7 @@ export default function PetCard({ profileId, own, onVibe }: { profileId: string;
 
       {/* Вид — витрина «Питомцы» сеткой (pages/PetCatalog). */}
       {own && (
-        <button type="button" onClick={() => navigate("/profile/pets")}
+        <button type="button" onClick={() => { setModalOpen(false); navigate("/profile/pets"); }}
           className="mt-3 w-full flex items-center gap-3 text-left active:opacity-80">
           <span className="flex-1 text-small">{t("Вид")}</span>
           <span className="text-small text-subtle">{pack ? pack.name[lang] || pack.name.ru : ""}</span>
@@ -396,7 +396,7 @@ export default function PetCard({ profileId, own, onVibe }: { profileId: string;
       )}
 
       {/* Окрас: кружки из пака (manifest.coats), видят все. */}
-      {own && naming && pack?.coats && Object.keys(pack.coats).length > 1 && (
+      {own && pack?.coats && Object.keys(pack.coats).length > 1 && (
         <div className="mt-3">
           <span className="block text-small mb-2">{t("Окрас")}</span>
           <CoatSwatches pack={pack} value={pet.color || pack.defaultCoat || ""} onPick={(id) => void setCoat(id)} />
@@ -404,7 +404,7 @@ export default function PetCard({ profileId, own, onVibe }: { profileId: string;
       )}
 
       {/* Звук на нажатие питомца: из паков уведомлений или свой файл. */}
-      {own && naming && (
+      {own && (
         <div className="mt-3 flex items-center gap-2">
           <Volume2 className="w-4 h-4 text-subtle shrink-0" />
           <div className="flex-1 min-w-0">
@@ -420,6 +420,7 @@ export default function PetCard({ profileId, own, onVibe }: { profileId: string;
             onClick={() => {
               if (!isPremium) {
                 toast(t("Свой звук питомца доступен только с WYX Premium"));
+                setModalOpen(false);
                 navigate("/profile/premium");
                 return;
               }

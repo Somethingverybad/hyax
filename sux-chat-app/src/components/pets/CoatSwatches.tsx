@@ -1,17 +1,19 @@
 import { Check } from "lucide-react";
 import { getLang, t } from "@/lib/i18n";
-import { coatSwatch, parseCustomCoat, type PetPack } from "@/lib/pets";
+import { coatSwatch, customPrimarySlot, parseCustomCoat, type PetPack } from "@/lib/pets";
 import { cn } from "@/lib/utils";
 
 /** Кружки окрасов пака + ручной выбор цвета тела и глаз (`c:RRGGBB:RRGGBB`). */
 export default function CoatSwatches({ pack, value, onPick }: { pack: PetPack; value: string; onPick: (id: string) => void }) {
   const lang = getLang();
   const pal = pack.palette || {};
-  const canCustom = Boolean((pal.fur || pal.skin) && pal.eye);
+  const primarySlot = customPrimarySlot(pal);
+  const canCustom = Boolean(primarySlot && pal.eye);
   const custom = parseCustomCoat(value);
   const presetColors = (!custom && value ? pack.coats?.[value]?.colors : undefined) || {};
-  const bodyHex = custom?.body || presetColors.fur || presetColors.skin || pal.fur || pal.skin || "#FFFFFF";
+  const bodyHex = custom?.body || (primarySlot ? presetColors[primarySlot] || pal[primarySlot] : undefined) || "#FFFFFF";
   const eyeHex = custom?.eye || presetColors.eye || pal.eye || "#1E2434";
+  const bodyLabel = primarySlot === "hoodie" || primarySlot === "scarf" ? t("Одежда") : t("Тело");
 
   const pickCustom = (nextBody: string, nextEye: string) => {
     onPick(`c:${nextBody.replace("#", "").toUpperCase()}:${nextEye.replace("#", "").toUpperCase()}`);
@@ -42,10 +44,10 @@ export default function CoatSwatches({ pack, value, onPick }: { pack: PetPack; v
               type="color"
               value={bodyHex.length === 7 ? bodyHex : "#FFFFFF"}
               onChange={(e) => pickCustom(e.target.value, eyeHex)}
-              aria-label={t("Тело")}
+              aria-label={bodyLabel}
               className="w-6 h-6 rounded-full border border-foreground/20 bg-transparent p-0 cursor-pointer"
             />
-            <span>{t("Тело")}</span>
+            <span>{bodyLabel}</span>
           </label>
           <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
             <input
