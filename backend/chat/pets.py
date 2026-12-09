@@ -45,7 +45,7 @@ logger = logging.getLogger(__name__)
 # сменить вид своему может каждый. Лимитированные (Миса-Миса) — только у тех,
 # кому выдан экземпляр (chat/pet_editions.py).
 STARTER_SPECIES = ("cat", "rabbit", "frog", "kitty", "bunny", "dog")
-LIMITED_SPECIES = ("misa", "popoi", "snowman")
+LIMITED_SPECIES = ("misa", "popoi", "snowman", "tree")
 LIMITED_ACCESSORIES = ("santa_hat",)
 # Фокусы по встряске телефона (премиум-питомцы): у вида должна быть такая поза в паке.
 TRICKS = {"dizzy": ("misa", "popoi")}

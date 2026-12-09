@@ -85,9 +85,9 @@ export interface PetCoat {
 }
 
 /** Все виды по порядку витрины (pages/PetCatalog). Новый вид — пак в public/pets и строка здесь и в SPECIES (chat/pets.py). */
-export const PET_KINDS = ["misa", "popoi", "snowman", "cat", "kitty", "rabbit", "bunny", "dog", "frog"] as const;
+export const PET_KINDS = ["misa", "popoi", "snowman", "tree", "cat", "kitty", "rabbit", "bunny", "dog", "frog"] as const;
 /** Лимитированные: выбрать может только владелец экземпляра (chat/pet_editions.py). */
-export const LIMITED_KINDS: readonly string[] = ["misa", "popoi", "snowman"];
+export const LIMITED_KINDS: readonly string[] = ["misa", "popoi", "snowman", "tree"];
 /** Лимитированные украшения: надеть может только владелец подарка (acc:<id> в PetUnlock). */
 export const LIMITED_ACCESSORIES: readonly string[] = ["santa_hat"];
 

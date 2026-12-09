@@ -1,0 +1,195 @@
+{
+  "format": 2,
+  "species": "tree",
+  "rev": 1,
+  "name": {
+    "ru": "Ёлка",
+    "en": "Christmas Tree",
+    "ko": "크리스마스 트리"
+  },
+  "defaultName": {
+    "ru": "Ёлочка",
+    "en": "Piney",
+    "ko": "소나무"
+  },
+  "defaultNameBySex": {
+    "f": {
+      "ru": "Ёлочка",
+      "en": "Piney",
+      "ko": "소나무"
+    }
+  },
+  "sexes": [
+    "m",
+    "f"
+  ],
+  "accessories": {
+    "star": {
+      "name": {
+        "ru": "Звезда",
+        "en": "Star",
+        "ko": "별"
+      },
+      "slot": "head",
+      "sex": [
+        "m",
+        "f"
+      ],
+      "default": true
+    },
+    "santa_hat": {
+      "name": {
+        "ru": "Новогодний колпак",
+        "en": "Santa hat",
+        "ko": "산타 모자"
+      },
+      "slot": "head",
+      "sex": [
+        "m",
+        "f"
+      ],
+      "default": false
+    },
+    "garland": {
+      "name": {
+        "ru": "Гирлянда",
+        "en": "Garland",
+        "ko": "가랜드"
+      },
+      "slot": "body",
+      "sex": [
+        "m",
+        "f"
+      ],
+      "default": false
+    }
+  },
+  "canvas": [
+    200,
+    240
+  ],
+  "anchor": [
+    100,
+    200
+  ],
+  "scale": 0.3,
+  "author": "WYX",
+  "sounds": {
+    "purr": "synth:purr",
+    "tap": "synth:purr"
+  },
+  "texts": {
+    "tap": {
+      "ru": "{name} радостно шелестит иголками — +1 к вайбу",
+      "en": "{name} happily rustles needles — +1 vibe"
+    }
+  },
+  "palette": {
+    "ink": "#1A1A1A",
+    "pine": "#2F5B53",
+    "trunk": "#9D5E3C",
+    "eye_bg": "#FFFFFF",
+    "eye": "#1A1A1B",
+    "mouth": "#1B1A1A",
+    "blush": "#F7A8B1"
+  },
+  "swatch": [
+    "pine",
+    "trunk"
+  ],
+  "defaultCoat": "classic",
+  "coats": {
+    "classic": {
+      "name": {
+        "ru": "Классическая",
+        "en": "Classic"
+      },
+      "colors": {}
+    },
+    "snowy": {
+      "name": {
+        "ru": "Заснеженная",
+        "en": "Snowy"
+      },
+      "colors": {
+        "pine": "#4A7C73",
+        "ink": "#1C2E36",
+        "eye": "#1C2E37",
+        "mouth": "#1D2E36"
+      }
+    },
+    "blue": {
+      "name": {
+        "ru": "Голубая ель",
+        "en": "Blue Spruce"
+      },
+      "colors": {
+        "pine": "#3B7A9E",
+        "trunk": "#7A4B33"
+      }
+    },
+    "gold": {
+      "name": {
+        "ru": "Золотая",
+        "en": "Golden"
+      },
+      "colors": {
+        "pine": "#C99A2E",
+        "trunk": "#854D27"
+      }
+    }
+  },
+  "poses": {
+    "sit": {
+      "file": "sit.json",
+      "loop": true
+    },
+    "purr": {
+      "file": "purr.json",
+      "loop": true,
+      "sound": "synth:purr"
+    },
+    "walk": {
+      "file": "walk.json",
+      "loop": true,
+      "speed": 32,
+      "facing": "right"
+    },
+    "lie": {
+      "file": "lie.json",
+      "loop": true
+    },
+    "sleep": {
+      "file": "sleep.json",
+      "loop": true
+    },
+    "belly": {
+      "file": "belly.json",
+      "loop": true
+    },
+    "scratch": {
+      "file": "scratch.json",
+      "loop": true
+    },
+    "bury": {
+      "file": "bury.json",
+      "loop": true
+    },
+    "eat": {
+      "file": "eat.json",
+      "loop": true
+    },
+    "sad": {
+      "file": "sad.json",
+      "loop": true
+    },
+    "sick": {
+      "file": "sick.json",
+      "loop": true
+    },
+    "sulk": {
+      "file": "sulk.json",
+      "loop": true
+    }
+  }
+}
