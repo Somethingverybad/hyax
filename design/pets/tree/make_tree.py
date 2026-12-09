@@ -323,8 +323,8 @@ def pose_bury():
 
 def pose_eat():
     n = 36
-    treat = gr("treat", [el(78, 134, 11, 11)], fl=SNOW_C, stc=INK, sw=2.5,
-               t=tr(p=loop(n, (0, [0, 0]), (0.5, [4, -4]), (1, [0, 0]))))
+    treat = gr("treat", [el(98, 154, 10, 10)], fl=rgb("#D98A4E"), stc=INK, sw=2.2,
+               t=tr(p=loop(n, (0, [0, 0]), (0.5, [0, -8]), (1, [0, 0]))))
     return tree_doc(n, eye="happy", mouth="open", blush=True, scale=breathe(n, 2.2), extras=[treat])
 
 
