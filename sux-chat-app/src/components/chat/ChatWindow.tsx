@@ -75,7 +75,7 @@ import WallpaperSheet from "./WallpaperSheet";
 import ChatMediaSheet from "./ChatMediaSheet";
 import ChatPets from "@/components/pets/ChatPets";
 import { setBlockedLocal, useBlocked } from "@/lib/blocks";
-import { rememberPet, setPetFollow, useMyPet, usePetFollow, usePetsAvailable } from "@/lib/pets";
+import { rememberPet, schedulePetFollowLeave, setPetFollow, setPetFollowActiveChat, useMyPet, usePetFollow, usePetsAvailable } from "@/lib/pets";
 import { WallpaperVideo } from "./ChatWallpaper";
 import MessageEffect from "./MessageEffect";
 import EffectMenu from "./EffectMenu";
@@ -670,17 +670,29 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   const followTriedRef = useRef<string | null>(null);
   useEffect(() => { followTriedRef.current = null; }, [chatId, petFollow]);
   useEffect(() => {
-    if (!active || !chatId || !petFollow || !myPet || reqPending || saved) return;
-    if (myPet.chat_id === chatId) return;
-    if (followTriedRef.current === chatId) return;
-    followTriedRef.current = chatId;
-    if (isGroup && group?.pet_limit === 0) {
-      toast(tr("В этом чате не нашлось места для питомца"));
+    if (!active || !chatId || !petFollow || !myPet) return;
+    if (reqPending || saved || (isGroup && group?.pet_limit === 0)) {
+      if (isGroup && group?.pet_limit === 0 && followTriedRef.current !== chatId) {
+        followTriedRef.current = chatId;
+        toast(tr("В этом чате не нашлось места для питомца"));
+      }
+      if (myPet.chat_id) {
+        setPetFollowActiveChat(null);
+        schedulePetFollowLeave(myPet.chat_id, 0);
+      }
       return;
     }
-    api.updateMyPet({ chat_id: chatId })
-      .then((p) => { rememberPet(p); })
-      .catch(() => { toast(tr("В этом чате не нашлось места для питомца")); });
+    setPetFollowActiveChat(chatId);
+    if (myPet.chat_id !== chatId && followTriedRef.current !== chatId) {
+      followTriedRef.current = chatId;
+      api.updateMyPet({ chat_id: chatId })
+        .then((p) => { rememberPet(p); })
+        .catch(() => { toast(tr("В этом чате не нашлось места для питомца")); });
+    }
+    return () => {
+      setPetFollowActiveChat(null);
+      schedulePetFollowLeave(chatId, 600);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, chatId, petFollow, myPet?.id, reqPending, saved]);
   const togglePet = async () => {

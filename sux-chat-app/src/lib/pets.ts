@@ -757,3 +757,28 @@ function subscribePetFollow(f: () => void) {
   return () => { petFollowSubs.delete(f); window.removeEventListener(ACCOUNT_CHANGED_EVENT, onAcct); };
 }
 export const usePetFollow = () => useSyncExternalStore(subscribePetFollow, getPetFollow, () => false);
+
+let followLeaveTimer: number | null = null;
+let followActiveChatId: string | null = null;
+
+export function cancelPetFollowLeave(): void {
+  if (followLeaveTimer !== null) {
+    window.clearTimeout(followLeaveTimer);
+    followLeaveTimer = null;
+  }
+}
+
+export function setPetFollowActiveChat(chatId: string | null): void {
+  followActiveChatId = chatId;
+  if (chatId) cancelPetFollowLeave();
+}
+
+export function schedulePetFollowLeave(chatId: string | null | undefined, delayMs = 600): void {
+  cancelPetFollowLeave();
+  if (!chatId || !getPetFollow()) return;
+  followLeaveTimer = window.setTimeout(() => {
+    followLeaveTimer = null;
+    if (!getPetFollow() || followActiveChatId === chatId) return;
+    api.updateMyPet({ chat_id: null }).then((p) => rememberPet(p)).catch(() => {});
+  }, delayMs);
+}
