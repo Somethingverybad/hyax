@@ -5,7 +5,7 @@ import secrets
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Q
 from django.utils import timezone
 
 from .models import Chat, ChatParticipant, Message, PremiumOrder, Profile
@@ -36,7 +36,7 @@ def premium_bot() -> Profile:
     return bot
 
 
-def _send(profile: Profile, body: str) -> None:
+def _send(profile: Profile, body: str, buttons=None) -> None:
     bot = premium_bot()
     chat = (Chat.objects.filter(kind="direct", participants=bot, bot_started=True)
             .filter(participants=profile).first())
@@ -44,8 +44,9 @@ def _send(profile: Profile, body: str) -> None:
         chat = Chat.objects.create(kind="direct", is_group=False, creator=bot, bot_started=True)
         ChatParticipant.objects.create(chat=chat, user=bot)
         ChatParticipant.objects.create(chat=chat, user=profile)
-    message = Message.objects.create(chat=chat, sender=bot, content=body,
-                                     buttons=[[{"text": "Продлить", "data": "premium:open"}]])
+    if buttons is None:
+        buttons = [[{"text": "Продлить", "data": "premium:open"}]]
+    message = Message.objects.create(chat=chat, sender=bot, content=body, buttons=buttons)
     Chat.objects.filter(pk=chat.pk).update(updated_at=timezone.now())
     def notify():
         try:
@@ -54,6 +55,23 @@ def _send(profile: Profile, body: str) -> None:
         except Exception:
             logger.exception("premium: push failed for %s", profile.pk)
     transaction.on_commit(notify)
+
+
+def _notify_admins_purchase(order: PremiumOrder, date: str) -> None:
+    try:
+        admins = (Profile.objects.filter(Q(role="admin") | Q(user__is_superuser=True), is_bot=False)
+                  .exclude(pk=order.profile_id).distinct())
+        amount_str = f" · {order.amount} {order.currency}" if order.amount else ""
+        admin_body = (
+            f"Новая покупка WYX Premium!\n"
+            f"Пользователь: @{order.profile.username}\n"
+            f"Тариф: {order.periodicity}{amount_str}\n"
+            f"Активен до: {date}"
+        )
+        for admin in admins:
+            _send(admin, admin_body, buttons=[])
+    except Exception:
+        logger.exception("premium: admin purchase notify failed for order=%s", order.pk)
 
 
 def deliver_purchase_notification(order_id) -> bool:
@@ -66,6 +84,7 @@ def deliver_purchase_notification(order_id) -> bool:
         date = timezone.localtime(order.entitlement_until).strftime("%d.%m.%Y")
         kind = "Разовая покупка, автопродления нет." if order.periodicity == "ONE_TIME" else "Подписка оплачена."
         _send(order.profile, f"WYX Premium активирован до {date}.\n{kind}")
+        _notify_admins_purchase(order, date)
         order.purchase_notified_at = timezone.now()
         order.save(update_fields=["purchase_notified_at", "updated_at"])
         return True
