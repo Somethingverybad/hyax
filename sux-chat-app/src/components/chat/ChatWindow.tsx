@@ -1650,6 +1650,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   const [loadingOlder, setLoadingOlder] = useState(false);
   const syncedAtRef = useRef<string | null>(null);
   const loadingOlderRef = useRef(false);
+  const olderCooldownRef = useRef(0);
   // Первая синхронизация после открытия чата ещё не прошла: то, что она
   // принесёт, — не «новые входящие», а пропущенное, звучать не должно.
   const primedRef = useRef(false);
@@ -2357,7 +2358,17 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   // старой строки. Сохранённый scrollTop здесь нельзя восстанавливать: пока
   // React рисует страницу, палец и инерция успевают прокрутить ленту дальше.
   const rememberScrollAnchor = (el: HTMLElement) => {
-    const row = feedRef.current?.querySelector<HTMLElement>('[id^="msg-"]') ?? null;
+    const viewTop = el.getBoundingClientRect().top;
+    const rows = feedRef.current?.querySelectorAll<HTMLElement>('[id^="msg-"]');
+    let row: HTMLElement | null = rows?.[0] ?? null;
+    if (rows) {
+      for (const candidate of rows) {
+        if (candidate.getBoundingClientRect().bottom > viewTop) {
+          row = candidate;
+          break;
+        }
+      }
+    }
     scrollAdjustRef.current = { height: el.scrollHeight, top: el.scrollTop, row, rowTop: row?.getBoundingClientRect().top ?? 0 };
   };
   useLayoutEffect(() => {
@@ -2370,6 +2381,9 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       ? a.row.getBoundingClientRect().top - a.rowTop + (el.scrollTop - a.top)
       : el.scrollHeight - a.height;
     el.scrollTop += shift;
+    loadingOlderRef.current = false;
+    setLoadingOlder(false);
+    olderCooldownRef.current = Date.now() + 350;
   }, [messages, renderLimit]);
 
   /** Слить ответ сервера в ленту: обновить по id, убрать удалённые,
@@ -2638,6 +2652,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     if (!first) return false;
     loadingOlderRef.current = true;
     setLoadingOlder(true);
+    let deferredUnlock = false;
     try {
       const r = await api.syncMessages(id, { before: first.created_at, limit: 50 });
       if (id !== chatIdRef.current) return false;
@@ -2648,14 +2663,23 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       if (el) rememberScrollAnchor(el);
       setHasMore(r.has_more);
       hasMoreRef.current = r.has_more;
-      if (r.messages.length) { applyBatch(r.messages, [], "prepend"); setRenderLimit((l) => l + r.messages.length); }
+      if (r.messages.length) {
+        if (el) {
+          deferredUnlock = true;
+          window.setTimeout(() => { loadingOlderRef.current = false; setLoadingOlder(false); }, 150);
+        }
+        applyBatch(r.messages, [], "prepend");
+        setRenderLimit((l) => l + r.messages.length);
+      }
       return r.messages.length > 0;
     } catch (e) {
       applog.warn(`feed older: не загрузилось — ${(e as Error)?.message || e}`);
       return false;
     } finally {
-      loadingOlderRef.current = false;
-      setLoadingOlder(false);
+      if (!deferredUnlock) {
+        loadingOlderRef.current = false;
+        setLoadingOlder(false);
+      }
     }
   };
 
@@ -2705,7 +2729,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     if (windowedRef.current && byUser && dist < Math.max(600, el.clientHeight * 1.5)) void loadNewer();
     // Старые страницы тянем заранее, за полтора экрана до верха: пока человек
     // долистает, они уже в ленте, и вставка не приходится на край под пальцем.
-    if (el.scrollTop < Math.max(600, el.clientHeight * 1.5)) {
+    if (!jumping && byUser && Date.now() >= olderCooldownRef.current && el.scrollTop < Math.max(600, el.clientHeight * 1.5)) {
       if (hiddenRowsRef.current > 0) {
         if (!expandingRef.current) {
           expandingRef.current = true;
