@@ -27,6 +27,7 @@ import PetCard from "@/components/pets/PetCard";
 import { useMint, MintIcon, type MintIconName } from "@/themes/mint";
 import ChatMediaSheet, { ChatMediaPreview } from "@/components/chat/ChatMediaSheet";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { useSwipeBack } from "@/hooks/use-swipe-back";
 import type { MediaKind } from "@/api/client";
 
 const LOCALE = { ru: "ru-RU", en: "en-US", ko: "ko-KR" } as const;
@@ -86,6 +87,8 @@ const UserProfileModal = ({
   const navigate = useNavigate();
   // Свайп вниз по шторке закрывает её — и мы снова там, откуда открыли профиль.
   const swipe = useSwipeDismiss(onClose);
+  // Свайп от левого края возвращает обратно (LIFO: закрывает профиль, а не чат под ним).
+  useSwipeBack(onClose);
   const [writing, setWriting] = useState(false);
   // «Написать» — как на карточке профиля в сообщении: личка (создаём или
   // находим) и переход в неё. Ботам тоже: с ними общаются в личке.
@@ -213,18 +216,20 @@ const UserProfileModal = ({
     ] : [];
     const page = (
       <>
-        <button type="button" onClick={onClose} aria-label={t("Назад")}
-          className="absolute z-10 left-[17px] mint-pill w-[44px] h-[33px] inline-flex items-center justify-center mint-muted"
-          style={{ top: "calc(var(--sat) + 19px)" }}>
-          <MintIcon name="back" size={[7, 13]} />
-        </button>
-        {profile && (
-          <button type="button" onClick={() => setShareOpen(true)} aria-label={t("Поделиться профилем")} title={t("Поделиться профилем")}
-            className="absolute z-10 right-[17px] mint-pill w-[44px] h-[33px] inline-flex items-center justify-center mint-muted"
+        <div className="sticky top-0 z-30 h-0 overflow-visible pointer-events-none">
+          <button type="button" onClick={onClose} aria-label={t("Назад")}
+            className="pointer-events-auto absolute left-[17px] mint-pill w-[44px] h-[33px] inline-flex items-center justify-center mint-muted"
             style={{ top: "calc(var(--sat) + 19px)" }}>
-            <MintIcon name="share" size={[13, 14]} />
+            <MintIcon name="back" size={[7, 13]} />
           </button>
-        )}
+          {profile && (
+            <button type="button" onClick={() => setShareOpen(true)} aria-label={t("Поделиться профилем")} title={t("Поделиться профилем")}
+              className="pointer-events-auto absolute right-[17px] mint-pill w-[44px] h-[33px] inline-flex items-center justify-center mint-muted"
+              style={{ top: "calc(var(--sat) + 19px)" }}>
+              <MintIcon name="share" size={[13, 14]} />
+            </button>
+          )}
+        </div>
         {loading ? (
           <div className="pt-40 text-center text-small text-subtle">{t("Загрузка…")}</div>
         ) : !profile ? (
