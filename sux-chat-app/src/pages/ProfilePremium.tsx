@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, ArrowRight, Check, Loader2, X } from "lucide-react";
 import { api, type PremiumAccount, type PremiumPlan, type PremiumPlans } from "@/api/client";
+import { useSwipeBack } from "@/hooks/use-swipe-back";
 import { readCache } from "@/lib/session-cache";
 import { getLang } from "@/lib/i18n";
 import { openExternal } from "@/lib/linkify";
@@ -13,6 +14,8 @@ const periodName = (months: number) => months === 12 ? "1 год" : `${months} $
 
 export default function ProfilePremium() {
   const navigate = useNavigate();
+  const goBack = useCallback(() => navigate(-1), [navigate]);
+  useSwipeBack(goBack);
   const cached = readCache<{ username?: string; email?: string }>("user");
   const [plans, setPlans] = useState<PremiumPlans | null>(null);
   const [selected, setSelected] = useState("MONTHLY");

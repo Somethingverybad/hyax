@@ -1,8 +1,9 @@
-import { useRef } from "react";
+import { useCallback, useRef } from "react";
 import { ChevronLeft } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useMint, MintIcon } from "@/themes/mint";
 import { useGlassHeight } from "@/themes/mint/glass";
+import { useSwipeBack } from "@/hooks/use-swipe-back";
 import { t } from "@/lib/i18n";
 
 /**
@@ -31,14 +32,19 @@ const ScreenHeader = ({
   const mint = useMint();
   const glassRef = useRef<HTMLDivElement>(null);
   useGlassHeight(glassRef, mint);
+  const goBack = useCallback(() => {
+    if (onBack) onBack();
+    else navigate(-1);
+  }, [onBack, navigate]);
+  useSwipeBack(goBack, !left);
   if (mint) {
     // «Мята»: назад — белая таблетка, заголовок по центру, действие справа —
     // салатовая таблетка (см. .mint-head-right в mint.css).
     return (
-      <div ref={glassRef} className="mint-glass shrink-0 pad-safe-top">
+      <div ref={glassRef} className="mint-glass !sticky top-0 z-30 shrink-0 pad-safe-top">
         <div className="mint-head !pt-[19px] !pb-[12px]">
           {left ?? (
-            <button type="button" onClick={onBack ?? (() => navigate(-1))} aria-label={t("Назад")}
+            <button type="button" onClick={goBack} aria-label={t("Назад")}
               className="mint-pill w-[37px] h-[31px] inline-flex items-center justify-center mint-muted">
               <MintIcon name="back" size={[7, 13]} />
             </button>
@@ -50,11 +56,11 @@ const ScreenHeader = ({
     );
   }
   return (
-    <div className="shrink-0 px-2 py-3 pad-safe-top bg-background border-b border-border min-h-14 flex items-center gap-2">
+    <div className="sticky top-0 z-30 shrink-0 px-2 py-3 pad-safe-top bg-background/95 backdrop-blur-sm border-b border-border min-h-14 flex items-center gap-2">
       {left ?? (
         <button
           type="button"
-          onClick={onBack ?? (() => navigate(-1))}
+          onClick={goBack}
           className="w-10 h-10 -m-1 flex items-center justify-center active:opacity-60"
           aria-label={t("Назад")}
         >

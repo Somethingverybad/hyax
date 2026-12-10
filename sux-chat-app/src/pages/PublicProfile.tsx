@@ -1,9 +1,10 @@
 import { t, getLang } from "@/lib/i18n";
 import { writeClipboard } from "@/lib/clipboard";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { Capacitor } from "@capacitor/core";
 import { MessageSquare, Share2, ArrowLeft, Copy, ChevronRight, LayoutGrid } from "lucide-react";
+import { useSwipeBack } from "@/hooks/use-swipe-back";
 import { openMiniApp } from "@/lib/miniapp";
 import { toast } from "sonner";
 import Identicon from "@/components/Identicon";
@@ -28,6 +29,8 @@ type Card = { id: string; username: string; avatar_url?: string | null; cover_ur
 const PublicProfile = () => {
   const { username = "" } = useParams();
   const navigate = useNavigate();
+  const goBack = useCallback(() => navigate(-1), [navigate]);
+  useSwipeBack(goBack);
   // ?app — ссылка на мини-приложение (https://wyx.su/u/<бот>?app): открыть его сразу.
   const { search } = useLocation();
   const wantApp = new URLSearchParams(search).has("app");
@@ -101,7 +104,7 @@ const PublicProfile = () => {
 
   return (
     <div className="h-full bg-background text-foreground flex flex-col">
-      <div className="pad-safe-top px-3 py-2 flex items-center gap-2 shrink-0">
+      <div className="sticky top-0 z-30 bg-background/95 backdrop-blur-sm pad-safe-top px-3 py-2 flex items-center gap-2 shrink-0">
         <button type="button" onClick={() => navigate("/chat", { replace: true })} className="w-10 h-10 rounded-md flex items-center justify-center bg-surface-2" aria-label={t("К чатам")}>
           <ArrowLeft className="w-5 h-5" />
         </button>

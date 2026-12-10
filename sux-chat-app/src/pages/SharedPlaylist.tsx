@@ -1,8 +1,9 @@
 import { t as tr, tn } from "@/lib/i18n";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { ArrowLeft, Download, Music2, Pause, Play } from "lucide-react";
+import { useSwipeBack } from "@/hooks/use-swipe-back";
 import PlaylistCover from "@/components/music/PlaylistCover";
 import { SettingsCard, SettingsRow } from "@/components/settings";
 import { api, type Playlist, type PlaylistTrack } from "@/api/client";
@@ -27,6 +28,8 @@ const toQueue = (t: PlaylistTrack): Track => ({
 const SharedPlaylist = () => {
   const { token = "" } = useParams();
   const navigate = useNavigate();
+  const goBack = useCallback(() => navigate(-1), [navigate]);
+  useSwipeBack(goBack);
   const [data, setData] = useState<{ playlist: Playlist; owner: string; tracks: PlaylistTrack[] } | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "missing">("loading");
   const [saving, setSaving] = useState(false);
@@ -55,7 +58,7 @@ const SharedPlaylist = () => {
 
   return (
     <div className="h-screen flex flex-col bg-background">
-      <div className="shrink-0 px-2 py-3 pad-safe-top bg-background border-b border-border min-h-14 flex items-center gap-2">
+      <div className="sticky top-0 z-30 shrink-0 px-2 py-3 pad-safe-top bg-background/95 backdrop-blur-sm border-b border-border min-h-14 flex items-center gap-2">
         <button type="button" onClick={() => navigate("/music")} className="ui-icon-btn p-2" aria-label={tr("К музыке")}>
           <ArrowLeft className="w-5 h-5" />
         </button>

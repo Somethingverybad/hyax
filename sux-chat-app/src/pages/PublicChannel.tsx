@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Capacitor } from "@capacitor/core";
 import { Radio, Share2, ArrowLeft } from "lucide-react";
+import { useSwipeBack } from "@/hooks/use-swipe-back";
 import { toast } from "sonner";
 import Identicon from "@/components/Identicon";
 import { api } from "@/api/client";
@@ -19,6 +20,8 @@ const PublicChannel = () => {
   const { handle = "" } = useParams();
   const [params] = useSearchParams();
   const navigate = useNavigate();
+  const goBack = useCallback(() => navigate(-1), [navigate]);
+  useSwipeBack(goBack);
   const [ch, setCh] = useState<Ch | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "missing" | "error">("loading");
   const [busy, setBusy] = useState(false);
@@ -52,7 +55,7 @@ const PublicChannel = () => {
 
   return (
     <div className="h-full bg-background text-foreground flex flex-col">
-      <div className="pad-safe-top px-3 py-2 flex items-center gap-2 shrink-0">
+      <div className="sticky top-0 z-30 bg-background/95 backdrop-blur-sm pad-safe-top px-3 py-2 flex items-center gap-2 shrink-0">
         <button type="button" onClick={() => navigate("/chat", { replace: true })} className="w-10 h-10 rounded-md flex items-center justify-center bg-surface-2" aria-label={t("К чатам")}>
           <ArrowLeft className="w-5 h-5" />
         </button>
