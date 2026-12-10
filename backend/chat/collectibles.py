@@ -128,6 +128,7 @@ def _clean_design(raw):
         'font': font,
         'show_recipient': bool(raw.get('show_recipient', False)),
         'hide_shade': bool(raw.get('hide_shade', False)),
+        'no_text_shadow': bool(raw.get('no_text_shadow', False)),
         'full_bleed': bool(raw.get('full_bleed', False)),
         'fit_contain': bool(raw.get('fit_contain', False)),
         'holo': holo,

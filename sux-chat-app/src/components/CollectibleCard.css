@@ -82,6 +82,7 @@
 .cc-layer--subtitle{font-weight:600;opacity:.92}
 .cc-layer--serial,.cc-layer--recipient,.cc-layer--badge{font-weight:800;letter-spacing:.08em}
 .cc-layer--badge{letter-spacing:.12em;text-transform:uppercase;opacity:.92}
+.cc-card--noshadow .cc-card__content,.cc-card--noshadow .cc-layer{text-shadow:none}
 @media(max-width:720px){.cc-layout{grid-template-columns:1fr}.cc-preview-column{position:static}.cc-stage{min-height:400px}.cc-editor{order:2}}
 @media(max-width:390px){.cc-pair{grid-template-columns:1fr}.cc-issue-row{flex-direction:column}.cc-issue-row .btn{width:100%}}
 @media(prefers-reduced-motion:reduce){.cc-card,.cc-card__foil,.cc-card__face,.cc-card__rotor{transition:none!important}.cc-card__glint{display:none}}

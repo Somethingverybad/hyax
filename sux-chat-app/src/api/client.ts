@@ -403,6 +403,7 @@ export interface CollectibleDesign {
   font?: "system" | "display" | "rounded" | "serif" | "mono" | "script";
   show_recipient?: boolean;
   hide_shade?: boolean;
+  no_text_shadow?: boolean;
   full_bleed?: boolean;
   fit_contain?: boolean;
   holo?: {

@@ -24,6 +24,7 @@
       font: "system",
       show_recipient: false,
       hide_shade: false,
+      no_text_shadow: false,
       full_bleed: false,
       fit_contain: false,
       holo: { pattern: "none", text: "WYX", color: "#facc15", intensity: 0.7 },
@@ -44,6 +45,7 @@
     if (fontClasses[raw.font]) base.font = raw.font;
     base.show_recipient = !!raw.show_recipient;
     base.hide_shade = !!raw.hide_shade;
+    base.no_text_shadow = !!raw.no_text_shadow;
     base.full_bleed = !!raw.full_bleed;
     base.fit_contain = !!raw.fit_contain;
     if (raw.holo && typeof raw.holo === "object") {
@@ -134,6 +136,7 @@
     $("ccVisSerial").checked = !design.layers.serial.hidden;
     $("ccShowRecipient").checked = !!design.show_recipient;
     $("ccHideShade").checked = !!design.hide_shade;
+    $("ccNoTextShadow").checked = !!design.no_text_shadow;
     $("ccFullBleed").checked = !!design.full_bleed;
     $("ccFitContain").checked = !!design.fit_contain;
   }
@@ -146,6 +149,7 @@
     design.layers.serial.hidden = !$("ccVisSerial").checked;
     design.show_recipient = $("ccShowRecipient").checked;
     design.hide_shade = $("ccHideShade").checked;
+    design.no_text_shadow = $("ccNoTextShadow").checked;
     design.full_bleed = $("ccFullBleed").checked;
     design.fit_contain = $("ccFitContain").checked;
     design.holo = {
@@ -297,7 +301,7 @@
     });
 
     return '<div class="cc-card cc-card--' + effect + ' ' + fontCls +
-      (d.hide_shade ? ' cc-card--noshade' : '') + (d.full_bleed ? ' cc-card--fullbleed' : '') +
+      (d.hide_shade ? ' cc-card--noshade' : '') + (d.no_text_shadow ? ' cc-card--noshadow' : '') + (d.full_bleed ? ' cc-card--fullbleed' : '') +
       (d.fit_contain ? ' cc-card--contain' : '') +
       (flipped ? ' is-flipped' : '') + (dragMode ? ' cc-card--drag' : '') +
       '" style="' + cardStyle + '" role="button" tabindex="0" aria-label="Карточка ' + title + '">' +
@@ -445,7 +449,7 @@
     $("ccFontName").textContent = fontUrl ? "Свой шрифт загружен" : "Перетащите файл шрифта или нажмите";
     var fixed = !!(item && item.issued_count && !item.can_manage_issued);
     ["ccTitle","ccSubtitle","ccDescription","ccBackContent","ccEffect","ccRarity","ccAccent","ccEdition","ccArtwork","ccBackArtwork",
-      "ccFont","ccCustomFont","ccVisBadge","ccVisTitle","ccVisSubtitle","ccVisSerial","ccShowRecipient","ccHideShade","ccFullBleed","ccFitContain",
+      "ccFont","ccCustomFont","ccVisBadge","ccVisTitle","ccVisSubtitle","ccVisSerial","ccShowRecipient","ccHideShade","ccNoTextShadow","ccFullBleed","ccFitContain",
       "ccHoloPattern","ccHoloText","ccHoloColor","ccHoloIntensity","ccAddText","ccSave","ccDelete"].forEach(function (id) {
       $(id).disabled = fixed;
     });
@@ -559,7 +563,7 @@
   function init(helpers) {
     authJson = helpers.authJson; authUpload = helpers.authUpload;
     ["ccTitle","ccSubtitle","ccDescription","ccBackContent","ccNote","ccEffect","ccRarity","ccAccent","ccEdition",
-      "ccFont","ccVisBadge","ccVisTitle","ccVisSubtitle","ccVisSerial","ccShowRecipient","ccHideShade","ccFullBleed","ccFitContain",
+      "ccFont","ccVisBadge","ccVisTitle","ccVisSubtitle","ccVisSerial","ccShowRecipient","ccHideShade","ccNoTextShadow","ccFullBleed","ccFitContain",
       "ccHoloPattern","ccHoloText","ccHoloColor","ccHoloIntensity","ccRecipient"].forEach(function (id) {
       var enableLayers = ["ccVisBadge","ccVisTitle","ccVisSubtitle","ccVisSerial","ccShowRecipient"].indexOf(id) >= 0;
       var onEdit = function () { if (enableLayers) hasLayerDesign = true; renderPreview(); };
