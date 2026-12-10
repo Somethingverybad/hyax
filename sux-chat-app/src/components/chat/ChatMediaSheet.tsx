@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { api, type MediaKind } from "@/api/client";
 import { primeSigned, useMediaUrl } from "@/hooks/use-media-url";
 import ImageViewer from "@/components/ImageViewer";
+import VideoJsPlayer from "@/components/VideoJsPlayer";
 import { playQueue, usePlayer, currentTrack, toggle as togglePlay, type Track } from "@/lib/player";
 import { saveFileToDevice } from "@/lib/saveFile";
 import { cn } from "@/lib/utils";
@@ -302,14 +303,25 @@ const VideoPlayer = ({ m, onClose, onJump }: { m: MediaMsg; onClose: () => void;
         <button type="button" onClick={onClose} className="w-10 h-10 rounded-full bg-black/55 text-white flex items-center justify-center" aria-label={t("Закрыть")}>
           <X className="w-5 h-5" />
         </button>
-        <button type="button" onClick={onJump} className="h-9 px-3 rounded-full bg-black/55 text-white text-small flex items-center gap-1.5">
-          <MessageSquare className="w-4 h-4" />{t("Показать в чате")}
-        </button>
+        <div className="flex items-center gap-2">
+          {src && (
+            <button type="button" onClick={() => void saveFileToDevice(src, m.file_name || "video.mp4")} className="w-10 h-10 rounded-full bg-black/55 text-white flex items-center justify-center" aria-label={t("Скачать")}>
+              <Download className="w-5 h-5" />
+            </button>
+          )}
+          <button type="button" onClick={onJump} className="h-9 px-3 rounded-full bg-black/55 text-white text-small flex items-center gap-1.5">
+            <MessageSquare className="w-4 h-4" />{t("Показать в чате")}
+          </button>
+        </div>
       </div>
       <div className="flex-1 min-h-0 flex items-center justify-center pad-safe-bottom">
         {src && (
-          <video src={src} poster={poster || undefined} controls autoPlay playsInline
-            className={cn("max-w-full max-h-full", m.video_url && m.video_mirror && "-scale-x-100")} />
+          <VideoJsPlayer
+            src={src}
+            poster={poster || undefined}
+            autoPlay
+            className={cn("w-full max-h-full", m.video_url && m.video_mirror && "-scale-x-100")}
+          />
         )}
       </div>
     </div>

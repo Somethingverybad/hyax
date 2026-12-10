@@ -6,6 +6,8 @@ import { cn } from "@/lib/utils";
 import { useMediaUrl } from "@/hooks/use-media-url";
 import { useNearView } from "@/hooks/use-near-view";
 import { markMediaSeen, mediaSeen } from "@/lib/mediaSeen";
+import { saveFileToDevice } from "@/lib/saveFile";
+import VideoJsPlayer from "@/components/VideoJsPlayer";
 import { currentTrack, fmtTime, usePlayer } from "@/lib/player";
 import { fmtNoteTime, inlineNote, noteCurrentTime, openNoteBig, seekNote, startNote, toggleNote, useNoteHost, useVideoNoteSlice } from "@/lib/videoNote";
 import { t as tr } from "@/lib/i18n";
@@ -338,7 +340,7 @@ export const MessageImage = ({ raw, name, dims, preview, localMap, onOpen, onErr
 
 /** Плеер на весь экран — как в Telegram: тап по превью, а не встроенный
  *  плеер в пузыре. Порталом на body: пузырь может быть внутри transform. */
-const VideoViewer = ({ src, poster, onClose }: { src: string; poster?: string | null; onClose: () => void }) => {
+const VideoViewer = ({ src, poster, fileName, onClose }: { src: string; poster?: string | null; fileName?: string; onClose: () => void }) => {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); onClose(); } };
     window.addEventListener("keydown", onKey);
@@ -378,24 +380,32 @@ const VideoViewer = ({ src, poster, onClose }: { src: string; poster?: string | 
       onClick={onClose}
       onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
     >
-      <video
-        src={src}
-        poster={poster || undefined}
-        controls
-        autoPlay
-        playsInline
-        className="w-full max-h-[100dvh] object-contain"
+      <div
+        className="w-full max-h-[100dvh] flex items-center justify-center"
         style={{ transform: `translateY(${drag}px) scale(${1 - Math.min(drag / 1600, 0.15)})`, transition: pan.current?.on ? "none" : "transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1)" }}
         onClick={(e) => e.stopPropagation()}
-      />
+      >
+        <VideoJsPlayer src={src} poster={poster || undefined} autoPlay className="w-full max-h-[100dvh]" />
+      </div>
       <button
         type="button"
-        onClick={onClose}
-        className="absolute left-3 w-10 h-10 rounded-full bg-black/55 text-white flex items-center justify-center active:opacity-70"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => { e.stopPropagation(); onClose(); }}
+        className="absolute left-3 z-20 w-10 h-10 rounded-full bg-black/55 text-white flex items-center justify-center active:opacity-70"
         style={{ top: "calc(var(--sat) + 0.5rem)", opacity: drag ? Math.max(0, 1 - drag / 120) : 1 }}
         aria-label={tr("Закрыть")}
       >
         <X className="w-6 h-6" />
+      </button>
+      <button
+        type="button"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => { e.stopPropagation(); void saveFileToDevice(src, fileName || "video.mp4"); }}
+        className="absolute right-3 z-20 w-10 h-10 rounded-full bg-black/55 text-white flex items-center justify-center active:opacity-70"
+        style={{ top: "calc(var(--sat) + 0.5rem)", opacity: drag ? Math.max(0, 1 - drag / 120) : 1 }}
+        aria-label={tr("Скачать")}
+      >
+        <Download className="w-5 h-5" />
       </button>
     </div>,
     document.body,
