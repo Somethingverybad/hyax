@@ -11,7 +11,7 @@ import { getSetting, setSetting } from "@/lib/settings";
 import { api, type Profile as ApiProfile } from "@/api/client";
 import { hasPremiumProfile } from "@/lib/accounts";
 import { readCache, writeCache } from "@/lib/session-cache";
-import Aura from "@/components/Aura";
+import { Aura } from "@/components/Aura";
 import Identicon from "@/components/Identicon";
 import ChatRowBg, { CHAT_ROW_PRESETS } from "@/components/chat/ChatRowBg";
 import { BUILTIN_THEMES, setInstalledThemes, setTheme, useInstalledThemes, useTheme, setThemeSync, useThemeSync } from "@/lib/theme";
