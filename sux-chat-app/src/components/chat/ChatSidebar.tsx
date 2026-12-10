@@ -12,7 +12,8 @@ import Identicon from "@/components/Identicon";
 import { Aura } from "@/components/Aura";
 import { cn } from "@/lib/utils";
 import { useEscape } from "@/lib/escape";
-import { RefreshCw, Share2, Pin, PinOff, Lock, Lightbulb, Newspaper, EyeOff, PawPrint, Music2, Bell, BellOff, ChevronLeft, ChevronDown } from "lucide-react";
+import { RefreshCw, Share2, Pin, PinOff, Lock, Lightbulb, Newspaper, EyeOff, PawPrint, Music2, Bell, BellOff, ChevronLeft, ChevronDown, Archive, ArchiveRestore, Eraser, FolderPlus } from "lucide-react";
+import { useArchivedChatIds, toggleArchiveChat, useChatFolders, saveChatFolder, deleteChatFolder, toggleChatInFolder } from "@/lib/chatFolders";
 import { ACCOUNT_CHANGED_EVENT, accountKey, openAccountSwitcher, useAccounts } from "@/lib/accounts";
 import { applyMute, isMutedNow, muteLabel, CHAT_MUTED_EVENT, MUTE_SPANS, type ChatMutedDetail, type MuteSpan, type MuteState } from "@/lib/chatMute";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -251,7 +252,12 @@ const ChatSidebar = ({
   // запрос совпал с названием: иначе они стояли над результатами всегда.
   const rowMatches = (title: string) => { const q = listFilter.trim().toLowerCase(); return !q || title.toLowerCase().includes(q); };
   // Фильтр-чипы под поиском: все чаты, только с непрочитанным, только каналы.
-  const [listTab, setListTab] = useState<"all" | "unread" | "channels">("all");
+  const [listTab, setListTab] = useState<"all" | "unread" | "channels" | "archive" | `folder:${string}`>("all");
+  const archivedIds = useArchivedChatIds();
+  const chatFolders = useChatFolders();
+  const [foldersModalOpen, setFoldersModalOpen] = useState(false);
+  const [newFolderName, setNewFolderName] = useState("");
+  const [folderPickChatId, setFolderPickChatId] = useState<string | null>(null);
   // Черновики (lib/drafts): в строке чата вместо последнего сообщения.
   const [drafts, setDrafts] = useState<Record<string, string>>(() => allDrafts());
   // «Печатает…» и прочее — вместо последнего сообщения (lib/chatActivity).
@@ -449,13 +455,24 @@ const ChatSidebar = ({
       if (py) return 1;
       return (y.last_message_at || y.created_at || "").localeCompare(x.last_message_at || x.created_at || "");
     }).filter((chat) => {
-      if (listTab === "unread" && !((chat.unread_count || 0) > 0)) return false;
-      if (listTab === "channels" && chat.kind !== "channel" && chat.kind !== "wall") return false;
+      const isArch = archivedIds.has(chat.id);
+      if (listTab === "archive") {
+        if (!isArch) return false;
+      } else {
+        if (isArch) return false;
+        if (listTab === "unread" && !((chat.unread_count || 0) > 0)) return false;
+        if (listTab === "channels" && chat.kind !== "channel" && chat.kind !== "wall") return false;
+        if (listTab.startsWith("folder:")) {
+          const fid = listTab.slice(7);
+          const folder = chatFolders.find((f) => f.id === fid);
+          if (!folder || !folder.chatIds.includes(chat.id)) return false;
+        }
+      }
       if (!query) return true;
       if ((chat.name || "").toLowerCase().includes(query)) return true;
       return (chatParticipants[chat.id] || []).some((p) => (p.username || "").toLowerCase().includes(query));
     });
-  }, [chats, pinOverride, listTab, listFilter, chatParticipants]);
+  }, [chats, pinOverride, listTab, listFilter, chatParticipants, archivedIds, chatFolders]);
   // Уведомления чата у меня (lib/chatMute): ответ сервера — сразу, до обновления списка.
   const [muteOverride, setMuteOverride] = useState<Record<string, MuteState>>({});
   const muteOf = (c: Chat): MuteState => (c.id in muteOverride ? muteOverride[c.id] : c);
@@ -1105,29 +1122,42 @@ const ChatSidebar = ({
             ? "mint-card mt-[11px] h-[47px] flex items-center gap-2 px-[10px] overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             : cn(desktopMint && "wyx-desktop-filters", "mt-2.5 flex gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden -mx-4 px-4 pb-1")}>
             {([
-              { id: "all", label: t("Все") },
-              { id: "unread", label: t("Непрочитанные"), count: unreadChats },
-              { id: "channels", label: t("Каналы") },
-            ] as const).map((t) => (
+              { id: "all" as const, label: t("Все") },
+              { id: "unread" as const, label: t("Непрочитанные"), count: unreadChats },
+              { id: "channels" as const, label: t("Каналы") },
+              ...chatFolders.map((f) => ({ id: `folder:${f.id}` as const, label: f.name })),
+              ...(archivedIds.size > 0 ? [{ id: "archive" as const, label: t("Архив"), count: archivedIds.size }] : []),
+            ]).map((tab) => (
               <button
-                key={t.id}
+                key={tab.id}
                 type="button"
-                onClick={() => setListTab(t.id)}
-                aria-pressed={listTab === t.id}
+                onClick={() => setListTab(tab.id)}
+                aria-pressed={listTab === tab.id}
                 className={mint
-                  ? `shrink-0 h-[26px] px-[13px] text-[12.7px] inline-flex items-center gap-1.5 ${listTab === t.id ? "mint-lime" : "mint-pill mint-ink"}`
+                  ? `shrink-0 h-[26px] px-[13px] text-[12.7px] inline-flex items-center gap-1.5 ${listTab === tab.id ? "mint-lime" : "mint-pill mint-ink"}`
                   : `ui-chip shrink-0 h-8 px-3 rounded-full text-small font-medium inline-flex items-center gap-1.5 transition-colors ${
-                  listTab === t.id ? "ui-chip-on bg-primary text-primary-foreground" : "bg-surface-1 text-muted-foreground active:bg-surface-3"
+                  listTab === tab.id ? "ui-chip-on bg-primary text-primary-foreground" : "bg-surface-1 text-muted-foreground active:bg-surface-3"
                 }`}
               >
-                {t.label}
-                {"count" in t && t.count > 0 && !mint && (
+                {tab.label}
+                {"count" in tab && tab.count !== undefined && tab.count > 0 && !mint && (
                   <span className="ui-chip-count min-w-[18px] h-[18px] px-1 rounded-full bg-destructive text-destructive-foreground text-[11px] leading-none font-semibold inline-flex items-center justify-center">
-                    {t.count > 99 ? "99+" : t.count}
+                    {tab.count > 99 ? "99+" : tab.count}
                   </span>
                 )}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => setFoldersModalOpen(true)}
+              aria-label={t("Папки чатов")}
+              title={t("Папки чатов")}
+              className={mint
+                ? "shrink-0 h-[26px] px-2.5 text-[12.7px] inline-flex items-center gap-1 mint-pill mint-ink"
+                : "ui-chip shrink-0 h-8 px-2.5 rounded-full text-small font-medium inline-flex items-center gap-1 bg-surface-1 text-muted-foreground active:bg-surface-3"}
+            >
+              <PlusIcon className="w-3.5 h-3.5" />
+            </button>
           </div>
         )}
         {/* Плашка обновления — под фильтрами, где до неё точно дотянуться
@@ -1632,9 +1662,23 @@ const ChatSidebar = ({
         // Закрепить и уведомления — не для Стены и не для «Избранного».
         const canPin = !!c && c.kind !== "wall";
         const canMute = !!c && c.kind !== "wall" && c.kind !== "saved";
+        const canClear = !!c && c.kind !== "wall" && ((!c.is_group && c.kind !== "channel") || owner);
+        const isArch = archivedIds.has(chatMenu.chatId);
         const item = "w-full px-4 py-2.5 text-left text-sm hover:bg-secondary active:bg-secondary flex items-center gap-2";
-        const rows = muteMenu ? MUTE_SPANS.length + 1 : 1 + (canPin ? 1 : 0) + (canMute ? 1 : 0);
+        const rows = muteMenu ? MUTE_SPANS.length + 1 : 3 + (canPin ? 1 : 0) + (canMute ? 1 : 0) + (canClear ? 1 : 0);
         const deleteLabel = c?.kind === "channel" && !owner ? t("Отписаться") : c?.is_group && !owner ? t("Выйти из группы") : t("Удалить чат");
+        const doClearChat = async (id: string, title: string) => {
+          setChatMenu(null);
+          if (!(await confirmDialog(t("Очистить всю историю сообщений в «{title}»?", { title }), { ok: t("Очистить"), danger: true }))) return;
+          try {
+            await api.clearChat(id);
+            setChats((prev) => prev.map((x) => (x.id === id ? { ...x, last_message: undefined, unread_count: 0 } : x)));
+            window.dispatchEvent(new CustomEvent("hyax:chat-cleared", { detail: { chatId: id } }));
+            toast.success(t("История очищена"));
+          } catch (e) {
+            toast.error((e as Error).message || t("Не удалось очистить"));
+          }
+        };
         // Телефон: как меню сообщения — список размыт, строка и меню над ним.
         if (chatMenu.anchor) {
           return (
@@ -1648,9 +1692,12 @@ const ChatSidebar = ({
               onOpen={() => { const m = chatMenu; setChatMenu(null); handleSelectChat(m.chatId, m.title, c?.kind); }}
               items={[
                 ...(canPin && c ? [{ label: pinnedAt(c) ? t("Открепить") : t("Закрепить"), icon: pinnedAt(c) ? <PinOff className="w-5 h-5" /> : <Pin className="w-5 h-5" />, onClick: () => { setChatMenu(null); void togglePin(c); } }] : []),
+                { label: isArch ? t("Из архива") : t("В архив"), icon: isArch ? <ArchiveRestore className="w-5 h-5" /> : <Archive className="w-5 h-5" />, onClick: () => { const added = toggleArchiveChat(chatMenu.chatId); setChatMenu(null); toast.success(added ? t("Чат перенесён в архив") : t("Чат возвращён из архива")); } },
+                { label: t("В папку…"), icon: <FolderPlus className="w-5 h-5" />, onClick: () => { const id = chatMenu.chatId; setChatMenu(null); setFolderPickChatId(id); } },
                 ...(canMute ? [muted
                   ? { label: t("Включить уведомления"), hint: c ? muteLabel(muteOf(c)) : undefined, icon: <Bell className="w-5 h-5" />, onClick: () => void setMute(chatMenu.chatId, "off") }
                   : { label: t("Выключить уведомления"), icon: <BellOff className="w-5 h-5" />, sub: MUTE_SPANS.map(({ span, label }) => ({ label: t(label), onClick: () => void setMute(chatMenu.chatId, span) })) }] : []),
+                ...(canClear ? [{ label: t("Очистить историю"), icon: <Eraser className="w-5 h-5" />, danger: true, onClick: () => void doClearChat(chatMenu.chatId, chatMenu.title) }] : []),
                 { label: deleteLabel, icon: <Trash2 className="w-5 h-5" />, danger: true, onClick: () => deleteChat(chatMenu.chatId, chatMenu.title) },
               ]}
             />
@@ -1704,6 +1751,30 @@ const ChatSidebar = ({
                   )}
                   <button
                     type="button"
+                    onClick={() => { const added = toggleArchiveChat(chatMenu.chatId); setChatMenu(null); toast.success(added ? t("Чат перенесён в архив") : t("Чат возвращён из архива")); }}
+                    className={item}
+                  >
+                    {isArch ? <ArchiveRestore className="w-4 h-4" /> : <Archive className="w-4 h-4" />}
+                    {isArch ? t("Из архива") : t("В архив")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { const id = chatMenu.chatId; setChatMenu(null); setFolderPickChatId(id); }}
+                    className={item}
+                  >
+                    <FolderPlus className="w-4 h-4" />{t("В папку…")}
+                  </button>
+                  {canClear && (
+                    <button
+                      type="button"
+                      onClick={() => void doClearChat(chatMenu.chatId, chatMenu.title)}
+                      className={`${item} text-destructive`}
+                    >
+                      <Eraser className="w-4 h-4" />{t("Очистить историю")}
+                    </button>
+                  )}
+                  <button
+                    type="button"
                     onClick={() => deleteChat(chatMenu.chatId, chatMenu.title)}
                     className={`${item} text-destructive`}
                   >
@@ -1715,6 +1786,83 @@ const ChatSidebar = ({
           document.body,
         );
       })()}
+      {folderPickChatId && createPortal(
+        <div className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => setFolderPickChatId(null)}>
+          <div className="w-full sm:max-w-sm rounded-t-[24px] sm:rounded-[24px] bg-surface-4 p-4 pb-[calc(var(--sab,0px)+16px)] sm:pb-4 space-y-3" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <span className="text-h2">{t("Добавить в папку")}</span>
+              <button type="button" onClick={() => setFolderPickChatId(null)} className="w-8 h-8 rounded-full grid place-items-center text-subtle"><XIcon className="w-4 h-4" /></button>
+            </div>
+            {chatFolders.length === 0 ? (
+              <p className="text-small text-subtle">{t("Папок пока нет. Создайте первую папку ниже.")}</p>
+            ) : (
+              <div className="space-y-1.5 max-h-60 overflow-y-auto">
+                {chatFolders.map((f) => {
+                  const has = f.chatIds.includes(folderPickChatId);
+                  return (
+                    <label key={f.id} className="flex items-center gap-3 px-3 py-2 rounded-lg bg-surface-2 cursor-pointer">
+                      <input type="checkbox" className="w-4 h-4 accent-primary" checked={has} onChange={() => toggleChatInFolder(f.id, folderPickChatId)} />
+                      <span className="text-body flex-1 truncate">{f.name}</span>
+                      <span className="text-caption text-subtle">{f.chatIds.length}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+            <button type="button" onClick={() => { setFolderPickChatId(null); setFoldersModalOpen(true); }} className="w-full h-10 rounded-md bg-primary text-primary-foreground text-small font-medium">
+              {t("Управление папками")}
+            </button>
+          </div>
+        </div>,
+        document.body,
+      )}
+      {foldersModalOpen && createPortal(
+        <div className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => setFoldersModalOpen(false)}>
+          <div className="w-full sm:max-w-md max-h-[82dvh] overflow-y-auto rounded-t-[24px] sm:rounded-[24px] bg-surface-4 p-4 pb-[calc(var(--sab,0px)+16px)] sm:pb-4 space-y-3" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <span className="text-h2">{t("Папки чатов")}</span>
+              <button type="button" onClick={() => setFoldersModalOpen(false)} className="w-8 h-8 rounded-full grid place-items-center text-subtle"><XIcon className="w-4 h-4" /></button>
+            </div>
+            <div className="flex gap-2">
+              <input
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                maxLength={24}
+                placeholder={t("Название папки (например, Работа)")}
+                className="flex-1 min-w-0 h-10 px-3 rounded-md bg-surface-2 outline-none text-body"
+              />
+              <button
+                type="button"
+                disabled={!newFolderName.trim()}
+                onClick={() => {
+                  const id = `f_${Date.now()}`;
+                  saveChatFolder({ id, name: newFolderName.trim(), chatIds: [] });
+                  setNewFolderName("");
+                  setListTab(`folder:${id}`);
+                }}
+                className="h-10 px-3 rounded-md bg-primary text-primary-foreground text-small font-medium disabled:opacity-50"
+              >
+                {t("Создать")}
+              </button>
+            </div>
+            {chatFolders.length > 0 && (
+              <div className="space-y-2">
+                {chatFolders.map((f) => (
+                  <div key={f.id} className="flex items-center gap-2 px-3 py-2 rounded-lg bg-surface-2">
+                    <button type="button" onClick={() => { setListTab(`folder:${f.id}`); setFoldersModalOpen(false); }} className="flex-1 text-left text-body font-medium truncate">
+                      {f.name} <span className="text-caption text-subtle">({f.chatIds.length})</span>
+                    </button>
+                    <button type="button" onClick={() => { deleteChatFolder(f.id); if (listTab === `folder:${f.id}`) setListTab("all"); }} className="p-1.5 text-destructive" aria-label={t("Удалить")}>
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>,
+        document.body,
+      )}
     </div>
   );
 };

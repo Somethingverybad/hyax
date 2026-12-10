@@ -11,6 +11,7 @@ import { getSetting, setSetting } from "@/lib/settings";
 import { api, type Profile as ApiProfile } from "@/api/client";
 import { hasPremiumProfile } from "@/lib/accounts";
 import { readCache, writeCache } from "@/lib/session-cache";
+import Aura from "@/components/Aura";
 import Identicon from "@/components/Identicon";
 import ChatRowBg, { CHAT_ROW_PRESETS } from "@/components/chat/ChatRowBg";
 import { BUILTIN_THEMES, setInstalledThemes, setTheme, useInstalledThemes, useTheme, setThemeSync, useThemeSync } from "@/lib/theme";
@@ -526,7 +527,9 @@ const ChatRowBgCard = () => {
         <div className="px-4 py-3.5 space-y-3">
           <div className="relative overflow-hidden rounded-xl border border-border bg-surface-2 px-3 py-2.5 flex items-center gap-3">
             {bg && <ChatRowBg value={bg} roundedClass="rounded-xl" />}
-            <Identicon id={me?.id || "preview"} avatarUrl={me?.avatar_url} className="relative z-10 w-10 h-10 shrink-0" />
+            <Aura active={Boolean(me?.aura_color)} owner={me} size={40} className="relative z-10 shrink-0">
+              <Identicon id={me?.id || "preview"} avatarUrl={me?.avatar_url} className="w-10 h-10" />
+            </Aura>
             <div className="relative z-10 min-w-0 flex-1">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-medium text-foreground truncate">{me?.username || "WYX"}</span>

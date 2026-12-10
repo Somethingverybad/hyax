@@ -727,6 +727,14 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     return () => setOpenChat(null);
   }, [chatId, active]);
   useEffect(() => {
+    const onCleared = (e: Event) => {
+      const detail = (e as CustomEvent<{ chatId?: string }>).detail;
+      if (detail?.chatId === chatId) setMessages([]);
+    };
+    window.addEventListener("hyax:chat-cleared", onCleared);
+    return () => window.removeEventListener("hyax:chat-cleared", onCleared);
+  }, [chatId]);
+  useEffect(() => {
     let last = currentTrack()?.id;
     return subscribePlayer(() => {
       const t = currentTrack();

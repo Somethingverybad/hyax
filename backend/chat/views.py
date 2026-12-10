@@ -440,6 +440,24 @@ class ChatViewSet(viewsets.ModelViewSet):
         _user_event(ids, {"type": "chat_removed", "chat_id": cid, "reason": "deleted", "by": str(getattr(me, "id", ""))})
         return resp
 
+    @action(detail=True, methods=['post'], url_path='clear')
+    def clear_history(self, request, pk=None):
+        """Очистить историю сообщений в чате без удаления самого диалога."""
+        chat = self.get_object()
+        me = getattr(request.user, 'profile', None)
+        if not me or not chat.participants.filter(id=me.id).exists():
+            return Response({"error": "Нет доступа"}, status=403)
+        if chat.kind == "channel":
+            cp = ChatParticipant.objects.filter(chat=chat, user=me).first()
+            if not cp or cp.role != "owner":
+                return Response({"error": "Только владелец канала может очистить историю"}, status=403)
+        elif chat.is_group and chat.creator_id != me.id:
+            return Response({"error": "Только создатель группы может очистить историю"}, status=403)
+        chat.messages.all().delete()
+        chat.updated_at = timezone.now()
+        chat.save(update_fields=["updated_at"])
+        return Response({"cleared": True})
+
     @action(detail=True, methods=['post'])
     def leave(self, request, pk=None):
         """Выйти из чата"""

@@ -1,9 +1,6 @@
 import { useEffect } from "react";
-import { createPlayer, videoFeatures } from "@videojs/react";
-import { VideoSkin, Video } from "@videojs/react/video";
+import { VideoPlayer, VideoSkin, Video } from "@videojs/react/video";
 import skinCss from "@videojs/react/video/skin.css?raw";
-
-const Player = createPlayer({ features: videoFeatures });
 
 export default function VideoJsPlayer({
   src,
@@ -27,10 +24,10 @@ export default function VideoJsPlayer({
   }, []);
 
   return (
-    <Player.Provider>
+    <VideoPlayer>
       <VideoSkin className={className}>
         <Video src={src} poster={poster} autoPlay={autoPlay} playsInline={playsInline} />
       </VideoSkin>
-    </Player.Provider>
+    </VideoPlayer>
   );
 }

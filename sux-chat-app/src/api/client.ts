@@ -2731,6 +2731,14 @@ export const api = {
     if (!res.ok) throw new LError("Failed to delete chat");
   },
 
+  clearChat: async (chatId: string): Promise<void> => {
+    const res = await fetchWithAuth(`${API_URL}/chats/${chatId}/clear/`, {
+      method: "POST",
+      headers: authHeaders(),
+    });
+    if (!res.ok) throw new LError("Failed to clear chat");
+  },
+
   /** Удалить человека из группы (только владелец). */
   /** Назначить админа группы или поменять его права (lib/groupRights). */
   setGroupAdmin: async (chatId: string, userId: string, rights: string[]): Promise<{ group_role: string; group_rights: string[] }> => {
