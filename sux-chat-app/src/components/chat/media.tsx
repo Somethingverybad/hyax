@@ -381,11 +381,11 @@ const VideoViewer = ({ src, poster, fileName, onClose }: { src: string; poster?:
       onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
     >
       <div
-        className="w-full max-h-[100dvh] flex items-center justify-center"
+        className="w-full h-full flex items-center justify-center"
         style={{ transform: `translateY(${drag}px) scale(${1 - Math.min(drag / 1600, 0.15)})`, transition: pan.current?.on ? "none" : "transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1)" }}
         onClick={(e) => e.stopPropagation()}
       >
-        <VideoJsPlayer src={src} poster={poster || undefined} autoPlay className="w-full max-h-[100dvh]" />
+        <VideoJsPlayer src={src} poster={poster || undefined} autoPlay className="w-full h-full" />
       </div>
       <button
         type="button"

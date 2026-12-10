@@ -320,7 +320,7 @@ const VideoPlayer = ({ m, onClose, onJump }: { m: MediaMsg; onClose: () => void;
             src={src}
             poster={poster || undefined}
             autoPlay
-            className={cn("w-full max-h-full", m.video_url && m.video_mirror && "-scale-x-100")}
+            className={cn("w-full h-full", m.video_url && m.video_mirror && "-scale-x-100")}
           />
         )}
       </div>

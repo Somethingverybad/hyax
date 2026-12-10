@@ -19,7 +19,9 @@ export default function VideoJsPlayer({
     if (typeof document === "undefined" || document.querySelector("style[data-vjs-skin]")) return;
     const style = document.createElement("style");
     style.setAttribute("data-vjs-skin", "");
-    style.textContent = skinCss;
+    style.textContent =
+      skinCss +
+      "\n.media-skin video { max-height: 100%; object-fit: var(--media-object-fit, contain); }\n";
     document.head.appendChild(style);
   }, []);
 
