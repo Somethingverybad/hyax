@@ -258,6 +258,20 @@ const ChatSidebar = ({
   const [foldersModalOpen, setFoldersModalOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
   const [folderPickChatId, setFolderPickChatId] = useState<string | null>(null);
+  const [archivingIds, setArchivingIds] = useState<Set<string>>(() => new Set());
+  const animateArchiveToggle = (chatId: string) => {
+    setChatMenu(null);
+    setArchivingIds((prev) => new Set(prev).add(chatId));
+    window.setTimeout(() => {
+      const added = toggleArchiveChat(chatId);
+      setArchivingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(chatId);
+        return next;
+      });
+      toast.success(added ? t("Чат перенесён в архив") : t("Чат возвращён из архива"));
+    }, 280);
+  };
   // Черновики (lib/drafts): в строке чата вместо последнего сообщения.
   const [drafts, setDrafts] = useState<Record<string, string>>(() => allDrafts());
   // «Печатает…» и прочее — вместо последнего сообщения (lib/chatActivity).
@@ -1299,6 +1313,7 @@ const ChatSidebar = ({
               const participants = cachedPeople.length ? cachedPeople : (chat.participants || []);
               const isLoading = isLoadingParticipants(chat.id);
               const isDeleting = isDeletingChat(chat.id);
+              const isArchiving = archivingIds.has(chat.id);
               const otherParticipants = participants.filter(p => p.id !== currentUser?.id);
               const displayParticipants = otherParticipants.length > 0 ? otherParticipants : participants;
               
@@ -1324,6 +1339,21 @@ const ChatSidebar = ({
               return (
                 <div
                   key={chat.id}
+                  style={{
+                    display: "grid",
+                    gridTemplateRows: isArchiving ? "0fr" : "1fr",
+                    transition: "grid-template-rows 280ms cubic-bezier(0.32, 0.72, 0, 1)",
+                  }}
+                >
+                  <div
+                    className="overflow-hidden"
+                    style={{
+                      transform: isArchiving ? "scale(0.84)" : "scale(1)",
+                      opacity: isArchiving ? 0 : 1,
+                      transition: "transform 220ms cubic-bezier(0.4, 0, 0.2, 1), opacity 200ms ease-out",
+                    }}
+                  >
+                <div
                   className={`chat-row relative ${mint && swipedChatId !== chat.id && pinSwipedId !== chat.id ? "overflow-visible" : "overflow-hidden"}${swipedChatId === chat.id ? " row-swiped" : ""}${pinSwipedId === chat.id ? " row-pin-swiped" : ""}`}
                 >
                   {/* Разделитель с полями 16 px; после последней строки и на десктопе его нет. */}
@@ -1567,6 +1597,8 @@ const ChatSidebar = ({
                   )}
                   </div>
                 </div>
+                  </div>
+                </div>
               );
             })}</div>
           ) : (
@@ -1692,7 +1724,7 @@ const ChatSidebar = ({
               onOpen={() => { const m = chatMenu; setChatMenu(null); handleSelectChat(m.chatId, m.title, c?.kind); }}
               items={[
                 ...(canPin && c ? [{ label: pinnedAt(c) ? t("Открепить") : t("Закрепить"), icon: pinnedAt(c) ? <PinOff className="w-5 h-5" /> : <Pin className="w-5 h-5" />, onClick: () => { setChatMenu(null); void togglePin(c); } }] : []),
-                { label: isArch ? t("Из архива") : t("В архив"), icon: isArch ? <ArchiveRestore className="w-5 h-5" /> : <Archive className="w-5 h-5" />, onClick: () => { const added = toggleArchiveChat(chatMenu.chatId); setChatMenu(null); toast.success(added ? t("Чат перенесён в архив") : t("Чат возвращён из архива")); } },
+                { label: isArch ? t("Из архива") : t("В архив"), icon: isArch ? <ArchiveRestore className="w-5 h-5" /> : <Archive className="w-5 h-5" />, onClick: () => animateArchiveToggle(chatMenu.chatId) },
                 { label: t("В папку…"), icon: <FolderPlus className="w-5 h-5" />, onClick: () => { const id = chatMenu.chatId; setChatMenu(null); setFolderPickChatId(id); } },
                 ...(canMute ? [muted
                   ? { label: t("Включить уведомления"), hint: c ? muteLabel(muteOf(c)) : undefined, icon: <Bell className="w-5 h-5" />, onClick: () => void setMute(chatMenu.chatId, "off") }
@@ -1751,7 +1783,7 @@ const ChatSidebar = ({
                   )}
                   <button
                     type="button"
-                    onClick={() => { const added = toggleArchiveChat(chatMenu.chatId); setChatMenu(null); toast.success(added ? t("Чат перенесён в архив") : t("Чат возвращён из архива")); }}
+                    onClick={() => animateArchiveToggle(chatMenu.chatId)}
                     className={item}
                   >
                     {isArch ? <ArchiveRestore className="w-4 h-4" /> : <Archive className="w-4 h-4" />}
