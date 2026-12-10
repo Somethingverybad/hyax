@@ -1,6 +1,7 @@
+import { useEffect } from "react";
 import { createPlayer, videoFeatures } from "@videojs/react";
 import { VideoSkin, Video } from "@videojs/react/video";
-import "@videojs/react/video/skin.css";
+import skinCss from "@videojs/react/video/skin.css?raw";
 
 const Player = createPlayer({ features: videoFeatures });
 
@@ -17,6 +18,14 @@ export default function VideoJsPlayer({
   playsInline?: boolean;
   className?: string;
 }) {
+  useEffect(() => {
+    if (typeof document === "undefined" || document.querySelector("style[data-vjs-skin]")) return;
+    const style = document.createElement("style");
+    style.setAttribute("data-vjs-skin", "");
+    style.textContent = skinCss;
+    document.head.appendChild(style);
+  }, []);
+
   return (
     <Player.Provider>
       <VideoSkin className={className}>
