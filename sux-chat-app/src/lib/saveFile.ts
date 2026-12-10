@@ -1,5 +1,7 @@
 import { Capacitor } from "@capacitor/core";
 import { toast } from "sonner";
+import { api } from "@/api/client";
+import { markerForSignedUrl } from "@/hooks/use-media-url";
 import { applog, safePath } from "./applog";
 import { t } from "./i18n";
 
@@ -31,6 +33,12 @@ async function blobUrlToBase64(url: string): Promise<string> {
 
 export async function saveFileToDevice(url: string, fileName: string): Promise<void> {
   const isLocalUrl = url.startsWith("blob:") || url.startsWith("data:");
+  if (!isLocalUrl) {
+    const marker = markerForSignedUrl(url);
+    if (marker) {
+      url = await api.signMedia(marker).catch(() => url);
+    }
+  }
   const click = (href: string) => {
     const link = document.createElement("a");
     link.href = href;
@@ -44,8 +52,12 @@ export async function saveFileToDevice(url: string, fileName: string): Promise<v
     try {
       const r = await w.electronAPI.saveFile(url, fileName);
       if (r.success) toast.success(t("Файл сохранён"));
-      else if (!r.canceled) toast.error(t("Не удалось сохранить: {error}", { error: r.error || t("неизвестная ошибка") }));
-    } catch {
+      else if (!r.canceled) {
+        applog.warn(`file save electron failed: ${r.error || "unknown"} ${safePath(url)}`);
+        toast.error(t("Не удалось сохранить: {error}", { error: r.error || t("неизвестная ошибка") }));
+      }
+    } catch (e) {
+      applog.warn(`file save electron error: ${String((e as { message?: string })?.message || e)} ${safePath(url)}`);
       toast.error(t("Не удалось сохранить файл"));
     }
     return;

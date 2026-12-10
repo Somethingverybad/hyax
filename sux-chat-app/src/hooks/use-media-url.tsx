@@ -54,6 +54,15 @@ export function cachedMediaUrl(fileUrl?: string | null): string {
   return c && c.exp > Date.now() ? c.url : "";
 }
 
+/** Найти исходный s3://-маркер по подписанной ссылке (чтобы переподписать перед скачиванием). */
+export function markerForSignedUrl(url: string): string | null {
+  if (url.startsWith("s3://")) return url;
+  for (const [k, v] of cache.entries()) {
+    if (v.url === url) return k;
+  }
+  return null;
+}
+
 /** Ссылка для показа: из кэша или подписью — одной на маркер, даже если
  *  просят сразу пузырь и просмотр. */
 export function resolveMediaUrl(fileUrl: string): Promise<string> {
