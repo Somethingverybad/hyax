@@ -7233,6 +7233,7 @@ PZD_VIBE_RATE = 100
 
 def sync_vibe_pzd(profile):
     """Автоматически начисляет +1 PZD за каждые 100 вайба без уменьшения вайба."""
+    from django.db import transaction
     from .models import PzdTransaction
 
     with transaction.atomic():
