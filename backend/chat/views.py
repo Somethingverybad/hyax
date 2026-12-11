@@ -7248,7 +7248,7 @@ def sync_vibe_pzd(profile):
                 user=locked,
                 amount=delta,
                 kind="vibe_milestone",
-                description=f"Награда за {milestones * PZD_VIBE_RATE} вайба",
+                meta={"vibe": milestones * PZD_VIBE_RATE},
             )
             profile.pzd_balance = locked.pzd_balance
             profile.pzd_vibe_claimed = locked.pzd_vibe_claimed
