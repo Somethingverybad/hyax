@@ -1971,3 +1971,18 @@ class PromoStoryView(models.Model):
     class Meta:
         ordering = ("-viewed_at",)
         constraints = [models.UniqueConstraint(fields=("slug", "viewer"), name="unique_promo_story_view")]
+
+
+class UserEvent(models.Model):
+    """Скрытый канал системных событий пользователя (подарки, уведомления и т.д.) с синхронизацией прочтения между устройствами."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="system_events", db_index=True)
+    kind = models.CharField(max_length=40, db_index=True)
+    payload = models.JSONField(default=dict, blank=True)
+    seen_devices = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    acked_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    acked_device = models.CharField(max_length=120, blank=True, default="")
+
+    class Meta:
+        ordering = ("created_at",)

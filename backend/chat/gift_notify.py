@@ -76,24 +76,11 @@ def notify_card_gift(profile: Profile, title: str, serial: int = 0, note: str = 
     )
 
 
-def notify_premium_gift(profile: Profile, from_username: str = "WYX", period: str = "1 месяц") -> None:
-    """Отправить пуш, WebSocket-событие и сохранить в кэш на 24ч о подаренной подписке WYX Premium."""
-    import uuid
-    from django.core.cache import cache
+def emit_user_event(profile: Profile, kind: str, payload: dict):
+    """Создать системное событие UserEvent и отправить его по WebSocket на все активные устройства."""
+    from .models import UserEvent
 
-    gift_id = str(uuid.uuid4())
-    payload = {"id": gift_id, "from_username": from_username, "period": period}
-    try:
-        cache.set(f"premium_gift:{profile.id}", payload, 60 * 60 * 24)
-    except Exception:
-        logger.exception("premium gift cache failed for user=%s", getattr(profile, "username", None))
-
-    _send_gift_push(
-        profile,
-        title="👑 Подарок WYX Premium",
-        body=f"Вам подарили WYX Premium ({period}) от @{from_username}",
-        extra={"kind": "gift", "gift_kind": "premium", "id": gift_id, "from_username": from_username, "period": period},
-    )
+    ev = UserEvent.objects.create(user=profile, kind=kind, payload=payload or {})
     try:
         from asgiref.sync import async_to_sync
         from channels.layers import get_channel_layer
@@ -104,8 +91,29 @@ def notify_premium_gift(profile: Profile, from_username: str = "WYX", period: st
                 f"user_{profile.id}",
                 {
                     "type": "notification",
-                    "data": {"type": "premium_gift", **payload},
+                    "data": {
+                        "type": "user_event",
+                        "event": {
+                            "id": str(ev.id),
+                            "kind": ev.kind,
+                            "payload": ev.payload,
+                            "created_at": ev.created_at.isoformat(),
+                        },
+                    },
                 },
             )
     except Exception:
-        logger.exception("premium gift ws failed for user=%s", getattr(profile, "username", None))
+        logger.exception("user_event ws failed for user=%s kind=%s", getattr(profile, "username", None), kind)
+    return ev
+
+
+def notify_premium_gift(profile: Profile, from_username: str = "WYX", period: str = "1 месяц") -> None:
+    """Отправить системное событие UserEvent и пуш о подаренной подписке WYX Premium."""
+    payload = {"from_username": from_username, "period": period}
+    ev = emit_user_event(profile, "premium_gift", payload)
+    _send_gift_push(
+        profile,
+        title="👑 Подарок WYX Premium",
+        body=f"Вам подарили WYX Premium ({period}) от @{from_username}",
+        extra={"kind": "gift", "gift_kind": "premium", "id": str(ev.id), "from_username": from_username, "period": period},
+    )

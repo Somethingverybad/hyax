@@ -2497,10 +2497,6 @@ def get_current_user_profile(request):
         profile = request.user.profile
         serializer = OwnProfileSerializer(profile)
         data = serializer.data
-        from django.core.cache import cache
-        pending_gift = cache.get(f"premium_gift:{profile.id}")
-        if pending_gift:
-            data["pending_premium_gift"] = pending_gift
         logger.warning(f"✅ [get_current_user_profile] Отправка профиля: id={data.get('id')}, username={data.get('username')}")
         return Response(data)
     except Profile.DoesNotExist:
@@ -3894,6 +3890,79 @@ class ChatRowBgView(APIView):
         profile.chat_row_bg = ""
         profile.save(update_fields=["chat_row_bg"])
         return Response({"chat_row_bg": ""})
+
+
+def _device_label(request) -> str:
+    dev = (request.META.get("HTTP_X_DEVICE_ID") or "").strip()
+    if dev:
+        return dev[:120]
+    ua = (request.META.get("HTTP_USER_AGENT") or "").strip()
+    return ua[:80] if ua else "unknown"
+
+
+class PendingUserEventsView(APIView):
+    """GET /api/events/pending/ — непрочитанные скрытые события пользователя."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        from .models import UserEvent
+
+        try:
+            profile = request.user.profile
+        except Profile.DoesNotExist:
+            return Response({"events": []})
+        dev = _device_label(request)
+        events = list(UserEvent.objects.filter(user=profile, acked_at__isnull=True).order_by("created_at")[:50])
+        out = []
+        for ev in events:
+            devices = list(ev.seen_devices or [])
+            if dev and dev not in devices:
+                devices.append(dev)
+                ev.seen_devices = devices[-20:]
+                ev.save(update_fields=["seen_devices"])
+            out.append({
+                "id": str(ev.id),
+                "kind": ev.kind,
+                "payload": ev.payload,
+                "created_at": ev.created_at.isoformat(),
+            })
+        return Response({"events": out})
+
+
+class AckUserEventView(APIView):
+    """POST /api/events/<id>/ack/ — подтвердить просмотр события и закрыть анимацию на всех устройствах."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, event_id):
+        from .models import UserEvent
+
+        try:
+            profile = request.user.profile
+        except Profile.DoesNotExist:
+            return Response({"error": "Profile not found"}, status=400)
+        ev = UserEvent.objects.filter(id=event_id, user=profile).first()
+        if not ev:
+            return Response({"ok": True})
+        if not ev.acked_at:
+            ev.acked_at = timezone.now()
+            ev.acked_device = _device_label(request)
+            ev.save(update_fields=["acked_at", "acked_device"])
+        try:
+            from asgiref.sync import async_to_sync
+            from channels.layers import get_channel_layer
+
+            layer = get_channel_layer()
+            if layer:
+                async_to_sync(layer.group_send)(
+                    f"user_{profile.id}",
+                    {
+                        "type": "notification",
+                        "data": {"type": "user_event_ack", "event_id": str(ev.id), "kind": ev.kind},
+                    },
+                )
+        except Exception:
+            logger.exception("user_event_ack ws failed for user=%s event=%s", profile.id, ev.id)
+        return Response({"ok": True})
 
 
 class MediaSignView(APIView):

@@ -3,44 +3,27 @@ import { api } from "@/api/client";
 import { onUserMessage } from "@/lib/userSocket";
 import PremiumGiftOverlay from "./PremiumGiftOverlay";
 
-const SEEN_KEY = "wyx_seen_premium_gift_ids";
-
-function readSeenIds(): string[] {
-  try {
-    const raw = localStorage.getItem(SEEN_KEY);
-    const arr = raw ? (JSON.parse(raw) as unknown) : [];
-    return Array.isArray(arr) ? arr.map(String) : [];
-  } catch {
-    return [];
-  }
-}
-
-function markSeen(id?: string | null): boolean {
-  if (!id) return true;
-  const list = readSeenIds();
-  if (list.includes(id)) return false;
-  try {
-    localStorage.setItem(SEEN_KEY, JSON.stringify([...list, id].slice(-20)));
-  } catch { /* ignore */ }
-  return true;
-}
-
 export default function PremiumGiftHost() {
-  const [gift, setGift] = useState<{ fromUsername: string; period: string } | null>(null);
+  const [gift, setGift] = useState<{ id?: string; fromUsername: string; period: string } | null>(null);
 
   useEffect(() => {
-    const show = (from?: unknown, period?: unknown, id?: string | null) => {
-      if (id && !markSeen(id)) return;
-      setGift({
-        fromUsername: String(from || "WYX"),
-        period: String(period || "1 месяц"),
+    const show = (from?: unknown, period?: unknown, id?: string) => {
+      setGift((cur) => {
+        if (cur?.id && id && cur.id === id) return cur;
+        return {
+          id,
+          fromUsername: String(from || "WYX"),
+          period: String(period || "1 месяц"),
+        };
       });
     };
 
     const checkPending = () => {
-      api.getCurrentUser().then((p) => {
-        const pending = (p as { pending_premium_gift?: { id?: string; from_username?: string; period?: string } } | null)?.pending_premium_gift;
-        if (pending?.id) show(pending.from_username, pending.period, pending.id);
+      api.getPendingEvents().then(({ events }) => {
+        const ev = (events || []).find((e) => e.kind === "premium_gift");
+        if (ev) {
+          show(ev.payload?.from_username, ev.payload?.period, ev.id);
+        }
       }).catch(() => {});
     };
 
@@ -53,13 +36,23 @@ export default function PremiumGiftHost() {
 
     const offWs = onUserMessage((msg) => {
       const payload = (msg?.data && typeof msg.data === "object" ? msg.data : msg) as Record<string, unknown> | undefined;
-      if (!payload || payload.type !== "premium_gift") return;
-      show(payload.from_username, payload.period, payload.id ? String(payload.id) : null);
+      if (!payload) return;
+      if (payload.type === "user_event") {
+        const ev = payload.event as { id?: string; kind?: string; payload?: Record<string, unknown> } | undefined;
+        if (ev?.kind === "premium_gift") {
+          show(ev.payload?.from_username, ev.payload?.period, ev.id);
+        }
+      } else if (payload.type === "user_event_ack") {
+        const ackId = payload.event_id ? String(payload.event_id) : "";
+        setGift((cur) => (cur && (!ackId || cur.id === ackId) ? null : cur));
+      } else if (payload.type === "premium_gift") {
+        show(payload.from_username, payload.period, payload.id ? String(payload.id) : undefined);
+      }
     });
 
     const onCustom = (e: Event) => {
       const detail = (e as CustomEvent<{ id?: string; from_username?: string; period?: string }>).detail;
-      show(detail?.from_username, detail?.period, detail?.id || null);
+      show(detail?.from_username, detail?.period, detail?.id);
     };
     window.addEventListener("hyax:premium-gift", onCustom);
 
@@ -75,7 +68,11 @@ export default function PremiumGiftHost() {
     <PremiumGiftOverlay
       fromUsername={gift.fromUsername}
       period={gift.period}
-      onClose={() => setGift(null)}
+      onClose={() => {
+        const id = gift.id;
+        setGift(null);
+        if (id) void api.ackEvent(id);
+      }}
     />
   );
 }

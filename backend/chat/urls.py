@@ -241,6 +241,9 @@ urlpatterns = [
     path('premium/checkout/', PremiumCheckoutView.as_view(), name='premium-checkout'),
     path('premium/order/<uuid:pk>/', PremiumOrderStatusView.as_view(), name='premium-order-status'),
     path('premium/lava/webhook/', LavaWebhookView.as_view(), name='premium-lava-webhook'),
+    # Скрытый канал системных событий пользователя
+    path('events/pending/', PendingUserEventsView.as_view(), name='user-events-pending'),
+    path('events/<uuid:event_id>/ack/', AckUserEventView.as_view(), name='user-events-ack'),
     # Роутер ПОСЛЕ кастомных маршрутов
     path('', include(router.urls)),
 ]

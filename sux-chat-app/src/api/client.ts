@@ -3387,6 +3387,22 @@ export const api = {
     return res.json();
   },
 
+  getPendingEvents: async (): Promise<{ events: { id: string; kind: string; payload: Record<string, unknown>; created_at: string }[] }> => {
+    const res = await fetchWithAuth(`${API_URL}/events/pending/`, {
+      method: "GET",
+      headers: authHeaders(),
+    });
+    if (!res.ok) return { events: [] };
+    return res.json();
+  },
+
+  ackEvent: async (eventId: string): Promise<void> => {
+    await fetchWithAuth(`${API_URL}/events/${eventId}/ack/`, {
+      method: "POST",
+      headers: authHeaders(),
+    }).catch(() => {});
+  },
+
   // ---- Жалобы и блокировки ----
 
   /** Пожаловаться. Уходит в системный чат «Жалобы» к support/admin. */
