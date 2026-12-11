@@ -21,6 +21,7 @@ import { LocationSheet, GeoCard } from "./LocationSheet";
 import type { GeoFix } from "@/lib/geo";
 import ViewersSheet from "./ViewersSheet";
 import MessageContextMenu from "./MessageContextMenu";
+import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { Gift, Crown } from "lucide-react";
 import ReportSheet from "@/components/ReportSheet";
