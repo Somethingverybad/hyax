@@ -23,7 +23,7 @@ import ViewersSheet from "./ViewersSheet";
 import MessageContextMenu from "./MessageContextMenu";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
-import { Gift, Crown } from "lucide-react";
+import { Gift, Crown, ChevronRight } from "lucide-react";
 import ReportSheet from "@/components/ReportSheet";
 import { useSwipeBack, EDGE_PX as SWIPE_BACK_EDGE } from "@/hooks/use-swipe-back";
 import { navAnim, FEED_READY_EVENT } from "@/lib/navAnim";
