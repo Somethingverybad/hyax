@@ -24,7 +24,6 @@ import MessageContextMenu from "./MessageContextMenu";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { Gift, Crown, ChevronRight } from "lucide-react";
-import PremiumGiftOverlay from "@/components/PremiumGiftOverlay";
 import ReportSheet from "@/components/ReportSheet";
 import { useSwipeBack, EDGE_PX as SWIPE_BACK_EDGE } from "@/hooks/use-swipe-back";
 import { navAnim, FEED_READY_EVENT } from "@/lib/navAnim";
@@ -663,7 +662,6 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   // чтобы переименование отражалось сразу.
   const [groupOpen, setGroupOpen] = useState(false);
   const [giftsOpen, setGiftsOpen] = useState(false);
-  const [giftPreviewOpen, setGiftPreviewOpen] = useState(false);
   const [headerTitle, setHeaderTitle] = useState(title || "");
   useEffect(() => { setHeaderTitle(title || ""); }, [title]);
   const isGroup = !!group?.is_group;
@@ -4660,6 +4658,10 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                     <button type="button" onClick={() => { setHeaderMenuOpen(false); peer ? setProfileOpen(true) : setGroupOpen(true); }} className="h-11 px-4 text-left text-body flex items-center gap-3 active:bg-surface-3">
                       {peer ? <Users className="w-5 h-5 text-foreground/80" /> : <Users className="w-5 h-5 text-foreground/80" />}{peer ? tr("Профиль") : tr("Настройки группы")}
                     </button>
+                    {peer && !peer.is_bot && !saved && (
+                      <button type="button" onClick={() => { setHeaderMenuOpen(false); setGiftsOpen(true); }} className="h-11 px-4 text-left text-body flex items-center gap-3 active:bg-surface-3">
+                        <Gift className="w-5 h-5 text-amber-400" />{tr("Подарки")}</button>
+                    )}
                     {!isSecret && (
                       <button type="button" onClick={() => { setHeaderMenuOpen(false); setSearchOpen(true); }} className="h-11 px-4 text-left text-body flex items-center gap-3 active:bg-surface-3">
                         <SearchIcon className="w-5 h-5 text-foreground/80" />{tr("Поиск по сообщениям")}</button>
@@ -4682,10 +4684,6 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                     {!saved && !reqPending && ((peer && !peer.is_bot) || isGroup) && (
                       <button type="button" onClick={() => { setHeaderMenuOpen(false); setMySoundOpen(true); }} className="h-11 px-4 text-left text-body flex items-center gap-3 active:bg-surface-3">
                         <Music2 className="w-5 h-5 text-foreground/80" />{tr("Мой звук в этом чате")}</button>
-                    )}
-                    {peer && !peer.is_bot && !saved && (
-                      <button type="button" onClick={() => { setHeaderMenuOpen(false); setGiftsOpen(true); }} className="h-11 px-4 text-left text-body flex items-center gap-3 active:bg-surface-3">
-                        <Gift className="w-5 h-5 text-foreground/80" />{tr("Подарки")}</button>
                     )}
                     {myPet && !reqPending && !(isGroup && group?.pet_limit === 0 && !petHereMine) && (
                       petFollow && petHereMine ? (
@@ -6322,6 +6320,12 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
               </Button>
               {attachMenuOpen && (
                 <div className={cn("absolute bottom-full mb-2 w-56 bg-surface-1 border border-border rounded-lg overflow-hidden z-10", mintM ? "right-0" : "left-0")}>
+                  {peer && !peer.is_bot && !saved && (
+                    <button type="button" className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary"
+                      onClick={() => { setAttachMenuOpen(false); setGiftsOpen(true); }}>
+                      <Gift className="w-4 h-4 text-amber-400" /> {tr("Подарок")}
+                    </button>
+                  )}
                   <button type="button" className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary"
                     onClick={() => { setAttachMenuOpen(false); photoInputRef.current?.click(); }}>
                     <ImageIcon className="w-4 h-4 text-primary" /> {tr("Фото")}
@@ -6735,37 +6739,9 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
               </span>
               <ChevronRight className="w-4 h-4 text-subtle shrink-0" />
             </button>
-            <div className="w-full rounded-xl bg-surface-2/60 p-3.5 flex items-center gap-3 opacity-60">
-              <span className="w-10 h-10 rounded-full bg-primary/15 text-primary grid place-items-center shrink-0">
-                <PawPrint className="w-5 h-5" />
-              </span>
-              <span className="flex-1 min-w-0">
-                <span className="flex items-center gap-2 text-body font-semibold">
-                  {tr("Питомцы")}
-                  <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-surface-3 text-subtle">{tr("Скоро")}</span>
-                </span>
-                <span className="block text-caption text-subtle">{tr("Подарить питомца можно будет скоро")}</span>
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => { setGiftsOpen(false); setGiftPreviewOpen(true); }}
-              className="w-full h-10 rounded-xl bg-surface-2 text-small font-medium text-subtle flex items-center justify-center gap-2 active:opacity-80"
-            >
-              <Sparkles className="w-4 h-4 text-amber-400" />
-              {tr("Превью анимации")}
-            </button>
           </div>
         </div>,
         document.body,
-      )}
-      {giftPreviewOpen && (
-        <PremiumGiftOverlay
-          fromUsername={peer?.username || "EvilTree"}
-          period={tr("1 месяц")}
-          preview
-          onClose={() => setGiftPreviewOpen(false)}
-        />
       )}
       {mySoundOpen && chatId && (
         <SoundPicker
