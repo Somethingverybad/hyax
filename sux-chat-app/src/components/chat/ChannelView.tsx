@@ -495,11 +495,6 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
   const [mentionHints, setMentionHints] = useState<{ id: string; username: string; avatar_url?: string | null }[]>([]);
   const mentionAtRef = useRef<{ start: number; end: number } | null>(null);
 
-  useEffect(() => {
-    if (!canPost || wall || !channelId) { setChannelSubs([]); return; }
-    api.getChannelSubscribers(channelId).then((r) => setChannelSubs(r.subscribers || [])).catch(() => {});
-  }, [canPost, wall, channelId]);
-
   const updatePostMentions = (val: string, caret: number | null) => {
     const close = () => { mentionAtRef.current = null; setMentionHints((prev) => (prev.length ? [] : prev)); };
     if (wall || !channelSubs.length || caret === null) return close();
@@ -857,6 +852,11 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
   const banned = wall && !!wallState?.ban;
   // Кто может писать: в канал — админы, на Стену — все, кроме забаненных.
   const canPost = wall ? !!wallState && !banned : isAdmin;
+
+  useEffect(() => {
+    if (!canPost || wall || !channelId) { setChannelSubs([]); return; }
+    api.getChannelSubscribers(channelId).then((r) => setChannelSubs(r.subscribers || [])).catch(() => {});
+  }, [canPost, wall, channelId]);
   const subscribed = wall ? true : !!channel?.my_role;
   // Чужой канал: поля ввода нет — лента до низа экрана под подложкой
   // .channel-veil, как под стеклом шапки (раньше обрывалась резкой границей
@@ -2474,45 +2474,6 @@ const CommentsSheet = ({ post, canComment, bannedText, onAuthor, onClose, onCoun
 }) => {
   const [comments, setComments] = useState<PostCommentRow[]>([]);
   const [text, setText] = useState("");
-  const postTaRef = useRef<HTMLTextAreaElement>(null);
-  const [channelSubs, setChannelSubs] = useState<{ id: string; username: string; avatar_url?: string | null; role: string }[]>([]);
-  const [mentionHints, setMentionHints] = useState<{ id: string; username: string; avatar_url?: string | null }[]>([]);
-  const mentionAtRef = useRef<{ start: number; end: number } | null>(null);
-
-  useEffect(() => {
-    if (!canPost || wall || !channelId) { setChannelSubs([]); return; }
-    api.getChannelSubscribers(channelId).then((r) => setChannelSubs(r.subscribers || [])).catch(() => {});
-  }, [canPost, wall, channelId]);
-
-  const updatePostMentions = (val: string, caret: number | null) => {
-    const close = () => { mentionAtRef.current = null; setMentionHints((prev) => (prev.length ? [] : prev)); };
-    if (wall || !channelSubs.length || caret === null) return close();
-    const m = /(^|\s)@([^\s@]{0,32})$/.exec(val.slice(0, caret));
-    if (!m) return close();
-    const q = m[2].toLowerCase();
-    const people = channelSubs.filter((p) => p.id !== userId && p.username);
-    const starts = people.filter((p) => p.username.toLowerCase().startsWith(q));
-    const has = q ? people.filter((p) => !p.username.toLowerCase().startsWith(q) && p.username.toLowerCase().includes(q)) : [];
-    const found = [...starts, ...has].slice(0, 8);
-    if (!found.length) return close();
-    mentionAtRef.current = { start: caret - m[2].length - 1, end: caret };
-    setMentionHints(found);
-  };
-
-  const pickPostMention = (p: { username: string }) => {
-    const at = mentionAtRef.current;
-    if (!at) return;
-    const insert = `@${p.username} `;
-    const next = text.slice(0, at.start) + insert + text.slice(at.end);
-    setText(next);
-    mentionAtRef.current = null;
-    setMentionHints([]);
-    const pos = at.start + insert.length;
-    requestAnimationFrame(() => {
-      postTaRef.current?.focus();
-      postTaRef.current?.setSelectionRange(pos, pos);
-    });
-  };
   // Свои эмодзи в поле: где стоят; правка текста сдвигает их, задетые — забываются.
   const [custom, setCustom] = useState<CustomEmojiRange[]>([]);
   const [emojiOpen, setEmojiOpen] = useState(false);
