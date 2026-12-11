@@ -2497,6 +2497,10 @@ def get_current_user_profile(request):
         profile = request.user.profile
         serializer = OwnProfileSerializer(profile)
         data = serializer.data
+        from django.core.cache import cache
+        pending_gift = cache.get(f"premium_gift:{profile.id}")
+        if pending_gift:
+            data["pending_premium_gift"] = pending_gift
         logger.warning(f"✅ [get_current_user_profile] Отправка профиля: id={data.get('id')}, username={data.get('username')}")
         return Response(data)
     except Profile.DoesNotExist:
