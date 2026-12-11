@@ -36,7 +36,7 @@ import { shareChannel, sharePost, channelLink } from "@/lib/share";
 import ShareToChat from "@/components/ShareToChat";
 import { sendToTargets, type ShareTarget } from "@/lib/forward";
 import { Linkify, packLinkKind, profileLinkName, channelLinkRef, playlistLinkToken, stationLinkId } from "@/lib/linkify";
-import { FormattedText, carryCustomEmoji, type CustomEmojiRange, type TextEntity } from "@/lib/format";
+import { FormattedText, carryCustomEmoji, type CustomEmojiRange, type Mention, type TextEntity } from "@/lib/format";
 import ComposeMirror from "./ComposeMirror";
 import PackLinkCard from "./PackLinkCard";
 import PlaylistLinkCard from "./PlaylistLinkCard";
@@ -490,6 +490,45 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [posts, loading, channelId]);
   const [text, setText] = useState("");
+  const postTaRef = useRef<HTMLTextAreaElement>(null);
+  const [channelSubs, setChannelSubs] = useState<{ id: string; username: string; avatar_url?: string | null; role: string }[]>([]);
+  const [mentionHints, setMentionHints] = useState<{ id: string; username: string; avatar_url?: string | null }[]>([]);
+  const mentionAtRef = useRef<{ start: number; end: number } | null>(null);
+
+  useEffect(() => {
+    if (!canPost || wall || !channelId) { setChannelSubs([]); return; }
+    api.getChannelSubscribers(channelId).then((r) => setChannelSubs(r.subscribers || [])).catch(() => {});
+  }, [canPost, wall, channelId]);
+
+  const updatePostMentions = (val: string, caret: number | null) => {
+    const close = () => { mentionAtRef.current = null; setMentionHints((prev) => (prev.length ? [] : prev)); };
+    if (wall || !channelSubs.length || caret === null) return close();
+    const m = /(^|\s)@([^\s@]{0,32})$/.exec(val.slice(0, caret));
+    if (!m) return close();
+    const q = m[2].toLowerCase();
+    const people = channelSubs.filter((p) => p.id !== userId && p.username);
+    const starts = people.filter((p) => p.username.toLowerCase().startsWith(q));
+    const has = q ? people.filter((p) => !p.username.toLowerCase().startsWith(q) && p.username.toLowerCase().includes(q)) : [];
+    const found = [...starts, ...has].slice(0, 8);
+    if (!found.length) return close();
+    mentionAtRef.current = { start: caret - m[2].length - 1, end: caret };
+    setMentionHints(found);
+  };
+
+  const pickPostMention = (p: { username: string }) => {
+    const at = mentionAtRef.current;
+    if (!at) return;
+    const insert = `@${p.username} `;
+    const next = text.slice(0, at.start) + insert + text.slice(at.end);
+    setText(next);
+    mentionAtRef.current = null;
+    setMentionHints([]);
+    const pos = at.start + insert.length;
+    requestAnimationFrame(() => {
+      postTaRef.current?.focus();
+      postTaRef.current?.setSelectionRange(pos, pos);
+    });
+  };
   const [sending, setSending] = useState(false);
   const [soundOpen, setSoundOpen] = useState(false);
   const [sound, setSound] = useState<NotificationSoundInfo | null>(null);
@@ -1666,7 +1705,7 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
                             const carried = carryCustomEmoji(post.content || "", (post as { entities?: TextEntity[] }).entities, ts.text!);
                             return carried.length ? <FormattedText text={ts.text!} entities={carried} seed={String(post.id)} /> : <Linkify text={ts.text!} />;
                           })()
-                        : <FormattedText text={post.content} entities={(post as { entities?: TextEntity[] }).entities} seed={String(post.id)} />}
+                        : <FormattedText text={post.content} entities={(post as { entities?: TextEntity[] }).entities} seed={String(post.id)} mentions={(post as { mentions?: Mention[] }).mentions} myId={userId} onMention={(uid) => navigate(`/user/${uid}`)} />}
                       {ts.on && (
                         <button type="button" onClick={() => toggleOrig(post.id)} className="ml-1.5 align-baseline text-[11px] opacity-60 underline underline-offset-2">
                           {ts.shown ? tr("перевод") : tr("Показать перевод")}
@@ -1859,9 +1898,25 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
                   </div>
                 ) : (
                   <>
+                    {mentionHints.length > 0 && (
+                      <div className="rounded-lg border border-border bg-surface-2 overflow-hidden max-h-44 overflow-y-auto">
+                        {mentionHints.map((p, i) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onMouseDown={(e) => { e.preventDefault(); pickPostMention(p); }}
+                            className={cn("w-full flex items-center gap-2.5 px-3 py-2 text-left text-sm hover:bg-surface-3", i > 0 && "border-t border-border/60")}
+                          >
+                            <span className="truncate font-medium">@{p.username}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     <textarea
+                      ref={postTaRef}
                       value={text}
-                      onChange={(e) => setText(e.target.value)}
+                      onChange={(e) => { setText(e.target.value); updatePostMentions(e.target.value, e.target.selectionStart); }}
+                      onClick={(e) => updatePostMentions(e.currentTarget.value, e.currentTarget.selectionStart)}
                       placeholder={pollOpts ? tr("Вопрос") : tr("Что нового?")}
                       rows={4}
                       autoFocus
@@ -2419,6 +2474,45 @@ const CommentsSheet = ({ post, canComment, bannedText, onAuthor, onClose, onCoun
 }) => {
   const [comments, setComments] = useState<PostCommentRow[]>([]);
   const [text, setText] = useState("");
+  const postTaRef = useRef<HTMLTextAreaElement>(null);
+  const [channelSubs, setChannelSubs] = useState<{ id: string; username: string; avatar_url?: string | null; role: string }[]>([]);
+  const [mentionHints, setMentionHints] = useState<{ id: string; username: string; avatar_url?: string | null }[]>([]);
+  const mentionAtRef = useRef<{ start: number; end: number } | null>(null);
+
+  useEffect(() => {
+    if (!canPost || wall || !channelId) { setChannelSubs([]); return; }
+    api.getChannelSubscribers(channelId).then((r) => setChannelSubs(r.subscribers || [])).catch(() => {});
+  }, [canPost, wall, channelId]);
+
+  const updatePostMentions = (val: string, caret: number | null) => {
+    const close = () => { mentionAtRef.current = null; setMentionHints((prev) => (prev.length ? [] : prev)); };
+    if (wall || !channelSubs.length || caret === null) return close();
+    const m = /(^|\s)@([^\s@]{0,32})$/.exec(val.slice(0, caret));
+    if (!m) return close();
+    const q = m[2].toLowerCase();
+    const people = channelSubs.filter((p) => p.id !== userId && p.username);
+    const starts = people.filter((p) => p.username.toLowerCase().startsWith(q));
+    const has = q ? people.filter((p) => !p.username.toLowerCase().startsWith(q) && p.username.toLowerCase().includes(q)) : [];
+    const found = [...starts, ...has].slice(0, 8);
+    if (!found.length) return close();
+    mentionAtRef.current = { start: caret - m[2].length - 1, end: caret };
+    setMentionHints(found);
+  };
+
+  const pickPostMention = (p: { username: string }) => {
+    const at = mentionAtRef.current;
+    if (!at) return;
+    const insert = `@${p.username} `;
+    const next = text.slice(0, at.start) + insert + text.slice(at.end);
+    setText(next);
+    mentionAtRef.current = null;
+    setMentionHints([]);
+    const pos = at.start + insert.length;
+    requestAnimationFrame(() => {
+      postTaRef.current?.focus();
+      postTaRef.current?.setSelectionRange(pos, pos);
+    });
+  };
   // Свои эмодзи в поле: где стоят; правка текста сдвигает их, задетые — забываются.
   const [custom, setCustom] = useState<CustomEmojiRange[]>([]);
   const [emojiOpen, setEmojiOpen] = useState(false);
@@ -2837,6 +2931,31 @@ const ChannelInfo = ({ channel, userId, onClose, onLeave, onDelete, onChanged, o
   const [adminQuery, setAdminQuery] = useState("");
   const [adminResults, setAdminResults] = useState<any[]>([]);
   const [admins, setAdmins] = useState(channel.admins || []);
+  const [subs, setSubs] = useState<{ id: string; username: string; avatar_url?: string | null; role: string; is_bot?: boolean }[]>([]);
+  const [subQuery, setSubQuery] = useState("");
+  const [subsLoading, setSubsLoading] = useState(false);
+
+  const loadSubs = (q?: string) => {
+    if (channel.my_role !== "owner" && channel.my_role !== "admin") return;
+    setSubsLoading(true);
+    api.getChannelSubscribers(channel.id, q)
+      .then((r) => setSubs(r.subscribers || []))
+      .catch(() => {})
+      .finally(() => setSubsLoading(false));
+  };
+
+  useEffect(() => { loadSubs(); }, [channel.id]);
+
+  const kickSub = async (uid: string) => {
+    try {
+      const r = await api.kickChannelSubscriber(channel.id, uid);
+      setSubs((prev) => prev.filter((s) => s.id !== uid));
+      onChanged({ ...channel, subscribers_count: r.subscribers_count });
+      toast.success(tr("Подписчик удалён"));
+    } catch (e: any) {
+      toast.error(e?.message || tr("Не удалось удалить подписчика"));
+    }
+  };
   const [soundOpen, setSoundOpen] = useState(false);
   // Аватар канала: картинку кладём обычной загрузкой, ссылку — в канал.
   const avatarInput = useRef<HTMLInputElement>(null);
@@ -3060,6 +3179,38 @@ const ChannelInfo = ({ channel, userId, onClose, onLeave, onDelete, onChanged, o
                     {u.is_bot ? "🤖 " : ""}{u.username}
                   </button>
                 ))}
+              </div>
+
+              <div className="pt-2 border-t border-border">
+                <p className="text-sm font-semibold mb-2 flex items-center gap-2">
+                  <Users className="w-4 h-4" />{tr("Подписчики")} ({channel.subscribers_count ?? subs.length})
+                </p>
+                <input
+                  value={subQuery}
+                  onChange={(e) => { setSubQuery(e.target.value); loadSubs(e.target.value); }}
+                  placeholder={tr("Поиск подписчика…")}
+                  className="w-full bg-secondary px-3 py-2 mb-2 outline-none text-sm"
+                />
+                <div className="max-h-48 overflow-y-auto divide-y divide-border/50">
+                  {subsLoading && subs.length === 0 ? (
+                    <p className="text-xs text-muted-foreground py-2">{tr("Загрузка…")}</p>
+                  ) : subs.length === 0 ? (
+                    <p className="text-xs text-muted-foreground py-2">{tr("Никого не найдено")}</p>
+                  ) : subs.map((s) => {
+                    const canKick = s.role !== "owner" && (channel.my_role === "owner" || s.role === "subscriber");
+                    return (
+                      <div key={s.id} className="flex items-center gap-2 py-1.5 text-sm">
+                        <span className="flex-1 truncate">{s.is_bot ? "🤖 " : ""}{s.username}</span>
+                        <span className="text-xs text-muted-foreground">{s.role}</span>
+                        {canKick && (
+                          <button type="button" onClick={() => kickSub(s.id)} className="text-destructive/80 hover:text-destructive p-1" aria-label={tr("Кикнуть")}>
+                            <X className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
 
               <button type="button" onClick={onDelete} className="w-full py-2.5 border border-destructive text-destructive font-semibold flex items-center justify-center gap-2">

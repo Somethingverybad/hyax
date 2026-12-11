@@ -1953,6 +1953,18 @@ export const api = {
     const res = await fetchWithAuth(`${API_URL}/channels/${id}/admins/`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ user_id: userId, action }) });
     return res.json();
   },
+  getChannelSubscribers: async (id: string, q?: string): Promise<{ subscribers: { id: string; username: string; avatar_url?: string | null; role: string; is_bot?: boolean }[]; total: number }> => {
+    const qs = q ? `?q=${encodeURIComponent(q)}` : "";
+    const res = await fetchWithAuth(`${API_URL}/channels/${id}/subscribers/${qs}`, { method: "GET", headers: authHeaders() });
+    if (!res.ok) throw new LError("Не удалось загрузить подписчиков");
+    return res.json();
+  },
+  kickChannelSubscriber: async (id: string, userId: string): Promise<{ ok: boolean; user_id: string; subscribers_count: number }> => {
+    const res = await fetchWithAuth(`${API_URL}/channels/${id}/subscribers/`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ user_id: userId, action: "kick" }) });
+    const d = await res.json();
+    if (!res.ok) throw new LError(d?.error || "Не удалось удалить подписчика");
+    return d;
+  },
   /** Открыть плейлист по ссылке: вернёт ключ (повторный вызов — тот же). */
   sharePlaylist: async (id: string): Promise<string> => {
     const res = await fetchWithAuth(`${API_URL}/playlists/${id}/share/`, { method: "POST", headers: authHeaders() });

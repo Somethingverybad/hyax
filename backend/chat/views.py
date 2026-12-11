@@ -5457,6 +5457,61 @@ class ChannelAdminsView(APIView):
         return Response({"ok": True, "user_id": str(target.id), "role": cp.role})
 
 
+class ChannelSubscribersView(APIView):
+    """GET — список подписчиков канала (для owner/admin, ?q=фильтр).
+    POST {user_id, action:"kick"} — кикнуть подписчика."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, pk):
+        ch = _channel_or_none(pk)
+        if not ch:
+            return Response({"error": "Канал не найден"}, status=404)
+        me = _prof(request)
+        if _role_in(ch, me) not in ("owner", "admin"):
+            return Response({"error": "Доступ только для администраторов"}, status=403)
+        q = (request.query_params.get("q") or "").strip()
+        qs = ChatParticipant.objects.filter(chat=ch).select_related("user").order_by("role", "user__username")
+        if q:
+            qs = qs.filter(user__username__icontains=q)
+        items = list(qs[:200])
+        return Response({
+            "subscribers": [
+                {
+                    "id": str(cp.user_id),
+                    "username": cp.user.username,
+                    "avatar_url": cp.user.avatar_url,
+                    "role": cp.role,
+                    "is_bot": cp.user.is_bot,
+                }
+                for cp in items
+            ],
+            "total": ch.subscribers_count,
+        })
+
+    def post(self, request, pk):
+        ch = _channel_or_none(pk)
+        if not ch:
+            return Response({"error": "Канал не найден"}, status=404)
+        me = _prof(request)
+        my_role = _role_in(ch, me)
+        if my_role not in ("owner", "admin"):
+            return Response({"error": "Доступ только для администраторов"}, status=403)
+        target_id = request.data.get("user_id")
+        cp = ChatParticipant.objects.filter(chat=ch, user_id=target_id).select_related("user").first()
+        if not cp:
+            return Response({"error": "Подписчик не найден"}, status=404)
+        if cp.role == "owner":
+            return Response({"error": "Нельзя кикнуть владельца канала"}, status=403)
+        if my_role == "admin" and cp.role == "admin":
+            return Response({"error": "Администратор не может кикнуть другого администратора"}, status=403)
+        cp.delete()
+        if ch.subscribers_count > 0:
+            Chat.objects.filter(id=ch.id).update(subscribers_count=models.F("subscribers_count") - 1)
+            ch.refresh_from_db(fields=["subscribers_count"])
+        _user_event([target_id], {"type": "chat_removed", "chat_id": str(ch.id), "reason": "removed", "by": str(me.id)})
+        return Response({"ok": True, "user_id": str(target_id), "subscribers_count": ch.subscribers_count})
+
+
 class ChannelPostsCheckView(APIView):
     """POST {ids} → {gone}: каких постов канала из кэша клиента больше нет
     (удалены у всех или стёрты) — пара к WallPostsCheckView."""

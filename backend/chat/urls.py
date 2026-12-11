@@ -213,6 +213,7 @@ urlpatterns = [
     path('live/speech/', LiveSpeechView.as_view(), name='live-speech'),
     path('live/text/', LiveTextView.as_view(), name='live-text'),
     path('channels/<uuid:pk>/admins/', ChannelAdminsView.as_view(), name='channel-admins'),
+    path('channels/<uuid:pk>/subscribers/', ChannelSubscribersView.as_view(), name='channel-subscribers'),
     path('channels/<uuid:pk>/posts/', ChannelPostsView.as_view(), name='channel-posts'),
     path('channels/<uuid:pk>/posts/check/', ChannelPostsCheckView.as_view(), name='channel-posts-check'),
     path('posts/<uuid:pk>/react/', PostReactView.as_view(), name='post-react'),

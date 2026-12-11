@@ -21,7 +21,7 @@ def _u16(s: str) -> int:
 
 
 def find_mentions(chat, text, author_id=None):
-    if not text or "@" not in text or not chat or not chat.is_group or chat.kind in ("channel", "secret"):
+    if not text or "@" not in text or not chat or chat.kind == "secret" or (not chat.is_group and chat.kind != "channel"):
         return []
     people = (ChatParticipant.objects.filter(chat=chat).exclude(user_id=author_id)
               .values_list("user_id", "user__username"))
