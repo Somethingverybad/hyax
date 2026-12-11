@@ -6,14 +6,26 @@ export default function PremiumGiftHost() {
   const [gift, setGift] = useState<{ fromUsername: string; period: string } | null>(null);
 
   useEffect(() => {
-    return onUserMessage((msg) => {
+    const show = (from?: unknown, period?: unknown) => {
+      setGift({
+        fromUsername: String(from || "WYX"),
+        period: String(period || "1 месяц"),
+      });
+    };
+    const offWs = onUserMessage((msg) => {
       const payload = (msg?.data && typeof msg.data === "object" ? msg.data : msg) as Record<string, unknown> | undefined;
       if (!payload || payload.type !== "premium_gift") return;
-      setGift({
-        fromUsername: String(payload.from_username || "WYX"),
-        period: String(payload.period || "1 месяц"),
-      });
+      show(payload.from_username, payload.period);
     });
+    const onCustom = (e: Event) => {
+      const detail = (e as CustomEvent<{ from_username?: string; period?: string }>).detail;
+      show(detail?.from_username, detail?.period);
+    };
+    window.addEventListener("hyax:premium-gift", onCustom);
+    return () => {
+      offWs();
+      window.removeEventListener("hyax:premium-gift", onCustom);
+    };
   }, []);
 
   if (!gift) return null;

@@ -133,10 +133,20 @@ const PushOpen = () => {
   const navigate = useNavigate();
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
-    let handle: { remove: () => Promise<void> } | null = null;
-    void import("@capacitor-firebase/messaging").then(({ FirebaseMessaging }) =>
-      FirebaseMessaging.addListener("notificationActionPerformed", (e) => {
+    let handles: { remove: () => Promise<void> }[] = [];
+    void import("@capacitor-firebase/messaging").then(async ({ FirebaseMessaging }) => {
+      const fireGift = (data: Record<string, unknown>) => {
+        if (data.kind === "gift" && data.gift_kind === "premium") {
+          window.dispatchEvent(new CustomEvent("hyax:premium-gift", {
+            detail: { from_username: String(data.from_username || "WYX"), period: String(data.period || "1 месяц") },
+          }));
+          return true;
+        }
+        return false;
+      };
+      const h1 = await FirebaseMessaging.addListener("notificationActionPerformed", (e) => {
         const data = ((e as { notification?: { data?: Record<string, unknown> } })?.notification?.data) || {};
+        if (fireGift(data)) return;
         if (data.kind === "vibe") { navigate("/profile"); return; }
         // Напоминание питомца — к нему в профиль.
         if (data.kind === "pet") { navigate("/profile"); return; }
@@ -145,9 +155,14 @@ const PushOpen = () => {
         const wallId = readCache<{ id?: string }>("wall")?.id;
         if (data.kind === "wall_post" || (wallId && String(data.chat_id) === wallId)) { navigate("/wall"); return; }
         if (data.chat_id) navigate("/chat", { state: { chatId: String(data.chat_id) } });
-      }),
-    ).then((h) => { handle = h; }).catch(() => { /* нет плагина — нет пушей */ });
-    return () => { void handle?.remove(); };
+      });
+      const h2 = await FirebaseMessaging.addListener("notificationReceived", (e) => {
+        const data = ((e as { notification?: { data?: Record<string, unknown> } })?.notification?.data) || {};
+        fireGift(data);
+      });
+      handles = [h1, h2];
+    }).catch(() => { /* нет плагина — нет пушей */ });
+    return () => { handles.forEach((h) => { void h.remove(); }); };
   }, [navigate]);
   return null;
 };
