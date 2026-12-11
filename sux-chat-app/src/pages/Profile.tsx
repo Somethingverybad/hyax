@@ -7,7 +7,7 @@ import { canChooseOtaChannel, otaApplyNow, otaCheck, otaCheckNow, otaEnabled, ot
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, mediaUrl, type NotificationSoundInfo } from "@/api/client";
-import { onUserMessage } from "@/api/ws";
+import { onUserMessage } from "@/lib/userSocket";
 import { animVideo, isAnimatedFile } from "@/lib/animMedia";
 import LoopVideo from "@/components/LoopVideo";
 import { readCache, writeCache } from "@/lib/session-cache";

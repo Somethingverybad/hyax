@@ -4,7 +4,7 @@ import { Sparkles } from "lucide-react";
 import ScreenHeader from "@/components/ScreenHeader";
 import PzdCoin from "@/components/PzdCoin";
 import { api } from "@/api/client";
-import { onUserMessage } from "@/api/ws";
+import { onUserMessage } from "@/lib/userSocket";
 import { t } from "@/lib/i18n";
 import { useSwipeBack } from "@/hooks/use-swipe-back";
 import { readCache, writeCache } from "@/lib/session-cache";
