@@ -2495,6 +2495,7 @@ def get_current_user_profile(request):
     try:
         logger.warning(f"👤 [get_current_user_profile] Запрос от пользователя: {request.user}")
         profile = request.user.profile
+        sync_vibe_pzd(profile)
         serializer = OwnProfileSerializer(profile)
         data = serializer.data
         logger.warning(f"✅ [get_current_user_profile] Отправка профиля: id={data.get('id')}, username={data.get('username')}")
@@ -7230,6 +7231,29 @@ class AdminRegistrationsView(APIView):
 PZD_VIBE_RATE = 100
 
 
+def sync_vibe_pzd(profile):
+    """Автоматически начисляет +1 PZD за каждые 100 вайба без уменьшения вайба."""
+    from .models import PzdTransaction
+
+    with transaction.atomic():
+        locked = Profile.objects.select_for_update().get(pk=profile.pk)
+        milestones = max(0, (locked.vibe or 0) // PZD_VIBE_RATE)
+        delta = milestones - (locked.pzd_vibe_claimed or 0)
+        if delta > 0:
+            locked.pzd_balance = (locked.pzd_balance or 0) + delta
+            locked.pzd_vibe_claimed = milestones
+            locked.save(update_fields=["pzd_balance", "pzd_vibe_claimed"])
+            PzdTransaction.objects.create(
+                user=locked,
+                amount=delta,
+                kind="vibe_milestone",
+                description=f"Награда за {milestones * PZD_VIBE_RATE} вайба",
+            )
+            profile.pzd_balance = locked.pzd_balance
+            profile.pzd_vibe_claimed = locked.pzd_vibe_claimed
+        return locked
+
+
 class PzdWalletView(APIView):
     """GET /api/pzd/wallet/ — баланс PZD, вайб и история операций."""
     permission_classes = [permissions.IsAuthenticated]
@@ -7241,12 +7265,19 @@ class PzdWalletView(APIView):
             profile = request.user.profile
         except Profile.DoesNotExist:
             return Response({"error": "Profile not found"}, status=400)
+        profile = sync_vibe_pzd(profile)
         txs = PzdTransaction.objects.filter(user=profile).order_by("-created_at")[:30]
+        vibe = profile.vibe or 0
+        claimed = profile.pzd_vibe_claimed or 0
+        next_milestone = (claimed + 1) * PZD_VIBE_RATE
+        next_in = max(0, next_milestone - vibe)
         return Response({
             "balance": profile.pzd_balance,
-            "vibe": profile.vibe,
+            "vibe": vibe,
             "rate": PZD_VIBE_RATE,
-            "max_convert": max(0, profile.vibe // PZD_VIBE_RATE),
+            "claimed": claimed,
+            "next_in": next_in,
+            "max_convert": max(0, vibe // PZD_VIBE_RATE),
             "transactions": [
                 {
                     "id": str(tx.id),

@@ -486,7 +486,7 @@ const ProfilePage = () => {
             <PzdCoin size={32} />
             <span className="flex-1 min-w-0">
               <span className="block text-body font-semibold">{t("Кошелёк PZD")}</span>
-              <span className="block text-caption text-subtle">{t("Обмен вайба на PZD (100 вайба = 1 PZD)")}</span>
+              <span className="block text-caption text-subtle">{t("1 PZD за каждые 100 вайба")}</span>
             </span>
             <span className="text-body font-bold text-amber-400 tabular-nums shrink-0">{(profile as { pzd_balance?: number } | null)?.pzd_balance ?? 0} PZD</span>
           </button>

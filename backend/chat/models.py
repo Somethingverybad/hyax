@@ -56,6 +56,7 @@ class Profile(models.Model):
     vibe = models.IntegerField(default=0)
     # Внутриприложенческая валюта PZD (аналог звёзд в Telegram).
     pzd_balance = models.IntegerField(default=0)
+    pzd_vibe_claimed = models.IntegerField(default=0)
     # Когда человек последний раз был на связи. Показывается собеседникам как
     # «в сети 5 минут назад», если он это не выключил и не скрыл сам статус.
     last_seen = models.DateTimeField(null=True, blank=True)
