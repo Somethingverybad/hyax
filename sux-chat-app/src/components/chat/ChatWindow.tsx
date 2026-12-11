@@ -24,6 +24,7 @@ import MessageContextMenu from "./MessageContextMenu";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { Gift, Crown, ChevronRight } from "lucide-react";
+import PremiumGiftOverlay from "@/components/PremiumGiftOverlay";
 import ReportSheet from "@/components/ReportSheet";
 import { useSwipeBack, EDGE_PX as SWIPE_BACK_EDGE } from "@/hooks/use-swipe-back";
 import { navAnim, FEED_READY_EVENT } from "@/lib/navAnim";
@@ -662,6 +663,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   // чтобы переименование отражалось сразу.
   const [groupOpen, setGroupOpen] = useState(false);
   const [giftsOpen, setGiftsOpen] = useState(false);
+  const [giftPreviewOpen, setGiftPreviewOpen] = useState(false);
   const [headerTitle, setHeaderTitle] = useState(title || "");
   useEffect(() => { setHeaderTitle(title || ""); }, [title]);
   const isGroup = !!group?.is_group;
@@ -6745,9 +6747,25 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                 <span className="block text-caption text-subtle">{tr("Подарить питомца можно будет скоро")}</span>
               </span>
             </div>
+            <button
+              type="button"
+              onClick={() => { setGiftsOpen(false); setGiftPreviewOpen(true); }}
+              className="w-full h-10 rounded-xl bg-surface-2 text-small font-medium text-subtle flex items-center justify-center gap-2 active:opacity-80"
+            >
+              <Sparkles className="w-4 h-4 text-amber-400" />
+              {tr("Превью анимации")}
+            </button>
           </div>
         </div>,
         document.body,
+      )}
+      {giftPreviewOpen && (
+        <PremiumGiftOverlay
+          fromUsername={peer?.username || "EvilTree"}
+          period={tr("1 месяц")}
+          preview
+          onClose={() => setGiftPreviewOpen(false)}
+        />
       )}
       {mySoundOpen && chatId && (
         <SoundPicker
