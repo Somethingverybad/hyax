@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowLeft, ArrowRight, Check, Loader2, X } from "lucide-react";
 import { api, type PremiumAccount, type PremiumPlan, type PremiumPlans } from "@/api/client";
 import { useSwipeBack } from "@/hooks/use-swipe-back";
@@ -16,11 +16,16 @@ export default function ProfilePremium() {
   const navigate = useNavigate();
   const goBack = useCallback(() => navigate(-1), [navigate]);
   useSwipeBack(goBack);
+  const [searchParams] = useSearchParams();
+  const toUser = searchParams.get("to") || "";
   const cached = readCache<{ username?: string; email?: string }>("user");
   const [plans, setPlans] = useState<PremiumPlans | null>(null);
   const [selected, setSelected] = useState("MONTHLY");
   const [currency, setCurrency] = useState("RUB");
-  const [username, setUsername] = useState(cached?.username || "");
+  const [username, setUsername] = useState(toUser || cached?.username || "");
+  useEffect(() => {
+    if (toUser) setUsername(toUser);
+  }, [toUser]);
   const [email, setEmail] = useState(cached?.email || "");
   const [account, setAccount] = useState<PremiumAccount | null>(null);
   const [loading, setLoading] = useState(true);

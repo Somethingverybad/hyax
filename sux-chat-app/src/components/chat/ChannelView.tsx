@@ -29,7 +29,7 @@ import { ReactionBar, ReactionPicker, applyReaction, sendReaction } from "@/comp
 import type { ViewerItem } from "@/components/ImageViewer";
 const ImageViewer = lazy(() => import("@/components/ImageViewer"));
 import { toast } from "sonner";
-import { Flag, X, Send, Radio, Users, Eye, MessageCircle, Music2, Check, Settings, Trash2, ChevronLeft, UserPlus, Paperclip, Image as ImageIcon, Video, FileText, SwitchCamera, Triangle, Bookmark, Download, Share2, ChevronRight, Bell, BellOff, Pencil, Newspaper, MoreHorizontal, EyeOff, Ban, ShieldCheck, Plus, SlidersHorizontal, Languages, ArrowDown, ListChecks, Brush, Play, Pause, Loader2, Copy, Smile, Clapperboard, LayoutList } from "lucide-react";
+import { Flag, X, Send, Radio, Users, Eye, MessageCircle, Music2, Check, Settings, Trash2, ChevronLeft, UserPlus, Paperclip, Image as ImageIcon, Video, FileText, SwitchCamera, Triangle, Bookmark, Download, Share2, ChevronRight, Bell, BellOff, Pencil, Newspaper, MoreHorizontal, EyeOff, Ban, ShieldCheck, Plus, SlidersHorizontal, Languages, ArrowDown, ListChecks, Brush, Play, Pause, Loader2, Copy, Smile, Clapperboard, LayoutList, Mic } from "lucide-react";
 import { writeClipboard } from "@/lib/clipboard";
 import { playSfx } from "@/lib/sfx";
 import { shareChannel, sharePost, channelLink } from "@/lib/share";
@@ -204,6 +204,14 @@ const PostMedia = ({ post, album, onOpenImage, onPlayAudio, onAddAudio }: {
     return (
       <div className="mt-2">
         <VideoNote id={post.id} url={post.video_url} seconds={post.video_duration || 0} own={false} mirror={post.video_mirror} flip={post.video_flip} parallelogram={post.video_parallelogram} />
+      </div>
+    );
+  }
+  if ((post as { voice_url?: string | null }).voice_url) {
+    const vurl = (post as { voice_url: string }).voice_url;
+    return (
+      <div className="mt-2">
+        <MessageAudioFile raw={vurl} name={tr("Голосовое сообщение")} isOwn={false} onSave={(url, name) => void saveFileToDevice(url, name)} onPlay={() => onPlayAudio?.(post)} onAdd={add([post])} />
       </div>
     );
   }
@@ -646,6 +654,80 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
   useEffect(() => { if (!shapeTouched.current) setNoteShape(premium ? "parallelogram" : "up"); }, [premium]);
   const cycleNoteShape = () => { shapeTouched.current = true; setNoteShape((shape) => nextVideoNoteShape(shape, premium)); };
   const [recBusy, setRecBusy] = useState(false);
+  const [voiceRec, setVoiceRec] = useState(false);
+  const [voiceSec, setVoiceSec] = useState(0);
+  const voiceRecRef = useRef<MediaRecorder | null>(null);
+  const voiceChunksRef = useRef<BlobPart[]>([]);
+  const voiceStreamRef = useRef<MediaStream | null>(null);
+  const voiceTimerRef = useRef<number | null>(null);
+  const voiceStartRef = useRef(0);
+
+  const stopVoiceStream = () => {
+    if (voiceTimerRef.current) { window.clearInterval(voiceTimerRef.current); voiceTimerRef.current = null; }
+    voiceStreamRef.current?.getTracks().forEach((t) => t.stop());
+    voiceStreamRef.current = null;
+  };
+
+  const cancelVoice = () => {
+    const rec = voiceRecRef.current;
+    voiceRecRef.current = null;
+    if (rec && rec.state !== "inactive") {
+      rec.onstop = null;
+      try { rec.stop(); } catch { /* ignore */ }
+    }
+    stopVoiceStream();
+    voiceChunksRef.current = [];
+    setVoiceRec(false);
+    setVoiceSec(0);
+  };
+
+  const toggleVoice = async () => {
+    if (voiceRec) {
+      const rec = voiceRecRef.current;
+      if (!rec) return;
+      rec.stop();
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      voiceStreamRef.current = stream;
+      const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/mp4") ? "audio/mp4" : "";
+      const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      voiceChunksRef.current = [];
+      voiceStartRef.current = Date.now();
+      rec.ondataavailable = (e) => { if (e.data.size > 0) voiceChunksRef.current.push(e.data); };
+      rec.onstop = async () => {
+        const dur = Math.max(1, Math.round((Date.now() - voiceStartRef.current) / 1000));
+        const blob = new Blob(voiceChunksRef.current, { type: rec.mimeType || "audio/webm" });
+        stopVoiceStream();
+        voiceRecRef.current = null;
+        setVoiceRec(false);
+        setVoiceSec(0);
+        if (blob.size < 200) return;
+        const ext = (rec.mimeType || "").includes("mp4") ? "m4a" : "webm";
+        const file = new File([blob], `voice.${ext}`, { type: blob.type });
+        setSending(true);
+        try {
+          const uploaded = await api.uploadFile(file);
+          const created = await api.sendMessageWithVoice(channelId, uploaded.file_url, dur);
+          setPosts((prev) => [...prev, created]);
+        } catch (e) {
+          if (!catchBan(e)) toast.error(tr("Не удалось отправить голосовое"));
+        } finally {
+          setSending(false);
+        }
+      };
+      voiceRecRef.current = rec;
+      rec.start(250);
+      setVoiceRec(true);
+      setVoiceSec(0);
+      voiceTimerRef.current = window.setInterval(() => setVoiceSec(Math.floor((Date.now() - voiceStartRef.current) / 1000)), 500);
+    } catch {
+      stopVoiceStream();
+      toast.error(tr("Нет доступа к микрофону"));
+    }
+  };
 
   // Граффити в пост — картинкой: PNG как есть, без сжатия в JPEG (иначе
   // прозрачный фон станет чёрным). Сам рисунок уже лежит в «Моих граффити».
@@ -1980,16 +2062,45 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
                     <SwitchCamera className="w-5 h-5" />
                   </button>
                 )}
-                {/* Видео-«треугольник»: тап — запись, тап — публикация. */}
-                <button
-                  type="button"
-                  onClick={toggleNote}
-                  disabled={sending || recBusy}
-                  className={cn("w-11 h-11 shrink-0 rounded-md flex items-center justify-center", recording ? "bg-success text-white" : "bg-primary text-primary-foreground", "disabled:opacity-40")}
-                  aria-label={recording ? tr("Опубликовать видео") : tr("Записать видео-сообщение")}
-                >
-                  {recording ? <Send className="w-5 h-5" /> : <Triangle className="w-5 h-5" />}
-                </button>
+                {/* Голосовое сообщение в канал */}
+                {voiceRec ? (
+                  <>
+                    <span className="px-2.5 h-11 rounded-md bg-destructive/15 text-destructive text-small font-medium tabular-nums flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-destructive animate-pulse" />
+                      {Math.floor(voiceSec / 60)}:{String(voiceSec % 60).padStart(2, "0")}
+                    </span>
+                    <button type="button" onClick={cancelVoice} className="w-11 h-11 shrink-0 rounded-md bg-surface-2 border border-border flex items-center justify-center" aria-label={tr("Отмена")}>
+                      <X className="w-5 h-5" />
+                    </button>
+                    <button type="button" onClick={() => void toggleVoice()} disabled={sending} className="w-11 h-11 shrink-0 rounded-md bg-success text-white flex items-center justify-center disabled:opacity-40" aria-label={tr("Отправить голосовое")}>
+                      <Send className="w-5 h-5" />
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {!recording && (
+                      <button
+                        type="button"
+                        onClick={() => void toggleVoice()}
+                        disabled={sending || recBusy}
+                        className="w-11 h-11 shrink-0 rounded-md bg-surface-2 border border-border flex items-center justify-center disabled:opacity-40"
+                        aria-label={tr("Записать голосовое")}
+                      >
+                        <Mic className="w-5 h-5" />
+                      </button>
+                    )}
+                    {/* Видео-«треугольник»: тап — запись, тап — публикация. */}
+                    <button
+                      type="button"
+                      onClick={toggleNote}
+                      disabled={sending || recBusy}
+                      className={cn("w-11 h-11 shrink-0 rounded-md flex items-center justify-center", recording ? "bg-success text-white" : "bg-primary text-primary-foreground", "disabled:opacity-40")}
+                      aria-label={recording ? tr("Опубликовать видео") : tr("Записать видео-сообщение")}
+                    >
+                      {recording ? <Send className="w-5 h-5" /> : <Triangle className="w-5 h-5" />}
+                    </button>
+                  </>
+                )}
               </>
             )}
           </div>
