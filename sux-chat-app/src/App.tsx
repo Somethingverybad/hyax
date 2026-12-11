@@ -12,6 +12,7 @@ import { readCache } from "@/lib/session-cache";
 import EscapeKey from "./components/EscapeKey";
 import SettingsFrame from "./components/SettingsFrame";
 import CollectibleGiftHost from "./components/CollectibleGiftHost";
+import PremiumGiftHost from "./components/PremiumGiftHost";
 import { installCardMotionAutoGrant } from "./lib/cardMotion";
 
 import { DesktopNavRail } from "@/components/BottomNav";
@@ -491,6 +492,7 @@ const App = () => {
             <ConfirmHost />
             <AccountSwitcherSheet />
             <CollectibleGiftHost />
+            <PremiumGiftHost />
             <ThemeTryBar />
             {/* Плеер живёт выше экранов: музыка не обрывается при переходе. */}
             <MiniPlayer />

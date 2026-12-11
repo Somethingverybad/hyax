@@ -74,3 +74,28 @@ def notify_card_gift(profile: Profile, title: str, serial: int = 0, note: str = 
         extra=extra,
         note=note,
     )
+
+
+def notify_premium_gift(profile: Profile, from_username: str = "WYX", period: str = "1 месяц") -> None:
+    """Отправить пуш и WebSocket-событие о подаренной подписке WYX Premium."""
+    _send_gift_push(
+        profile,
+        title="👑 Подарок WYX Premium",
+        body=f"Вам подарили WYX Premium ({period}) от @{from_username}",
+        extra={"kind": "gift", "gift_kind": "premium", "from_username": from_username, "period": period},
+    )
+    try:
+        from asgiref.sync import async_to_sync
+        from channels.layers import get_channel_layer
+
+        layer = get_channel_layer()
+        if layer:
+            async_to_sync(layer.group_send)(
+                f"user_{profile.id}",
+                {
+                    "type": "notification",
+                    "data": {"type": "premium_gift", "from_username": from_username, "period": period},
+                },
+            )
+    except Exception:
+        logger.exception("premium gift ws failed for user=%s", getattr(profile, "username", None))
