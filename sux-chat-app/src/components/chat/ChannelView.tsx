@@ -1998,53 +1998,55 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
           <input ref={audioInputRef} type="file" accept="audio/*,.mp3,.m4a,.aac,.ogg,.oga,.opus,.wav,.flac" multiple className="hidden" onChange={(e) => pick(e, "audio")} />
           <input ref={fileInputRef} type="file" multiple className="hidden" onChange={(e) => pick(e, "file")} />
           <div className="flex items-end gap-2">
-            <div ref={attachRef} className="relative shrink-0">
-              <button type="button" onClick={() => setAttachOpen((v) => !v)} disabled={sending || recording || !!pollOpts} className={cn("w-11 h-11 rounded-md bg-surface-2 border border-border flex items-center justify-center disabled:opacity-40", attachments.length > 0 && "text-primary border-primary")} aria-label={tr("Прикрепить")}>
-                <Paperclip className="w-5 h-5" />
+            <div className="flex-1 min-w-0 flex items-end gap-1 rounded-[24px] bg-surface-2/90 backdrop-blur-md border border-border/70 px-1.5 py-1 shadow-sm">
+              <button type="button" onClick={openSounds} disabled={recording} className={cn("w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-subtle active:bg-surface-3", sound && "text-primary")} aria-label={tr("Звук пуша")}>
+                <Music2 className="w-5 h-5" />
               </button>
-              {attachOpen && (
-                <AnchoredMenu ref={attachMenuRef} anchor={attachRef} className="w-44">
-                  <button type="button" className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary" onClick={() => { setAttachOpen(false); photoInputRef.current?.click(); }}>
-                    <ImageIcon className="w-4 h-4 text-primary" /> {tr("Фото")}
-                  </button>
-                  <button type="button" className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary" onClick={() => { setAttachOpen(false); videoInputRef.current?.click(); }}>
-                    <Video className="w-4 h-4 text-primary" /> {tr("Видео")}
-                  </button>
-                  <button type="button" className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary" onClick={() => { setAttachOpen(false); audioInputRef.current?.click(); }}>
-                    <Music2 className="w-4 h-4 text-primary" /> {tr("Музыка")}
-                  </button>
-                  <button type="button" className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary" onClick={() => { setAttachOpen(false); fileInputRef.current?.click(); }}>
-                    <FileText className="w-4 h-4 text-primary" /> {tr("Файл")}
-                  </button>
-                  <button type="button" className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary" onClick={() => { setAttachOpen(false); setGraffitiOpen(true); }}>
-                    <Brush className="w-4 h-4 text-primary" /> {tr("Граффити")}
-                  </button>
-                  {/* Опрос — без вложений: вопрос — текст поста. */}
-                  <button type="button" disabled={attachments.length > 0} className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary disabled:opacity-40" onClick={() => { setAttachOpen(false); setPollOpts(["", ""]); composerRef.current?.focus(); }}>
-                    <ListChecks className="w-4 h-4 text-primary" /> {tr("Опрос")}
-                  </button>
-                </AnchoredMenu>
-              )}
+              <textarea
+                ref={composerRef}
+                value={text}
+                onPaste={onPasteFile}
+                onChange={(e) => setText(e.target.value)}
+                placeholder={pollOpts ? tr("Вопрос") : attachments.length ? tr("Подпись…") : tr("Написать в канал…")}
+                rows={1}
+                disabled={recording}
+                className="flex-1 min-w-0 resize-none bg-transparent px-1.5 py-2 text-body outline-none max-h-40"
+              />
+              <div ref={attachRef} className="relative shrink-0">
+                <button type="button" onClick={() => setAttachOpen((v) => !v)} disabled={sending || recording || !!pollOpts} className={cn("w-9 h-9 rounded-full flex items-center justify-center text-subtle active:bg-surface-3 disabled:opacity-40", attachments.length > 0 && "text-primary")} aria-label={tr("Прикрепить")}>
+                  <Paperclip className="w-5 h-5" />
+                </button>
+                {attachOpen && (
+                  <AnchoredMenu ref={attachMenuRef} anchor={attachRef} className="w-44">
+                    <button type="button" className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary" onClick={() => { setAttachOpen(false); photoInputRef.current?.click(); }}>
+                      <ImageIcon className="w-4 h-4 text-primary" /> {tr("Фото")}
+                    </button>
+                    <button type="button" className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary" onClick={() => { setAttachOpen(false); videoInputRef.current?.click(); }}>
+                      <Video className="w-4 h-4 text-primary" /> {tr("Видео")}
+                    </button>
+                    <button type="button" className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary" onClick={() => { setAttachOpen(false); audioInputRef.current?.click(); }}>
+                      <Music2 className="w-4 h-4 text-primary" /> {tr("Музыка")}
+                    </button>
+                    <button type="button" className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary" onClick={() => { setAttachOpen(false); fileInputRef.current?.click(); }}>
+                      <FileText className="w-4 h-4 text-primary" /> {tr("Файл")}
+                    </button>
+                    <button type="button" className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary" onClick={() => { setAttachOpen(false); setGraffitiOpen(true); }}>
+                      <Brush className="w-4 h-4 text-primary" /> {tr("Граффити")}
+                    </button>
+                    {/* Опрос — без вложений: вопрос — текст поста. */}
+                    <button type="button" disabled={attachments.length > 0} className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary disabled:opacity-40" onClick={() => { setAttachOpen(false); setPollOpts(["", ""]); composerRef.current?.focus(); }}>
+                      <ListChecks className="w-4 h-4 text-primary" /> {tr("Опрос")}
+                    </button>
+                  </AnchoredMenu>
+                )}
+              </div>
             </div>
-            <button type="button" onClick={openSounds} disabled={recording} className={cn("w-11 h-11 shrink-0 rounded-md bg-surface-2 border border-border flex items-center justify-center", sound && "text-primary border-primary")} aria-label={tr("Звук пуша")}>
-              <Music2 className="w-5 h-5" />
-            </button>
-            <textarea
-              ref={composerRef}
-              value={text}
-              onPaste={onPasteFile}
-              onChange={(e) => setText(e.target.value)}
-              placeholder={pollOpts ? tr("Вопрос") : attachments.length ? tr("Подпись…") : tr("Написать в канал…")}
-              rows={1}
-              disabled={recording}
-              className="flex-1 resize-none bg-surface-2 border border-border rounded-md px-3.5 py-[11px] text-body outline-none focus:border-amber max-h-40"
-            />
             {text.trim() || attachments.length || sound ? (
               <button
                 type="button"
                 onClick={publish}
                 disabled={sending}
-                className="w-11 h-11 shrink-0 rounded-md flex items-center justify-center bg-primary text-primary-foreground disabled:opacity-40"
+                className="w-11 h-11 shrink-0 rounded-full flex items-center justify-center bg-primary text-primary-foreground disabled:opacity-40 active:scale-95 transition-transform"
                 aria-label={tr("Опубликовать")}
               >
                 <Send className="w-5 h-5" />
@@ -2052,27 +2054,27 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
             ) : (
               <>
                 {recording && (
-                  <button type="button" onClick={cycleNoteShape} className="w-11 h-11 shrink-0 rounded-md bg-surface-2 border border-border flex items-center justify-center"
+                  <button type="button" onClick={cycleNoteShape} className="w-11 h-11 shrink-0 rounded-full bg-surface-2/90 border border-border/70 flex items-center justify-center"
                     aria-label={noteShape === "parallelogram" ? tr("Параллелограмм") : noteShape === "down" ? tr("Треугольник вершиной вниз") : tr("Треугольник вершиной вверх")}>
                     <VideoNoteShapeIcon shape={noteShape} />
                   </button>
                 )}
                 {recording && (
-                  <button type="button" onClick={() => setFacing((f) => (f === "user" ? "environment" : "user"))} className="w-11 h-11 shrink-0 rounded-md bg-surface-2 border border-border flex items-center justify-center" aria-label={tr("Сменить камеру")}>
+                  <button type="button" onClick={() => setFacing((f) => (f === "user" ? "environment" : "user"))} className="w-11 h-11 shrink-0 rounded-full bg-surface-2/90 border border-border/70 flex items-center justify-center" aria-label={tr("Сменить камеру")}>
                     <SwitchCamera className="w-5 h-5" />
                   </button>
                 )}
                 {/* Голосовое сообщение в канал */}
                 {voiceRec ? (
                   <>
-                    <span className="px-2.5 h-11 rounded-md bg-destructive/15 text-destructive text-small font-medium tabular-nums flex items-center gap-1.5">
+                    <span className="px-3 h-11 rounded-full bg-destructive/15 text-destructive text-small font-medium tabular-nums flex items-center gap-1.5">
                       <span className="w-2 h-2 rounded-full bg-destructive animate-pulse" />
                       {Math.floor(voiceSec / 60)}:{String(voiceSec % 60).padStart(2, "0")}
                     </span>
-                    <button type="button" onClick={cancelVoice} className="w-11 h-11 shrink-0 rounded-md bg-surface-2 border border-border flex items-center justify-center" aria-label={tr("Отмена")}>
+                    <button type="button" onClick={cancelVoice} className="w-11 h-11 shrink-0 rounded-full bg-surface-2/90 border border-border/70 flex items-center justify-center" aria-label={tr("Отмена")}>
                       <X className="w-5 h-5" />
                     </button>
-                    <button type="button" onClick={() => void toggleVoice()} disabled={sending} className="w-11 h-11 shrink-0 rounded-md bg-success text-white flex items-center justify-center disabled:opacity-40" aria-label={tr("Отправить голосовое")}>
+                    <button type="button" onClick={() => void toggleVoice()} disabled={sending} className="w-11 h-11 shrink-0 rounded-full bg-success text-white flex items-center justify-center disabled:opacity-40" aria-label={tr("Отправить голосовое")}>
                       <Send className="w-5 h-5" />
                     </button>
                   </>
@@ -2083,7 +2085,7 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
                         type="button"
                         onClick={() => void toggleVoice()}
                         disabled={sending || recBusy}
-                        className="w-11 h-11 shrink-0 rounded-md bg-surface-2 border border-border flex items-center justify-center disabled:opacity-40"
+                        className="w-11 h-11 shrink-0 rounded-full bg-surface-2/90 border border-border/70 flex items-center justify-center disabled:opacity-40"
                         aria-label={tr("Записать голосовое")}
                       >
                         <Mic className="w-5 h-5" />
@@ -2094,7 +2096,7 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
                       type="button"
                       onClick={toggleNote}
                       disabled={sending || recBusy}
-                      className={cn("w-11 h-11 shrink-0 rounded-md flex items-center justify-center", recording ? "bg-success text-white" : "bg-primary text-primary-foreground", "disabled:opacity-40")}
+                      className={cn("w-11 h-11 shrink-0 rounded-full flex items-center justify-center", recording ? "bg-success text-white" : "bg-primary text-primary-foreground", "disabled:opacity-40")}
                       aria-label={recording ? tr("Опубликовать видео") : tr("Записать видео-сообщение")}
                     >
                       {recording ? <Send className="w-5 h-5" /> : <Triangle className="w-5 h-5" />}
