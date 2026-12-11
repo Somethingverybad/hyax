@@ -927,7 +927,31 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
         const who = msg.data.from?.username;
         toast.success(who ? tr("{name} поднял(а) ваш вайб", { name: who }) : tr("Кто-то поднял ваш вайб"), { description: tr("Вайбометр: {n}", { n: msg.data.vibe }), id: "vibe" });
         playSfx("sent");
-        setUser((u) => { if (!u) return u; const n = { ...u, vibe: msg.data.vibe }; writeCache("user", n); return n; });
+        setUser((u) => {
+          if (!u) return u;
+          const n = {
+            ...u,
+            vibe: msg.data.vibe,
+            ...(typeof msg.data.pzd_balance === "number" ? { pzd_balance: msg.data.pzd_balance } : {}),
+          };
+          writeCache("user", n);
+          return n;
+        });
+      } else if (msg?.data?.type === "pzd_updated") {
+        const delta = Number(msg.data.delta || 0);
+        if (delta > 0) {
+          toast.success(`+${delta} PZD`, { id: "pzd-updated" });
+        }
+        setUser((u) => {
+          if (!u) return u;
+          const n = {
+            ...u,
+            ...(typeof msg.data.balance === "number" ? { pzd_balance: msg.data.balance } : {}),
+            ...(typeof msg.data.vibe === "number" ? { vibe: msg.data.vibe } : {}),
+          };
+          writeCache("user", n);
+          return n;
+        });
       } else if (msg?.data?.type === "pet") {
         // За моим питомцем поухаживал кто-то другой — короткая заметка (свой уход — без неё).
         const by = msg.data.by;

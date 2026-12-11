@@ -485,13 +485,18 @@ def _notify_vibe(target, voter, anonymous, saved=False, push=True, playlist=None
     клиент открывает свой профиль."""
     who = None if anonymous else {"id": str(voter.id), "username": voter.username, "avatar_url": voter.avatar_url}
     try:
+        from .views import sync_vibe_pzd
+        target = sync_vibe_pzd(target)
+    except Exception:
+        logger.exception("vibe: sync_vibe_pzd failed")
+    try:
         from channels.layers import get_channel_layer
         from asgiref.sync import async_to_sync
         layer = get_channel_layer()
         if layer:
             async_to_sync(layer.group_send)(f"user_{target.id}", {
                 "type": "notification",
-                "data": {"type": "vibe", "vibe": target.vibe, "from": who},
+                "data": {"type": "vibe", "vibe": target.vibe, "pzd_balance": target.pzd_balance, "from": who},
             })
     except Exception:
         logger.exception("vibe: сокет не ответил")
@@ -649,13 +654,18 @@ class VibeAdjustView(APIView):
 def _notify_vibe_adjust(target, points, reason):
     """Человеку: сокет (вайбометр обновится) и пуш с причиной."""
     try:
+        from .views import sync_vibe_pzd
+        target = sync_vibe_pzd(target)
+    except Exception:
+        logger.exception("vibe: sync_vibe_pzd failed")
+    try:
         from channels.layers import get_channel_layer
         from asgiref.sync import async_to_sync
         layer = get_channel_layer()
         if layer:
             async_to_sync(layer.group_send)(f"user_{target.id}", {
                 "type": "notification",
-                "data": {"type": "vibe", "vibe": target.vibe, "from": None, "reason": reason, "points": points},
+                "data": {"type": "vibe", "vibe": target.vibe, "pzd_balance": target.pzd_balance, "from": None, "reason": reason, "points": points},
             })
     except Exception:
         logger.exception("vibe: сокет не ответил")

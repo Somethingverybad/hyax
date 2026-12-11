@@ -4,6 +4,7 @@ import { Sparkles } from "lucide-react";
 import ScreenHeader from "@/components/ScreenHeader";
 import PzdCoin from "@/components/PzdCoin";
 import { api } from "@/api/client";
+import { onUserMessage } from "@/api/ws";
 import { t } from "@/lib/i18n";
 import { useSwipeBack } from "@/hooks/use-swipe-back";
 import { readCache, writeCache } from "@/lib/session-cache";
@@ -37,6 +38,21 @@ export default function ProfilePzd() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    return onUserMessage((msg) => {
+      const payload = (msg?.data && typeof msg.data === "object" ? msg.data : msg) as Record<string, unknown> | undefined;
+      if (!payload) return;
+      if (payload.type === "vibe") {
+        if (typeof payload.vibe === "number") setVibe(payload.vibe);
+        if (typeof payload.pzd_balance === "number") setBalance(payload.pzd_balance);
+      } else if (payload.type === "pzd_updated") {
+        if (typeof payload.balance === "number") setBalance(payload.balance);
+        if (typeof payload.vibe === "number") setVibe(payload.vibe);
+        load();
+      }
+    });
+  }, [load]);
 
   const progress = nextIn !== null ? Math.min(100, Math.max(0, Math.round(((rate - nextIn) / rate) * 100))) : (vibe % rate);
   const remaining = nextIn !== null ? nextIn : (rate - (vibe % rate));

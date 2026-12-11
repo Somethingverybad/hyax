@@ -7,6 +7,7 @@ import { canChooseOtaChannel, otaApplyNow, otaCheck, otaCheckNow, otaEnabled, ot
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, mediaUrl, type NotificationSoundInfo } from "@/api/client";
+import { onUserMessage } from "@/api/ws";
 import { animVideo, isAnimatedFile } from "@/lib/animMedia";
 import LoopVideo from "@/components/LoopVideo";
 import { readCache, writeCache } from "@/lib/session-cache";
@@ -330,6 +331,26 @@ const ProfilePage = () => {
   const bio = profile?.bio ? profile.bio.split("\n")[0] : "";
 
   const vibeCard = profile?.id && <Vibometer profileId={profile.id} own initial={(profile as { vibe?: number }).vibe} />;
+
+  useEffect(() => {
+    return onUserMessage((msg) => {
+      const payload = (msg?.data && typeof msg.data === "object" ? msg.data : msg) as Record<string, unknown> | undefined;
+      if (!payload) return;
+      if (payload.type === "vibe" || payload.type === "pzd_updated") {
+        setProfile((cur) => {
+          if (!cur) return cur;
+          const next = {
+            ...cur,
+            ...(typeof payload.vibe === "number" ? { vibe: payload.vibe } : {}),
+            ...(typeof payload.pzd_balance === "number" ? { pzd_balance: payload.pzd_balance } : {}),
+            ...(typeof payload.balance === "number" ? { pzd_balance: payload.balance } : {}),
+          };
+          writeCache("user", next);
+          return next;
+        });
+      }
+    });
+  }, []);
   const petCard = profile?.id && <PetCard profileId={profile.id} own />;
   const profileExtras = (
     <>

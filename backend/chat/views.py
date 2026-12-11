@@ -7252,6 +7252,12 @@ def sync_vibe_pzd(profile):
             )
             profile.pzd_balance = locked.pzd_balance
             profile.pzd_vibe_claimed = locked.pzd_vibe_claimed
+            _user_event([locked.id], {
+                "type": "pzd_updated",
+                "balance": locked.pzd_balance,
+                "vibe": locked.vibe,
+                "delta": delta,
+            })
         return locked
 
 
