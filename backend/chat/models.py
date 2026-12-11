@@ -54,6 +54,8 @@ class Profile(models.Model):
     # Вайбометр: +1 от каждого, кто «поднял вайб» в профиле (раз на человека),
     # +5 за голос за идею, +10 автору за каждый лайк его идеи (chat/ideabox.py).
     vibe = models.IntegerField(default=0)
+    # Внутриприложенческая валюта PZD (аналог звёзд в Telegram).
+    pzd_balance = models.IntegerField(default=0)
     # Когда человек последний раз был на связи. Показывается собеседникам как
     # «в сети 5 минут назад», если он это не выключил и не скрыл сам статус.
     last_seen = models.DateTimeField(null=True, blank=True)
@@ -1986,3 +1988,16 @@ class UserEvent(models.Model):
 
     class Meta:
         ordering = ("created_at",)
+
+
+class PzdTransaction(models.Model):
+    """История операций с валютой PZD."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="pzd_transactions", db_index=True)
+    amount = models.IntegerField()
+    kind = models.CharField(max_length=32, db_index=True)
+    meta = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ("-created_at",)

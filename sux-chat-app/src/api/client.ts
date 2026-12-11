@@ -3403,6 +3403,32 @@ export const api = {
     }).catch(() => {});
   },
 
+  getPzdWallet: async (): Promise<{
+    balance: number;
+    vibe: number;
+    rate: number;
+    max_convert: number;
+    transactions: { id: string; amount: number; kind: string; meta: Record<string, unknown>; created_at: string }[];
+  }> => {
+    const res = await fetchWithAuth(`${API_URL}/pzd/wallet/`, {
+      method: "GET",
+      headers: authHeaders(),
+    });
+    if (!res.ok) throw new LError("Не удалось загрузить кошелёк PZD");
+    return res.json();
+  },
+
+  convertVibeToPzd: async (amount: number): Promise<{ balance: number; vibe: number; converted: number; vibe_spent: number }> => {
+    const res = await fetchWithAuth(`${API_URL}/pzd/convert-vibe/`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ amount }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(data.error || "Не удалось обменять вайб");
+    return data;
+  },
+
   // ---- Жалобы и блокировки ----
 
   /** Пожаловаться. Уходит в системный чат «Жалобы» к support/admin. */

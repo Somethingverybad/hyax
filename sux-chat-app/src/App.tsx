@@ -61,6 +61,7 @@ const DeferredCallHost = () => {
 // (PERF_PLAN.md, п. 1). Частые экраны подгружаются в простое — prefetchScreens.
 const ProfilePage = lazy(() => import("./pages/Profile"));
 const ProfilePremium = lazy(() => import("./pages/ProfilePremium"));
+const ProfilePzd = lazy(() => import("./pages/ProfilePzd"));
 const ProfileEdit = lazy(() => import("./pages/ProfileEdit"));
 const ProfileNotifications = lazy(() => import("./pages/ProfileNotifications"));
 const ProfilePrivacy = lazy(() => import("./pages/ProfilePrivacy"));
@@ -550,6 +551,7 @@ const App = () => {
               {/* Эфир по ссылке «Поделиться эфиром». */}
               <Route path="/air/:id" element={<AirLink />} />
               <Route path="/profile/premium" element={<ProfilePremium />} />
+              <Route path="/profile/pzd" element={<ProfilePzd />} />
               {/* Настройки и их подэкраны: на широком окне — колонкой по центру. */}
               <Route element={<SettingsFrame />}>
                 <Route path="/profile" element={<ProfileRoute />} />

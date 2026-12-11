@@ -244,6 +244,9 @@ urlpatterns = [
     # Скрытый канал системных событий пользователя
     path('events/pending/', PendingUserEventsView.as_view(), name='user-events-pending'),
     path('events/<uuid:event_id>/ack/', AckUserEventView.as_view(), name='user-events-ack'),
+    # Валюта PZD
+    path('pzd/wallet/', PzdWalletView.as_view(), name='pzd-wallet'),
+    path('pzd/convert-vibe/', PzdConvertVibeView.as_view(), name='pzd-convert-vibe'),
     # Роутер ПОСЛЕ кастомных маршрутов
     path('', include(router.urls)),
 ]

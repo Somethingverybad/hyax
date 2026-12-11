@@ -44,6 +44,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { useGlassHeight } from "@/themes/mint/glass";
 import SavedGallery, { pluralPhotos } from "@/components/SavedGallery";
 import "./ProfilePremiumTeaser.css";
+import PzdCoin from "@/components/PzdCoin";
 
 export interface Profile {
   id: string;
@@ -475,6 +476,19 @@ const ProfilePage = () => {
             <span className="premium-teaser-icon"><Sparkles size={21} strokeWidth={1.8} /></span>
             <span className="premium-teaser-copy"><strong>WYX Premium</strong><small>{hasPremiumProfile(profile) ? t("Подписка активна — можно продлить") : t("Откройте больше возможностей")}</small></span>
             <span className="premium-teaser-arrow" aria-hidden="true">›</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate("/profile/pzd")}
+            className="shrink-0 w-full rounded-xl bg-surface-4 px-3.5 py-2.5 flex items-center gap-3 text-left active:scale-[0.99] transition-transform"
+          >
+            <PzdCoin size={32} />
+            <span className="flex-1 min-w-0">
+              <span className="block text-body font-semibold">{t("Кошелёк PZD")}</span>
+              <span className="block text-caption text-subtle">{t("Обмен вайба на PZD (100 вайба = 1 PZD)")}</span>
+            </span>
+            <span className="text-body font-bold text-amber-400 tabular-nums shrink-0">{(profile as { pzd_balance?: number } | null)?.pzd_balance ?? 0} PZD</span>
           </button>
 
           {!mintDesktop && vibeCard}

@@ -7225,3 +7225,74 @@ class AdminRegistrationsView(APIView):
         if frm > to:
             frm, to = to, frm
         return Response(registrations(frm, to, tz))
+
+
+PZD_VIBE_RATE = 100
+
+
+class PzdWalletView(APIView):
+    """GET /api/pzd/wallet/ — баланс PZD, вайб и история операций."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        from .models import PzdTransaction
+
+        try:
+            profile = request.user.profile
+        except Profile.DoesNotExist:
+            return Response({"error": "Profile not found"}, status=400)
+        txs = PzdTransaction.objects.filter(user=profile).order_by("-created_at")[:30]
+        return Response({
+            "balance": profile.pzd_balance,
+            "vibe": profile.vibe,
+            "rate": PZD_VIBE_RATE,
+            "max_convert": max(0, profile.vibe // PZD_VIBE_RATE),
+            "transactions": [
+                {
+                    "id": str(tx.id),
+                    "amount": tx.amount,
+                    "kind": tx.kind,
+                    "meta": tx.meta,
+                    "created_at": tx.created_at.isoformat(),
+                }
+                for tx in txs
+            ],
+        })
+
+
+class PzdConvertVibeView(APIView):
+    """POST /api/pzd/convert-vibe/ — обменять вайб на PZD (100 вайба = 1 PZD)."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        from django.db import transaction
+        from .models import PzdTransaction
+
+        try:
+            amount = int(request.data.get("amount", 0))
+        except (TypeError, ValueError):
+            amount = 0
+        if amount < 1:
+            return Response({"error": "Укажите количество PZD (минимум 1)"}, status=400)
+        vibe_cost = amount * PZD_VIBE_RATE
+        with transaction.atomic():
+            profile = Profile.objects.select_for_update().filter(user=request.user).first()
+            if not profile:
+                return Response({"error": "Profile not found"}, status=400)
+            if profile.vibe < vibe_cost:
+                return Response({"error": f"Недостаточно вайба (нужно {vibe_cost})"}, status=400)
+            profile.vibe -= vibe_cost
+            profile.pzd_balance += amount
+            profile.save(update_fields=["vibe", "pzd_balance"])
+            PzdTransaction.objects.create(
+                user=profile,
+                amount=amount,
+                kind="vibe_convert",
+                meta={"vibe_spent": vibe_cost},
+            )
+        return Response({
+            "balance": profile.pzd_balance,
+            "vibe": profile.vibe,
+            "converted": amount,
+            "vibe_spent": vibe_cost,
+        })
