@@ -33,6 +33,7 @@ export default function CollectibleGiftHost() {
   hasQueueRef.current = queue.length > 0;
   const [packs, setPacks] = useState<Record<string, PetPack>>({});
   const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<null | "apply" | "keep">(null);
   const busyRef = useRef(false);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const present = queue[0];
@@ -101,17 +102,19 @@ export default function CollectibleGiftHost() {
     if (openCollection) navigate("/profile/cards");
   };
 
-  /** Питомец: «Принять» делает его текущим питомцем, крестик — только отмечает подарок. */
+  /** Питомец: «Принять и выбрать» делает его текущим питомцем, «Оставить в коллекции» и крестик — только принимают подарок. */
   const dismissPet = async (gift: PetGift, apply: boolean) => {
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
+    setBusyAction(apply ? "apply" : "keep");
     try {
       const pet = await api.acceptPetGift(gift.id, apply);
       if (apply && pet) { rememberMyPet(pet); if (ownerId) storePetOf(ownerId, pet, true); }
     } catch { /* сеть: покажем снова при следующем входе */ } finally {
       busyRef.current = false;
       setBusy(false);
+      setBusyAction(null);
     }
     setQueue((items) => items.slice(1));
   };
@@ -197,7 +200,10 @@ export default function CollectibleGiftHost() {
           )}
           {present.gift.note && <div className="cc-gift-pet-note">{present.gift.note}</div>}
         </div>
-        <button type="button" className="cc-gift-action" disabled={busy} {...tapProps(() => void dismissPet(present.gift, true))}>{busy ? `${t("Принять подарок")}…` : t("Принять подарок")}</button>
+        <div className="cc-gift-actions">
+          <button type="button" className="cc-gift-action" disabled={busy} {...tapProps(() => void dismissPet(present.gift, true))}>{busy && busyAction === "apply" ? `${t("Принять и выбрать")}…` : t("Принять и выбрать")}</button>
+          <button type="button" className="cc-gift-action cc-gift-action--secondary" disabled={busy} {...tapProps(() => void dismissPet(present.gift, false))}>{busy && busyAction === "keep" ? `${t("Оставить в коллекции")}…` : t("Оставить в коллекции")}</button>
+        </div>
       </>}
     </div>
   </div>;
