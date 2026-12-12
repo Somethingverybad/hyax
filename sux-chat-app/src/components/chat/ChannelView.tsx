@@ -51,7 +51,7 @@ const EmojiPanel = lazy(() => import("@/components/chat/EmojiPanel"));
 const StickerPicker = lazy(() => import("@/components/chat/StickerPicker"));
 import { saveFileToDevice } from "@/lib/saveFile";
 import ProfileLinkCard from "./ProfileLinkCard";
-import { currentTrack, getState as playerState, playQueue, toggle as togglePlay, usePlayer, type Track } from "@/lib/player";
+import { currentTrack, playerState, playQueue, toggle as togglePlay, usePlayer, type Track } from "@/lib/player";
 import SoundPickerSheet from "@/components/SoundPicker";
 import { compressImage } from "@/lib/compressImage";
 import { readPosts, writePosts } from "@/lib/messageCache";

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>WYX · Creative Space</title>
-<link rel="stylesheet" href="studio-cards.css">
+<link rel="stylesheet" href="studio-cards.css?v=2">
 <style>
   :root{
     --bg:#0d0d0f; --card:#17171b; --card2:#1e1e24; --card3:#26262e; --line:#2a2a31;
@@ -545,7 +545,7 @@
             <label class="chk"><input type="checkbox" id="ccVisSerial" checked> Экземпляр</label>
             <label class="chk"><input type="checkbox" id="ccShowRecipient"> @ник получателя</label>
             <label class="chk"><input type="checkbox" id="ccHideShade"> Без затемнения снизу</label>
-            <label class="chk"><input type="checkbox" id="ccNoTextShadow"> Без свечения текста</label>
+            <label class="chk"><input type="checkbox" id="ccNoTextShadow"> Без тени текста</label>
             <label class="chk"><input type="checkbox" id="ccFullBleed"> Картинка на всю карточку</label>
             <label class="chk"><input type="checkbox" id="ccFitContain"> Без обрезки</label>
           </div>
@@ -628,7 +628,7 @@
   </div>
 </div>
 
-<script src="studio-cards.js"></script>
+<script src="studio-cards.js?v=2"></script>
 <script>
 (function(){
   var TOKEN_URL="/api/token/", REFRESH_URL="/api/token/refresh/";
