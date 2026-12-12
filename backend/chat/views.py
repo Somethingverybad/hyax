@@ -1215,6 +1215,11 @@ def _notify_new_message(message, profile, request):
             # «Про себя»: всем — «Вася запомнил это» на их языке.
             _act, _who = message.action, profile.username
             preview = lambda lang: f"{_act.emoji} {_act.phrase(lang, _who, '')}"
+        elif message.action_id and message.chat.kind == "channel":
+            # Канал: действие работает на каждого подписчика от имени канала.
+            _act = message.action
+            _who = message.chat.name or profile.username
+            preview = lambda lang: f"{_act.emoji} {_act.phrase(lang, _who, {'en': 'you', 'ko': '당신'}.get(lang, 'вас'), view='you')}"
         # Запомнить, кому ушёл пуш по этому чату: прочитают — уберём его
         # с экрана тихим пушем chat_read (см. mark_chat_as_read).
         from .presence import note_pushed
@@ -2242,8 +2247,8 @@ class MessageViewSet(viewsets.ModelViewSet):
             if not _chat_for_action:
                 return Response({"error": "Чат не найден"}, status=404)
             target_id = request.data.get('target_id')
-            if action_obj.solo:
-                action_target = None  # «про себя» — адресата нет
+            if action_obj.solo or _chat_for_action.kind == 'channel':
+                action_target = None  # «про себя» или канал (действие на всех подписчиков)
             elif target_id:
                 action_target = Profile.objects.filter(id=target_id).first()
                 if not action_target or not ChatParticipant.objects.filter(chat=_chat_for_action, user=action_target).exists():
@@ -2286,8 +2291,9 @@ class MessageViewSet(viewsets.ModelViewSet):
         # Подготавливаем данные для сохранения
         save_kwargs = {'sender': profile}
         if action_obj:
+            _ch_you = " вас" if (_chat_for_action.kind == 'channel' and not action_obj.solo and not action_target) else ""
             save_kwargs.update({'action': action_obj, 'action_target': action_target,
-                                'content': f"{action_obj.emoji} {action_obj.verb}" + (f" {action_target.username}" if action_target else "")})
+                                'content': f"{action_obj.emoji} {action_obj.verb}" + (f" {action_target.username}" if action_target else _ch_you)})
         if geo:
             save_kwargs.update({
                 'geo_lat': geo[0], 'geo_lng': geo[1], 'entities': [],

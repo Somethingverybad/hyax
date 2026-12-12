@@ -7,7 +7,9 @@ import { useNavigate } from "react-router-dom";
 import { setSection } from "@/lib/sections";
 import { confirmDialog } from "@/lib/confirm";
 import { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, type RefObject, type ReactElement, lazy, Suspense } from "react";
-import { api, mediaUrl, type Chat, type NotificationSoundInfo, type PollInfo, type WallState } from "@/api/client";
+import { api, mediaUrl, type Chat, type ChatActionInfo, type NotificationSoundInfo, type PollInfo, type WallState } from "@/api/client";
+import { actionTemplate, type ActionView } from "@/lib/actionText";
+import type { MessageEffect as MessageEffectKind } from "@/lib/effects";
 import { useBlocked } from "@/lib/blocks";
 import ReportSheet from "@/components/ReportSheet";
 import PollCard from "@/components/chat/PollCard";
@@ -44,6 +46,7 @@ import StationLinkCard from "./StationLinkCard";
 import ChannelLinkCard from "./ChannelLinkCard";
 const PhotoEditor = lazy(() => import("@/components/PhotoEditor"));
 const EmojiPanel = lazy(() => import("@/components/chat/EmojiPanel"));
+const StickerPicker = lazy(() => import("@/components/chat/StickerPicker"));
 import { saveFileToDevice } from "@/lib/saveFile";
 import ProfileLinkCard from "./ProfileLinkCard";
 import { currentTrack, playQueue, toggle as togglePlay, usePlayer, type Track } from "@/lib/player";
@@ -96,6 +99,10 @@ interface Post {
   comments_count?: number; views_count?: number;
   /** Опрос (Стена): вопрос — content. */
   poll?: PollInfo | null;
+  action?: ChatActionInfo | null;
+  action_target?: { id: string; username: string } | null;
+  sticker?: { id: string; file_url: string; emoji?: string } | null;
+  effect?: string | null;
   is_edited?: boolean;
   sound?: { name: string } | null;
   /** Клиентские поля: пост показан до ответа сервера, _progress — загрузка вложения (100 — ждём сервер).
@@ -212,6 +219,13 @@ const PostMedia = ({ post, album, onOpenImage, onPlayAudio, onAddAudio }: {
     return (
       <div className="mt-2">
         <MessageAudioFile raw={vurl} name={tr("Голосовое сообщение")} isOwn={false} onSave={(url, name) => void saveFileToDevice(url, name)} onPlay={() => onPlayAudio?.(post)} onAdd={add([post])} />
+      </div>
+    );
+  }
+  if (post.sticker?.file_url) {
+    return (
+      <div className="mt-2">
+        <StickerView url={post.sticker.file_url} alt={post.sticker.emoji || tr("Стикер")} className="w-40 h-40 object-contain" />
       </div>
     );
   }
@@ -525,7 +539,9 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
     });
   };
   const [sending, setSending] = useState(false);
-  const [soundOpen, setSoundOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [sounds, setSounds] = useState<NotificationSoundInfo[]>([]);
+  const pickerRef = useRef<HTMLDivElement>(null);
   const [sound, setSound] = useState<NotificationSoundInfo | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
   const navigate = useNavigate();
@@ -857,6 +873,11 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
     if (!canPost || wall || !channelId) { setChannelSubs([]); return; }
     api.getChannelSubscribers(channelId).then((r) => setChannelSubs(r.subscribers || [])).catch(() => {});
   }, [canPost, wall, channelId]);
+
+  useEffect(() => {
+    if (!canPost || wall) return;
+    api.getNotificationSounds().then(setSounds).catch(() => {});
+  }, [canPost, wall]);
   const subscribed = wall ? true : !!channel?.my_role;
   // Чужой канал: поля ввода нет — лента до низа экрана под подложкой
   // .channel-veil, как под стеклом шапки (раньше обрывалась резкой границей
@@ -1199,9 +1220,45 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
     return () => { alive = false; clearInterval(t); };
   }, [channelId, sync, wall]);
 
-  // Звук пуша для поста выбираем той же шторкой, что «мой звук» и звук
-  // канала: там поиск и паки, а каталог уже под сотню звуков.
-  const openSounds = () => setSoundOpen((v) => !v);
+  const insertComposerEmoji = (emoji: string) => {
+    const ta = composerRef.current;
+    const s0 = ta?.selectionStart ?? text.length;
+    const e0 = ta?.selectionEnd ?? text.length;
+    setText((prev) => prev.slice(0, s0) + emoji + prev.slice(e0));
+    if (!isTouchDevice()) {
+      const pos = s0 + emoji.length;
+      requestAnimationFrame(() => { ta?.focus(); ta?.setSelectionRange(pos, pos); });
+    }
+  };
+
+  const sendStickerPost = async (sticker: { id: string; file_url: string; emoji?: string }, effect?: MessageEffectKind) => {
+    if (!channelId || sending) return;
+    setSending(true);
+    try {
+      await api.sendMessageWithSticker(channelId, sticker.id, sound?.id, undefined, effect);
+      setSound(null);
+      await sync();
+      setTimeout(() => feedRef.current?.scrollTo({ top: feedRef.current.scrollHeight, behavior: "smooth" }), 60);
+    } catch (e: any) {
+      if (!catchBan(e)) toast.error(e?.message || tr("Не удалось отправить стикер"));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const sendActionPost = async (action: ChatActionInfo) => {
+    if (!channelId || sending) return;
+    setSending(true);
+    try {
+      await api.sendAction(channelId, action.id);
+      await sync();
+      setTimeout(() => feedRef.current?.scrollTo({ top: feedRef.current.scrollHeight, behavior: "smooth" }), 60);
+    } catch (e: any) {
+      if (!catchBan(e)) toast.error(e?.message || tr("Не удалось отправить действие"));
+    } finally {
+      setSending(false);
+    }
+  };
 
   // Редактор вариантов опроса — общий для шторки Стены и нижней панели канала.
   const pollEditor = pollOpts && (
@@ -1693,7 +1750,22 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
                 ) : channel?.sign_posts && post.sender && (
                   <p className="text-body font-semibold mb-1">{post.sender.username}</p>
                 )}
-                {post.content && (() => {
+                {post.action && (() => {
+                  const view: ActionView = post.action.solo ? "third" : "you";
+                  const who = channel?.name || post.sender?.username || tr("Канал");
+                  const tpl = actionTemplate(post.action, myLang, view);
+                  const phraseNodes = tpl.split(/(\{who\}|\{whom\})/).filter(Boolean).map((part, i) =>
+                    part === "{who}" ? <b key={i}>{who}</b> : part === "{whom}" ? <b key={i}></b> : <span key={i}>{part}</span>);
+                  return (
+                    <div className="flex justify-center my-1">
+                      <span className="inline-flex items-center px-3.5 py-1.5 rounded-full bg-surface-3 text-small text-foreground/90 text-center">
+                        <span className="mr-1.5">{post.action.emoji}</span>
+                        {phraseNodes}
+                      </span>
+                    </div>
+                  );
+                })()}
+                {post.content && !post.action && (() => {
                   // Перевод — вместо оригинала, без оформления (диапазоны
                   // относятся к исходному тексту); пометка «перевод» — оригинал.
                   const ts = trState(post);
@@ -2052,10 +2124,28 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
           <input ref={videoInputRef} type="file" accept="video/*" multiple className="hidden" onChange={(e) => pick(e, "video")} />
           <input ref={audioInputRef} type="file" accept="audio/*,.mp3,.m4a,.aac,.ogg,.oga,.opus,.wav,.flac" multiple className="hidden" onChange={(e) => pick(e, "audio")} />
           <input ref={fileInputRef} type="file" multiple className="hidden" onChange={(e) => pick(e, "file")} />
+          {pickerOpen && (
+            <div ref={pickerRef} className="mb-2 rounded-xl border border-border bg-card overflow-hidden">
+              <Suspense fallback={null}>
+                <StickerPicker
+                  onSelect={(sticker, effect) => { setPickerOpen(false); void sendStickerPost(sticker, effect); }}
+                  sounds={sounds}
+                  selectedSoundId={sound?.id ?? null}
+                  onSelectSound={(s) => { setSound(s); if (s) setPickerOpen(false); }}
+                  onSelectAction={(a) => { setPickerOpen(false); void sendActionPost(a); }}
+                  onInsertEmoji={(emoji) => insertComposerEmoji(emoji)}
+                  standardEmoji={!mobile}
+                  onDraw={() => { setPickerOpen(false); setGraffitiOpen(true); }}
+                />
+              </Suspense>
+            </div>
+          )}
           <div className="flex items-end gap-2">
             <div className="flex-1 min-w-0 flex items-end gap-1 rounded-[24px] bg-surface-2/90 backdrop-blur-md border border-border/70 px-1.5 py-1 shadow-sm">
-              <button type="button" onClick={openSounds} disabled={recording} className={cn("w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-subtle active:bg-surface-3", sound && "text-primary")} aria-label={tr("Звук пуша")}>
-                <Music2 className="w-5 h-5" />
+              <button type="button" onClick={() => setPickerOpen((v) => !v)} disabled={recording}
+                className={cn("w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-subtle active:bg-surface-3", (pickerOpen || sound) && "text-primary")}
+                aria-label={tr("Стикеры, эмодзи, звуки и действия")}>
+                <Smile className="w-5 h-5" />
               </button>
               <textarea
                 ref={composerRef}
@@ -2161,14 +2251,6 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
               </>
             )}
           </div>
-          {soundOpen && (
-            <SoundPickerSheet
-              title={tr("Звук уведомления для поста")}
-              current={sound?.id ?? null}
-              onClose={() => setSoundOpen(false)}
-              onPick={(s) => { setSound(s); setSoundOpen(false); }}
-            />
-          )}
         </div>
       ) : channel && !subscribed ? (
         // Только когда канал уже загружен: пока роль неизвестна, «не подписан»
