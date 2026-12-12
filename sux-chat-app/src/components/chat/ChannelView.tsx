@@ -19,7 +19,7 @@ import type { GraffitiSticker } from "@/components/chat/Graffiti";
 const GraffitiSheet = lazy(() => import("@/components/chat/Graffiti").then((m) => ({ default: m.GraffitiSheet })));
 import UserProfileModal from "@/components/UserProfileModal";
 import Identicon from "@/components/Identicon";
-import { primeSigned, useMediaUrl, useMediaUrlState, resolveMediaUrl } from "@/hooks/use-media-url";
+import { primeSigned, resolveMediaUrl, useMediaUrl, useResilientImageUrl } from "@/hooks/use-media-url";
 import { useNearView } from "@/hooks/use-near-view";
 import { markMediaSeen, mediaSeen } from "@/lib/mediaSeen";
 import { timeOf } from "@/lib/timeFormat";
@@ -33,7 +33,7 @@ const ImageViewer = lazy(() => import("@/components/ImageViewer"));
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { LoadingSkeleton } from "@/components/LoadingSkeleton";
-import { Flag, X, Send, Radio, Users, Eye, MessageCircle, Music2, Check, Settings, Trash2, ChevronLeft, UserPlus, Paperclip, Image as ImageIcon, Video, FileText, SwitchCamera, Lock, LockOpen, ChevronUp, Bookmark, Download, Share2, ChevronRight, Bell, BellOff, Pencil, Newspaper, MoreHorizontal, EyeOff, Ban, ShieldCheck, Plus, SlidersHorizontal, Languages, ArrowDown, ListChecks, Brush, Play, Pause, Loader2, Copy, Smile, Clapperboard, LayoutList, Mic } from "lucide-react";
+import { Flag, X, Send, Radio, Users, Eye, MessageCircle, Music2, Check, Settings, Trash2, ChevronLeft, UserPlus, Paperclip, Image as ImageIcon, Video, FileText, SwitchCamera, Lock, LockOpen, ChevronUp, Bookmark, Download, Share2, ChevronRight, Bell, BellOff, Pencil, Newspaper, MoreHorizontal, EyeOff, Ban, ShieldCheck, Plus, SlidersHorizontal, Languages, ArrowDown, ListChecks, Brush, Play, Pause, Loader2, Copy, Smile, Clapperboard, LayoutList, Mic, RotateCw } from "lucide-react";
 import { writeClipboard } from "@/lib/clipboard";
 import { playSfx } from "@/lib/sfx";
 import { shareChannel, sharePost, channelLink } from "@/lib/share";
@@ -140,13 +140,16 @@ const fmtTime = (iso: string) => timeOf(iso, getLang());
 /** Медиа поста — теми же компонентами, что и в переписке: video_url — это
  *  видео-«треугольник», file_url — картинка, видеофайл или файл строкой
  *  (download_only — всегда строкой, даже если это картинка). */
-const PostImage = ({ raw, dims, preview, onOpen }: { raw: string; dims?: { w: number; h: number } | null; preview?: string | null; onOpen?: (url: string) => void }) => {
+const PostImage = ({ raw, thumb, dims, preview, onOpen }: { raw: string; thumb?: string | null; dims?: { w: number; h: number } | null; preview?: string | null; onOpen?: (url: string) => void }) => {
   // Подпись и загрузка — когда пост рядом с видимой частью ленты (use-near-view).
   const [nearRef, near] = useNearView();
   // Уже показывали (lib/mediaSeen) — рисуем сразу, без скелетона и без ожидания зоны видимости.
   const seen = mediaSeen(raw);
-  const { url, failed } = useMediaUrlState(near || seen ? raw : null);
+  const { src: url, retryKey, retrying, failed, handleError, retryNow } = useResilientImageUrl(raw, thumb, near || seen);
   const [loaded, setLoaded] = useState(seen);
+  useEffect(() => {
+    setLoaded(mediaSeen(raw));
+  }, [raw]);
   // Во всю ширину карточки, по соотношению сторон с сервера — пост не растёт
   // скачком, когда картинка докачалась; внутри до этого плывёт скелетон.
   // Раньше бокс был не выше 320 px и сужался до ширины картинки — у
@@ -158,11 +161,17 @@ const PostImage = ({ raw, dims, preview, onOpen }: { raw: string; dims?: { w: nu
     <div ref={nearRef} className="mt-2 relative w-full rounded-md overflow-hidden bg-black/20" style={style}>
       {/* Подпись не дали (пост удалён, доступа нет) — тихий серый бокс, а не вечно пульсирующий скелет. */}
       {!loaded && !failed && (preview ? <Micro src={preview} /> : <MediaSkeleton className="absolute inset-0" />)}
-      {url && (
-        <img src={url} alt="" loading={seen ? "eager" : "lazy"} decoding={seen ? "sync" : "async"}
+      {url && !retrying && !failed && (
+        <img key={retryKey} src={url} alt="" loading={seen ? "eager" : "lazy"} decoding={seen ? "sync" : "async"}
           onLoad={() => { setLoaded(true); markMediaSeen(raw); }} onClick={() => onOpen?.(url)}
+          onError={() => { setLoaded(false); handleError(); }}
           style={dims ? { width: dims.w, height: dims.h } : undefined}
           className={cn("absolute inset-0 m-auto max-w-full max-h-full object-contain cursor-zoom-in", !dims && "w-full h-full", seen ? "" : "transition-opacity duration-200", loaded ? "opacity-100" : "opacity-0")} />
+      )}
+      {failed && (
+        <button type="button" onClick={retryNow} className="absolute inset-0 flex items-center justify-center bg-surface-2/80 text-subtle active:opacity-80" aria-label={tr("Повторить загрузку")}>
+          <RotateCw className="w-5 h-5" />
+        </button>
       )}
     </div>
   );
@@ -245,7 +254,7 @@ const PostMedia = ({ post, album, onOpenImage, onPlayAudio, onAddAudio }: {
       </button>
     );
   }
-  if (!post.download_only && isImageFile(post.file_name, post.file_url)) return <PostImage raw={post.file_url} dims={dimsOf(post.file_width, post.file_height)} preview={post.file_preview} onOpen={(url) => onOpenImage?.(url, post)} />;
+  if (!post.download_only && isImageFile(post.file_name, post.file_url)) return <PostImage raw={post.file_url} thumb={post.poster_url} dims={dimsOf(post.file_width, post.file_height)} preview={post.file_preview} onOpen={(url) => onOpenImage?.(url, post)} />;
   if (isAudioFile(post.file_name, post.file_url)) {
     return <div className="mt-2"><MessageAudioFile raw={post.file_url} name={post.file_name || null} isOwn={false} onSave={(url, name) => void saveFileToDevice(url, name)} onPlay={() => onPlayAudio?.(post)} onAdd={add([post])} /></div>;
   }

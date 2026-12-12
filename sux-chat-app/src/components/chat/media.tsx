@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LoadingSkeleton } from "@/components/LoadingSkeleton";
 import { createPortal } from "react-dom";
-import { Paperclip, Download, ListPlus, Play, Pause, X } from "lucide-react";
+import { Paperclip, Download, ListPlus, Play, Pause, RotateCw, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useMediaUrl, useResilientImageUrl } from "@/hooks/use-media-url";
 import { useNearView } from "@/hooks/use-near-view";
@@ -316,21 +316,25 @@ export const MessageImage = ({ raw, thumb, name, dims, preview, localMap, onOpen
   const [nearRef, near] = useNearView();
   // Уже показывали (lib/mediaSeen) — сразу, без скелетона и ожидания зоны видимости.
   const seen = mediaSeen(raw);
-  const { src: remoteSrc, handleError: handleRemoteError } = useResilientImageUrl(
+  const { src: remoteSrc, retryKey, retrying, failed, handleError: handleRemoteError, retryNow } = useResilientImageUrl(
     raw,
     thumb,
     !localBlob && (near || seen),
-    onError,
   );
   const src = localBlob || remoteSrc;
   // Своё из blob декодируется мгновенно — без скелетона; чужое ждёт onLoad.
   const [loaded, setLoaded] = useState(!!localBlob || seen);
 
+  useEffect(() => {
+    setLoaded(!!localBlob || mediaSeen(raw));
+  }, [raw, localBlob]);
+
   return (
     <div ref={nearRef} className="msg-media relative rounded-lg overflow-hidden max-w-full" style={fillBox(dims, 240, 192, { width: 160, height: 112 })}>
-      {!loaded && (preview ? <Micro src={preview} /> : <MediaSkeleton className="absolute inset-0" />)}
-      {src && (
+      {!loaded && !failed && (preview ? <Micro src={preview} /> : <MediaSkeleton className="absolute inset-0" />)}
+      {src && (localBlob || (!retrying && !failed)) && (
         <img
+          key={localBlob ? "local" : retryKey}
           src={src}
           alt={name || tr("Изображение")}
           loading={seen ? "eager" : "lazy"}
@@ -339,8 +343,18 @@ export const MessageImage = ({ raw, thumb, name, dims, preview, localMap, onOpen
           className={cn("absolute inset-0 w-full h-full object-cover cursor-pointer block", seen ? "" : "transition-opacity duration-200", loaded ? "opacity-100" : "opacity-0")}
           onLoad={() => { setLoaded(true); markMediaSeen(raw); }}
           onClick={() => onOpen(src, name || "image")}
-          onError={localBlob ? onError : handleRemoteError}
+          onError={localBlob ? onError : () => { setLoaded(false); handleRemoteError(); }}
         />
+      )}
+      {!localBlob && failed && (
+        <button
+          type="button"
+          onClick={retryNow}
+          className="absolute inset-0 flex items-center justify-center bg-surface-2/80 text-subtle active:opacity-80"
+          aria-label={tr("Повторить загрузку")}
+        >
+          <RotateCw className="w-5 h-5" />
+        </button>
       )}
     </div>
   );
@@ -781,19 +795,48 @@ const AlbumCell = ({ item, localMap, onOpen, fill }: { item: AlbumItem; localMap
   const [nearRef, near] = useNearView();
   const video = isVideoFile(item.name, item.raw);
   const seen = mediaSeen(video ? item.poster : item.raw);
-  const signed = useMediaUrl(localBlob || !(near || seen) ? null : item.raw);
-  const src = localBlob || signed;
+  const signedVideo = useMediaUrl(video && !localBlob && (near || seen) ? item.raw : null);
+  const { src: imgSrc, retryKey, retrying, failed, handleError, retryNow } = useResilientImageUrl(
+    item.raw,
+    video ? null : item.poster,
+    !video && !localBlob && (near || seen),
+  );
+  const src = localBlob || (video ? signedVideo : imgSrc);
   const posterSrc = useMediaUrl(near || seen ? item.poster || null : null);
   const [loaded, setLoaded] = useState(!!localBlob || seen);
+
+  useEffect(() => {
+    setLoaded(!!localBlob || mediaSeen(video ? item.poster : item.raw));
+  }, [item.raw, item.poster, video, localBlob]);
+
   return (
     <div ref={nearRef} className={cn("relative overflow-hidden bg-black/20", fill ? "w-full h-full" : "aspect-square")}>
-      {!loaded && !video && (item.preview ? <Micro src={item.preview} /> : <MediaSkeleton className="absolute inset-0" />)}
+      {!loaded && !video && !failed && (item.preview ? <Micro src={item.preview} /> : <MediaSkeleton className="absolute inset-0" />)}
       {src && (video ? (
         <VideoThumb src={src} poster={posterSrc} cover seenKey={item.poster} />
-      ) : (
-        <img src={src} alt={item.name || ""} loading={seen ? "eager" : "lazy"} decoding={seen ? "sync" : "async"} onLoad={() => { setLoaded(true); markMediaSeen(item.raw); }} onClick={() => onOpen(src, item.name || "image", item.id)}
-          className={cn("w-full h-full object-cover cursor-pointer transition-opacity duration-200", loaded ? "opacity-100" : "opacity-0")} />
+      ) : (localBlob || (!retrying && !failed)) && (
+        <img
+          key={localBlob ? "local" : retryKey}
+          src={src}
+          alt={item.name || ""}
+          loading={seen ? "eager" : "lazy"}
+          decoding={seen ? "sync" : "async"}
+          onLoad={() => { setLoaded(true); markMediaSeen(item.raw); }}
+          onClick={() => onOpen(src, item.name || "image", item.id)}
+          onError={localBlob ? undefined : () => { setLoaded(false); handleError(); }}
+          className={cn("w-full h-full object-cover cursor-pointer transition-opacity duration-200", loaded ? "opacity-100" : "opacity-0")}
+        />
       ))}
+      {!video && !localBlob && failed && (
+        <button
+          type="button"
+          onClick={retryNow}
+          className="absolute inset-0 flex items-center justify-center bg-surface-2/80 text-subtle active:opacity-80"
+          aria-label={tr("Повторить загрузку")}
+        >
+          <RotateCw className="w-5 h-5" />
+        </button>
+      )}
       {item.pending && item.progress != null && (
         <div className="absolute inset-0 bg-black/45 flex items-center justify-center text-white text-sm font-semibold tabular-nums">
           {item.failed ? "✕" : item.progress === -1 ? tr("ждёт") : item.progress === -2 ? tr("сжатие") : item.progress < 100 ? `${item.progress}%` : "…"}

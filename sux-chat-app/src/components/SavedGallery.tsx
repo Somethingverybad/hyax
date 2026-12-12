@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, Download, Heart, Share2, Trash2 } from "lucide-react";
+import { ChevronLeft, Download, Heart, RotateCw, Share2, Trash2 } from "lucide-react";
 import { saveFileToDevice } from "@/lib/saveFile";
 import { toast } from "sonner";
 import { api, mediaUrl, type SavedImage } from "@/api/client";
 import { useResilientImageUrl } from "@/hooks/use-media-url";
+import { MediaSkeleton } from "@/components/chat/media";
+import { markMediaSeen, mediaSeen } from "@/lib/mediaSeen";
 import ImageViewer, { type ViewerItem } from "@/components/ImageViewer";
 import ShareToChat from "@/components/ShareToChat";
 import { cn } from "@/lib/utils";
@@ -17,11 +19,40 @@ export const pluralPhotos = (n: number) => tn(n, "{n} фото", "{n} фото",
 /** Плитка сохранёнки: грузим лёгкую WebP-миниатюру (если есть) и переподписываем при сбое S3.
  *  Внизу — сердечко со счётчиком, если за неё уже поднимали вайб. */
 export const SavedTile = ({ item, className, onClick }: { item: SavedImage; className?: string; onClick?: () => void }) => {
-  const { src, handleError } = useResilientImageUrl(item.file_url, item.thumb_url);
+  const seen = mediaSeen(item.file_url);
+  const { src, retryKey, retrying, failed, handleError, retryNow } = useResilientImageUrl(item.file_url, item.thumb_url);
+  const [loaded, setLoaded] = useState(seen);
+
+  useEffect(() => {
+    setLoaded(mediaSeen(item.file_url));
+  }, [item.file_url]);
 
   return (
-    <button type="button" onClick={onClick} className={`relative overflow-hidden rounded-md bg-surface-3 ${className || ""}`} aria-label={item.file_name || t("Сохранёнка")}>
-      {src ? <img src={src} alt="" className="absolute inset-0 w-full h-full object-cover" loading="lazy" draggable={false} onError={handleError} /> : <span className="absolute inset-0 animate-pulse bg-surface-3" />}
+    <button
+      type="button"
+      onClick={() => (failed ? retryNow() : onClick?.())}
+      className={`relative overflow-hidden rounded-md bg-surface-3 ${className || ""}`}
+      aria-label={failed ? t("Повторить загрузку") : (item.file_name || t("Сохранёнка"))}
+    >
+      {!loaded && !failed && <MediaSkeleton className="absolute inset-0" />}
+      {src && !retrying && !failed && (
+        <img
+          key={retryKey}
+          src={src}
+          alt=""
+          className={cn("absolute inset-0 w-full h-full object-cover transition-opacity duration-200", loaded ? "opacity-100" : "opacity-0")}
+          loading={seen ? "eager" : "lazy"}
+          decoding={seen ? "sync" : "async"}
+          draggable={false}
+          onLoad={() => { setLoaded(true); markMediaSeen(item.file_url); }}
+          onError={() => { setLoaded(false); handleError(); }}
+        />
+      )}
+      {failed && (
+        <span className="absolute inset-0 flex items-center justify-center text-subtle">
+          <RotateCw className="w-5 h-5" />
+        </span>
+      )}
       {(item.vibes || 0) > 0 && (
         <span className="absolute left-1.5 bottom-1.5 h-5 px-1.5 rounded-full bg-black/55 text-white text-[11px] font-semibold tabular-nums flex items-center gap-1">
           <Heart className={cn("w-3 h-3", item.vibed && "text-[#ff3b5c]")} fill="currentColor" strokeWidth={0} />{item.vibes}

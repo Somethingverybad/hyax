@@ -93,56 +93,131 @@ export function refreshMediaUrl(fileUrl: string): Promise<string> {
   return p;
 }
 
+const RETRY_DELAYS = [400, 1200, 2500, 5000];
+const URL_RETRY_DELAYS = [500, 1500, 3500];
+
 /** Разрешить миниатюру (если есть) или оригинал с авто-переподписью и ретраем при сбое. */
 export function useResilientImageUrl(
-  raw: string,
+  raw?: string | null,
   thumb?: string | null,
   active = true,
   onFail?: () => void,
 ) {
   const [useOrig, setUseOrig] = useState(!thumb);
-  const target = !useOrig && thumb ? thumb : raw;
+  const target = raw ? (!useOrig && thumb ? thumb : raw) : null;
   const resolved = useMediaUrl(active ? target : null);
   const [override, setOverride] = useState<{ key: string; url: string } | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
+  const [retrying, setRetrying] = useState(false);
+  const [failed, setFailed] = useState(false);
   const retryRef = useRef(0);
   const timerRef = useRef(0);
+  const aliveRef = useRef(true);
 
   useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      window.clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    window.clearTimeout(timerRef.current);
     retryRef.current = 0;
     setUseOrig(!thumb);
     setOverride(null);
+    setRetrying(false);
+    setFailed(false);
+    setRetryKey(0);
     return () => window.clearTimeout(timerRef.current);
   }, [raw, thumb]);
 
   const handleError = () => {
+    if (!raw) return;
     const attempt = retryRef.current++;
-    if (attempt >= 2) {
-      if (!useOrig && thumb) {
-        retryRef.current = 0;
-        setUseOrig(true);
-        return;
-      }
-      onFail?.();
+    if (attempt < RETRY_DELAYS.length) {
+      const curTarget = target;
+      if (!curTarget) return;
+      setRetrying(true);
+      window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => {
+        if (!aliveRef.current) return;
+        void refreshMediaUrl(curTarget)
+          .then((u) => {
+            if (!aliveRef.current) return;
+            const sep = u.includes("?") ? "&" : "?";
+            setOverride({ key: curTarget, url: curTarget.startsWith("s3://") ? u : `${u}${sep}r=${attempt + 1}` });
+            setRetryKey((k) => k + 1);
+            setRetrying(false);
+          })
+          .catch(() => {
+            if (!aliveRef.current) return;
+            if (retryRef.current < RETRY_DELAYS.length) handleError();
+            else if (!useOrig && thumb) {
+              retryRef.current = 0;
+              setUseOrig(true);
+              setRetrying(false);
+              setRetryKey((k) => k + 1);
+            } else {
+              setRetrying(false);
+              setFailed(true);
+              onFail?.();
+            }
+          });
+      }, RETRY_DELAYS[attempt]);
       return;
     }
-    const curTarget = target;
-    window.clearTimeout(timerRef.current);
-    timerRef.current = window.setTimeout(() => {
-      void refreshMediaUrl(curTarget)
-        .then((u) => {
-          const sep = u.includes("?") ? "&" : "?";
-          setOverride({ key: curTarget, url: curTarget.startsWith("s3://") ? u : `${u}${sep}r=${attempt + 1}` });
-        })
-        .catch(() => {
-          if (!useOrig && thumb) setUseOrig(true);
-          else onFail?.();
-        });
-    }, attempt === 0 ? 0 : 800);
+    if (!useOrig && thumb) {
+      retryRef.current = 0;
+      setUseOrig(true);
+      setRetrying(false);
+      setRetryKey((k) => k + 1);
+      return;
+    }
+    setRetrying(false);
+    setFailed(true);
+    onFail?.();
   };
 
+  const retryNow = () => {
+    const curTarget = target;
+    if (!curTarget) return;
+    window.clearTimeout(timerRef.current);
+    retryRef.current = 0;
+    setFailed(false);
+    setRetrying(true);
+    void refreshMediaUrl(curTarget)
+      .then((u) => {
+        if (!aliveRef.current) return;
+        const sep = u.includes("?") ? "&" : "?";
+        setOverride({ key: curTarget, url: curTarget.startsWith("s3://") ? u : `${u}${sep}r=${Date.now()}` });
+        setRetryKey((k) => k + 1);
+        setRetrying(false);
+      })
+      .catch(() => {
+        if (!aliveRef.current) return;
+        setRetrying(false);
+        setFailed(true);
+      });
+  };
+
+  const retryNowRef = useRef(retryNow);
+  retryNowRef.current = retryNow;
+  useEffect(() => {
+    if (!failed || !active) return;
+    const onOnline = () => retryNowRef.current();
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [failed, active]);
+
   return {
-    src: override?.key === target ? override.url : resolved,
+    src: target && override?.key === target ? override.url : resolved,
+    retryKey,
+    retrying,
+    failed,
     handleError,
+    retryNow,
   };
 }
 
@@ -158,8 +233,33 @@ export function useMediaUrl(fileUrl?: string | null): string {
       return;
     }
     let alive = true;
-    resolveMediaUrl(fileUrl).then((u) => { if (alive) setResolved({ raw: fileUrl, url: u }); }).catch(() => {});
-    return () => { alive = false; };
+    let timer = 0;
+    let attempt = 0;
+    const tryResolve = () => {
+      resolveMediaUrl(fileUrl)
+        .then((u) => { if (alive) setResolved({ raw: fileUrl, url: u }); })
+        .catch(() => {
+          if (!alive) return;
+          if (attempt < URL_RETRY_DELAYS.length) {
+            const delay = URL_RETRY_DELAYS[attempt++];
+            window.clearTimeout(timer);
+            timer = window.setTimeout(tryResolve, delay);
+          }
+        });
+    };
+    const onOnline = () => {
+      if (!alive || cachedMediaUrl(fileUrl)) return;
+      window.clearTimeout(timer);
+      attempt = 0;
+      tryResolve();
+    };
+    window.addEventListener("online", onOnline);
+    tryResolve();
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+      window.removeEventListener("online", onOnline);
+    };
   }, [fileUrl]);
 
   if (!fileUrl) return "";

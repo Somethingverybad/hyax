@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronLeft, Play, Pause, Mic, FileText, Download, Link2, Music2, MessageSquare, X } from "lucide-react";
+import { ChevronLeft, Play, Pause, Mic, FileText, Download, Link2, Music2, MessageSquare, RotateCw, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, type MediaKind } from "@/api/client";
-import { primeSigned, useMediaUrl } from "@/hooks/use-media-url";
+import { primeSigned, useMediaUrl, useResilientImageUrl } from "@/hooks/use-media-url";
+import { MediaSkeleton, Micro } from "@/components/chat/media";
+import { markMediaSeen, mediaSeen } from "@/lib/mediaSeen";
 import ImageViewer from "@/components/ImageViewer";
 import VideoJsPlayer from "@/components/VideoJsPlayer";
 import { playQueue, usePlayer, currentTrack, toggle as togglePlay, type Track } from "@/lib/player";
@@ -20,6 +22,7 @@ interface MediaMsg {
   file_url?: string | null;
   file_name?: string | null;
   file_size?: number | null;
+  file_preview?: string | null;
   poster_url?: string | null;
   video_url?: string | null;
   video_duration?: number | null;
@@ -233,14 +236,45 @@ const primeAll = (rows: unknown[]) => {
   for (const m of rows) primeSigned((m as { signed?: Record<string, string> | null }).signed);
 };
 
-/** Квадрат сетки: фото — сама картинка, видео — кадр-превью и длительность. */
+/** Квадрат сетки: фото — сама картинка с прелоадером и повтором, видео — кадр-превью и длительность. */
 const Thumb = ({ m, video, onOpen }: { m: MediaMsg; video: boolean; onOpen: () => void }) => {
   const raw = video ? (m.poster_url || null) : (m.file_url || null);
-  const src = useMediaUrl(raw);
+  const thumb = video ? null : (m.poster_url || null);
+  const seen = !!raw && mediaSeen(raw);
+  const { src, retryKey, retrying, failed, handleError, retryNow } = useResilientImageUrl(raw, thumb);
+  const [loaded, setLoaded] = useState(seen);
   const note = video && !!m.video_url;
+
+  useEffect(() => {
+    setLoaded(!!raw && mediaSeen(raw));
+  }, [raw]);
+
   return (
-    <button type="button" onClick={onOpen} className="relative aspect-square bg-surface-2 overflow-hidden active:opacity-80" aria-label={video ? t("Видео") : t("Фото")}>
-      {src && <img src={src} alt="" loading="lazy" decoding="async" draggable={false} className={cn("absolute inset-0 w-full h-full object-cover", note && m.video_mirror && "-scale-x-100")} />}
+    <button
+      type="button"
+      onClick={() => (failed ? retryNow() : onOpen())}
+      className="relative aspect-square bg-surface-2 overflow-hidden active:opacity-80"
+      aria-label={failed ? t("Повторить загрузку") : (video ? t("Видео") : t("Фото"))}
+    >
+      {raw && !loaded && !failed && (m.file_preview && !video ? <Micro src={m.file_preview} /> : <MediaSkeleton className="absolute inset-0" />)}
+      {src && !retrying && !failed && (
+        <img
+          key={retryKey}
+          src={src}
+          alt=""
+          loading={seen ? "eager" : "lazy"}
+          decoding={seen ? "sync" : "async"}
+          draggable={false}
+          onLoad={() => { setLoaded(true); if (raw) markMediaSeen(raw); }}
+          onError={() => { setLoaded(false); handleError(); }}
+          className={cn("absolute inset-0 w-full h-full object-cover transition-opacity duration-200", loaded ? "opacity-100" : "opacity-0", note && m.video_mirror && "-scale-x-100")}
+        />
+      )}
+      {failed && (
+        <span className="absolute inset-0 flex items-center justify-center text-subtle">
+          <RotateCw className="w-5 h-5" />
+        </span>
+      )}
       {video && (
         <span className="absolute left-1 bottom-1 flex items-center gap-0.5 rounded bg-black/55 text-white text-[11px] px-1 py-px">
           <Play className="w-3 h-3 fill-current" />{fmtDur(m.video_duration)}
@@ -366,7 +400,17 @@ export const ChatMediaPreview = ({ chatId, onOpenAll }: { chatId: string; onOpen
       </div>
       <div className="mint-card mt-[11px] overflow-hidden">
         {!items ? (
-          <p className="text-center text-small text-subtle py-6">{t("Загрузка…")}</p>
+          visual ? (
+            <div className="grid grid-cols-3 gap-0.5 p-0.5">
+              {Array.from({ length: 6 }, (_, i) => (
+                <div key={i} className="relative aspect-square bg-surface-2 overflow-hidden">
+                  <MediaSkeleton className="absolute inset-0" />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-center text-small text-subtle py-6">{t("Загрузка…")}</p>
+          )
         ) : !items.length ? (
           <p className="text-center text-small text-subtle py-6">{t(EMPTY[tab])}</p>
         ) : visual ? (
