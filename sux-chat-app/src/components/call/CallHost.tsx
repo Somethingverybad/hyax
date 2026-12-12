@@ -24,6 +24,7 @@ import { getMicSettings, onMicSettings, setMicSettings, MIC_TRACK_EVENT } from "
 import { autotuneOn, canAutotune, onAutotune, sendTrack, stopAutotune } from "@/lib/autotune";
 import { approxQuality, type CallQuality } from "@/lib/callQuality";
 import { callDiag, type IceSource } from "@/lib/callDiag";
+import { applog } from "@/lib/applog";
 
 /** Чат из кеша списка (session-cache «chats») — ровно то, что нужно звонку. */
 type CachedChat = {
@@ -256,6 +257,7 @@ const CallHost = () => {
         if (svc && svc.getState() === "idle") svc.notifyIncomingCall(toIncoming(c));
       }),
       voip.on("callEnded", async ({ callId }: any) => {
+        applog.info(`call end: native voip callEnded callId=${callId || ""}`);
         const svc = await svcReady();
         const group = groupCallRef.current;
         if (group && group.getCallId() === callId) {
@@ -315,6 +317,7 @@ const CallHost = () => {
           setCallState(state);
           const id = svc.getCurrentCallId();
           if (id) lastCallIdRef.current = id;
+          if (state === "idle" && lastCallIdRef.current) applog.info(`call end: state=idle callId=${lastCallIdRef.current}`);
           if (state === "outgoing" || state === "connecting" || state === "active") initSpeaker(id);
           if (state === "active" && id) voip.reportConnected(id);
         },
@@ -325,6 +328,7 @@ const CallHost = () => {
         },
         onRemoteStream: (stream) => setRemoteStream(stream),
         onCallEnded: () => {
+          applog.info(`call end: onCallEnded callId=${lastCallIdRef.current || ""}`);
           if (lastCallIdRef.current) voip.endCall(lastCallIdRef.current);
           lastCallIdRef.current = null;
           setIncomingCall(null);
@@ -332,7 +336,10 @@ const CallHost = () => {
           setMuted(false);
           setCallPeer(null);
         },
-        onError: (message) => toast.error(message),
+        onError: (message) => {
+          applog.warn(`call end: error — ${message}`);
+          toast.error(message);
+        },
         onMedia: setMedia,
       } as ConstructorParameters<typeof OneToOneCallService>[0]);
       callRef.current = svc;
@@ -436,6 +443,9 @@ const CallHost = () => {
       const group = groupCallRef.current;
       if (group && id && group.getCallId() === id && group.getState() === "incoming") group.dismissIncoming();
     } else if (msg?.type === "call_signal") {
+      if (msg.signal_type === "call_end" || msg.signal_type === "call_reject" || msg.signal_type === "call_cancel") {
+        applog.info(`call end: remote signal=${msg.signal_type} callId=${msg.data?.call_id || ""} status=${msg.data?.status || ""}`);
+      }
       const group = groupCallRef.current;
       // В личный звонок добавили людей: сервер прислал состав (call_peers).
       // Отдаём живое соединение групповому сервису — разговор не прерывается.
@@ -464,6 +474,7 @@ const CallHost = () => {
     const on = (e: Event) => {
       const callId = String((e as CustomEvent<{ callId?: string }>).detail?.callId || "");
       if (!callId) return;
+      applog.info(`call end: push call-ended callId=${callId}`);
       voip.endCall(callId);
       const svc = callRef.current;
       if (svc && svc.getCurrentCallId() === callId) svc.endCall("ended", false);
@@ -509,7 +520,10 @@ const CallHost = () => {
     svc.rejectIncomingCall(incomingCall.callId, incomingCall.fromUserId);
     setIncomingCall(null);
   };
-  const hangup = () => callRef.current?.endCall("ended", true);
+  const hangup = () => {
+    applog.info(`call end: local hangup callId=${callRef.current?.getCurrentCallId() || ""}`);
+    callRef.current?.endCall("ended", true);
+  };
 
   const webSvc = () => (callRef.current instanceof OneToOneCallService ? callRef.current : null);
   /** Видео — и в браузере, и в приложении (там камеру ведёт нативный движок). */

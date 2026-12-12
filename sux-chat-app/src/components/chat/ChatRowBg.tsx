@@ -1,5 +1,8 @@
 import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import { mediaUrl } from "@/api/client";
+import LoopVideo from "@/components/LoopVideo";
+
+const IS_IOS = typeof navigator !== "undefined" && /iPhone|iPad|iPod/i.test(navigator.userAgent);
 
 export type ChatRowPresetId = "sky" | "sky_parallax" | "gloss" | "holo" | "retrowave" | "aurora" | "sakura" | "cyber";
 
@@ -420,6 +423,7 @@ function ChatRowVideo({ url }: { url: string }) {
       playsInline
       preload="auto"
       disablePictureInPicture
+      disableRemotePlayback
       onLoadedData={() => setReady(true)}
       onPlaying={() => setReady(true)}
       className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-200 ${ready ? "opacity-100" : "opacity-0"}`}
@@ -437,7 +441,11 @@ export default function ChatRowBg({ value, roundedClass = "md:rounded-r-lg" }: {
       {preset ? (
         <PresetArtwork preset={preset} tilt={tilt} />
       ) : isVideoBg(value) ? (
-        <ChatRowVideo url={mediaUrl(value)} />
+        IS_IOS ? (
+          <LoopVideo src={mediaUrl(value)} preferWebp className="absolute inset-0 w-full h-full object-cover" />
+        ) : (
+          <ChatRowVideo url={mediaUrl(value)} />
+        )
       ) : (
         <img src={mediaUrl(value)} alt="" className="absolute inset-0 w-full h-full object-cover" decoding="async" />
       )}
