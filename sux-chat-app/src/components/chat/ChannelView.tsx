@@ -31,7 +31,9 @@ import { ReactionBar, ReactionPicker, applyReaction, sendReaction } from "@/comp
 import type { ViewerItem } from "@/components/ImageViewer";
 const ImageViewer = lazy(() => import("@/components/ImageViewer"));
 import { toast } from "sonner";
-import { Flag, X, Send, Radio, Users, Eye, MessageCircle, Music2, Check, Settings, Trash2, ChevronLeft, UserPlus, Paperclip, Image as ImageIcon, Video, FileText, SwitchCamera, Triangle, Bookmark, Download, Share2, ChevronRight, Bell, BellOff, Pencil, Newspaper, MoreHorizontal, EyeOff, Ban, ShieldCheck, Plus, SlidersHorizontal, Languages, ArrowDown, ListChecks, Brush, Play, Pause, Loader2, Copy, Smile, Clapperboard, LayoutList, Mic } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { LoadingSkeleton } from "@/components/LoadingSkeleton";
+import { Flag, X, Send, Radio, Users, Eye, MessageCircle, Music2, Check, Settings, Trash2, ChevronLeft, UserPlus, Paperclip, Image as ImageIcon, Video, FileText, SwitchCamera, Lock, LockOpen, ChevronUp, Bookmark, Download, Share2, ChevronRight, Bell, BellOff, Pencil, Newspaper, MoreHorizontal, EyeOff, Ban, ShieldCheck, Plus, SlidersHorizontal, Languages, ArrowDown, ListChecks, Brush, Play, Pause, Loader2, Copy, Smile, Clapperboard, LayoutList, Mic } from "lucide-react";
 import { writeClipboard } from "@/lib/clipboard";
 import { playSfx } from "@/lib/sfx";
 import { shareChannel, sharePost, channelLink } from "@/lib/share";
@@ -49,7 +51,7 @@ const EmojiPanel = lazy(() => import("@/components/chat/EmojiPanel"));
 const StickerPicker = lazy(() => import("@/components/chat/StickerPicker"));
 import { saveFileToDevice } from "@/lib/saveFile";
 import ProfileLinkCard from "./ProfileLinkCard";
-import { currentTrack, playQueue, toggle as togglePlay, usePlayer, type Track } from "@/lib/player";
+import { currentTrack, getState as playerState, playQueue, toggle as togglePlay, usePlayer, type Track } from "@/lib/player";
 import SoundPickerSheet from "@/components/SoundPicker";
 import { compressImage } from "@/lib/compressImage";
 import { readPosts, writePosts } from "@/lib/messageCache";
@@ -57,13 +59,13 @@ import { FEED_READY_EVENT } from "@/lib/navAnim";
 import { SHARE_PENDING_EVENT, takePendingShare, type SharedPayload } from "@/lib/shareInbox";
 import { readCache, writeCache } from "@/lib/session-cache";
 import { scriptLang } from "@/lib/textLang";
-import { useMediaRecorder } from "@/hooks/use-media-recorder";
-import { LivePreview, VideoNoteShapeIcon, MessageFile, MessageAudioFile, AudioAddAll, MessageVideoFile, VideoNote, MediaSkeleton, AlbumMosaic, postMediaBox, AttachVideoPreview, isImageFile, isAudioFile, isVideoFile, dimsOf, Micro } from "@/components/chat/media";
+import { MAX_VOICE_SECONDS, useMediaRecorder, type RecordKind, type VoiceRecording } from "@/hooks/use-media-recorder";
+import { LivePreview, GlassTriangle, VideoNoteShapeIcon, MessageFile, MessageAudioFile, AudioAddAll, MessageVideoFile, VideoNote, MediaSkeleton, AlbumMosaic, postMediaBox, AttachVideoPreview, isImageFile, isAudioFile, isVideoFile, dimsOf, Micro } from "@/components/chat/media";
 import { nextVideoNoteShape, type VideoNoteShape } from "@/lib/videoNoteShape";
 import CachedImg from "@/components/CachedImg";
 import { isAnimatedFile } from "@/lib/animMedia";
 import WallpaperSheet from "./WallpaperSheet";
-import { WallpaperLayer } from "./ChatWallpaper";
+import { effectiveWallpaper, WallpaperLayer } from "./ChatWallpaper";
 import { canEnableAdult } from "@/lib/device";
 import { useMint, MintIcon } from "@/themes/mint";
 import { useGlassHeight } from "@/themes/mint/glass";
@@ -122,9 +124,13 @@ function useAutoGrow(ref: RefObject<HTMLTextAreaElement>, value: string, max: nu
     if (!el) return;
     const f = feed?.current;
     const atBottom = !!f && f.scrollHeight - f.scrollTop - f.clientHeight < 24;
-    el.style.height = "auto";
-    // border-box: к высоте содержимого добавляем рамку, иначе появится прокрутка.
-    el.style.height = `${Math.min(el.scrollHeight + el.offsetHeight - el.clientHeight, max)}px`;
+    if (!value) {
+      el.style.height = "";
+    } else {
+      el.style.height = "auto";
+      // border-box: к высоте содержимого добавляем рамку, иначе появится прокрутка.
+      el.style.height = `${Math.min(el.scrollHeight + el.offsetHeight - el.clientHeight, max)}px`;
+    }
     if (atBottom && f) f.scrollTop = f.scrollHeight;
   }, [ref, value, max, feed]);
 }
@@ -287,7 +293,15 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
   // плеер висел посреди ленты, в 100 px под шапкой (баг-репорт 0866c100).
   const mobileLayout = useIsMobile();
   const mobile = mobileLayout === true;
+  const mintM = mint && mobile;
+  const mintDesktop = mint && !wall && mobileLayout === false;
   const desktopWall = mint && wall && mobileLayout === false && !onBack;
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const rootRef = useRef<HTMLDivElement>(null);
+  const composeRef = useRef<HTMLDivElement | null>(null);
+  const [composeEl, setComposeEl] = useState<HTMLDivElement | null>(null);
+  const setComposeNode = useCallback((el: HTMLDivElement | null) => { composeRef.current = el; setComposeEl(el); }, []);
   useEffect(() => {
     if (!active || !mobile) return;
     const set = () => {
@@ -543,6 +557,41 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
   const [sounds, setSounds] = useState<NotificationSoundInfo[]>([]);
   const pickerRef = useRef<HTMLDivElement>(null);
   const [sound, setSound] = useState<NotificationSoundInfo | null>(null);
+  const [playingSoundId, setPlayingSoundId] = useState<string | null>(null);
+  const soundStopRef = useRef<(() => void) | null>(null);
+  const stopSticker = () => {
+    soundStopRef.current?.();
+    soundStopRef.current = null;
+    setPlayingSoundId(null);
+  };
+  const toggleSticker = async (msgId: string, url: string) => {
+    if (playingSoundId === msgId) { stopSticker(); return; }
+    stopSticker();
+    setPlayingSoundId(msgId);
+    const stop = await playSfx(mediaUrl(url), {
+      volume: 0.9,
+      tap: true,
+      onEnded: () => { soundStopRef.current = null; setPlayingSoundId(null); },
+    });
+    soundStopRef.current = stop;
+    setTimeout(() => {
+      const handler = () => {
+        stopSticker();
+        document.removeEventListener("pointerdown", handler, true);
+      };
+      document.addEventListener("pointerdown", handler, true);
+    }, 0);
+  };
+  useEffect(() => () => { soundStopRef.current?.(); }, []);
+  useEffect(() => {
+    if (!pickerOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if ((e.target as Element | null)?.closest?.("[data-sticker-portal], [data-keep-panel]")) return;
+      if (composeRef.current && !composeRef.current.contains(e.target as Node)) setPickerOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    return () => document.removeEventListener("pointerdown", onDown, true);
+  }, [pickerOpen]);
   const [infoOpen, setInfoOpen] = useState(false);
   const navigate = useNavigate();
   const [commentsFor, setCommentsFor] = useState<Post | null>(null);
@@ -550,7 +599,7 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
   const feedRef = useRef<HTMLDivElement>(null);
   // Поле поста в канале растёт под текст — до ~6 строк, дальше прокрутка.
   const composerRef = useRef<HTMLTextAreaElement>(null);
-  useAutoGrow(composerRef, text, 160, feedRef);
+  useAutoGrow(composerRef, text, 104, feedRef);
   // «Поделиться постом»: шторка с чатами (пересылка — весь альбом одним
   // пузырём, как в переписке) и большая кнопка наружу — ссылкой на пост.
   const [shareFor, setShareFor] = useState<Post | null>(null);
@@ -696,87 +745,317 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
   const fileInputRef = useRef<HTMLInputElement>(null);
   const audioInputRef = useRef<HTMLInputElement>(null);
 
-  // Видео-«треугольник»: тап — начать запись, тап — закончить и опубликовать.
-  const { recording, seconds: recSeconds, stream: recStream, start: startRec, stop: stopRec } = useMediaRecorder();
+  // Голосовые и видео-сообщения (как в ChatWindow, без Р.Ё.В.).
+  const {
+    recording,
+    seconds: recSeconds,
+    stream: recStream,
+    facing: recFacing,
+    canSwitch: canSwitchCam,
+    switchCamera,
+    start: startRec,
+    stop: stopRec,
+  } = useMediaRecorder();
+  const [recordKind, setRecordKind] = useState<RecordKind>("audio");
+  const [recExpanded, setRecExpandedState] = useState(false);
+  const recExpandedRef = useRef(false);
+  const fieldAnimRef = useRef(false);
+  const setRecExpanded = (v: boolean) => { recExpandedRef.current = v; if (v) fieldAnimRef.current = true; setRecExpandedState(v); };
+  const [recClosing, setRecClosing] = useState(false);
+  const recCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeKindRef = useRef<RecordKind>("audio");
+  const pressFromPanelRef = useRef(false);
+  const collapseRec = () => {
+    setRecordKind("audio"); activeKindRef.current = "audio";
+    if (!recExpandedRef.current || recCloseTimerRef.current) return;
+    setRecClosing(true);
+    recCloseTimerRef.current = setTimeout(() => {
+      recCloseTimerRef.current = null;
+      setRecClosing(false);
+      setRecExpanded(false);
+    }, 250);
+  };
   const [facing, setFacing] = useState<"user" | "environment">("user");
   const [noteShape, setNoteShape] = useState<VideoNoteShape>(() => premium ? "parallelogram" : "up");
+  const noteShapeRef = useRef<VideoNoteShape>(noteShape);
   const shapeTouched = useRef(false);
-  useEffect(() => { if (!shapeTouched.current) setNoteShape(premium ? "parallelogram" : "up"); }, [premium]);
-  const cycleNoteShape = () => { shapeTouched.current = true; setNoteShape((shape) => nextVideoNoteShape(shape, premium)); };
-  const [recBusy, setRecBusy] = useState(false);
-  const [voiceRec, setVoiceRec] = useState(false);
-  const [voiceSec, setVoiceSec] = useState(0);
-  const voiceRecRef = useRef<MediaRecorder | null>(null);
-  const voiceChunksRef = useRef<BlobPart[]>([]);
-  const voiceStreamRef = useRef<MediaStream | null>(null);
-  const voiceTimerRef = useRef<number | null>(null);
-  const voiceStartRef = useRef(0);
-
-  const stopVoiceStream = () => {
-    if (voiceTimerRef.current) { window.clearInterval(voiceTimerRef.current); voiceTimerRef.current = null; }
-    voiceStreamRef.current?.getTracks().forEach((t) => t.stop());
-    voiceStreamRef.current = null;
+  useEffect(() => {
+    if (!shapeTouched.current) { const next = premium ? "parallelogram" : "up"; noteShapeRef.current = next; setNoteShape(next); }
+  }, [premium]);
+  const toggleNoteFlip = () => {
+    const next = nextVideoNoteShape(noteShapeRef.current, premium);
+    shapeTouched.current = true;
+    noteShapeRef.current = next;
+    setNoteShape(next);
+    recHaptic(false);
   };
+  const holdStartRef = useRef<{ x: number; y: number } | null>(null);
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const startedRef = useRef(false);
+  const startingRef = useRef(false);
+  const stopRequestedRef = useRef(false);
+  const [cancelArmed, setCancelArmed] = useState(false);
+  const cancelArmedRef = useRef(false);
+  const [recPhase, setRecPhase] = useState<"idle" | "starting" | "finishing">("idle");
+  const videoRecShown = !wall && recordKind === "video" && (recording || recPhase === "starting");
+  const recStageRef = useRef<HTMLDivElement>(null);
+  const [recSize, setRecSize] = useState(240);
+  useLayoutEffect(() => {
+    const el = recStageRef.current;
+    if (!videoRecShown || !el) return;
+    const fit = () => {
+      const cs = getComputedStyle(el);
+      const h = el.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0);
+      const w = el.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+      setRecSize(Math.round(Math.max(140, Math.min(320, w * 0.78, h - 64))));
+    };
+    fit();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null;
+    ro?.observe(el);
+    return () => ro?.disconnect();
+  }, [videoRecShown]);
+  const [recPressed, setRecPressed] = useState(false);
+  const [recLocked, setRecLocked] = useState(false);
+  const [lockProgress, setLockProgress] = useState(0);
+  const recLockedRef = useRef(false);
+  const lockGestureRef = useRef(false);
+  useEffect(() => () => {
+    if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
+    if (recCloseTimerRef.current) clearTimeout(recCloseTimerRef.current);
+  }, []);
 
-  const cancelVoice = () => {
-    const rec = voiceRecRef.current;
-    voiceRecRef.current = null;
-    if (rec && rec.state !== "inactive") {
-      rec.onstop = null;
-      try { rec.stop(); } catch { /* ignore */ }
-    }
-    stopVoiceStream();
-    voiceChunksRef.current = [];
-    setVoiceRec(false);
-    setVoiceSec(0);
+  const hideKeyboard = () => { (document.activeElement as HTMLElement | null)?.blur?.(); };
+  const pauseVoicePlayback = () => {
+    const t = currentTrack();
+    if (t?.kind === "voice" && playerState().playing) void togglePlay();
   };
-
-  const toggleVoice = async () => {
-    if (voiceRec) {
-      const rec = voiceRecRef.current;
-      if (!rec) return;
-      rec.stop();
+  const HOLD_MS = 220;
+  const recHaptic = (heavy: boolean) => {
+    if (!Capacitor.isNativePlatform()) return;
+    import("@capacitor/haptics")
+      .then(({ Haptics, ImpactStyle }) => Haptics.impact({ style: heavy ? ImpactStyle.Medium : ImpactStyle.Light }))
+      .catch(() => {});
+  };
+  const processRecording = async (result: VoiceRecording | null) => {
+    if (!result) return;
+    if (result.kind === "audio") {
+      setSending(true);
+      try {
+        const uploaded = await api.uploadFile(result.file);
+        await api.sendMessageWithVoice(channelId, uploaded.file_url, result.seconds);
+        await sync();
+        setTimeout(() => feedRef.current?.scrollTo({ top: feedRef.current.scrollHeight, behavior: "smooth" }), 60);
+      } catch (e) {
+        if (!catchBan(e)) toast.error(tr("Не удалось отправить голосовое"));
+      } finally {
+        setSending(false);
+      }
       return;
     }
+    const mirror = result.mirror ?? facing === "user";
+    const shape = noteShapeRef.current;
+    const temp = addPending({
+      video_url: URL.createObjectURL(result.file),
+      video_duration: result.seconds,
+      video_mirror: mirror,
+      video_flip: shape === "down",
+      video_parallelogram: shape === "parallelogram",
+      _progress: 0,
+    });
+    setSending(true);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      voiceStreamRef.current = stream;
-      const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus"
-        : MediaRecorder.isTypeSupported("audio/mp4") ? "audio/mp4" : "";
-      const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-      voiceChunksRef.current = [];
-      voiceStartRef.current = Date.now();
-      rec.ondataavailable = (e) => { if (e.data.size > 0) voiceChunksRef.current.push(e.data); };
-      rec.onstop = async () => {
-        const dur = Math.max(1, Math.round((Date.now() - voiceStartRef.current) / 1000));
-        const blob = new Blob(voiceChunksRef.current, { type: rec.mimeType || "audio/webm" });
-        stopVoiceStream();
-        voiceRecRef.current = null;
-        setVoiceRec(false);
-        setVoiceSec(0);
-        if (blob.size < 200) return;
-        const ext = (rec.mimeType || "").includes("mp4") ? "m4a" : "webm";
-        const file = new File([blob], `voice.${ext}`, { type: blob.type });
-        setSending(true);
-        try {
-          const uploaded = await api.uploadFile(file);
-          const created = await api.sendMessageWithVoice(channelId, uploaded.file_url, dur);
-          setPosts((prev) => [...prev, created]);
-        } catch (e) {
-          if (!catchBan(e)) toast.error(tr("Не удалось отправить голосовое"));
-        } finally {
-          setSending(false);
-        }
-      };
-      voiceRecRef.current = rec;
-      rec.start(250);
-      setVoiceRec(true);
-      setVoiceSec(0);
-      voiceTimerRef.current = window.setInterval(() => setVoiceSec(Math.floor((Date.now() - voiceStartRef.current) / 1000)), 500);
-    } catch {
-      stopVoiceStream();
-      toast.error(tr("Нет доступа к микрофону"));
+      await publishNote(temp, result.file, result.seconds, mirror, shape);
+    } finally {
+      setSending(false);
     }
+  };
+  const startNow = async (kind: RecordKind) => {
+    startingRef.current = true;
+    setRecPhase("starting");
+    recHaptic(false);
+    const ok = await startRec(kind, facing, (auto) => {
+      startedRef.current = false;
+      recLockedRef.current = false; setRecLocked(false); lockGestureRef.current = false;
+      cancelArmedRef.current = false; setCancelArmed(false);
+      setRecPhase("idle");
+      if (auto) recHaptic(false);
+      void processRecording(auto).then(collapseRec);
+    });
+    startingRef.current = false;
+    if (!ok) {
+      recLockedRef.current = false; setRecLocked(false); lockGestureRef.current = false; setLockProgress(0);
+      setRecPhase("idle");
+      toast.error(kind === "video" ? tr("Нет доступа к камере") : tr("Нет доступа к микрофону"));
+      return;
+    }
+    startedRef.current = true;
+    pauseVoicePlayback();
+    if (stopRequestedRef.current) {
+      startedRef.current = false;
+      const cancel = cancelArmedRef.current;
+      const result = await stopRec(cancel);
+      setRecPhase("idle");
+      if (!result && !cancel) toast(tr("Удерживайте кнопку, пока идёт запись"));
+      await processRecording(result);
+      collapseRec();
+      return;
+    }
+    setRecPhase("idle");
+    recHaptic(true);
+  };
+  const startHandsFree = async () => {
+    if (sending || recLockedRef.current || startingRef.current || startedRef.current) return;
+    activeKindRef.current = "audio"; pressFromPanelRef.current = true; setRecordKind("audio");
+    stopRequestedRef.current = false;
+    cancelArmedRef.current = false; setCancelArmed(false);
+    recLockedRef.current = true; setRecLocked(true); lockGestureRef.current = false; setLockProgress(1);
+    await startNow("audio");
+    if (!startedRef.current) { recLockedRef.current = false; setRecLocked(false); setLockProgress(0); }
+  };
+  const beginRecording = (e: React.PointerEvent, kind: RecordKind = "audio", fromPanel = false) => {
+    if (sending) return;
+    if (recLockedRef.current) { setRecPressed(true); return; }
+    activeKindRef.current = kind;
+    pressFromPanelRef.current = fromPanel;
+    if (kind !== recordKind) setRecordKind(kind);
+    setRecPressed(true);
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    holdStartRef.current = { x: e.clientX, y: e.clientY };
+    cancelArmedRef.current = false;
+    setCancelArmed(false);
+    startedRef.current = false;
+    stopRequestedRef.current = false;
+    if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
+    holdTimerRef.current = setTimeout(() => { void startNow(kind); }, HOLD_MS);
+  };
+  const moveRecording = (e: React.PointerEvent) => {
+    const from = holdStartRef.current;
+    if (!from || recLockedRef.current) return;
+    const up = from.y - e.clientY;
+    const live = startedRef.current || startingRef.current;
+    if (live) setLockProgress(Math.max(0, Math.min(1, up / 70)));
+    if (up > 70 && live) {
+      recLockedRef.current = true; setRecLocked(true); lockGestureRef.current = true;
+      setLockProgress(1);
+      cancelArmedRef.current = false; setCancelArmed(false);
+      recHaptic(true);
+      return;
+    }
+    const armed = from.x - e.clientX > 70;
+    cancelArmedRef.current = armed;
+    setCancelArmed(armed);
+  };
+  const finishLocked = async (cancel: boolean) => {
+    if (!recLockedRef.current) return;
+    recLockedRef.current = false; setRecLocked(false); lockGestureRef.current = false;
+    setLockProgress(0);
+    if (startingRef.current && !startedRef.current) {
+      stopRequestedRef.current = true;
+      cancelArmedRef.current = cancel; setCancelArmed(false);
+      setRecPhase("finishing");
+      return;
+    }
+    startedRef.current = false;
+    cancelArmedRef.current = false; setCancelArmed(false);
+    if (!cancel) setRecPhase("finishing");
+    const result = await stopRec(cancel);
+    setRecPhase("idle");
+    if (!cancel) recHaptic(false);
+    await processRecording(result);
+    collapseRec();
+  };
+  const finishRecording = async (forceCancel = false) => {
+    setRecPressed(false);
+    if (holdTimerRef.current) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    if (recLockedRef.current) {
+      holdStartRef.current = null;
+      if (lockGestureRef.current) { lockGestureRef.current = false; return; }
+      if (!forceCancel) await finishLocked(false);
+      return;
+    }
+    setLockProgress(0);
+    const cancel = forceCancel || cancelArmedRef.current;
+    holdStartRef.current = null;
+    if (startingRef.current && !startedRef.current) {
+      stopRequestedRef.current = true;
+      if (forceCancel) cancelArmedRef.current = true;
+      setRecPhase("finishing");
+      return;
+    }
+    if (!startedRef.current) {
+      cancelArmedRef.current = false;
+      setCancelArmed(false);
+      if (!forceCancel) {
+        if (pressFromPanelRef.current) toast(tr("Удерживайте кнопку"));
+        else { hideKeyboard(); setRecExpanded(true); recHaptic(false); }
+      }
+      return;
+    }
+    startedRef.current = false;
+    cancelArmedRef.current = false;
+    setCancelArmed(false);
+    if (!cancel) setRecPhase("finishing");
+    const result = await stopRec(cancel);
+    setRecPhase("idle");
+    if (!cancel) recHaptic(false);
+    await processRecording(result);
+    collapseRec();
+  };
+  const lockIndicator = (recLocked || (recording && recPhase === "idle")) ? (
+    <span
+      className="pointer-events-none absolute left-1/2 bottom-full flex flex-col items-center gap-1"
+      style={{
+        transform: `translate(-50%, ${-(14 + (recLocked ? 1 : lockProgress) * 28)}px)`,
+        transition: lockProgress === 0 || recLocked ? "transform 180ms ease-out" : "none",
+      }}
+      aria-hidden
+    >
+      {!recLocked && <ChevronUp className="w-4 h-4 text-muted-foreground" style={{ opacity: 1 - lockProgress }} />}
+      <span className={cn(
+        "w-9 h-9 rounded-full flex items-center justify-center shadow-md border",
+        recLocked ? "bg-primary text-primary-foreground border-primary lock-pop" : "bg-surface-2 text-foreground border-border",
+      )}>
+        {recLocked ? <Lock className="w-4 h-4" /> : <LockOpen className="w-4 h-4" style={{ transform: `rotate(${-lockProgress * 12}deg)` }} />}
+      </span>
+    </span>
+  ) : null;
+  const recN = 3;
+  const recItemStyle = (r: number) => ({
+    "--rec-dx": `${r * 64}px`,
+    "--rec-delay": `${r * 35}ms`,
+    "--rec-delay-out": `${(recN - 1 - r) * 20}ms`,
+  } as React.CSSProperties);
+  const recButton = (kind: RecordKind, main = false) => {
+    const mine = recordKind === kind;
+    const busy = mine && (recording || recPhase !== "idle");
+    return (
+      <button
+        type="button"
+        onPointerDown={(e) => beginRecording(e, kind, !main)}
+        onPointerMove={moveRecording}
+        onPointerUp={() => finishRecording()}
+        onPointerCancel={() => finishRecording(true)}
+        disabled={sending || (recLocked && !mine)}
+        style={{ touchAction: "none" }}
+        className={cn(
+          "ui-compose-btn h-11 w-11 shrink-0 rounded-md flex items-center justify-center transition-[color,background-color,transform] duration-150 disabled:opacity-50",
+          recPressed && mine && "scale-90",
+          busy ? "bg-foreground text-background" : "bg-primary md:bg-primary-deep text-primary-foreground"
+        )}
+        aria-label={kind === "video" ? (noteShape === "parallelogram" ? tr("Записать параллелограмм") : tr("Записать треугольник")) : tr("Записать голосовое")}
+        title={main ? tr("Голосовое: держите — запись, тап — видео")
+          : kind === "video" ? (noteShape === "parallelogram" ? tr("Параллелограмм: держите — запись") : tr("Треугольник: держите — запись"))
+          : tr("Голосовое: держите — запись")}
+      >
+        {sending && main ? <Loader2 className="w-5 h-5 animate-spin" />
+          : recLocked && mine ? (mintM ? <MintIcon name="send" size={[10, 18]} className="ml-[2px]" /> : <Send className="w-5 h-5" />)
+          : kind === "video" ? (mintM ? <MintIcon name="camera" size={[22, 17]} /> : <Video className="w-5 h-5" />)
+          : mintM ? <MintIcon name="mic" size={[16, 23]} /> : <Mic className="w-5 h-5" />}
+      </button>
+    );
   };
 
   // Граффити в пост — картинкой: PNG как есть, без сжатия в JPEG (иначе
@@ -830,44 +1109,53 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
     void acceptFiles(list);
   };
 
-  const toggleNote = async () => {
-    if (recBusy) return;
-    if (!recording) {
-      setRecBusy(true);
-      const ok = await startRec("video", facing);
-      setRecBusy(false);
-      if (!ok) toast.error(tr("Нет доступа к камере"));
-      return;
-    }
-    setRecBusy(true);
-    let temp: ReturnType<typeof addPending> | null = null;
-    try {
-      const result = await stopRec(false);
-      if (!result) return;
-      setSending(true);
-      const mirror = result.mirror ?? facing === "user";
-      const shape = noteShape;
-      temp = addPending({ video_url: URL.createObjectURL(result.file), video_duration: result.seconds, video_mirror: mirror, video_flip: shape === "down", video_parallelogram: shape === "parallelogram", _progress: 0 });
-      await publishNote(temp, result.file, result.seconds, mirror, shape);
-    } catch {
-      temp?.drop();
-      toast.error(tr("Не удалось записать видео"));
-    } finally {
-      setSending(false);
-      setRecBusy(false);
-    }
-  };
-
-  const cancelNote = async () => {
-    if (!recording) return;
-    await stopRec(true);
-  };
-
   const isAdmin = channel?.my_role === "owner" || channel?.my_role === "admin";
   const wallAdmin = wall && !!wallState?.is_admin;
   const banned = wall && !!wallState?.ban;
   // Кто может писать: в канал — админы, на Стену — все, кроме забаненных.
   const canPost = wall ? !!wallState && !banned : isAdmin;
+
+  const composeMeasureRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    const cs = composeEl, host = rootRef.current;
+    if (wall || !canPost || !(mintM || mintDesktop) || !cs || !host || typeof ResizeObserver === "undefined") {
+      host?.style.removeProperty("--compose-h");
+      return;
+    }
+    let last = -1;
+    const set = () => {
+      if (!activeRef.current) return;
+      const nav = parseFloat(getComputedStyle(cs).marginBottom) || 0;
+      const h = Math.round(cs.offsetHeight + nav) + (mintM ? 20 : 12);
+      if (h === last) return;
+      last = h;
+      host.style.setProperty("--compose-h", `${h}px`);
+    };
+    set();
+    composeMeasureRef.current = () => { last = -1; set(); };
+    const ro = new ResizeObserver(set);
+    ro.observe(cs, { box: "border-box" });
+    const onKb = () => { setTimeout(set, 50); setTimeout(set, 400); };
+    window.addEventListener("hyax:keyboard", onKb);
+    window.addEventListener("hyax:nav-space", set);
+    window.visualViewport?.addEventListener("resize", onKb);
+    return () => {
+      composeMeasureRef.current = null;
+      ro.disconnect();
+      host.style.removeProperty("--compose-h");
+      window.removeEventListener("hyax:keyboard", onKb);
+      window.removeEventListener("hyax:nav-space", set);
+      window.visualViewport?.removeEventListener("resize", onKb);
+    };
+  }, [wall, canPost, mintM, mintDesktop, channelId, composeEl]);
+  useLayoutEffect(() => {
+    if (!active) return;
+    if (!mintDesktop) composeMeasureRef.current?.();
+    let raf2 = 0;
+    const raf = requestAnimationFrame(() => { composeMeasureRef.current?.(); raf2 = requestAnimationFrame(() => composeMeasureRef.current?.()); });
+    const t = setTimeout(() => composeMeasureRef.current?.(), 300);
+    return () => { cancelAnimationFrame(raf); cancelAnimationFrame(raf2); clearTimeout(t); };
+  }, [active, mintDesktop]);
 
   useEffect(() => {
     if (!canPost || wall || !channelId) { setChannelSubs([]); return; }
@@ -1604,7 +1892,7 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
   }, [autoTr, posts, myLang, userId, translatePost]);
 
   return (
-    <div className={cn("flex-1 flex flex-col h-full bg-background min-w-0 relative isolate", desktopWall && "wyx-wall-panel")} onDragEnter={onDragEnter} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
+    <div ref={rootRef} className={cn("flex-1 flex flex-col h-full bg-background min-w-0 relative isolate", desktopWall && "wyx-wall-panel", mintDesktop && "wyx-desktop-chat", !wall && effectiveWallpaper(wpInfo) && "chat-has-wallpaper")} onDragEnter={onDragEnter} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
       {/* Обои канала — слоем под лентой, как в переписке. */}
       {!wall && <WallpaperLayer info={wpInfo} />}
       {dragOver && (
@@ -1683,6 +1971,33 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
       )}
 
       {/* Лента */}
+      <div className="chat-feed-layer relative flex-1 min-h-0 flex flex-col isolate">
+        {videoRecShown && (
+          <div ref={recStageRef}
+            className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-5 px-4 pt-[calc(var(--glass-h,0px)+12px)] pb-[calc(var(--compose-h,0px)+12px)] bg-background/70 backdrop-blur-md animate-in fade-in duration-200">
+            {recording ? (
+              <LivePreview size={recSize} stream={recStream} dimmed={cancelArmed || recPhase === "finishing"} facing={recFacing} shape={noteShape} onToggleFlip={toggleNoteFlip} />
+            ) : (
+              <GlassTriangle size={recSize} shape={noteShape} onClick={toggleNoteFlip} innerClassName="bg-transparent">
+                <LoadingSkeleton className="absolute inset-0" />
+              </GlassTriangle>
+            )}
+            <div className="flex items-center gap-6">
+              {recording && canSwitchCam && (
+                <button type="button" onClick={() => void switchCamera().then((f) => { if (f) setFacing(f); })} onPointerDown={(e) => e.stopPropagation()}
+                  className="tri-glass w-11 h-11 shrink-0 rounded-full flex items-center justify-center"
+                  aria-label={tr("Переключить камеру")} title={recFacing === "user" ? tr("Камера: фронтальная (нажми — задняя)") : tr("Камера: задняя (нажми — фронтальная)")}>
+                  <SwitchCamera className="w-5 h-5" />
+                </button>
+              )}
+              <button type="button" onClick={toggleNoteFlip} onPointerDown={(e) => e.stopPropagation()}
+                className="tri-glass w-11 h-11 shrink-0 rounded-full flex items-center justify-center"
+                aria-label={noteShape === "parallelogram" ? tr("Параллелограмм") : noteShape === "down" ? tr("Треугольник вершиной вниз") : tr("Треугольник вершиной вверх")}>
+                <VideoNoteShapeIcon shape={noteShape} />
+              </button>
+            </div>
+          </div>
+        )}
       {clipsOn && (
         <WallClips items={clipItems} startId={clipStart} hasMore={hasMore} loadingOlder={loadingOlder} onLoadOlder={() => void loadOlder()}
           onActive={(id) => { clipAtRef.current = id; const p = posts.find((x) => x.id === id); if (p) markViews([p]); }}
@@ -1700,6 +2015,7 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
         // поле ввода), — отступ, чтобы последний пост можно было докрутить из-под
         // острова и кнопки «+»; низ прикрывает вуаль .wall-veil.
         style={wall && !onBack && !desktopWall ? { paddingBottom: "calc(var(--mint-nav-space, 0px) + 88px)" }
+          : !wall && canPost && (mintM || mintDesktop) ? { paddingBottom: "var(--compose-h, 88px)" }
           : reader ? { paddingBottom: `calc(var(--sab, 0px) + ${readerBar ? 96 : 32}px)` } : undefined}>
         {hasMore && (
           <div className="flex justify-center">
@@ -1889,16 +2205,17 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
           ))
         )}
       </div>
+      </div>
 
       {/* Низ ленты растворяется в фоне, как над полем ввода в чате (.mint-compose-island),
           а не обрывается резкой границей над композером канала и островом Стены. */}
-      {!(wall && !onBack) && !reader && <div aria-hidden className="feed-fade relative h-0 z-10 pointer-events-none" />}
+      {!(wall && !onBack) && !reader && !(canPost && (mintM || mintDesktop)) && <div aria-hidden className="feed-fade relative h-0 z-10 pointer-events-none" />}
 
       {/* Канал: кнопка «вниз» со счётчиком пропущенных, пока лента не внизу. */}
-      {!wall && !atBottom && (
+      {!wall && !atBottom && !videoRecShown && (
         <div className="relative h-0 z-20">
           <button type="button" onClick={jumpDown} aria-label={missed > 0 ? tr("Пропущено постов: {n}. Вниз", { n: missed }) : tr("Вниз")}
-            style={reader ? { bottom: `calc(var(--sab, 0px) + ${readerBar ? 84 : 16}px)` } : undefined}
+            style={reader ? { bottom: `calc(var(--sab, 0px) + ${readerBar ? 84 : 16}px)` } : canPost && (mintM || mintDesktop) ? { bottom: "calc(var(--compose-h, 88px) + 12px)" } : undefined}
             className="ui-btn absolute right-3 md:right-6 bottom-3 w-11 h-11 rounded-full bg-surface-1 border border-border text-foreground shadow-card flex items-center justify-center active:opacity-80">
             <ArrowDown className="w-5 h-5" />
             {missed > 0 && (
@@ -2067,8 +2384,25 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
           )}
         </>
       )}
-      {wall ? null : canPost ? (
-        <div className={cn("pad-safe-bottom px-3 py-2 shrink-0")}>
+      {wall ? null : canPost ? (() => {
+        const hasDraft = !!text.trim();
+        const pickerNode = (
+          <Suspense fallback={null}>
+            <StickerPicker
+              onSelect={(sticker, effect) => { setPickerOpen(false); void sendStickerPost(sticker, effect); }}
+              sounds={sounds}
+              selectedSoundId={sound?.id ?? null}
+              onSelectSound={(s) => { setSound(s); if (s) setPickerOpen(false); }}
+              onSelectAction={(a) => { setPickerOpen(false); void sendActionPost(a); }}
+              onInsertEmoji={(emoji) => insertComposerEmoji(emoji)}
+              standardEmoji={!mobile}
+              onDraw={() => { setPickerOpen(false); setGraffitiOpen(true); }}
+            />
+          </Suspense>
+        );
+        return (
+        <div ref={setComposeNode} className={cn("chat-compose px-4 py-2 md:px-4 md:pt-2 md:pb-0 pad-safe-bottom bg-surface-2 md:bg-transparent border-t border-border md:border-t-0", mintM && "mint-compose-island")}>
+          <div className="max-w-4xl mx-auto md:border md:border-border md:rounded-lg md:p-3 md:mb-2">
           {undoBar && (
             <div className="mb-2 flex items-center justify-between gap-2 rounded-lg bg-foreground text-background px-3 py-2">
               <span className="text-sm">{undoBar.comments_count ? tr("Пост удалён вместе с комментариями") : tr("Пост удалён")}</span>
@@ -2076,9 +2410,29 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
             </div>
           )}
           {sound && (
-            <div className="flex items-center gap-2 mb-2 text-xs text-muted-foreground">
-              <Music2 className="w-3.5 h-3.5" /> {tr("Звук пуша:")} <b className="text-foreground">{sound.name}</b>
-              <button type="button" onClick={() => setSound(null)} className="ml-1"><X className="w-3.5 h-3.5" /></button>
+            <div className="mb-2 flex items-center gap-2 rounded-lg bg-secondary/50 border-l-2 border-primary pl-3 pr-1 py-2">
+              <button
+                type="button"
+                onClick={() => void toggleSticker("compose-sound", sound.url)}
+                className="flex-1 min-w-0 flex items-center gap-2 text-left"
+                aria-label={playingSoundId === "compose-sound" ? tr("Остановить") : tr("Послушать")}
+              >
+                <span className="w-7 h-7 rounded-full bg-primary/15 text-primary flex items-center justify-center shrink-0">
+                  {playingSoundId === "compose-sound" ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5" />}
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-xs font-medium text-primary">{tr("Со звуком")}</span>
+                  <span className="block text-sm text-muted-foreground truncate">{sound.name}</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => { if (playingSoundId === "compose-sound") stopSticker(); setSound(null); }}
+                className="px-2 text-muted-foreground hover:text-foreground"
+                aria-label={tr("Убрать звук")}
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
           )}
           {pollOpts && <div className="mb-2 max-h-[45vh] overflow-y-auto">{pollEditor}</div>}
@@ -2110,149 +2464,212 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
               ))}
             </div>
           )}
-          {recording && (
-            <div className="flex items-center gap-3 mb-2">
-              <LivePreview stream={recStream} dimmed={false} facing={facing} shape={noteShape} onToggleFlip={cycleNoteShape} />
-              <div className="flex-1 text-sm">
-                <p className="font-semibold text-primary">{tr("Запись")} · {String(Math.floor(recSeconds / 60)).padStart(2, "0")}:{String(recSeconds % 60).padStart(2, "0")}</p>
-                <p className="text-muted-foreground text-xs">{tr("Тап по треугольнику — опубликовать")}</p>
-              </div>
-              <button type="button" onClick={cancelNote} className="p-2 text-muted-foreground" aria-label={tr("Отменить")}><X className="w-5 h-5" /></button>
+          {(recording || recPhase !== "idle") && (
+            <div className={cn(
+              "mb-2 flex items-center gap-3 px-3 py-2 border-2",
+              cancelArmed ? "border-primary bg-primary/10" : "border-border bg-secondary/40"
+            )}>
+              {recPhase !== "idle" ? (
+                <Loader2 className="w-4 h-4 text-primary animate-spin shrink-0" />
+              ) : recLocked ? (
+                <Lock className="w-4 h-4 text-primary shrink-0" />
+              ) : (
+                <span className="w-2.5 h-2.5 bg-primary animate-pulse shrink-0" />
+              )}
+              {recording && (
+                <span className={cn("font-mono text-sm", recordKind === "audio" && recSeconds >= MAX_VOICE_SECONDS - 10 && "text-primary font-semibold")}>
+                  {String(Math.floor(recSeconds / 60)).padStart(2, "0")}:
+                  {String(recSeconds % 60).padStart(2, "0")}
+                </span>
+              )}
+              <span className="text-xs text-muted-foreground flex-1 truncate">
+                {recPhase === "starting"
+                  ? (recordKind === "video" ? tr("Включаю камеру… держите кнопку") : tr("Включаю микрофон… держите кнопку"))
+                  : recPhase === "finishing"
+                    ? (cancelArmed ? tr("Отменяю…") : tr("Готовлю к отправке…"))
+                    : recLocked
+                      ? (recordKind === "video" ? tr("Запись закреплена · до минуты · кнопка — отправить") : tr("Запись закреплена · до 1,5 минуты · кнопка — отправить"))
+                      : cancelArmed
+                        ? tr("Отпустите — запись отменится")
+                        : recordKind === "video"
+                          ? (noteShape === "parallelogram" ? tr("Параллелограмм · влево — отмена, вверх — закрепить") : tr("Треугольник · влево — отмена, вверх — закрепить"))
+                          : tr("Влево — отмена, вверх — закрепить")}
+              </span>
+              {cancelArmed && <Trash2 className="w-4 h-4 text-primary shrink-0" />}
+              {recording && recPhase === "idle" && (
+                <button type="button" onClick={() => void finishLocked(true)} className="w-8 h-8 shrink-0 rounded-md bg-surface-3 text-primary flex items-center justify-center active:opacity-70" aria-label={tr("Отменить запись")}>
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
             </div>
           )}
-          <input ref={photoInputRef} type="file" accept="image/*" multiple className="hidden" onChange={(e) => pick(e, "photo")} />
-          <input ref={videoInputRef} type="file" accept="video/*" multiple className="hidden" onChange={(e) => pick(e, "video")} />
-          <input ref={audioInputRef} type="file" accept="audio/*,.mp3,.m4a,.aac,.ogg,.oga,.opus,.wav,.flac" multiple className="hidden" onChange={(e) => pick(e, "audio")} />
-          <input ref={fileInputRef} type="file" multiple className="hidden" onChange={(e) => pick(e, "file")} />
-          {pickerOpen && (
+          {pickerOpen && !mintM && (
             <div ref={pickerRef} className="mb-2 rounded-xl border border-border bg-card overflow-hidden">
-              <Suspense fallback={null}>
-                <StickerPicker
-                  onSelect={(sticker, effect) => { setPickerOpen(false); void sendStickerPost(sticker, effect); }}
-                  sounds={sounds}
-                  selectedSoundId={sound?.id ?? null}
-                  onSelectSound={(s) => { setSound(s); if (s) setPickerOpen(false); }}
-                  onSelectAction={(a) => { setPickerOpen(false); void sendActionPost(a); }}
-                  onInsertEmoji={(emoji) => insertComposerEmoji(emoji)}
-                  standardEmoji={!mobile}
-                  onDraw={() => { setPickerOpen(false); setGraffitiOpen(true); }}
-                />
-              </Suspense>
+              {pickerNode}
             </div>
           )}
-          <div className="flex items-end gap-2">
-            <div className="flex-1 min-w-0 flex items-end gap-1 rounded-[24px] bg-surface-2/90 backdrop-blur-md border border-border/70 px-1.5 py-1 shadow-sm">
-              <button type="button" onClick={() => setPickerOpen((v) => !v)} disabled={recording}
-                className={cn("w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-subtle active:bg-surface-3", (pickerOpen || sound) && "text-primary")}
-                aria-label={tr("Стикеры, эмодзи, звуки и действия")}>
-                <Smile className="w-5 h-5" />
-              </button>
+          <div className={cn("flex gap-2 items-end", (mintM || mintDesktop) && "mint-compose")}>
+            <input ref={photoInputRef} type="file" accept="image/*" multiple className="hidden" onChange={(e) => pick(e, "photo")} />
+            <input ref={videoInputRef} type="file" accept="video/*" multiple className="hidden" onChange={(e) => pick(e, "video")} />
+            <input ref={audioInputRef} type="file" accept="audio/*,.mp3,.m4a,.aac,.ogg,.oga,.opus,.wav,.flac" multiple className="hidden" onChange={(e) => pick(e, "audio")} />
+            <input ref={fileInputRef} type="file" multiple className="hidden" onChange={(e) => pick(e, "file")} />
+
+            <div ref={attachRef} className={cn("mint-attach-wrap relative shrink-0", recExpanded && !hasDraft && (mintM || mintDesktop) && "hidden")}>
+              <Button
+                variant="outline"
+                size="icon"
+                onClick={() => setAttachOpen((v) => !v)}
+                disabled={sending || recording || !!pollOpts}
+                className={cn("ui-compose-btn h-11 w-11 rounded-md bg-surface-2 md:bg-transparent border border-border text-foreground hover:bg-surface-3", attachments.length > 0 && "text-primary")}
+                aria-label={tr("Прикрепить")}
+              >
+                {(mintM || mintDesktop) ? <MintIcon name="attach" size={[19, 18]} /> : <Paperclip className="w-5 h-5" />}
+              </Button>
+              {attachOpen && (
+                <div className={cn("absolute bottom-full mb-2 w-56 bg-surface-1 border border-border rounded-lg overflow-hidden z-10", mintM ? "right-0" : "left-0")}>
+                  <button type="button" className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary"
+                    onClick={() => { setAttachOpen(false); photoInputRef.current?.click(); }}>
+                    <ImageIcon className="w-4 h-4 text-primary" /> {tr("Фото")}
+                  </button>
+                  <button type="button" className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary"
+                    onClick={() => { setAttachOpen(false); videoInputRef.current?.click(); }}>
+                    <Video className="w-4 h-4 text-primary" /> {tr("Видео")}
+                  </button>
+                  <button type="button" className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary"
+                    onClick={() => { setAttachOpen(false); audioInputRef.current?.click(); }}>
+                    <Music2 className="w-4 h-4 text-primary" /> {tr("Музыка")}
+                  </button>
+                  <button type="button" className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary"
+                    onClick={() => { setAttachOpen(false); fileInputRef.current?.click(); }}>
+                    <FileText className="w-4 h-4 text-primary" /> {tr("Файл")}
+                  </button>
+                  <button type="button" className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary"
+                    onClick={() => { setAttachOpen(false); setGraffitiOpen(true); }}>
+                    <Brush className="w-4 h-4 text-primary" /> {tr("Граффити")}
+                  </button>
+                  <button type="button" disabled={attachments.length > 0}
+                    className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary disabled:opacity-40"
+                    onClick={() => { setAttachOpen(false); setPollOpts(["", ""]); composerRef.current?.focus(); }}>
+                    <ListChecks className="w-4 h-4 text-primary" /> {tr("Опрос")}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <Button
+              variant="outline"
+              size="icon"
+              onClick={() => { if (!pickerOpen && isTouchDevice()) hideKeyboard(); setPickerOpen((v) => !v); }}
+              disabled={recording}
+              className={cn("mint-stk ui-compose-btn h-11 w-11 shrink-0 rounded-md bg-surface-2 md:bg-transparent border border-border text-foreground hover:bg-surface-3", (pickerOpen || sound) && "text-primary")}
+              aria-label={tr("Стикеры, эмодзи, звуки и действия")}
+            >
+              {(mintM || mintDesktop) ? <MintIcon name="sticker" size={[18, 20]} className="mint-ink" /> : <Smile className="w-5 h-5" />}
+            </Button>
+
+            <div className={cn("mint-field-wrap flex-1 relative", recExpanded && !hasDraft && "hidden", fieldAnimRef.current && !recExpanded && "rec-field-in")}>
               <textarea
                 ref={composerRef}
                 value={text}
                 onPaste={onPasteFile}
+                onFocus={() => { if (pickerOpen && isTouchDevice()) setPickerOpen(false); }}
                 onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  if (e.key === "Enter" && !e.shiftKey && !isTouchDevice()) {
+                    e.preventDefault();
+                    void publish();
+                  }
+                }}
                 placeholder={pollOpts ? tr("Вопрос") : attachments.length ? tr("Подпись…") : tr("Написать в канал…")}
                 rows={1}
-                disabled={recording}
-                className="flex-1 min-w-0 resize-none bg-transparent px-1.5 py-2 text-body outline-none max-h-40"
+                autoCorrect="on"
+                autoCapitalize="sentences"
+                spellCheck={!/Android/i.test(navigator.userAgent)}
+                enterKeyHint={isTouchDevice() ? "enter" : "send"}
+                disabled={sending || recording}
+                className="ui-compose-field w-full resize-none overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden bg-surface-2 md:bg-background border border-border rounded-md px-3.5 py-[11px] text-body focus:outline-none focus:border-amber placeholder:text-muted-foreground"
+                style={{ maxHeight: "6.5rem" }}
               />
-              <div ref={attachRef} className="relative shrink-0">
-                <button type="button" onClick={() => setAttachOpen((v) => !v)} disabled={sending || recording || !!pollOpts} className={cn("w-9 h-9 rounded-full flex items-center justify-center text-subtle active:bg-surface-3 disabled:opacity-40", attachments.length > 0 && "text-primary")} aria-label={tr("Прикрепить")}>
-                  <Paperclip className="w-5 h-5" />
-                </button>
-                {attachOpen && (
-                  <AnchoredMenu ref={attachMenuRef} anchor={attachRef} className="w-44">
-                    <button type="button" className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary" onClick={() => { setAttachOpen(false); photoInputRef.current?.click(); }}>
-                      <ImageIcon className="w-4 h-4 text-primary" /> {tr("Фото")}
-                    </button>
-                    <button type="button" className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary" onClick={() => { setAttachOpen(false); videoInputRef.current?.click(); }}>
-                      <Video className="w-4 h-4 text-primary" /> {tr("Видео")}
-                    </button>
-                    <button type="button" className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary" onClick={() => { setAttachOpen(false); audioInputRef.current?.click(); }}>
-                      <Music2 className="w-4 h-4 text-primary" /> {tr("Музыка")}
-                    </button>
-                    <button type="button" className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary" onClick={() => { setAttachOpen(false); fileInputRef.current?.click(); }}>
-                      <FileText className="w-4 h-4 text-primary" /> {tr("Файл")}
-                    </button>
-                    <button type="button" className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary" onClick={() => { setAttachOpen(false); setGraffitiOpen(true); }}>
-                      <Brush className="w-4 h-4 text-primary" /> {tr("Граффити")}
-                    </button>
-                    {/* Опрос — без вложений: вопрос — текст поста. */}
-                    <button type="button" disabled={attachments.length > 0} className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary disabled:opacity-40" onClick={() => { setAttachOpen(false); setPollOpts(["", ""]); composerRef.current?.focus(); }}>
-                      <ListChecks className="w-4 h-4 text-primary" /> {tr("Опрос")}
-                    </button>
-                  </AnchoredMenu>
-                )}
-              </div>
             </div>
-            {text.trim() || attachments.length || sound ? (
-              <button
-                type="button"
-                onClick={publish}
+
+            {hasDraft || attachments.length || sound ? (
+              <Button
+                onClick={() => void publish()}
+                onMouseDown={(e) => e.preventDefault()}
                 disabled={sending}
-                className="w-11 h-11 shrink-0 rounded-full flex items-center justify-center bg-primary text-primary-foreground disabled:opacity-40 active:scale-95 transition-transform"
                 aria-label={tr("Опубликовать")}
+                className="ui-compose-send h-11 w-11 p-0 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 shrink-0"
+                size="icon"
               >
-                <Send className="w-5 h-5" />
-              </button>
+                {sending ? (
+                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                ) : mintM ? <MintIcon name="send" size={[10, 18]} className="ml-[2px]" /> : (
+                  <Send className="w-4 h-4" />
+                )}
+              </Button>
             ) : (
               <>
-                {recording && (
-                  <button type="button" onClick={cycleNoteShape} className="w-11 h-11 shrink-0 rounded-full bg-surface-2/90 border border-border/70 flex items-center justify-center"
-                    aria-label={noteShape === "parallelogram" ? tr("Параллелограмм") : noteShape === "down" ? tr("Треугольник вершиной вниз") : tr("Треугольник вершиной вверх")}>
-                    <VideoNoteShapeIcon shape={noteShape} />
-                  </button>
-                )}
-                {recording && (
-                  <button type="button" onClick={() => setFacing((f) => (f === "user" ? "environment" : "user"))} className="w-11 h-11 shrink-0 rounded-full bg-surface-2/90 border border-border/70 flex items-center justify-center" aria-label={tr("Сменить камеру")}>
-                    <SwitchCamera className="w-5 h-5" />
-                  </button>
-                )}
-                {/* Голосовое сообщение в канал */}
-                {voiceRec ? (
-                  <>
-                    <span className="px-3 h-11 rounded-full bg-destructive/15 text-destructive text-small font-medium tabular-nums flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-destructive animate-pulse" />
-                      {Math.floor(voiceSec / 60)}:{String(voiceSec % 60).padStart(2, "0")}
+                {recExpanded ? (
+                  <div className={cn("flex-1 flex items-end justify-around gap-2 min-w-0", recClosing && "rec-panel-out")}>
+                    <span className="rec-item relative shrink-0" style={recItemStyle(2)}>
+                      {!recording && recPhase === "idle" && !recLocked && (
+                        <button type="button" onClick={() => void startHandsFree()} disabled={sending}
+                          className="rec-above absolute left-1/2 bottom-full mb-2 -translate-x-1/2 w-9 h-9 rounded-full border bg-surface-2 text-foreground border-border shadow-md flex items-center justify-center active:opacity-80 disabled:opacity-50"
+                          aria-label={tr("Записать без рук")} title={tr("Записать без рук")}>
+                          <Lock className="w-4 h-4" />
+                        </button>
+                      )}
+                      {recordKind === "audio" && lockIndicator}
+                      {recButton("audio")}
                     </span>
-                    <button type="button" onClick={cancelVoice} className="w-11 h-11 shrink-0 rounded-full bg-surface-2/90 border border-border/70 flex items-center justify-center" aria-label={tr("Отмена")}>
-                      <X className="w-5 h-5" />
-                    </button>
-                    <button type="button" onClick={() => void toggleVoice()} disabled={sending} className="w-11 h-11 shrink-0 rounded-full bg-success text-white flex items-center justify-center disabled:opacity-40" aria-label={tr("Отправить голосовое")}>
-                      <Send className="w-5 h-5" />
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    {!recording && (
-                      <button
-                        type="button"
-                        onClick={() => void toggleVoice()}
-                        disabled={sending || recBusy}
-                        className="w-11 h-11 shrink-0 rounded-full bg-surface-2/90 border border-border/70 flex items-center justify-center disabled:opacity-40"
-                        aria-label={tr("Записать голосовое")}
-                      >
-                        <Mic className="w-5 h-5" />
+                    <span className="rec-item relative shrink-0" style={recItemStyle(1)}>
+                      {!recording && recPhase === "idle" && !recLocked && (
+                        <span className="rec-above absolute left-1/2 bottom-full mb-2 -translate-x-1/2 flex flex-col items-center gap-2">
+                          <button type="button" onClick={() => setFacing((f) => (f === "user" ? "environment" : "user"))} disabled={sending}
+                            className={cn("w-9 h-9 rounded-full border shadow-md flex items-center justify-center transition-colors",
+                              facing === "user" ? "bg-foreground text-background border-foreground" : "bg-surface-2 text-foreground border-border")}
+                            title={facing === "user" ? tr("Камера: фронтальная (нажми — задняя)") : tr("Камера: задняя (нажми — фронтальная)")}
+                            aria-label={tr("Переключить камеру")} aria-pressed={facing === "user"}>
+                            <SwitchCamera className="w-4 h-4" />
+                          </button>
+                          <button type="button" onClick={toggleNoteFlip} disabled={sending}
+                            className="w-9 h-9 rounded-full border bg-surface-2 text-foreground border-border shadow-md flex items-center justify-center"
+                            title={tr("Сменить форму видео")}
+                            aria-label={noteShape === "parallelogram" ? tr("Параллелограмм") : noteShape === "down" ? tr("Треугольник вершиной вниз") : tr("Треугольник вершиной вверх")}>
+                            <VideoNoteShapeIcon shape={noteShape} size={16} />
+                          </button>
+                        </span>
+                      )}
+                      {recordKind === "video" && lockIndicator}
+                      {recButton("video")}
+                    </span>
+                    <span className="rec-item relative shrink-0" style={recItemStyle(0)}>
+                      <button type="button" onClick={collapseRec} disabled={recording || recLocked || recPhase !== "idle"}
+                        className="ui-compose-btn h-11 w-11 shrink-0 rounded-md border bg-surface-2 text-foreground border-border flex items-center justify-center disabled:opacity-40"
+                        aria-label={tr("Свернуть")} title={tr("Свернуть")}>
+                        <X className="w-5 h-5" />
                       </button>
-                    )}
-                    {/* Видео-«треугольник»: тап — запись, тап — публикация. */}
-                    <button
-                      type="button"
-                      onClick={toggleNote}
-                      disabled={sending || recBusy}
-                      className={cn("w-11 h-11 shrink-0 rounded-full flex items-center justify-center", recording ? "bg-success text-white" : "bg-primary text-primary-foreground", "disabled:opacity-40")}
-                      aria-label={recording ? tr("Опубликовать видео") : tr("Записать видео-сообщение")}
-                    >
-                      {recording ? <Send className="w-5 h-5" /> : <Triangle className="w-5 h-5" />}
-                    </button>
-                  </>
+                    </span>
+                  </div>
+                ) : (
+                  <span className="relative shrink-0 md:ml-3">
+                    {lockIndicator}
+                    {recButton("audio", true)}
+                  </span>
                 )}
               </>
             )}
           </div>
+          {pickerOpen && mintM && (
+            <div ref={pickerRef} className="mint-sticker-sheet">
+              {pickerNode}
+            </div>
+          )}
+          </div>
         </div>
-      ) : channel && !subscribed ? (
+        );
+      })() : channel && !subscribed ? (
         // Только когда канал уже загружен: пока роль неизвестна, «не подписан»
         // ещё не факт — кнопка мелькала на мгновение у подписчиков и админов.
         // Подписчику кнопка не нужна — она стояла и после подписки, потому что

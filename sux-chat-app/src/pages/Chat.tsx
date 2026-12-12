@@ -1519,7 +1519,7 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
           });
         })()}
         {selectedChatId && (isChannelOpen || isWallOpen) && (
-          <div className={`absolute inset-0 flex min-h-0 z-10 bg-background ${mintDesktop && wallMode ? "wyx-wall-slot" : ""}`}>
+          <div className={`absolute inset-0 flex min-h-0 z-10 ${mintDesktop && wallMode ? "wyx-wall-slot" : mintDesktop ? "wyx-active-chat" : "bg-background"}`}>
             <Suspense fallback={null}><MemoChannelView
               key={isWallOpen ? "wall" : selectedChatId}
               channelId={selectedChatId}
