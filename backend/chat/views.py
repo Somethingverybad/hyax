@@ -2565,6 +2565,17 @@ def _make_preview(path):
         return ""
 
 
+def _save_derived(full, rel, mime, local_only=False):
+    if s3_enabled() and not local_only:
+        try:
+            url = s3_upload(full, rel, mime)
+            os.remove(full)
+            return url
+        except Exception:
+            logger.exception("derived: S3 не принял %s, оставляю локально", rel)
+    return f"/media/{rel}"
+
+
 def _make_poster(video_path, rel_base, local_only=False):
     """Кадр-превью видео: jpg до 640 px по ширине, рядом с файлом (<имя>.jpg).
     Без него лента показывала заглушку, пока WebKit не декодирует первый кадр —
@@ -2588,14 +2599,32 @@ def _make_poster(video_path, rel_base, local_only=False):
             continue
     if not ok:
         return None
-    if s3_enabled() and not local_only:
+    return _save_derived(full, rel, "image/jpeg", local_only)
+
+
+def _make_thumb_webp(image_path, rel_base, local_only=False):
+    """Миниатюра фото для ленты и «Сохранёнок»: WebP до 480 px по ширине (<имя>.thumb.webp).
+    Скачивается мгновенно даже на медленной сети; оригинал грузится только при просмотре."""
+    import subprocess
+    rel = f"{os.path.splitext(rel_base)[0]}.thumb.webp"
+    full = os.path.join(settings.MEDIA_ROOT, rel)
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    try:
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", image_path, "-frames:v", "1",
+             "-vf", "scale='trunc(min(480,iw)/2)*2:-2'", "-c:v", "libwebp", "-quality", "75", full],
+            check=True, timeout=20, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        if not os.path.exists(full) or os.path.getsize(full) == 0:
+            return None
+    except Exception:
         try:
-            url = s3_upload(full, rel, "image/jpeg")
-            os.remove(full)
-            return url
+            if os.path.exists(full):
+                os.remove(full)
         except Exception:
-            logger.exception("poster: S3 не принял, оставляю локально")
-    return f"/media/{rel}"
+            pass
+        return None
+    return _save_derived(full, rel, "image/webp", local_only)
 
 
 # ---- Один файл в хранилище на одно содержимое (FileBlob) ----
@@ -2723,7 +2752,11 @@ def _finalize_file(file_path, original_name, out_size, file_extension, compress,
     is_image = file_extension.lower() in ('.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.heic', '.heif')
     if is_video or is_image:
         dims = _probe_dims(full_path)
-    poster_url = _make_poster(full_path, file_path, local_only) if is_video else None
+    poster_url = (
+        _make_poster(full_path, file_path, local_only) if is_video
+        else _make_thumb_webp(full_path, file_path, local_only) if (is_image and compress != 'file' and file_extension.lower() != '.gif')
+        else None
+    )
     # Микропревью — для картинок и для кадра видео (пока файл ещё на диске).
     if is_image:
         preview = _make_preview(full_path)
@@ -3992,7 +4025,9 @@ class MediaSignView(APIView):
         # открыл сохранёнки этому человеку: иначе прямая ссылка обходила бы
         # настройку доступа (см. can_see_saved).
         from .moderation import can_see_saved
-        saved_owners = SavedImage.objects.filter(file_url=marker).values_list('owner_id', flat=True)
+        saved_owners = SavedImage.objects.filter(
+            Q(file_url=marker) | Q(source_message__poster_url=marker)
+        ).values_list('owner_id', flat=True)
         # Музыка из своих плейлистов открывается всегда: трек остаётся,
         # даже если исходное сообщение удалили (см. PlaylistTrack).
         in_my_playlist = PlaylistTrack.objects.filter(
@@ -4028,7 +4063,7 @@ class MediaSignView(APIView):
             # участник. Раньше брали first() (порядок по UUID — случайный), а
             # PostComment не проверяли вообще, из-за чего картинки в комментах давали 404.
             msgs = list(Message.objects.filter(
-                Q(file_url=marker) | Q(video_url=marker) | Q(voice_url=marker)
+                Q(file_url=marker) | Q(poster_url=marker) | Q(video_url=marker) | Q(voice_url=marker)
             ).exclude(deleted_for_all=True).select_related('chat'))
             comments = list(PostComment.objects.filter(
                 file_url=marker, deleted=False
@@ -5778,7 +5813,7 @@ class SavedImagesView(APIView):
         from .moderation import can_see_saved
         if not can_see_saved(owner_id, profile.id):
             return Response({"count": 0, "items": [], "hidden": True})
-        qs = SavedImage.objects.filter(owner_id=owner_id)
+        qs = SavedImage.objects.filter(owner_id=owner_id).select_related('source_message')
         total = qs.count()
         try:
             limit = min(int(request.query_params.get('limit', 200)), 500)

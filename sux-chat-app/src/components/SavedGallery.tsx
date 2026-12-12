@@ -3,7 +3,7 @@ import { ChevronLeft, Download, Heart, Share2, Trash2 } from "lucide-react";
 import { saveFileToDevice } from "@/lib/saveFile";
 import { toast } from "sonner";
 import { api, mediaUrl, type SavedImage } from "@/api/client";
-import { useMediaUrl } from "@/hooks/use-media-url";
+import { useResilientImageUrl } from "@/hooks/use-media-url";
 import ImageViewer, { type ViewerItem } from "@/components/ImageViewer";
 import ShareToChat from "@/components/ShareToChat";
 import { cn } from "@/lib/utils";
@@ -14,13 +14,14 @@ import { t, tn } from "@/lib/i18n";
 /** «1 фото», «12 фото» — слово не склоняется, но пусть будет одной точкой. */
 export const pluralPhotos = (n: number) => tn(n, "{n} фото", "{n} фото", "{n} фото");
 
-/** Плитка сохранёнки: картинка грузится через useMediaUrl (медиа за токеном).
+/** Плитка сохранёнки: грузим лёгкую WebP-миниатюру (если есть) и переподписываем при сбое S3.
  *  Внизу — сердечко со счётчиком, если за неё уже поднимали вайб. */
 export const SavedTile = ({ item, className, onClick }: { item: SavedImage; className?: string; onClick?: () => void }) => {
-  const url = useMediaUrl(item.file_url);
+  const { src, handleError } = useResilientImageUrl(item.file_url, item.thumb_url);
+
   return (
     <button type="button" onClick={onClick} className={`relative overflow-hidden rounded-md bg-surface-3 ${className || ""}`} aria-label={item.file_name || t("Сохранёнка")}>
-      {url ? <img src={url} alt="" className="absolute inset-0 w-full h-full object-cover" loading="lazy" draggable={false} /> : <span className="absolute inset-0 animate-pulse bg-surface-3" />}
+      {src ? <img src={src} alt="" className="absolute inset-0 w-full h-full object-cover" loading="lazy" draggable={false} onError={handleError} /> : <span className="absolute inset-0 animate-pulse bg-surface-3" />}
       {(item.vibes || 0) > 0 && (
         <span className="absolute left-1.5 bottom-1.5 h-5 px-1.5 rounded-full bg-black/55 text-white text-[11px] font-semibold tabular-nums flex items-center gap-1">
           <Heart className={cn("w-3 h-3", item.vibed && "text-[#ff3b5c]")} fill="currentColor" strokeWidth={0} />{item.vibes}

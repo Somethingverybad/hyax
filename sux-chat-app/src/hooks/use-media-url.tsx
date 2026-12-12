@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, mediaUrl } from "@/api/client";
 
 /**
@@ -76,6 +76,74 @@ export function resolveMediaUrl(fileUrl: string): Promise<string> {
     inflight.set(fileUrl, p);
   }
   return p;
+}
+
+/** Сбросить кэшированную подпись (если она протухла) и получить свежую. */
+export function refreshMediaUrl(fileUrl: string): Promise<string> {
+  if (!fileUrl.startsWith("s3://")) return Promise.resolve(mediaUrl(fileUrl));
+  cache.delete(fileUrl);
+  persist();
+  let p = inflight.get(fileUrl);
+  if (!p) {
+    p = api.signMedia(fileUrl)
+      .then((u) => { cache.set(fileUrl, { url: u, exp: Date.now() + 50 * 60 * 1000 }); persist(); return u; })
+      .finally(() => { inflight.delete(fileUrl); });
+    inflight.set(fileUrl, p);
+  }
+  return p;
+}
+
+/** Разрешить миниатюру (если есть) или оригинал с авто-переподписью и ретраем при сбое. */
+export function useResilientImageUrl(
+  raw: string,
+  thumb?: string | null,
+  active = true,
+  onFail?: () => void,
+) {
+  const [useOrig, setUseOrig] = useState(!thumb);
+  const target = !useOrig && thumb ? thumb : raw;
+  const resolved = useMediaUrl(active ? target : null);
+  const [override, setOverride] = useState<{ key: string; url: string } | null>(null);
+  const retryRef = useRef(0);
+  const timerRef = useRef(0);
+
+  useEffect(() => {
+    retryRef.current = 0;
+    setUseOrig(!thumb);
+    setOverride(null);
+    return () => window.clearTimeout(timerRef.current);
+  }, [raw, thumb]);
+
+  const handleError = () => {
+    const attempt = retryRef.current++;
+    if (attempt >= 2) {
+      if (!useOrig && thumb) {
+        retryRef.current = 0;
+        setUseOrig(true);
+        return;
+      }
+      onFail?.();
+      return;
+    }
+    const curTarget = target;
+    window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => {
+      void refreshMediaUrl(curTarget)
+        .then((u) => {
+          const sep = u.includes("?") ? "&" : "?";
+          setOverride({ key: curTarget, url: curTarget.startsWith("s3://") ? u : `${u}${sep}r=${attempt + 1}` });
+        })
+        .catch(() => {
+          if (!useOrig && thumb) setUseOrig(true);
+          else onFail?.();
+        });
+    }, attempt === 0 ? 0 : 800);
+  };
+
+  return {
+    src: override?.key === target ? override.url : resolved,
+    handleError,
+  };
 }
 
 export function useMediaUrl(fileUrl?: string | null): string {

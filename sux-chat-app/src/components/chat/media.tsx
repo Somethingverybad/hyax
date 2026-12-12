@@ -3,7 +3,7 @@ import { LoadingSkeleton } from "@/components/LoadingSkeleton";
 import { createPortal } from "react-dom";
 import { Paperclip, Download, ListPlus, Play, Pause, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useMediaUrl } from "@/hooks/use-media-url";
+import { useMediaUrl, useResilientImageUrl } from "@/hooks/use-media-url";
 import { useNearView } from "@/hooks/use-near-view";
 import { markMediaSeen, mediaSeen } from "@/lib/mediaSeen";
 import { saveFileToDevice } from "@/lib/saveFile";
@@ -303,9 +303,11 @@ export const LivePreview = ({ stream, dimmed, facing, flip, shape, onToggleFlip,
 /** Видео-сообщение в переписке: тап — воспроизведение со звуком. */
 // Картинка сообщения: своя показывается из локального blob мгновенно, чужая —
 // по временной подписанной ссылке (S3) или локально (/media).
-export const MessageImage = ({ raw, name, dims, preview, localMap, onOpen, onError }: {
+export const MessageImage = ({ raw, thumb, name, dims, preview, localMap, onOpen, onError }: {
   /** Микропревью (data-URI) — размытое под картинкой вместо скелетона. */
   preview?: string | null;
+  /** WebP-миниатюра для быстрого показа в пузыре; при клике открывается оригинал raw. */
+  thumb?: string | null;
   raw: string; name: string | null; dims?: { w: number; h: number } | null;
   localMap: Map<string, string>; onOpen: (url: string, name: string) => void; onError: () => void;
 }) => {
@@ -314,10 +316,16 @@ export const MessageImage = ({ raw, name, dims, preview, localMap, onOpen, onErr
   const [nearRef, near] = useNearView();
   // Уже показывали (lib/mediaSeen) — сразу, без скелетона и ожидания зоны видимости.
   const seen = mediaSeen(raw);
-  const signed = useMediaUrl(localBlob || !(near || seen) ? null : raw);
-  const src = localBlob || signed;
+  const { src: remoteSrc, handleError: handleRemoteError } = useResilientImageUrl(
+    raw,
+    thumb,
+    !localBlob && (near || seen),
+    onError,
+  );
+  const src = localBlob || remoteSrc;
   // Своё из blob декодируется мгновенно — без скелетона; чужое ждёт onLoad.
   const [loaded, setLoaded] = useState(!!localBlob || seen);
+
   return (
     <div ref={nearRef} className="msg-media relative rounded-lg overflow-hidden max-w-full" style={fillBox(dims, 240, 192, { width: 160, height: 112 })}>
       {!loaded && (preview ? <Micro src={preview} /> : <MediaSkeleton className="absolute inset-0" />)}
@@ -331,7 +339,7 @@ export const MessageImage = ({ raw, name, dims, preview, localMap, onOpen, onErr
           className={cn("absolute inset-0 w-full h-full object-cover cursor-pointer block", seen ? "" : "transition-opacity duration-200", loaded ? "opacity-100" : "opacity-0")}
           onLoad={() => { setLoaded(true); markMediaSeen(raw); }}
           onClick={() => onOpen(src, name || "image")}
-          onError={onError}
+          onError={localBlob ? onError : handleRemoteError}
         />
       )}
     </div>

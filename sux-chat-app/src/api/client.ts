@@ -589,6 +589,7 @@ export type ReportReason = "sexual" | "violence" | "abuse" | "spam" | "illegal" 
 export interface SavedImage {
   id: string;
   file_url: string;
+  thumb_url?: string | null;
   file_name: string;
   created_at: string;
   /** Сколько раз за эту картинку подняли вайб владельцу. */

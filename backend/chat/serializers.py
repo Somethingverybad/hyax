@@ -1049,11 +1049,16 @@ class SavedImageSerializer(serializers.ModelSerializer):
     # Список отдаёт их аннотацией (SavedImagesView), одиночный — запросом.
     vibes = serializers.SerializerMethodField()
     vibed = serializers.SerializerMethodField()
+    thumb_url = serializers.SerializerMethodField()
 
     class Meta:
         model = SavedImage
-        fields = ['id', 'file_url', 'file_name', 'created_at', 'vibes', 'vibed']
+        fields = ['id', 'file_url', 'thumb_url', 'file_name', 'created_at', 'vibes', 'vibed']
         read_only_fields = fields
+
+    def get_thumb_url(self, obj):
+        msg = getattr(obj, 'source_message', None)
+        return (msg.poster_url or "") if msg else ""
 
     def get_vibes(self, obj):
         v = getattr(obj, '_vibes', None)

@@ -5713,6 +5713,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                           {hasImage ? (
                             <MessageImage
                               raw={message.file_url}
+                              thumb={message.poster_url}
                               name={message.file_name}
                               dims={message._dims || dimsOf(message.file_width, message.file_height)}
                               preview={message.file_preview}
