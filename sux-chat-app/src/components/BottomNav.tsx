@@ -229,6 +229,18 @@ const NavRail = ({ mint }: { mint: boolean }) => {
   }, [mint]);
 
   useEffect(() => {
+    const root = document.documentElement;
+    if (mint && earAttached) {
+      root.dataset.earAttached = "1";
+    } else {
+      delete root.dataset.earAttached;
+    }
+    return () => {
+      delete root.dataset.earAttached;
+    };
+  }, [mint, earAttached]);
+
+  useEffect(() => {
     const onWp = (e: Event) => setWallpaper((e as CustomEvent<{ url?: string | null }>).detail?.url ?? null);
     window.addEventListener("hyax:active-wallpaper", onWp);
     return () => window.removeEventListener("hyax:active-wallpaper", onWp);

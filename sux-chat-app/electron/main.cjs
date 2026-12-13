@@ -4,6 +4,7 @@
 const { app, BrowserWindow, Menu, Tray, nativeImage, screen, clipboard, ipcMain, dialog, protocol, net, session, shell, globalShortcut, desktopCapturer, systemPreferences } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const { pathToFileURL } = require('url');
 const { autoUpdater } = require('electron-updater');
 const ota = require('./ota.cjs');
@@ -104,20 +105,41 @@ function serveDist() {
 
 let mainWindow = null;
 
+function detectWindowGlass() {
+  if (process.platform === 'darwin') {
+    const darwinMajor = parseInt(os.release().split('.')[0], 10) || 0;
+    return darwinMajor >= 18 ? 'native' : 'css';
+  }
+  if (process.platform === 'win32') {
+    const build = parseInt(os.release().split('.')[2], 10) || 0;
+    return build >= 22000 ? 'native' : 'none';
+  }
+  return 'none';
+}
+
 function createWindow() {
+  const glassMode = detectWindowGlass();
+  const isNativeMacGlass = process.platform === 'darwin' && glassMode === 'native';
+  const isCssGlass = glassMode === 'css';
+  const isWin11Glass = process.platform === 'win32' && glassMode === 'native';
+
   mainWindow = new BrowserWindow({
     width: 1100,
     height: 760,
     minWidth: 420,
     minHeight: 600,
     show: false,
-    backgroundColor: '#0a0a0a',
+    backgroundColor: glassMode === 'none' ? '#0a0a0a' : '#00000000',
+    ...(isNativeMacGlass ? { vibrancy: 'under-window', visualEffectState: 'active' } : {}),
+    ...(isCssGlass ? { transparent: true } : {}),
+    ...(isWin11Glass ? { backgroundMaterial: 'acrylic' } : {}),
     title: 'WYX',
     ...(process.platform === 'linux' ? { icon: LINUX_ICON } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false,
       contextIsolation: true,
+      additionalArguments: [`--wyx-glass=${glassMode}`],
       // Звук уведомлений/аудио-стикеров играем из JS без клика пользователя.
       autoplayPolicy: 'no-user-gesture-required',
       // Та же история, что и с ключами выше, но для конкретного окна.

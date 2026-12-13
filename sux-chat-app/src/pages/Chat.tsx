@@ -1534,7 +1534,7 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
           </div>
         )}
         {!selectedChatId && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-gradient-to-br from-background to-primary/5">
+          <div className="wyx-desktop-empty absolute inset-0 z-10 flex items-center justify-center bg-gradient-to-br from-background to-primary/5">
             <div className="text-center p-8">
               {/* Логотип, как на экране входа (раньше — пустая заглушка аватара). */}
               <img src={logo} alt="WYX" draggable={false} className="w-24 h-24 mx-auto mb-6 rounded-[18px] select-none pointer-events-none" />

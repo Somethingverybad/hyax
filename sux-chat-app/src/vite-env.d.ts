@@ -27,6 +27,8 @@ interface ElectronAPI {
   /** macOS: granted | denied | not-determined | restricted; остальные — granted. */
   screenAccess?: () => Promise<string>;
   openScreenSettings?: () => void;
+  /** Тип стеклянного окна Electron: native (vibrancy/acrylic), css (transparent fallback) или none. */
+  windowGlass?: "native" | "css" | "none";
 }
 
 declare global {

@@ -41,6 +41,10 @@ initTheme();
 // «Без анимации» (lib/navAnim) — до первого кадра, чтобы не сыграл и первый переход.
 applyNavAnimAttr();
 // Прозрачность правого меню и стекла на компьютере (lib/desktopGlass).
+const electronWindowGlass = window.electronAPI?.windowGlass;
+if (electronWindowGlass === "native" || electronWindowGlass === "css") {
+  document.documentElement.dataset.windowGlass = electronWindowGlass;
+}
 applyDesktopGlassTransparency();
 // Android: без проверки орфографии WebView во всех полях (атрибут наследуется).
 // Тап по слову, которое она подчеркнула, открывал её меню («отослать / Add to

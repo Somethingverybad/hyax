@@ -1,8 +1,15 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+const windowGlass = (() => {
+  const arg = process.argv.find((a) => a.startsWith('--wyx-glass='));
+  const val = arg ? arg.slice('--wyx-glass='.length) : '';
+  return val === 'native' || val === 'css' ? val : 'none';
+})();
+
 contextBridge.exposeInMainWorld('electronAPI', {
   minimizeWindow: () => ipcRenderer.send('minimize-window'),
   platform: process.platform,
+  windowGlass,
   // Свои уведомления (Windows/Linux): окно-тост от main; клик → open-chat.
   notify: (payload) => ipcRenderer.invoke('notify', payload),
   onOpenChat: (cb) => { const h = (_e, chatId) => cb(chatId); ipcRenderer.on('open-chat', h); return () => ipcRenderer.removeListener('open-chat', h); },

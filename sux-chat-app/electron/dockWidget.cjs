@@ -6,10 +6,15 @@
  * рендерер возвращает стандартную панель внутрь окна.
  */
 const { BrowserWindow, ipcMain, screen } = require('electron');
+const os = require('os');
 
 const W = 62;
 const IS_MAC = process.platform === 'darwin';
-const IS_GLASS = IS_MAC || process.platform === 'win32';
+const DARWIN_MAJOR = IS_MAC ? (parseInt(os.release().split('.')[0], 10) || 0) : 0;
+const IS_NATIVE_MAC_GLASS = IS_MAC && DARWIN_MAJOR >= 18;
+const IS_WIN11_GLASS = process.platform === 'win32' && (parseInt(os.release().split('.')[2], 10) || 0) >= 22000;
+const HAS_NATIVE_GLASS = IS_NATIVE_MAC_GLASS || IS_WIN11_GLASS;
+const IS_GLASS = IS_MAC || IS_WIN11_GLASS;
 
 const ICONS = {
   chat: {
@@ -82,12 +87,16 @@ function sendAttached(next, force = false) {
 }
 
 function html() {
-  const earBgCss = IS_GLASS
-    ? `background:rgba(18,18,22,.52);backdrop-filter:blur(18px) saturate(150%);-webkit-backdrop-filter:blur(18px) saturate(150%);color:rgba(255,255,255,.78);border:1px solid rgba(255,255,255,.16);border-left:none;`
-    : `background:#0a0a0a;color:rgba(255,255,255,.78);border:1px solid rgba(255,255,255,.12);border-left:none;`;
-  const earLightCss = IS_GLASS
-    ? `background:rgba(244,244,248,.58);color:rgba(20,20,24,.78);border-color:rgba(0,0,0,.12);box-shadow:4px 0 14px rgba(0,0,0,.12);`
-    : `background:#f4f4f6;color:rgba(20,20,24,.78);border-color:rgba(0,0,0,.1);box-shadow:4px 0 14px rgba(0,0,0,.12);`;
+  const earBgCss = HAS_NATIVE_GLASS
+    ? `background:rgba(18,18,22,.36);backdrop-filter:blur(18px) saturate(150%);-webkit-backdrop-filter:blur(18px) saturate(150%);color:rgba(255,255,255,.78);border:1px solid rgba(255,255,255,.16);border-left:none;`
+    : IS_GLASS
+      ? `background:rgba(18,18,22,.52);backdrop-filter:blur(18px) saturate(150%);-webkit-backdrop-filter:blur(18px) saturate(150%);color:rgba(255,255,255,.78);border:1px solid rgba(255,255,255,.16);border-left:none;`
+      : `background:#0a0a0a;color:rgba(255,255,255,.78);border:1px solid rgba(255,255,255,.12);border-left:none;`;
+  const earLightCss = HAS_NATIVE_GLASS
+    ? `background:rgba(244,244,248,.42);color:rgba(20,20,24,.78);border-color:rgba(0,0,0,.12);box-shadow:4px 0 14px rgba(0,0,0,.12);`
+    : IS_GLASS
+      ? `background:rgba(244,244,248,.58);color:rgba(20,20,24,.78);border-color:rgba(0,0,0,.12);box-shadow:4px 0 14px rgba(0,0,0,.12);`
+      : `background:#f4f4f6;color:rgba(20,20,24,.78);border-color:rgba(0,0,0,.1);box-shadow:4px 0 14px rgba(0,0,0,.12);`;
   return `<!doctype html><html><head><meta charset="utf-8"><style>
     *{box-sizing:border-box;margin:0;padding:0;user-select:none}
     html,body{width:100%;height:100%;background:transparent;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}
@@ -247,6 +256,8 @@ function ensureWindow(main) {
     show: false,
     hasShadow: false,
     backgroundColor: '#00000000',
+    ...(IS_NATIVE_MAC_GLASS ? { vibrancy: 'under-window', visualEffectState: 'active' } : {}),
+    ...(IS_WIN11_GLASS ? { backgroundMaterial: 'acrylic' } : {}),
     webPreferences: { nodeIntegration: true, contextIsolation: false, webSecurity: false, backgroundThrottling: false },
   });
   win.on('closed', () => {
