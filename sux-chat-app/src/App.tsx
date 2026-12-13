@@ -546,6 +546,7 @@ const App = () => {
               <Route path="/wall" element={<ChatRoute wallMode />} />
               {/* Музыка: плейлисты из того, что присылали в переписке. */}
               <Route path="/music" element={<MusicRoute />} />
+              <Route path="/profile" element={<ProfileRoute />} />
               {/* Плейлист по ссылке «Поделиться». */}
               <Route path="/pl/:token" element={<SharedPlaylist />} />
               {/* Эфир по ссылке «Поделиться эфиром». */}
@@ -554,7 +555,6 @@ const App = () => {
               <Route path="/profile/pzd" element={<ProfilePzd />} />
               {/* Настройки и их подэкраны: на широком окне — колонкой по центру. */}
               <Route element={<SettingsFrame />}>
-                <Route path="/profile" element={<ProfileRoute />} />
                 {/* Подэкраны профиля: правка текста и разделы настроек. */}
                 <Route path="/profile/edit" element={<ProfileEdit />} />
                 <Route path="/profile/notifications" element={<ProfileNotifications />} />

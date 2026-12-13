@@ -354,8 +354,8 @@
     backdrop-filter: blur(var(--wyx-glass-blur, 14px)) saturate(155%);
   }
 
-  .wyx-desktop.wyx-desktop-wall,
-  .wyx-desktop.wyx-desktop-profile { padding-left: clamp(64px, 9vw, 92px); }
+  .wyx-desktop.wyx-desktop-wall { padding-left: clamp(64px, 9vw, 92px); }
+  .wyx-desktop.wyx-desktop-profile { padding-left: var(--wyx-quick-width); }
   .wyx-desktop-wall .wyx-chat-sidebar-panel { display: none; }
   .wyx-wall-panel .mint-head { max-width: 390px; margin-inline: auto; }
   .wyx-wall-feed > * { margin-inline: auto; width: 100%; }

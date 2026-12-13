@@ -65,7 +65,14 @@ let focusTimer = null;
 let verifyTimer = null;
 let postVerifyTimer = null;
 let positioning = false;
+let clampedBoundsKey = null;
+let lastMainBoundsKey = null;
+let earClickUntil = 0;
 const DRAG_SETTLE_MS = 280;
+
+function boundsKeyOf(b) {
+  return `${b.x}:${b.y}:${b.width}:${b.height}`;
+}
 
 function clearTimers() {
   if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
@@ -305,7 +312,7 @@ function ensureWindow(main) {
     win.on('move', () => {
       if (positioning || dragging || !win || win.isDestroyed() || !win.isVisible()) return;
       const curMain = deps.getMainWindow();
-      if (isEarClamped(curMain, win)) hideEar();
+      if (isEarClamped(curMain, win)) markClampedAndHide(curMain);
     });
   }
   win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html()));
@@ -347,6 +354,13 @@ function hideEar() {
   sendAttached(false);
 }
 
+function markClampedAndHide(main) {
+  if (main && !main.isDestroyed()) {
+    try { clampedBoundsKey = boundsKeyOf(main.getBounds()); } catch {}
+  }
+  hideEar();
+}
+
 function reposition(forceNotify = false, isMoveEvent = false, animate = false) {
   if (IS_MAC && dragging) return;
   const main = deps.getMainWindow();
@@ -364,6 +378,13 @@ function reposition(forceNotify = false, isMoveEvent = false, animate = false) {
   }
 
   const b = main.getBounds();
+  const curKey = boundsKeyOf(b);
+  lastMainBoundsKey = curKey;
+  if (IS_MAC && clampedBoundsKey === curKey) {
+    hideEar();
+    return;
+  }
+
   const wa = screen.getDisplayMatching(b).workArea;
   const h = calcHeight(state.items.length);
   if (b.x + b.width + W > wa.x + wa.width || b.height < h + 20) {
@@ -421,7 +442,7 @@ function reposition(forceNotify = false, isMoveEvent = false, animate = false) {
           const curMain = deps.getMainWindow();
           if (!curMain || curMain.isDestroyed() || !win || win.isDestroyed() || dragging || !isMainOrEarFocused(curMain) || !win.isVisible()) return;
           if (isEarClamped(curMain, win)) {
-            hideEar();
+            markClampedAndHide(curMain);
             return;
           }
           try { win.setOpacity(1); } catch {}
@@ -431,13 +452,13 @@ function reposition(forceNotify = false, isMoveEvent = false, animate = false) {
             postVerifyTimer = null;
             const m2 = deps.getMainWindow();
             if (!dragging && m2 && !m2.isDestroyed() && win && !win.isDestroyed() && win.isVisible() && isEarClamped(m2, win)) {
-              hideEar();
+              markClampedAndHide(m2);
             }
           }, 220);
         }, 75);
       } else {
         if (isEarClamped(main, w)) {
-          hideEar();
+          markClampedAndHide(main);
           return;
         }
         try { w.setOpacity(1); } catch {}
@@ -462,6 +483,12 @@ function onMainDragOrResize() {
     hideEarSilently();
     return;
   }
+  const curKey = boundsKeyOf(main.getBounds());
+  if (curKey === lastMainBoundsKey && !dragging) {
+    return;
+  }
+  lastMainBoundsKey = curKey;
+  clampedBoundsKey = null;
   if (!dragging) {
     dragging = true;
     hideEarSilently();
@@ -477,10 +504,12 @@ function onMainDragOrResize() {
 }
 
 function onMainBlur() {
+  if (Date.now() < earClickUntil) return;
   if (focusTimer) { clearTimeout(focusTimer); focusTimer = null; }
   if (blurTimer) clearTimeout(blurTimer);
   blurTimer = setTimeout(() => {
     blurTimer = null;
+    if (Date.now() < earClickUntil) return;
     const main = deps.getMainWindow();
     if (!isMainOrEarFocused(main)) {
       if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
@@ -493,6 +522,7 @@ function onMainBlur() {
 function onMainFocus() {
   if (blurTimer) { clearTimeout(blurTimer); blurTimer = null; }
   if (dragging) return;
+  if (win && !win.isDestroyed() && win.isVisible()) return;
   if (focusTimer) clearTimeout(focusTimer);
   focusTimer = setTimeout(() => {
     focusTimer = null;
@@ -523,6 +553,9 @@ function attach(main) {
   main.on('closed', () => {
     clearTimers();
     dragging = false;
+    clampedBoundsKey = null;
+    lastMainBoundsKey = null;
+    earClickUntil = 0;
     if (win && !win.isDestroyed()) win.close();
     win = null;
     lastBounds = null;
@@ -552,6 +585,7 @@ function init(d) {
   ipcMain.on('dock-widget-cmd', (_e, cmd) => {
     const main = deps.getMainWindow();
     if (!main || main.isDestroyed()) return;
+    earClickUntil = Date.now() + 400;
     main.webContents.send('dock-cmd', cmd);
     if (!main.isFocused()) main.focus();
   });
