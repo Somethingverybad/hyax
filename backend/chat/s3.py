@@ -78,7 +78,7 @@ def upload_file(local_path: str, key: str, content_type: str | None = None) -> s
 
 def presigned_get(key: str, expires: int = 3600) -> str:
     """Временная подписанная ссылка на приватный объект (по умолчанию 1 час)."""
-    key = key.replace("\\", "/").lstrip("/")
+    key = key.lstrip("/")
     c = _cfg()
     cl = _client(c)
     return cl.generate_presigned_url(
@@ -99,7 +99,7 @@ _SIGN_CACHE_TTL = 23 * 3600
 
 def presigned_get_cached(key: str) -> str:
     from django.core.cache import cache
-    key = key.replace("\\", "/").lstrip("/")
+    key = key.lstrip("/")
     ck = f"s3sign:{key}"
     url = cache.get(ck)
     if url:
