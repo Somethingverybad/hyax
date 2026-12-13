@@ -30,8 +30,15 @@ from .models import Pet, PetEdition, PetUnlock, Profile
 logger = logging.getLogger(__name__)
 
 AUTO_MODES = ("premium", "all", "manual")
-SOURCES = ("premium", "all", "grant", "achievement")
+SOURCES = ("premium", "all", "grant", "achievement", "buy", "gift")
 NOTE_MAX = 300
+PET_DISPLAY_NAMES = {
+    "misa": "Миса-Миса",
+    "popoi": "Попой",
+    "snowman": "Снеговик",
+    "tree": "Ёлка",
+    "worm": "Червяк",
+}
 
 
 class SoldOut(Exception):
@@ -108,7 +115,8 @@ def _me(request):
 
 class PetGiftsView(APIView):
     """GET /api/pets/gifts/ — мои лимитированные питомцы (сначала выдаёт положенное).
-    Непросмотренные (seen=false) клиент показывает в окне подарка."""
+    Непросмотренные (seen=false) клиент показывает в окне подарка.
+    Опционально ?target_id=<uuid> — добавляет target_owned для экрана «Подарки» другу."""
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
@@ -118,10 +126,29 @@ class PetGiftsView(APIView):
         auto_issue(me)
         unlocks = PetUnlock.objects.filter(owner=me).select_related("edition")
         have = {u.edition.species for u in unlocks}
-        # Витрина: сколько осталось и кому положено — чтобы показать лимитку закрытой.
-        editions = [{"species": e.species, "edition_size": e.edition_size, "issued": e.issued_count,
-                     "auto": e.auto, "owned": e.species in have}
-                    for e in PetEdition.objects.filter(active=True)]
+        target_id = (request.query_params.get("target_id") or "").strip()
+        target_have: set[str] | None = None
+        if target_id:
+            try:
+                target_have = set(
+                    PetUnlock.objects.filter(owner_id=target_id).values_list("edition__species", flat=True)
+                )
+            except Exception:
+                target_have = set()
+        # Витрина: сколько осталось, цена в PZD и кому положено.
+        editions = []
+        for e in PetEdition.objects.filter(active=True):
+            item = {
+                "species": e.species,
+                "edition_size": e.edition_size,
+                "issued": e.issued_count,
+                "price_pzd": e.price_pzd,
+                "auto": e.auto,
+                "owned": e.species in have,
+            }
+            if target_have is not None:
+                item["target_owned"] = e.species in target_have
+            editions.append(item)
         return Response({"gifts": [unlock_json(u) for u in unlocks], "editions": editions})
 
 
@@ -171,3 +198,180 @@ class PetGiftGrantView(APIView):
         except SoldOut:
             return Response({"error": "Тираж закончился"}, status=409)
         return Response({"gift": unlock_json(u)})
+
+
+def _push_pet_gift_ws(profile_id, gift_data: dict) -> None:
+    try:
+        from asgiref.sync import async_to_sync
+        from channels.layers import get_channel_layer
+        layer = get_channel_layer()
+        if layer:
+            async_to_sync(layer.group_send)(
+                f"user_{profile_id}",
+                {"type": "notification", "data": {"type": "pet_gift", "gift": gift_data}},
+            )
+    except Exception:
+        logger.exception("pet gift ws push failed for user=%s", profile_id)
+
+
+def _post_gift_chat_message(request, sender: Profile, target: Profile, species: str, serial: int, clean_note: str, chat_id: str = ""):
+    """Отправляет в чат сообщение о подарке питомца."""
+    from .models import Chat, ChatParticipant, Message
+    from .views import _notify_new_message
+
+    chat = None
+    if chat_id:
+        try:
+            cand = Chat.objects.filter(id=chat_id, kind__in=("direct", "group")).first()
+            if cand and ChatParticipant.objects.filter(chat=cand, user=sender).exists():
+                chat = cand
+        except Exception:
+            chat = None
+    if not chat:
+        # Ищем существующую личку между дарителем и получателем.
+        sender_chats = ChatParticipant.objects.filter(user=sender, chat__kind="direct").values_list("chat_id", flat=True)
+        chat = (
+            Chat.objects.filter(id__in=sender_chats, kind="direct", participants=target)
+            .order_by("-updated_at")
+            .first()
+        )
+    if not chat:
+        return None
+
+    pet_name = PET_DISPLAY_NAMES.get(species, species)
+    serial_part = f" №{serial}" if serial else ""
+    text = f"🎁 @{sender.username} подарил(а) питомца «{pet_name}»{serial_part}"
+    if clean_note:
+        text = f"{text}\n«{clean_note}»"
+    msg = Message.objects.create(chat=chat, sender=sender, content=text)
+    Chat.objects.filter(id=chat.id).update(updated_at=timezone.now())
+    try:
+        _notify_new_message(msg, sender, request)
+    except Exception:
+        logger.exception("pet gift chat notify failed msg=%s", msg.id)
+    return msg
+
+
+class PetEditionBuyView(APIView):
+    """POST /api/pets/editions/buy/ {species, target_id?, chat_id?, note?, apply?}
+    Купить лимитированного питомца за PZD — себе или в подарок другу."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        from .gift_notify import notify_pet_gift
+        from .models import PzdTransaction
+        from .pets import pet_json
+        from .pzd import _push_pzd_ws
+        from .views import sync_vibe_pzd
+
+        me = _me(request)
+        if not me or me.is_bot:
+            return Response({"error": "Нет профиля"}, status=403)
+
+        species = str(request.data.get("species") or "").strip()
+        target_id = str(request.data.get("target_id") or "").strip()
+        chat_id = str(request.data.get("chat_id") or "").strip()
+        clean_note = " ".join(str(request.data.get("note") or "").split())[:200]
+        apply_self = bool(request.data.get("apply", True))
+
+        # Досинхронизируем PZD за вайб перед проверкой баланса.
+        me = sync_vibe_pzd(me)
+
+        is_gift = bool(target_id and target_id != str(me.id))
+        if is_gift:
+            from .pzd import can_gift_with_pzd
+            ok_gift, days_left = can_gift_with_pzd(me)
+            if not ok_gift:
+                return Response(
+                    {
+                        "error": f"Дарить за PZD можно через {days_left} дн. после регистрации (или сразу с WYX Premium / после пополнения PZD)",
+                        "code": "account_too_new",
+                        "days_left": days_left,
+                    },
+                    status=403,
+                )
+            target = Profile.objects.filter(id=target_id, is_bot=False).first()
+            if not target:
+                return Response({"error": "Получатель не найден"}, status=404)
+        else:
+            target = me
+
+        pet_obj = None
+        with transaction.atomic():
+            buyer = Profile.objects.select_for_update().get(pk=me.pk)
+            ed = PetEdition.objects.select_for_update().filter(species=species, active=True).first()
+            if not ed or ed.price_pzd <= 0:
+                return Response({"error": "Этого питомца нельзя купить за PZD"}, status=400)
+
+            if PetUnlock.objects.filter(edition=ed, owner=target).exists():
+                msg = f"У @{target.username} уже есть этот питомец" if is_gift else "У вас уже есть этот питомец"
+                return Response({"error": msg, "code": "already_owned"}, status=409)
+
+            if ed.edition_size and ed.issued_count >= ed.edition_size:
+                return Response({"error": "Тираж закончился", "code": "sold_out"}, status=409)
+
+            price = ed.price_pzd
+            bal = buyer.pzd_balance or 0
+            if bal < price:
+                return Response(
+                    {"error": f"Недостаточно PZD (нужно {price}, на балансе {bal})",
+                     "code": "insufficient_pzd", "need": price, "balance": bal},
+                    status=402,
+                )
+
+            buyer.pzd_balance = bal - price
+            buyer.save(update_fields=["pzd_balance"])
+
+            serial = ed.issued_count + 1
+            unlock_note = ""
+            if is_gift:
+                unlock_note = f"От @{buyer.username}: {clean_note}" if clean_note else f"От @{buyer.username}"
+            unlock = PetUnlock.objects.create(
+                edition=ed,
+                owner=target,
+                serial=serial,
+                source="gift" if is_gift else "buy",
+                note=unlock_note[:NOTE_MAX],
+                seen_at=None if is_gift else timezone.now(),
+            )
+            PetEdition.objects.filter(pk=ed.pk).update(issued_count=F("issued_count") + 1)
+
+            PzdTransaction.objects.create(
+                user=buyer,
+                amount=-price,
+                kind="pet_gift" if is_gift else "pet_buy",
+                meta={
+                    "species": ed.species,
+                    "serial": serial,
+                    **({"to_username": target.username, "to_id": str(target.id)} if is_gift else {}),
+                },
+            )
+
+            if not is_gift and apply_self:
+                pet_obj = Pet.objects.filter(owner=buyer).first()
+                if not pet_obj:
+                    pet_obj = Pet.objects.create(owner=buyer, species=ed.species)
+                elif pet_obj.species != ed.species:
+                    pet_obj.species = ed.species
+                    pet_obj.accessories = None
+                    pet_obj.color = ""
+                    pet_obj.save(update_fields=["species", "accessories", "color"])
+
+            new_balance = buyer.pzd_balance
+            new_vibe = buyer.vibe or 0
+
+        gift_payload = unlock_json(unlock)
+        _push_pzd_ws(me.id, new_balance, new_vibe, -ed.price_pzd)
+
+        chat_msg = None
+        if is_gift:
+            notify_pet_gift(target, ed.species, unlock.serial, unlock.note)
+            _push_pet_gift_ws(target.id, gift_payload)
+            chat_msg = _post_gift_chat_message(request, me, target, ed.species, unlock.serial, clean_note, chat_id)
+
+        return Response({
+            "gift": gift_payload,
+            "balance": new_balance,
+            "pet": pet_json(pet_obj, me) if pet_obj else None,
+            "message_id": str(chat_msg.id) if chat_msg else None,
+        })

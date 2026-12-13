@@ -1947,6 +1947,7 @@ class PetEdition(models.Model):
     species = models.CharField(max_length=24, unique=True)
     edition_size = models.PositiveIntegerField(default=100)
     issued_count = models.PositiveIntegerField(default=0)
+    price_pzd = models.PositiveIntegerField(default=0)
     auto = models.CharField(max_length=16, default="manual")
     active = models.BooleanField(default=True)
     created_at = models.DateTimeField(default=timezone.now)
@@ -2131,3 +2132,31 @@ class RoomMessage(models.Model):
 
     class Meta:
         ordering = ("created_at",)
+
+
+class PzdOrder(models.Model):
+    """Заказ на пополнение монет PZD через lava.top (chat/pzd.py)."""
+    PENDING, PAID, FAILED, CANCELLED, REFUNDED = "pending", "paid", "failed", "cancelled", "refunded"
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="pzd_orders")
+    pack_id = models.CharField(max_length=32)
+    pzd_amount = models.PositiveIntegerField()
+    provider = models.CharField(max_length=16, default="lava")
+    contract_id = models.CharField(max_length=128, unique=True, db_index=True)
+    offer_id = models.CharField(max_length=128, blank=True, default="")
+    currency = models.CharField(max_length=8, default="RUB")
+    amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    buyer_email = models.EmailField(blank=True, default="")
+    status = models.CharField(max_length=24, default=PENDING, db_index=True)
+    payment_url = models.TextField(blank=True, default="")
+    applied_events = models.JSONField(default=list, blank=True)
+    raw_webhook = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    paid_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ("-created_at",)
+
+    def __str__(self):
+        return f"PZD {self.profile.username} · +{self.pzd_amount} · {self.status}"

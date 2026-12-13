@@ -8,12 +8,13 @@ import Identicon from "@/components/Identicon";
 import SoundPicker from "@/components/SoundPicker";
 import PetSprite from "@/components/pets/PetSprite";
 import CoatSwatches from "@/components/pets/CoatSwatches";
+import PzdCoin from "@/components/PzdCoin";
 import { api, type NotificationSoundInfo, type Pet, type PetAction, type PetEditionInfo } from "@/api/client";
 import { hasPremiumProfile } from "@/lib/accounts";
 import { confirmDialog } from "@/lib/confirm";
 import { getLang, t } from "@/lib/i18n";
 import { bySex, cachedPetOf, forgetPet, LIMITED_ACCESSORIES, LIMITED_KINDS, loadPack, moodInfo, packText, PET_KINDS, petDisplayName, rememberMyPet, rememberPet, setPetFollow, storePetOf, tapSound, usePetFollow, wornAccessories, type PetPack, type PetSex, type PoseName } from "@/lib/pets";
-import { readCache } from "@/lib/session-cache";
+import { readCache, writeCache } from "@/lib/session-cache";
 import { cn } from "@/lib/utils";
 
 function tickHaptic() {
@@ -55,7 +56,7 @@ function pickRandomPose(pack: PetPack, current?: PoseName): PoseName {
 const PetCatalog = () => {
   const navigate = useNavigate();
   const lang = getLang();
-  const me = readCache<{ id?: string; is_premium?: boolean; username?: string }>("user");
+  const me = readCache<{ id?: string; is_premium?: boolean; username?: string; pzd_balance?: number }>("user");
   const isPremium = hasPremiumProfile(me);
   const petFollow = usePetFollow();
 
@@ -63,6 +64,8 @@ const PetCatalog = () => {
   const [pet, setPet] = useState<Pet | null>(() => (me?.id ? cachedPetOf(me.id, true) ?? null : null));
   const [editions, setEditions] = useState<Record<string, PetEditionInfo>>({});
   const [ownedGifts, setOwnedGifts] = useState<Set<string>>(() => new Set());
+  const [pzdBalance, setPzdBalance] = useState<number>(me?.pzd_balance ?? 0);
+  const [buying, setBuying] = useState(false);
 
   const [index, setIndex] = useState(() => {
     const cur = me?.id ? cachedPetOf(me.id, true)?.species : undefined;
@@ -106,6 +109,11 @@ const PetCatalog = () => {
     api.listPetGifts().then(({ editions: list }) => {
       setEditions(Object.fromEntries(list.map((e) => [e.species, e])));
       setOwnedGifts(new Set(list.filter((e) => e.owned).map((e) => e.species)));
+    }).catch(() => {});
+    api.getPzdWallet().then((w) => {
+      setPzdBalance(w.balance);
+      const cur = readCache<Record<string, unknown>>("user");
+      if (cur) writeCache("user", { ...cur, pzd_balance: w.balance, vibe: w.vibe });
     }).catch(() => {});
     if (me?.id) {
       api.getPetOf(me.id).then((p) => {
@@ -624,13 +632,72 @@ const PetCatalog = () => {
           )}
 
           {lockedLimited ? (
-            <div className="rounded-md bg-surface-2 px-4 py-3 text-center space-y-1">
-              <p className="text-small font-semibold">{edition?.auto === "premium" ? t("Только для WYX Premium — приходит в подарок с подпиской") : t("Выдаётся в подарок")}</p>
-              {edition && edition.edition_size > 0 && (
-                <p className="text-small text-subtle">{edition.issued >= edition.edition_size ? t("Тираж закончился")
-                  : t("Осталось {n} из {total}", { n: edition.edition_size - edition.issued, total: edition.edition_size })}</p>
-              )}
-            </div>
+            (edition?.price_pzd || 0) > 0 && !(edition && edition.edition_size > 0 && edition.issued >= edition.edition_size) ? (
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  disabled={buying}
+                  onClick={async () => {
+                    const price = edition?.price_pzd || 0;
+                    if (pzdBalance < price) {
+                      toast(t("Не хватает ещё {n} PZD — пополните кошелёк или накопите вайбом", { n: price - pzdBalance }));
+                      navigate("/profile/pzd");
+                      return;
+                    }
+                    if (!(await confirmDialog(t("Купить питомца «{name}» за {n} PZD?", { name: title, n: price }), { ok: t("Купить") }))) return;
+                    setBuying(true);
+                    try {
+                      const res = await api.buyPetEdition({ species, apply: true });
+                      setPzdBalance(res.balance);
+                      const cur = readCache<Record<string, unknown>>("user");
+                      if (cur) writeCache("user", { ...cur, pzd_balance: res.balance });
+                      setEditions((prev) => ({
+                        ...prev,
+                        [species]: { ...prev[species], owned: true, issued: (prev[species]?.issued || 0) + 1 },
+                      }));
+                      setOwnedGifts((prev) => new Set([...prev, species]));
+                      if (res.pet) {
+                        setPet(res.pet);
+                        rememberMyPet(res.pet);
+                        if (me?.id) storePetOf(me.id, res.pet, true);
+                      }
+                      toast.success(t("{name} №{n} теперь ваш!", { name: title, n: res.gift.serial }));
+                    } catch (e: any) {
+                      if (e?.code === "insufficient_pzd") {
+                        toast.error(e.message || t("Недостаточно PZD"));
+                        navigate("/profile/pzd");
+                      } else {
+                        toast.error(e?.message || t("Не получилось купить"));
+                      }
+                    } finally {
+                      setBuying(false);
+                    }
+                  }}
+                  className="w-full h-12 rounded-md bg-amber-400 text-[#231a08] font-semibold flex items-center justify-center gap-2 disabled:opacity-60 active:opacity-90"
+                >
+                  <PzdCoin size={18} />
+                  {buying ? t("Покупаем…") : t("Купить за {n} PZD", { n: edition?.price_pzd || 0 })}
+                </button>
+                <div className="flex items-center justify-between text-caption text-subtle px-1">
+                  <span>
+                    {edition && edition.edition_size > 0
+                      ? t("Осталось {n} из {total}", { n: edition.edition_size - edition.issued, total: edition.edition_size })
+                      : t("Лимитированный питомец")}
+                  </span>
+                  <button type="button" onClick={() => navigate("/profile/pzd")} className="text-amber-400 font-semibold tabular-nums">
+                    {t("Баланс: {n} PZD", { n: pzdBalance })}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-md bg-surface-2 px-4 py-3 text-center space-y-1">
+                <p className="text-small font-semibold">{edition?.auto === "premium" ? t("Только для WYX Premium — приходит в подарок с подпиской") : t("Выдаётся в подарок")}</p>
+                {edition && edition.edition_size > 0 && (
+                  <p className="text-small text-subtle">{edition.issued >= edition.edition_size ? t("Тираж закончился")
+                    : t("Осталось {n} из {total}", { n: edition.edition_size - edition.issued, total: edition.edition_size })}</p>
+                )}
+              </div>
+            )
           ) : (
             <button type="button" disabled={busy || !pack} onClick={() => void choose()}
               className="w-full h-12 rounded-md bg-primary text-primary-foreground font-semibold flex items-center justify-center gap-2 disabled:opacity-60 active:opacity-90">

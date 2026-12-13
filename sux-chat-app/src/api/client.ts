@@ -533,7 +533,8 @@ export interface AuraGift {
   seen: boolean;
 }
 /** Лимитированный вид на витрине: тираж, сколько выдано, как выдаётся, есть ли у меня. */
-export interface PetEditionInfo { species: string; edition_size: number; issued: number; auto: "premium" | "all" | "manual"; owned: boolean }
+export interface PetEditionInfo { species: string; edition_size: number; issued: number; price_pzd?: number; auto: "premium" | "all" | "manual"; owned: boolean; target_owned?: boolean }
+export interface PzdPack { id: string; pzd: number; rub: number; usd?: number; eur?: number; badge: string; enabled: boolean }
 
 export interface VibeEvent {
   kind: "profile" | "saved" | "idea_like" | "idea_vote" | "report" | "playlist_like" | "admin" | "pet_care";
@@ -2577,11 +2578,34 @@ export const api = {
     return (await res.json()).pet ?? null;
   },
   /** Мои лимитированные питомцы и витрина лимиток; сервер заодно выдаёт положенное (премиум). */
-  listPetGifts: async (): Promise<{ gifts: PetGift[]; editions: PetEditionInfo[] }> => {
-    const res = await fetchWithAuth(`${API_URL}/pets/gifts/`, { method: "GET", headers: authHeaders() });
+  listPetGifts: async (targetId?: string): Promise<{ gifts: PetGift[]; editions: PetEditionInfo[] }> => {
+    const qs = targetId ? `?target_id=${encodeURIComponent(targetId)}` : "";
+    const res = await fetchWithAuth(`${API_URL}/pets/gifts/${qs}`, { method: "GET", headers: authHeaders() });
     if (!res.ok) throw new LError(`HTTP ${res.status}`);
     const d = await res.json();
     return { gifts: d.gifts ?? [], editions: d.editions ?? [] };
+  },
+  /** Купить лимитированного питомца за PZD — себе или в подарок другу. */
+  buyPetEdition: async (data: { species: string; target_id?: string; chat_id?: string; note?: string; apply?: boolean }): Promise<{
+    gift: PetGift;
+    balance: number;
+    pet: Pet | null;
+    message_id: string | null;
+  }> => {
+    const res = await fetchWithAuth(`${API_URL}/pets/editions/buy/`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(data),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err: any = new LError(body?.error || "Не удалось оформить покупку");
+      err.code = body?.code;
+      err.need = body?.need;
+      err.balance = body?.balance;
+      throw err;
+    }
+    return body;
   },
   /** Подарок показан; apply — сделать этот вид моим питомцем. */
   acceptPetGift: async (id: string, apply = true): Promise<Pet | null> => {
@@ -3691,6 +3715,46 @@ export const api = {
       headers: authHeaders(),
     });
     if (!res.ok) throw new LError("Не удалось загрузить кошелёк PZD");
+    return res.json();
+  },
+
+  getPzdPacks: async (): Promise<{ packs: PzdPack[]; currencies?: string[]; any_enabled: boolean; msg_vibe_step?: number; msg_vibe_daily_cap?: number }> => {
+    const res = await fetchWithAuth(`${API_URL}/pzd/packs/`, {
+      method: "GET",
+      headers: authHeaders(),
+    });
+    if (!res.ok) throw new LError("Не удалось загрузить пакеты PZD");
+    return res.json();
+  },
+
+  createPzdCheckout: async (data: { pack_id: string; email: string; currency?: string; lang?: string }): Promise<{
+    order_id: string;
+    payment_url: string;
+    pzd_amount: number;
+    rub: number;
+  }> => {
+    const res = await fetchWithAuth(`${API_URL}/pzd/checkout/`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(data),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(body?.error || "Не удалось создать платёж");
+    return body;
+  },
+
+  getPzdOrder: async (orderId: string): Promise<{
+    order_id: string;
+    status: string;
+    pzd_amount: number;
+    balance: number;
+    paid_at: string | null;
+  }> => {
+    const res = await fetchWithAuth(`${API_URL}/pzd/order/${orderId}/`, {
+      method: "GET",
+      headers: authHeaders(),
+    });
+    if (!res.ok) throw new LError("Не удалось проверить статус оплаты");
     return res.json();
   },
 

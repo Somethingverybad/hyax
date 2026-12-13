@@ -7,6 +7,7 @@ import Identicon from "./Identicon";
 import { readCache, writeCache } from "@/lib/session-cache";
 import { getLang, t } from "@/lib/i18n";
 import { loadPack, rememberMyPet, storePetOf, type PetPack } from "@/lib/pets";
+import { onUserMessage } from "@/lib/userSocket";
 import CollectibleCard from "./CollectibleCard";
 import PetSprite from "./pets/PetSprite";
 import GiftFireworks from "./GiftFireworks";
@@ -87,6 +88,17 @@ export default function CollectibleGiftHost() {
     };
     window.addEventListener("hyax:collectible-gift-preview", preview);
     return () => window.removeEventListener("hyax:collectible-gift-preview", preview);
+  }, []);
+
+  // Мгновенный показ подаренного питомца по WebSocket (без ожидания 45с опроса).
+  useEffect(() => {
+    return onUserMessage((msg) => {
+      const payload = (msg?.data && typeof msg.data === "object" ? msg.data : msg) as { type?: string; gift?: PetGift } | undefined;
+      if (payload?.type !== "pet_gift" || !payload.gift?.id) return;
+      const g = payload.gift;
+      loadPack(g.species).then((p) => setPacks((m) => ({ ...m, [g.species]: p }))).catch(() => {});
+      setQueue((prev) => (prev.some((x) => x.kind === "pet" && x.gift.id === g.id) ? prev : [{ kind: "pet", gift: g }, ...prev]));
+    });
   }, []);
 
   const dismissCard = (card: CollectibleCardInfo, openCollection = false) => {

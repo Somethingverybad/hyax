@@ -27,7 +27,8 @@ from .secret import SecretChatCreateView, SecretChatAcceptView, SecretChatDeclin
 from .keytransfer import KeyTransferCreateView, KeyTransferLookupView, KeyTransferBlobView
 from .devices import DeviceTokenRefreshSerializer, DevicesView, DeviceRevokeView, DevicesRevokeOthersView
 from .pets import PetOfView, PetsView, PetsHereView, PetCareView, PetHomeView, MyPetView, PetGrantView, PetTrickView, PetTapSoundUploadView
-from .pet_editions import PetGiftsView, PetGiftAcceptView, PetGiftGrantView
+from .pet_editions import PetGiftsView, PetGiftAcceptView, PetGiftGrantView, PetEditionBuyView
+from .pzd import PzdPacksView, PzdCheckoutView, PzdOrderStatusView
 from .ideabox import IdeaboxView, IdeasListView, IdeaActionView, VibeView, VibeHistoryView, VibeLevelsView, VibeAdjustView, VibeReasonsView
 from .polls import PollVoteView, PollVotersView
 from .live import LiveSpeechView, LiveTextView
@@ -95,6 +96,7 @@ urlpatterns = [
     path('pets/here/', PetsHereView.as_view(), name='pets-here'),
     path('pets/grant/', PetGrantView.as_view(), name='pet-grant'),
     path('pets/gifts/', PetGiftsView.as_view(), name='pet-gifts'),
+    path('pets/editions/buy/', PetEditionBuyView.as_view(), name='pet-edition-buy'),
     path('auras/gifts/', AuraGiftsView.as_view(), name='aura-gifts'),
     path('auras/gifts/grant/', AuraGiftGrantView.as_view(), name='aura-gift-grant'),
     path('auras/gifts/<uuid:pk>/accept/', AuraGiftAcceptView.as_view(), name='aura-gift-accept'),
@@ -283,6 +285,9 @@ urlpatterns = [
     path('events/<uuid:event_id>/ack/', AckUserEventView.as_view(), name='user-events-ack'),
     # Валюта PZD
     path('pzd/wallet/', PzdWalletView.as_view(), name='pzd-wallet'),
+    path('pzd/packs/', PzdPacksView.as_view(), name='pzd-packs'),
+    path('pzd/checkout/', PzdCheckoutView.as_view(), name='pzd-checkout'),
+    path('pzd/order/<uuid:pk>/', PzdOrderStatusView.as_view(), name='pzd-order-status'),
     path('pzd/convert-vibe/', PzdConvertVibeView.as_view(), name='pzd-convert-vibe'),
     # Роутер ПОСЛЕ кастомных маршрутов
     path('', include(router.urls)),

@@ -21,7 +21,7 @@ export default function ProfilePremium() {
   const cached = readCache<{ username?: string; email?: string }>("user");
   const [plans, setPlans] = useState<PremiumPlans | null>(null);
   const [selected, setSelected] = useState("MONTHLY");
-  const [currency, setCurrency] = useState("RUB");
+  const [currency, setCurrency] = useState(() => (getLang() === "ru" ? "RUB" : "USD"));
   const [username, setUsername] = useState(toUser || cached?.username || "");
   useEffect(() => {
     if (toUser) setUsername(toUser);

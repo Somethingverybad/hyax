@@ -2405,6 +2405,8 @@ class MessageViewSet(viewsets.ModelViewSet):
                 fetch_async(message.id, link)
 
         _notify_new_message(message, profile, request)
+        from .pzd import award_message_vibe
+        award_message_vibe(message.chat, profile)
         from .translate import schedule as _schedule_translation
         _schedule_translation(message, profile, request)  # автоперевод в личке, в фоне
 
@@ -7400,38 +7402,11 @@ class PzdWalletView(APIView):
 
 
 class PzdConvertVibeView(APIView):
-    """POST /api/pzd/convert-vibe/ — обменять вайб на PZD (100 вайба = 1 PZD)."""
+    """POST /api/pzd/convert-vibe/ — закрыт: PZD начисляются автоматически за каждые 100 вайба."""
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
-        from django.db import transaction
-        from .models import PzdTransaction
-
-        try:
-            amount = int(request.data.get("amount", 0))
-        except (TypeError, ValueError):
-            amount = 0
-        if amount < 1:
-            return Response({"error": "Укажите количество PZD (минимум 1)"}, status=400)
-        vibe_cost = amount * PZD_VIBE_RATE
-        with transaction.atomic():
-            profile = Profile.objects.select_for_update().filter(user=request.user).first()
-            if not profile:
-                return Response({"error": "Profile not found"}, status=400)
-            if profile.vibe < vibe_cost:
-                return Response({"error": f"Недостаточно вайба (нужно {vibe_cost})"}, status=400)
-            profile.vibe -= vibe_cost
-            profile.pzd_balance += amount
-            profile.save(update_fields=["vibe", "pzd_balance"])
-            PzdTransaction.objects.create(
-                user=profile,
-                amount=amount,
-                kind="vibe_convert",
-                meta={"vibe_spent": vibe_cost},
-            )
-        return Response({
-            "balance": profile.pzd_balance,
-            "vibe": profile.vibe,
-            "converted": amount,
-            "vibe_spent": vibe_cost,
-        })
+        return Response(
+            {"error": "Монеты PZD начисляются автоматически за каждые 100 вайба — ручной обмен отключён"},
+            status=410,
+        )

@@ -1,0 +1,294 @@
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import { useNavigate } from "react-router-dom";
+import { toast } from "sonner";
+import { ArrowLeft, Check, ChevronRight, Crown, Gift, Loader2, X } from "lucide-react";
+import { api, type PetEditionInfo } from "@/api/client";
+import PetSprite from "@/components/pets/PetSprite";
+import PzdCoin from "@/components/PzdCoin";
+import { getLang, t } from "@/lib/i18n";
+import { loadPack, type PetPack } from "@/lib/pets";
+import { readCache, writeCache } from "@/lib/session-cache";
+
+interface GiftSheetProps {
+  peer: { id: string; username: string };
+  chatId?: string | null;
+  onClose: () => void;
+}
+
+/**
+ * Единое окно «Подарки» для собеседника: WYX Premium и лимитированные питомцы за PZD.
+ * Используется из меню чата (ChatWindow) и карточки профиля (UserProfileModal).
+ */
+export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
+  const navigate = useNavigate();
+  const lang = getLang();
+  const cached = readCache<{ pzd_balance?: number }>("user");
+  const [balance, setBalance] = useState<number>(cached?.pzd_balance ?? 0);
+  const [editions, setEditions] = useState<PetEditionInfo[]>([]);
+  const [packs, setPacks] = useState<Record<string, PetPack>>({});
+  const [loading, setLoading] = useState(true);
+  const [selected, setSelected] = useState<PetEditionInfo | null>(null);
+  const [note, setNote] = useState("");
+  const [sending, setSending] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    Promise.all([
+      api.listPetGifts(peer.id).catch(() => ({ gifts: [], editions: [] as PetEditionInfo[] })),
+      api.getPzdWallet().catch(() => null),
+    ]).then(([petsRes, wallet]) => {
+      if (!alive) return;
+      const buyable = (petsRes.editions || []).filter((e) => (e.price_pzd || 0) > 0);
+      setEditions(buyable);
+      for (const e of buyable) {
+        loadPack(e.species).then((p) => { if (alive) setPacks((m) => ({ ...m, [e.species]: p })); }).catch(() => {});
+      }
+      if (wallet) {
+        setBalance(wallet.balance);
+        const cur = readCache<Record<string, unknown>>("user");
+        if (cur) writeCache("user", { ...cur, pzd_balance: wallet.balance, vibe: wallet.vibe });
+      }
+    }).finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+  }, [peer.id]);
+
+  const petTitle = (species: string) => {
+    const p = packs[species];
+    return p?.name?.[lang] || p?.name?.ru || species;
+  };
+
+  const sendPetGift = async () => {
+    if (!selected || sending) return;
+    const price = selected.price_pzd || 0;
+    if (balance < price) {
+      onClose();
+      navigate("/profile/pzd");
+      return;
+    }
+    setSending(true);
+    try {
+      const res = await api.buyPetEdition({
+        species: selected.species,
+        target_id: peer.id,
+        chat_id: chatId || undefined,
+        note: note.trim() || undefined,
+      });
+      setBalance(res.balance);
+      const cur = readCache<Record<string, unknown>>("user");
+      if (cur) writeCache("user", { ...cur, pzd_balance: res.balance });
+      const title = petTitle(selected.species);
+      toast.success(t("Подарок «{name}» №{n} отправлен @{user}", {
+        name: title,
+        n: res.gift.serial,
+        user: peer.username,
+      }));
+      onClose();
+    } catch (e: any) {
+      if (e?.code === "insufficient_pzd") {
+        toast.error(e.message || t("Недостаточно PZD"));
+        onClose();
+        navigate("/profile/pzd");
+      } else {
+        toast.error(e?.message || t("Не удалось отправить подарок"));
+      }
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[130] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full sm:max-w-sm rounded-t-[24px] sm:rounded-[24px] bg-surface-4 p-4 pb-[calc(var(--sab,0px)+16px)] sm:pb-4 space-y-3 max-h-[85vh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Шапка */}
+        <div className="flex items-center gap-2">
+          {selected && (
+            <button
+              type="button"
+              onClick={() => { setSelected(null); setNote(""); }}
+              className="w-8 h-8 rounded-full bg-surface-2 grid place-items-center text-foreground shrink-0"
+              aria-label={t("Назад")}
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+          )}
+          <span className="text-h2 flex-1 truncate">
+            {selected
+              ? t("Подарить @{name}", { name: peer.username })
+              : t("Подарки для @{name}", { name: peer.username })}
+          </span>
+          <button
+            type="button"
+            onClick={() => { onClose(); navigate("/profile/pzd"); }}
+            className="h-7 px-2.5 rounded-full bg-amber-500/15 text-amber-400 text-caption font-bold tabular-nums inline-flex items-center gap-1 shrink-0 active:opacity-80"
+            title={t("Кошелёк PZD")}
+          >
+            <PzdCoin size={14} />
+            {balance}
+          </button>
+          <button type="button" onClick={onClose} className="w-8 h-8 rounded-full grid place-items-center text-subtle shrink-0">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {selected ? (
+          /* Подтверждение подарка питомца */
+          <div className="space-y-3">
+            <div className="rounded-2xl bg-surface-2 p-4 flex flex-col items-center text-center relative overflow-hidden">
+              <span aria-hidden className="absolute inset-x-0 top-0 h-2/3 bg-[radial-gradient(circle_at_50%_55%,hsl(var(--primary)/0.18),transparent_70%)] pointer-events-none" />
+              <div className="relative h-[132px] flex items-center justify-center">
+                <PetSprite species={selected.species} pose="purr" scale={0.56} />
+              </div>
+              <p className="relative text-h2 font-semibold">{petTitle(selected.species)}</p>
+              {selected.edition_size > 0 && (
+                <p className="relative text-caption text-subtle mt-0.5">
+                  {t("Лимитка · осталось {n} из {total}", {
+                    n: Math.max(0, selected.edition_size - selected.issued),
+                    total: selected.edition_size,
+                  })}
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-caption text-subtle">{t("Поздравление (необязательно)")}</label>
+              <input
+                type="text"
+                maxLength={140}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder={t("Например: йоу, держи кореша!")}
+                className="w-full h-11 px-3.5 rounded-xl bg-surface-2 text-body text-foreground placeholder:text-subtle outline-none focus:ring-2 focus:ring-primary/50"
+              />
+            </div>
+
+            <div className="rounded-xl bg-surface-2 px-3.5 py-2.5 flex items-center justify-between text-small">
+              <span className="text-subtle">{t("Стоимость")}</span>
+              <span className="font-bold text-amber-400 tabular-nums inline-flex items-center gap-1.5">
+                <PzdCoin size={16} />
+                {selected.price_pzd} PZD
+              </span>
+            </div>
+
+            {balance < (selected.price_pzd || 0) ? (
+              <div className="space-y-2">
+                <p className="text-caption text-center text-amber-400">
+                  {t("Не хватает ещё {n} PZD — пополните кошелёк или накопите вайбом", {
+                    n: (selected.price_pzd || 0) - balance,
+                  })}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => { onClose(); navigate("/profile/pzd"); }}
+                  className="w-full h-12 rounded-xl bg-amber-400 text-[#231a08] font-semibold flex items-center justify-center gap-2 active:opacity-90"
+                >
+                  <PzdCoin size={18} />
+                  {t("Пополнить PZD")}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={sending}
+                onClick={() => void sendPetGift()}
+                className="w-full h-12 rounded-xl bg-primary text-primary-foreground font-semibold flex items-center justify-center gap-2 disabled:opacity-60 active:opacity-90"
+              >
+                {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Gift className="w-4 h-4" />}
+                {sending ? t("Отправляем…") : t("Подарить за {n} PZD", { n: selected.price_pzd || 0 })}
+              </button>
+            )}
+          </div>
+        ) : (
+          /* Список подарков: WYX Premium + Питомцы за PZD */
+          <div className="space-y-3">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                navigate(`/profile/premium?to=${encodeURIComponent(peer.username)}`);
+              }}
+              className="w-full rounded-xl bg-surface-2 p-3.5 flex items-center gap-3 text-left active:scale-[0.99] transition-transform"
+            >
+              <span className="w-10 h-10 rounded-full bg-amber-500/15 text-amber-400 grid place-items-center shrink-0">
+                <Crown className="w-5 h-5" />
+              </span>
+              <span className="flex-1 min-w-0">
+                <span className="block text-body font-semibold">WYX Premium</span>
+                <span className="block text-caption text-subtle">{t("Подарить подписку на 1, 3, 6 или 12 месяцев")}</span>
+              </span>
+              <ChevronRight className="w-4 h-4 text-subtle shrink-0" />
+            </button>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between px-0.5">
+                <span className="text-caption font-semibold uppercase tracking-wide text-subtle">{t("Питомцы за PZD")}</span>
+              </div>
+              {loading ? (
+                <div className="rounded-xl bg-surface-2 p-5 flex items-center justify-center text-subtle">
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                </div>
+              ) : editions.length === 0 ? (
+                <div className="rounded-xl bg-surface-2 p-4 text-center text-caption text-subtle">
+                  {t("Пока нет доступных питомцев для подарка")}
+                </div>
+              ) : (
+                editions.map((ed) => {
+                  const soldOut = ed.edition_size > 0 && ed.issued >= ed.edition_size;
+                  const disabled = Boolean(ed.target_owned || soldOut);
+                  const left = ed.edition_size > 0 ? Math.max(0, ed.edition_size - ed.issued) : null;
+                  return (
+                    <button
+                      key={ed.species}
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => setSelected(ed)}
+                      className="w-full rounded-xl bg-surface-2 p-3 flex items-center gap-3 text-left active:scale-[0.99] transition-transform disabled:opacity-60 disabled:cursor-not-allowed"
+                    >
+                      <div className="w-14 h-14 rounded-xl bg-surface-3/70 flex items-center justify-center shrink-0 overflow-hidden">
+                        <PetSprite species={ed.species} pose="sit" scale={0.28} />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-body font-semibold truncate">{petTitle(ed.species)}</span>
+                          <span className="px-1.5 h-4 rounded-full bg-[linear-gradient(90deg,#f5c842,#f07c8e)] text-[#2a2230] text-[9px] font-bold leading-4 shrink-0">
+                            {t("Лимитка")}
+                          </span>
+                        </div>
+                        <span className="block text-caption text-subtle mt-0.5">
+                          {ed.target_owned
+                            ? t("У @{name} уже есть", { name: peer.username })
+                            : soldOut
+                              ? t("Тираж закончился")
+                              : left !== null
+                                ? t("Осталось {n} из {total}", { n: left, total: ed.edition_size })
+                                : t("Лимитированный питомец")}
+                        </span>
+                      </div>
+                      {ed.target_owned ? (
+                        <span className="px-2 py-1 rounded-full bg-surface-3 text-caption font-medium text-subtle inline-flex items-center gap-1 shrink-0">
+                          <Check className="w-3.5 h-3.5" />
+                        </span>
+                      ) : (
+                        <span className="px-2.5 h-8 rounded-full bg-amber-500/15 text-amber-400 text-small font-bold tabular-nums inline-flex items-center gap-1 shrink-0">
+                          <PzdCoin size={14} />
+                          {ed.price_pzd}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>,
+    document.body,
+  );
+}

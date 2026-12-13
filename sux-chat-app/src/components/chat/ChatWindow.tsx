@@ -23,7 +23,8 @@ import ViewersSheet from "./ViewersSheet";
 import MessageContextMenu from "./MessageContextMenu";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
-import { Gift, Crown, ChevronRight } from "lucide-react";
+import { Gift } from "lucide-react";
+import GiftSheet from "@/components/GiftSheet";
 import ReportSheet from "@/components/ReportSheet";
 import { useSwipeBack, EDGE_PX as SWIPE_BACK_EDGE } from "@/hooks/use-swipe-back";
 import { navAnim, FEED_READY_EVENT } from "@/lib/navAnim";
@@ -6711,41 +6712,8 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         );
       })()}
 
-      {giftsOpen && peer && createPortal(
-        <div
-          className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
-          onClick={() => setGiftsOpen(false)}
-        >
-          <div
-            className="w-full sm:max-w-sm rounded-t-[24px] sm:rounded-[24px] bg-surface-4 p-4 pb-[calc(var(--sab,0px)+16px)] sm:pb-4 space-y-3"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-h2">{tr("Подарки для @{name}", { name: peer.username })}</span>
-              <button type="button" onClick={() => setGiftsOpen(false)} className="w-8 h-8 rounded-full grid place-items-center text-subtle">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setGiftsOpen(false);
-                navigate(`/profile/premium?to=${encodeURIComponent(peer.username)}`);
-              }}
-              className="w-full rounded-xl bg-surface-2 p-3.5 flex items-center gap-3 text-left active:scale-[0.99] transition-transform"
-            >
-              <span className="w-10 h-10 rounded-full bg-amber-500/15 text-amber-400 grid place-items-center shrink-0">
-                <Crown className="w-5 h-5" />
-              </span>
-              <span className="flex-1 min-w-0">
-                <span className="block text-body font-semibold">WYX Premium</span>
-                <span className="block text-caption text-subtle">{tr("Подарить подписку на 1, 3, 6 или 12 месяцев")}</span>
-              </span>
-              <ChevronRight className="w-4 h-4 text-subtle shrink-0" />
-            </button>
-          </div>
-        </div>,
-        document.body,
+      {giftsOpen && peer && (
+        <GiftSheet peer={{ id: peer.id, username: peer.username }} chatId={chatId} onClose={() => setGiftsOpen(false)} />
       )}
       {mySoundOpen && chatId && (
         <SoundPicker

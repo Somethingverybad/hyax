@@ -384,6 +384,12 @@ class LavaWebhookView(APIView):
         if not event_type:
             return Response({"ok": True, "ignored": "no eventType"})
 
+        # Сначала проверяем, не оплата ли это пакета монет PZD (единый вебхук lava.top).
+        from .pzd import handle_pzd_webhook
+        pzd_resp = handle_pzd_webhook(event_type, contract_id, data)
+        if pzd_resp is not None:
+            return pzd_resp
+
         with transaction.atomic():
             order = None
             if contract_id:
