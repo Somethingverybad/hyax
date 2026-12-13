@@ -261,10 +261,10 @@ class RoomDataMigrationTests(TransactionTestCase):
         pl2 = Playlist.objects.create(owner=p1, name="Public Only", is_public=True)
         tr2 = PlaylistTrack.objects.create(playlist=pl2, title="B", file_url="/media/b.mp3", duration=90, position=1)
 
-        # Clear rooms and re-run 0174 forward logic directly against DB
+        # Clear rooms and re-run 0175 forward logic directly against DB
         Room.objects.all().delete()
         from importlib import import_module
-        mig = import_module("chat.migrations.0174_migrate_air_and_public_playlists_to_rooms")
+        mig = import_module("chat.migrations.0175_migrate_air_and_public_playlists_to_rooms")
         from django.apps import apps
         mig.migrate_to_rooms(apps, connection.schema_editor())
 
