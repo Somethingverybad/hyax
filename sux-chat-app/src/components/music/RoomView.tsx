@@ -611,6 +611,16 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                             >
                               <Shuffle className="w-4 h-4" />
                             </button>
+                            {!activeState.room.paused && !mState?.paused && liveMusic && !player.playing && (
+                              <button
+                                type="button"
+                                onClick={() => void toggleAudioPlayer()}
+                                className="h-10 px-3.5 rounded-full bg-primary/20 text-primary border border-primary/40 flex items-center gap-1.5 text-caption font-semibold"
+                              >
+                                <Volume2 className="w-4 h-4" />
+                                {tr("Включить звук")}
+                              </button>
+                            )}
                           </div>
                         ) : (
                           <button

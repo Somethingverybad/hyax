@@ -263,7 +263,7 @@ function bindLiveHooks() {
       if (state.roomId) void refreshRoom();
     },
     left: () => {
-      if (state.roomId && state.data?.room.mode === "music") {
+      if (state.roomId && state.data?.room.mode === "music" && state.viewOpenRoomId !== state.roomId) {
         leaveRoom(false);
       }
     },
@@ -290,11 +290,7 @@ function applyMusicState(d: RoomState) {
 
   if (!curPlayer.live || curPlayer.live.stationId !== d.room.id || playing?.id !== nowItem.track.id) {
     applog.info(`roomSync: play music room=${d.room.id} track=${nowItem.track.title}`);
-    void playLive(asPlayerTrack(nowItem.track), expectedAt, live).then(() => {
-      if (state.roomId === d.room.id && (state.data?.room.paused || state.data?.music?.paused)) {
-        livePause();
-      }
-    });
+    void playLive(asPlayerTrack(nowItem.track), expectedAt, live, { paused });
   } else {
     const need = expectedAt();
     if (Math.abs(curPlayer.time - need) > MUSIC_DRIFT_SEC) {

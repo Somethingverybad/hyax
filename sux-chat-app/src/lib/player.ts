@@ -185,7 +185,7 @@ async function resumeParked() {
   if (!p.playing) audio?.pause();
 }
 
-async function start(index: number, at?: () => number) {
+async function start(index: number, at?: () => number, opts?: { autoplay?: boolean }) {
   const t = state.queue[index];
   if (!t) return;
   const seq = ++startSeq;
@@ -229,11 +229,27 @@ async function start(index: number, at?: () => number) {
     el.addEventListener("loadedmetadata", seekWhenReady, { once: true });
     clearPendingSeek = () => el.removeEventListener("loadedmetadata", seekWhenReady);
   }
+  if (opts?.autoplay === false) {
+    const pos = at ? at() : 0;
+    if (isFinite(pos) && pos > 0) state.time = pos;
+    state.playing = false;
+    emit();
+    updateSession();
+    return;
+  }
   try {
     await audio.play();
   } catch {
     if (seq !== startSeq) return;
     applog.warn(`player play failed seq=${seq} ready=${audio.readyState} network=${audio.networkState} error=${audio.error?.code || 0}`);
+    if (state.live) {
+      // В комнате автоплей iOS мог отклонить отложенный play() — оставляем трек
+      // загруженным на паузе, чтобы не выкидывать пользователя из комнаты.
+      state.playing = false;
+      emit();
+      updateSession();
+      return;
+    }
     stop();
     return;
   }
@@ -296,12 +312,12 @@ export async function toggle() {
 }
 
 /** Эфир: включить трек с места, которое к моменту загрузки посчитает at(). */
-export async function playLive(track: Track, at: () => number, live: LiveInfo) {
+export async function playLive(track: Track, at: () => number, live: LiveInfo, opts?: { paused?: boolean }) {
   state.live = live;
   source = null;
   state.queue = [track];
   heard = new Set();
-  await start(0, at);
+  await start(0, at, { autoplay: !opts?.paused });
 }
 
 /** Эфир: подтянуться к расписанию, если разошлись. */
