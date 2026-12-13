@@ -85,9 +85,9 @@ export interface PetCoat {
 }
 
 /** Все виды по порядку витрины (pages/PetCatalog). Новый вид — пак в public/pets и строка здесь и в SPECIES (chat/pets.py). */
-export const PET_KINDS = ["misa", "popoi", "snowman", "tree", "cat", "kitty", "rabbit", "bunny", "dog", "frog"] as const;
+export const PET_KINDS = ["misa", "popoi", "snowman", "tree", "worm", "cat", "kitty", "rabbit", "bunny", "dog", "frog"] as const;
 /** Лимитированные: выбрать может только владелец экземпляра (chat/pet_editions.py). */
-export const LIMITED_KINDS: readonly string[] = ["misa", "popoi", "snowman", "tree"];
+export const LIMITED_KINDS: readonly string[] = ["misa", "popoi", "snowman", "tree", "worm"];
 /** Лимитированные украшения: надеть может только владелец подарка (acc:<id> в PetUnlock). */
 export const LIMITED_ACCESSORIES: readonly string[] = ["santa_hat"];
 
@@ -571,8 +571,8 @@ function purrHaptic(ms: number, every = 95): void {
 /**
  * Звук на тап по виду (manifest.sounds.tap): synth:purr — мурчание кота,
  * synth:chatter — довольный скрип зубами кролика, synth:croak — «ква-ква»
- * жабы, synth:pant — дыхание пса. Вибрация — в обоих.
- * Пак без звука (пёс) — только вибрация, а не чужое мурчание; пак ещё не
+ * жабы, synth:pant — дыхание пса. Иначе — имя файла в паке (червяк: tap.mp3).
+ * Вибрация — во всех случаях. Пак без звука — только вибрация, а не чужое мурчание; пак ещё не
  * загрузился — мурчание, как раньше.
  */
 export function tapSound(pack: PetPack | null | undefined, customUrl?: string | null): void {
@@ -586,7 +586,17 @@ export function tapSound(pack: PetPack | null | undefined, customUrl?: string | 
   else if (s === "synth:purr") purr();
   else if (s === "synth:croak") croak();
   else if (s === "synth:pant") pant();
+  else if (s && pack && !s.startsWith("synth:")) packSound(pack, s);
   else purrHaptic(500);
+}
+
+/** Звук-файл из пака (public/pets/<вид>/<файл>): через Web Audio, как UI-звуки (sfx),
+ *  с пометкой tap — играет и в тихом режиме iPhone, раз включён нажатием. */
+function packSound(pack: PetPack, file: string): void {
+  if (Date.now() - purring < 700) return;
+  purring = Date.now();
+  purrHaptic(600, 120);
+  void playSfx(`${base()}pets/${pack.species}/${file}${pack.rev ? `?r=${pack.rev}` : ""}`, { volume: 0.6, tap: true }).catch(() => {});
 }
 
 /** Кролик доволен — мелко «скрипит» зубами: частые мягкие щелчки около 2 кГц. */

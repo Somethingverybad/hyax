@@ -1,0 +1,282 @@
+{
+  "format": 2,
+  "species": "worm",
+  "rev": 4,
+  "name": {
+    "ru": "Червяк",
+    "en": "Worm",
+    "ko": "지렁이"
+  },
+  "defaultName": {
+    "ru": "МС Червь",
+    "en": "MC Worm",
+    "ko": "MC 지렁이"
+  },
+  "sexes": [
+    "m",
+    "f"
+  ],
+  "defaultNameBySex": {
+    "f": {
+      "ru": "Лил Червячка",
+      "en": "Lil Wormie",
+      "ko": "릴 지렁이"
+    }
+  },
+  "accessories": {
+    "cap": {
+      "name": {
+        "ru": "Кепка",
+        "en": "Snapback",
+        "ko": "스냅백"
+      },
+      "slot": "head",
+      "default": true
+    },
+    "headphones": {
+      "name": {
+        "ru": "Наушники",
+        "en": "Headphones",
+        "ko": "헤드폰"
+      },
+      "slot": "head"
+    },
+    "bandana": {
+      "name": {
+        "ru": "Бандана",
+        "en": "Bandana",
+        "ko": "반다나"
+      },
+      "slot": "head"
+    },
+    "crown": {
+      "name": {
+        "ru": "Корона",
+        "en": "Crown",
+        "ko": "왕관"
+      },
+      "slot": "head"
+    },
+    "chain": {
+      "name": {
+        "ru": "Цепь",
+        "en": "Gold chain",
+        "ko": "금목걸이"
+      },
+      "slot": "neck",
+      "default": true
+    },
+    "bling": {
+      "name": {
+        "ru": "Цепь с $",
+        "en": "Dollar chain",
+        "ko": "달러 체인"
+      },
+      "slot": "neck"
+    },
+    "shades": {
+      "name": {
+        "ru": "Очки",
+        "en": "Shades",
+        "ko": "선글라스"
+      },
+      "slot": "face"
+    }
+  },
+  "texts": {
+    "tap": {
+      "ru": "{name} качает в бит — +1 к вайбу",
+      "en": "{name} nods to the beat — +1 vibe",
+      "ko": "{name}이(가) 비트에 맞춰 흔들어요 — 바이브 +1"
+    }
+  },
+  "canvas": [
+    200,
+    240
+  ],
+  "anchor": [
+    100,
+    200
+  ],
+  "scale": 0.3,
+  "author": "WYX",
+  "sounds": {
+    "tap": "tap.mp3"
+  },
+  "palette": {
+    "ink": "#2A1A20",
+    "skin": "#F7A1B5",
+    "seg": "#D9708A",
+    "glint": "#FFE3EA",
+    "cheek": "#F2708F",
+    "eye": "#2A1A21",
+    "mouth": "#2A1B20",
+    "cap": "#E5484D"
+  },
+  "swatch": [
+    "skin",
+    "cap"
+  ],
+  "defaultCoat": "pink",
+  "coats": {
+    "pink": {
+      "name": {
+        "ru": "Розовый",
+        "en": "Pink",
+        "ko": "분홍"
+      },
+      "colors": {}
+    },
+    "earth": {
+      "name": {
+        "ru": "Дождевой",
+        "en": "Earthworm",
+        "ko": "지렁이색"
+      },
+      "colors": {
+        "skin": "#E8A08E",
+        "seg": "#C2705E",
+        "glint": "#F8D8CE",
+        "cheek": "#E06F62",
+        "cap": "#2B2B33"
+      }
+    },
+    "white": {
+      "name": {
+        "ru": "Белый",
+        "en": "White",
+        "ko": "흰색"
+      },
+      "colors": {
+        "skin": "#FFFFFF",
+        "seg": "#CFC6CC",
+        "glint": "#F1ECEF",
+        "cheek": "#F7A1B5"
+      }
+    },
+    "gold": {
+      "name": {
+        "ru": "Золотой",
+        "en": "Golden",
+        "ko": "황금"
+      },
+      "colors": {
+        "skin": "#F8D66A",
+        "seg": "#D0A23A",
+        "glint": "#FFF4C4",
+        "cheek": "#F29B5B",
+        "cap": "#2B2B33"
+      }
+    },
+    "neon": {
+      "name": {
+        "ru": "Неон",
+        "en": "Neon",
+        "ko": "네온"
+      },
+      "colors": {
+        "skin": "#A6F07A",
+        "seg": "#6CC24A",
+        "glint": "#E4FFD2",
+        "cheek": "#F28FB0",
+        "cap": "#7B4DFF"
+      }
+    },
+    "violet": {
+      "name": {
+        "ru": "Фиолетовый",
+        "en": "Violet",
+        "ko": "보라"
+      },
+      "colors": {
+        "skin": "#C6B0F5",
+        "seg": "#9478D9",
+        "glint": "#EEE6FF",
+        "cheek": "#E58CC8",
+        "cap": "#F5C842"
+      }
+    },
+    "mint": {
+      "name": {
+        "ru": "Мятный",
+        "en": "Mint",
+        "ko": "민트"
+      },
+      "colors": {
+        "skin": "#A8EBD3",
+        "seg": "#6CC2A4",
+        "glint": "#E6FFF6",
+        "cheek": "#F29BB0",
+        "cap": "#2B2B33"
+      }
+    },
+    "black": {
+      "name": {
+        "ru": "Чёрный",
+        "en": "Black",
+        "ko": "검은색"
+      },
+      "colors": {
+        "skin": "#3C3B46",
+        "seg": "#5E5D6C",
+        "glint": "#6A6978",
+        "cheek": "#8A4E66",
+        "eye": "#F5C842",
+        "mouth": "#E8E6EE",
+        "ink": "#141318"
+      }
+    }
+  },
+  "poses": {
+    "sit": {
+      "file": "sit.json",
+      "loop": true
+    },
+    "purr": {
+      "file": "purr.json",
+      "loop": true
+    },
+    "walk": {
+      "file": "walk.json",
+      "loop": true,
+      "speed": 24,
+      "facing": "right"
+    },
+    "lie": {
+      "file": "lie.json",
+      "loop": true
+    },
+    "sleep": {
+      "file": "sleep.json",
+      "loop": true
+    },
+    "belly": {
+      "file": "belly.json",
+      "loop": true
+    },
+    "scratch": {
+      "file": "scratch.json",
+      "loop": true
+    },
+    "bury": {
+      "file": "bury.json",
+      "loop": true
+    },
+    "eat": {
+      "file": "eat.json",
+      "loop": true
+    },
+    "sad": {
+      "file": "sad.json",
+      "loop": true
+    },
+    "sick": {
+      "file": "sick.json",
+      "loop": true
+    },
+    "sulk": {
+      "file": "sulk.json",
+      "loop": true
+    }
+  }
+}
