@@ -40,7 +40,7 @@ export function internalPath(raw: string): string | null {
     // Нейтральный wyx.su (так делятся сейчас) и основной домен (старые ссылки).
     const link = new URL(LINK_ORIGIN).host;
     if (u.host !== new URL(PUBLIC_ORIGIN).host && u.host !== link && u.host !== `www.${link}`) return null;
-    return /^\/(u|c|sp|stp|t|pl|air)\/[^/]+\/?$/.test(u.pathname) ? u.pathname + u.search : null;
+    return /^\/(u|c|sp|stp|t|pl|air|room)\/[^/]+\/?$/.test(u.pathname) ? u.pathname + u.search : null;
   } catch {
     return null;
   }
@@ -63,6 +63,12 @@ export function playlistLinkToken(raw: string): string | null {
 /** Эфир из ссылки /air/<id> — для карточки эфира в сообщении и посте. */
 export function stationLinkId(raw: string): string | null {
   const m = /^\/air\/([0-9a-f-]{36})/i.exec(internalPath(raw) || "");
+  return m ? m[1].toLowerCase() : null;
+}
+
+/** Комната из ссылки /room/<id> — для карточки комнаты в сообщении и посте. */
+export function roomLinkId(raw: string): string | null {
+  const m = /^\/room\/([0-9a-f-]{36})/i.exec(internalPath(raw) || "");
   return m ? m[1].toLowerCase() : null;
 }
 

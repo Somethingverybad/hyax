@@ -669,6 +669,89 @@ export interface StationState {
   next: { track: PlaylistTrack; started_at: number }[];
 }
 
+export type RoomVisibility = "public" | "contacts" | "link";
+export type RoomMode = "idle" | "music" | "video";
+
+export interface RoomBriefUser {
+  id: string;
+  username: string;
+  avatar_url?: string | null;
+}
+
+export interface RoomInfo {
+  id: string;
+  name: string;
+  cover_url?: string | null;
+  visibility: RoomVisibility;
+  has_password: boolean;
+  password_version?: number;
+  mode: RoomMode;
+  owner: RoomBriefUser;
+  channel: { id: string; name: string; avatar_url?: string | null } | null;
+  playlist_id?: string | null;
+  paused: boolean;
+  shuffle: boolean;
+  legacy_station_id?: string | null;
+  created_at?: number;
+  mine: boolean;
+  can_control: boolean;
+  unlocked: boolean;
+  participants_count: number;
+  participants_preview: RoomBriefUser[];
+  now_title: string;
+  now_artist: string;
+  tracks_count: number;
+  video_name: string;
+  video_playing: boolean;
+}
+
+export interface RoomMusicState {
+  playlist_id: string;
+  playlist_name: string;
+  paused: boolean;
+  shuffle: boolean;
+  tracks_count: number;
+  now: { track: PlaylistTrack; started_at: number; position?: number } | null;
+  next: { track: PlaylistTrack; started_at: number }[];
+  tracks: PlaylistTrack[];
+}
+
+export interface RoomVideoState {
+  name: string;
+  size: number;
+  duration: number;
+  position: number;
+  playing: boolean;
+  updated_at: number;
+}
+
+export interface RoomParticipantInfo {
+  id: string;
+  username: string;
+  avatar_url?: string | null;
+  video_ready: boolean;
+  video_file_name: string;
+  video_file_size: number;
+  is_owner: boolean;
+}
+
+export interface RoomMessageInfo {
+  id: string;
+  sender: RoomBriefUser;
+  text: string;
+  created_at: number;
+}
+
+export interface RoomState {
+  room: RoomInfo;
+  server_now: number;
+  music: RoomMusicState | null;
+  video: RoomVideoState | null;
+  participants: RoomParticipantInfo[];
+  messages: RoomMessageInfo[];
+  bans: RoomBriefUser[];
+}
+
 /** Мини-приложение в каталоге (GET webapps/). */
 export interface MiniAppItem {
   bot: { id: string; username: string; avatar_url?: string | null };
@@ -2147,6 +2230,183 @@ export const api = {
   stopStation: async (id: string): Promise<void> => {
     const res = await fetchWithAuth(`${API_URL}/radio/${id}/`, { method: "DELETE", headers: authHeaders() });
     if (!res.ok && res.status !== 204) throw new LError("Не удалось остановить эфир");
+  },
+
+  listRooms: async (): Promise<{ rooms: RoomInfo[]; channels: { id: string; name: string; avatar_url?: string | null }[] }> => {
+    const res = await fetchWithAuth(`${API_URL}/rooms/`, { method: "GET", headers: authHeaders() });
+    if (!res.ok) throw new LError("Не удалось загрузить комнаты");
+    return res.json();
+  },
+
+  createRoom: async (body: {
+    name: string;
+    visibility?: RoomVisibility;
+    password?: string;
+    mode?: RoomMode;
+    playlist_id?: string;
+    channel_id?: string;
+    shuffle?: boolean;
+  }): Promise<RoomState> => {
+    const res = await fetchWithAuth(`${API_URL}/rooms/`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(data?.error || "Не удалось создать комнату");
+    return data;
+  },
+
+  getRoom: async (id: string): Promise<RoomState> => {
+    const res = await fetchWithAuth(`${API_URL}/rooms/${id}/`, { method: "GET", headers: authHeaders() });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const e = new LError(data?.error || "Комната не найдена") as Error & { banned?: boolean; status?: number };
+      e.banned = !!data?.banned;
+      e.status = res.status;
+      throw e;
+    }
+    return data;
+  },
+
+  updateRoom: async (id: string, body: { name?: string; visibility?: RoomVisibility; password?: string | null; cover_url?: string }): Promise<RoomState> => {
+    const res = await fetchWithAuth(`${API_URL}/rooms/${id}/`, {
+      method: "PATCH",
+      headers: authHeaders(),
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(data?.error || "Не удалось обновить комнату");
+    return data;
+  },
+
+  deleteRoom: async (id: string): Promise<void> => {
+    const res = await fetchWithAuth(`${API_URL}/rooms/${id}/`, { method: "DELETE", headers: authHeaders() });
+    if (!res.ok && res.status !== 204) throw new LError("Не удалось удалить комнату");
+  },
+
+  uploadRoomCover: async (id: string, file: File): Promise<RoomState> => {
+    const fd = new FormData();
+    fd.append("file", file);
+    const hdrs = authHeaders() as Record<string, string>;
+    delete hdrs["Content-Type"];
+    const res = await fetchWithAuth(`${API_URL}/rooms/${id}/cover/`, { method: "POST", headers: hdrs, body: fd });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(data?.error || "Не удалось загрузить обложку");
+    return data;
+  },
+
+  deleteRoomCover: async (id: string): Promise<RoomState> => {
+    const res = await fetchWithAuth(`${API_URL}/rooms/${id}/cover/`, { method: "DELETE", headers: authHeaders() });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(data?.error || "Не удалось убрать обложку");
+    return data;
+  },
+
+  unlockRoom: async (id: string, password: string): Promise<RoomState> => {
+    const res = await fetchWithAuth(`${API_URL}/rooms/${id}/unlock/`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ password }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(data?.error || "Неверный пароль");
+    return data;
+  },
+
+  setRoomMode: async (id: string, body: {
+    mode: RoomMode;
+    playlist_id?: string;
+    shuffle?: boolean;
+    video_name?: string;
+    video_size?: number;
+    video_duration?: number;
+  }): Promise<RoomState> => {
+    const res = await fetchWithAuth(`${API_URL}/rooms/${id}/mode/`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(data?.error || "Не удалось сменить режим");
+    return data;
+  },
+
+  controlRoom: async (
+    id: string,
+    action: "skip" | "prev" | "play" | "pause" | "resume" | "seek" | "shuffle" | "playlist" | "video_set" | "video_play" | "video_pause" | "video_seek" | "video_stop",
+    extra?: Record<string, unknown>,
+  ): Promise<RoomState> => {
+    const res = await fetchWithAuth(`${API_URL}/rooms/${id}/control/`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ action, ...(extra || {}) }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(data?.error || "Не получилось");
+    return data;
+  },
+
+  heartbeatRoomParticipant: async (id: string, extra?: { video_ready?: boolean; video_file_name?: string; video_file_size?: number }): Promise<RoomState> => {
+    const res = await fetchWithAuth(`${API_URL}/rooms/${id}/participant/`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(extra || {}),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const e = new LError(data?.error || "Комната недоступна") as Error & { gone?: boolean; banned?: boolean; status?: number };
+      e.gone = res.status === 404;
+      e.banned = !!data?.banned;
+      e.status = res.status;
+      throw e;
+    }
+    return data;
+  },
+
+  leaveRoomParticipant: async (id: string): Promise<void> => {
+    await fetchWithAuth(`${API_URL}/rooms/${id}/participant/`, { method: "DELETE", headers: authHeaders() }).catch(() => undefined);
+  },
+
+  sendRoomChat: async (id: string, text: string): Promise<RoomMessageInfo> => {
+    const res = await fetchWithAuth(`${API_URL}/rooms/${id}/chat/`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ text }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(data?.error || "Не удалось отправить");
+    return data;
+  },
+
+  sendRoomReaction: async (id: string, emoji: string): Promise<void> => {
+    await fetchWithAuth(`${API_URL}/rooms/${id}/reaction/`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ emoji }),
+    }).catch(() => undefined);
+  },
+
+  kickRoomUser: async (id: string, userId: string, ban = false): Promise<RoomState> => {
+    const res = await fetchWithAuth(`${API_URL}/rooms/${id}/kick/`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ user_id: userId, ban }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(data?.error || "Не удалось выгнать");
+    return data;
+  },
+
+  unbanRoomUser: async (id: string, userId: string): Promise<RoomState> => {
+    const res = await fetchWithAuth(`${API_URL}/rooms/${id}/unban/`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ user_id: userId }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(data?.error || "Не удалось разблокировать");
+    return data;
   },
 
   /** Админ: снять файл по жалобе правообладателя — из всех плейлистов, эфиров и сообщений. */

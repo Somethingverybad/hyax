@@ -1,0 +1,286 @@
+import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import { Globe, ImagePlus, Link2, Lock, Trash2, Unlock, UserCheck, Users, X } from "lucide-react";
+import { api, mediaUrl, type RoomState, type RoomVisibility } from "@/api/client";
+import Identicon from "@/components/Identicon";
+import { confirmDialog } from "@/lib/confirm";
+import { useCachedImage } from "@/lib/imageCache";
+import { t as tr } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+
+interface Props {
+  open: boolean;
+  state: RoomState;
+  onClose: () => void;
+  onUpdated: (next: RoomState) => void;
+  onDeleted: () => void;
+}
+
+const RoomSettingsModal = ({ open, state, onClose, onUpdated, onDeleted }: Props) => {
+  const rm = state.room;
+  const [name, setName] = useState(rm.name);
+  const [visibility, setVisibility] = useState<RoomVisibility>(rm.visibility);
+  const [newPassword, setNewPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const coverSrc = useCachedImage(rm.cover_url ? mediaUrl(rm.cover_url) : null);
+
+  useEffect(() => {
+    if (!open) return;
+    setName(rm.name);
+    setVisibility(rm.visibility);
+    setNewPassword("");
+  }, [open, rm.id]);
+
+  if (!open) return null;
+
+  const saveBasics = async () => {
+    const trimmed = name.trim();
+    if (!trimmed) {
+      toast.error(tr("Введите название комнаты"));
+      return;
+    }
+    setBusy(true);
+    try {
+      const body: { name?: string; visibility?: RoomVisibility; password?: string } = {
+        name: trimmed,
+        visibility,
+      };
+      if (newPassword.trim()) body.password = newPassword.trim();
+      const next = await api.updateRoom(rm.id, body);
+      onUpdated(next);
+      toast.success(tr("Настройки сохранены"));
+      onClose();
+    } catch (e: any) {
+      toast.error(e?.message || tr("Не удалось сохранить"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const clearPassword = async () => {
+    setBusy(true);
+    try {
+      const next = await api.updateRoom(rm.id, { password: "" });
+      onUpdated(next);
+      setNewPassword("");
+      toast.success(tr("Пароль снят"));
+    } catch (e: any) {
+      toast.error(e?.message || tr("Не получилось"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const uploadCover = async (file: File) => {
+    setBusy(true);
+    try {
+      const next = await api.uploadRoomCover(rm.id, file);
+      onUpdated(next);
+      toast.success(tr("Обложка обновлена"));
+    } catch (e: any) {
+      toast.error(e?.message || tr("Не удалось загрузить обложку"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeCover = async () => {
+    setBusy(true);
+    try {
+      const next = await api.deleteRoomCover(rm.id);
+      onUpdated(next);
+    } catch (e: any) {
+      toast.error(e?.message || tr("Не удалось убрать обложку"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const unban = async (uid: string) => {
+    setBusy(true);
+    try {
+      const next = await api.unbanRoomUser(rm.id, uid);
+      onUpdated(next);
+      toast.success(tr("Пользователь разблокирован"));
+    } catch (e: any) {
+      toast.error(e?.message || tr("Не получилось"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeRoom = async () => {
+    if (
+      !(await confirmDialog(
+        tr("Удалить комнату «{name}»? Все участники будут отключены.", { name: rm.name }),
+        { ok: tr("Удалить") },
+      ))
+    ) {
+      return;
+    }
+    setBusy(true);
+    try {
+      await api.deleteRoom(rm.id);
+      toast.success(tr("Комната удалена"));
+      onDeleted();
+    } catch (e: any) {
+      toast.error(e?.message || tr("Не удалось удалить комнату"));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
+      <div className="absolute inset-0 bg-black/55 backdrop-blur-xs" />
+      <div
+        className="ui-card relative w-full sm:max-w-md rounded-t-[18px] sm:rounded-[18px] bg-surface-2 border border-border p-4 pb-[calc(var(--sab)+20px)] sm:pb-4 space-y-3.5 max-h-[88vh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between">
+          <h2 className="text-h2">{tr("Настройки комнаты")}</h2>
+          <button type="button" onClick={onClose} className="w-8 h-8 rounded-full flex items-center justify-center text-subtle hover:text-foreground">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="flex items-center gap-3">
+          <div className="relative">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => fileRef.current?.click()}
+              className="w-16 h-16 rounded-xl bg-surface-4 border border-border flex items-center justify-center overflow-hidden text-subtle hover:text-foreground"
+            >
+              {coverSrc ? <img src={coverSrc} alt="" className="w-full h-full object-cover" /> : <ImagePlus className="w-6 h-6" />}
+            </button>
+            {rm.cover_url && (
+              <button
+                type="button"
+                onClick={() => void removeCover()}
+                className="absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full bg-surface-2 border border-border flex items-center justify-center text-destructive"
+                aria-label={tr("Убрать обложку")}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void uploadCover(f);
+            }}
+          />
+          <div className="flex-1 min-w-0">
+            <label className="block text-caption text-subtle mb-1">{tr("Название")}</label>
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={120}
+              className="w-full h-10 px-3 rounded-md bg-surface-4 outline-none text-body"
+            />
+          </div>
+        </div>
+
+        <div>
+          <p className="text-caption text-subtle mb-1.5">{tr("Видимость")}</p>
+          <div className="grid grid-cols-3 gap-1.5">
+            {([
+              ["public", tr("Для всех"), Globe],
+              ["contacts", tr("Контактам"), Users],
+              ["link", tr("По ссылке"), Link2],
+            ] as const).map(([v, label, Icon]) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => setVisibility(v)}
+                className={cn(
+                  "h-10 px-2 rounded-md border text-caption font-medium flex items-center justify-center gap-1.5",
+                  visibility === v
+                    ? "bg-primary/15 border-primary text-primary"
+                    : "bg-surface-4 border-transparent text-foreground/80",
+                )}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between">
+            <label className="text-caption text-subtle flex items-center gap-1">
+              <Lock className="w-3.5 h-3.5" />
+              {rm.has_password ? tr("Сменить пароль (вход с паролем вкл.)") : tr("Установить пароль")}
+            </label>
+            {rm.has_password && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void clearPassword()}
+                className="text-caption text-destructive flex items-center gap-1"
+              >
+                <Unlock className="w-3 h-3" /> {tr("Убрать")}
+              </button>
+            )}
+          </div>
+          <input
+            type="password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            placeholder={rm.has_password ? tr("Новый пароль (сбросит старый доступ)") : tr("Введите пароль")}
+            className="w-full h-10 px-3 rounded-md bg-surface-4 outline-none text-body"
+          />
+        </div>
+
+        {state.bans.length > 0 && (
+          <div className="space-y-1.5">
+            <p className="text-caption text-subtle">{tr("Заблокированные участники")}</p>
+            <div className="rounded-lg bg-surface-3/60 border border-border divide-y divide-border">
+              {state.bans.map((b) => (
+                <div key={b.id} className="px-2.5 py-2 flex items-center gap-2">
+                  <Identicon id={b.id} avatarUrl={b.avatar_url} className="w-7 h-7 rounded-full shrink-0" />
+                  <span className="flex-1 text-small truncate">{b.username}</span>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void unban(b.id)}
+                    className="px-2 h-7 rounded bg-surface-4 text-caption text-primary flex items-center gap-1"
+                  >
+                    <UserCheck className="w-3.5 h-3.5" /> {tr("Разбанить")}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="pt-1 flex gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void removeRoom()}
+            className="h-11 px-3 rounded-md bg-destructive/15 text-destructive text-small font-medium flex items-center gap-1.5"
+          >
+            <Trash2 className="w-4 h-4" /> {tr("Удалить")}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void saveBasics()}
+            className="flex-1 h-11 rounded-md bg-primary text-primary-foreground text-small font-semibold disabled:opacity-50"
+          >
+            {busy ? tr("Сохраняем…") : tr("Сохранить")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default RoomSettingsModal;

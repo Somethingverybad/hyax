@@ -39,12 +39,13 @@ import { playSfx } from "@/lib/sfx";
 import { shareChannel, sharePost, channelLink } from "@/lib/share";
 import ShareToChat from "@/components/ShareToChat";
 import { sendToTargets, type ShareTarget } from "@/lib/forward";
-import { Linkify, packLinkKind, profileLinkName, channelLinkRef, playlistLinkToken, stationLinkId } from "@/lib/linkify";
+import { Linkify, packLinkKind, profileLinkName, channelLinkRef, playlistLinkToken, stationLinkId, roomLinkId } from "@/lib/linkify";
 import { FormattedText, carryCustomEmoji, type CustomEmojiRange, type Mention, type TextEntity } from "@/lib/format";
 import ComposeMirror from "./ComposeMirror";
 import PackLinkCard from "./PackLinkCard";
 import PlaylistLinkCard from "./PlaylistLinkCard";
 import StationLinkCard from "./StationLinkCard";
+import RoomLinkCard from "./RoomLinkCard";
 import ChannelLinkCard from "./ChannelLinkCard";
 const PhotoEditor = lazy(() => import("@/components/PhotoEditor"));
 const EmojiPanel = lazy(() => import("@/components/chat/EmojiPanel"));
@@ -2121,9 +2122,10 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
                 {(() => {
                   // Пак или тема по ссылке в посте — плиткой с «Добавить себе»,
                   // профиль — карточкой с «Написать». Текст поста не трогаем.
-                  const link = (post.content || "").match(/https?:\/\/\S+/g)?.find((u) => packLinkKind(u) || profileLinkName(u) || channelLinkRef(u) || playlistLinkToken(u) || stationLinkId(u));
+                  const link = (post.content || "").match(/https?:\/\/\S+/g)?.find((u) => packLinkKind(u) || profileLinkName(u) || channelLinkRef(u) || playlistLinkToken(u) || stationLinkId(u) || roomLinkId(u));
                   if (!link) return null;
                   return profileLinkName(link) ? <ProfileLinkCard url={link} /> : channelLinkRef(link) ? <ChannelLinkCard url={link} />
+                    : roomLinkId(link) ? <RoomLinkCard url={link} text={post.content} />
                     : stationLinkId(link) ? <StationLinkCard url={link} text={post.content} />
                     : playlistLinkToken(link) ? <PlaylistLinkCard url={link} /> : <PackLinkCard url={link} />;
                 })()}

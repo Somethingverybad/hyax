@@ -54,7 +54,7 @@ const GraffitiSheet = lazy(() => import("@/components/chat/Graffiti").then((m) =
 import PlaylistPicker, { fileTitle, type PickTrack } from "@/components/chat/PlaylistPicker";
 import type { Playlist } from "@/api/client";
 import { playSfx } from "@/lib/sfx";
-import { Linkify, packLinkKind, profileLinkName, channelLinkRef, playlistLinkToken, stationLinkId } from "@/lib/linkify";
+import { Linkify, packLinkKind, profileLinkName, channelLinkRef, playlistLinkToken, stationLinkId, roomLinkId } from "@/lib/linkify";
 import { registerComposeFormatBridge } from "@/lib/composeFormatBridge";
 import { FormattedText, type Mention, carryCustomEmoji, customEmojiAt, parseMarkup, parseMarkupWithEmoji, toMarkupWithEmoji, maskPreview, toggleMarker, type EntityType, type TextEntity, type CustomEmojiRange } from "@/lib/format";
 import { cachedCipherFile, chatKey, decryptFile, decryptPayload, deviceId, encryptFile, encryptPayload, fingerprintEmoji, hasLocalHalf, imageThumb, newKeyPair, rememberPending, secretSupported, storeCipherFile, type SecretInfo, type SecretMedia, type SecretPayload, videoThumb } from "@/lib/secret";
@@ -66,6 +66,7 @@ import { readCache } from "@/lib/session-cache";
 import { MESSAGE_ITEMS, captureFeedPos, lastVisibleId, readFeedPos, restoreFeedPos, saveFeedPos } from "@/lib/feedPosition";
 import PlaylistLinkCard from "./PlaylistLinkCard";
 import StationLinkCard from "./StationLinkCard";
+import RoomLinkCard from "./RoomLinkCard";
 import { openMiniApp } from "@/lib/miniapp";
 import ProfileLinkCard from "./ProfileLinkCard";
 import ChannelLinkCard from "./ChannelLinkCard";
@@ -5123,7 +5124,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
             }
             // Ссылка на пак, тему или профиль разворачивается карточкой
             // (PackLinkCard / ProfileLinkCard), и в тексте её уже не показываем.
-            const packLink = (message.content || "").match(/https?:\/\/\S+/g)?.find((u) => packLinkKind(u) || profileLinkName(u) || channelLinkRef(u) || playlistLinkToken(u) || stationLinkId(u)) || null;
+            const packLink = (message.content || "").match(/https?:\/\/\S+/g)?.find((u) => packLinkKind(u) || profileLinkName(u) || channelLinkRef(u) || playlistLinkToken(u) || stationLinkId(u) || roomLinkId(u)) || null;
             const shownText = packLink
               // Схлопываем пробелы, оставшиеся от вырезанной ссылки, но переносы строк храним.
               ? (message.content || "").replace(packLink, "").replace(/[ \t]{2,}/g, " ").trim()
@@ -5560,6 +5561,8 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                         ? <ProfileLinkCard url={packLink} own={isOwn && !bareBubble} />
                         : channelLinkRef(packLink)
                         ? <ChannelLinkCard url={packLink} own={isOwn && !bareBubble} />
+                        : roomLinkId(packLink)
+                        ? <RoomLinkCard url={packLink} text={message.content} own={isOwn && !bareBubble} />
                         : stationLinkId(packLink)
                         ? <StationLinkCard url={packLink} text={message.content} own={isOwn && !bareBubble} />
                         : playlistLinkToken(packLink)

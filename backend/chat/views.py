@@ -6426,13 +6426,18 @@ class PlaylistReorderView(APIView):
                     changed.append(t)
             if changed:
                 PlaylistTrack.objects.bulk_update(changed, ["position"])
-            # Якорь эфира — на новое место того же трека.
-            from .models import Station
+            # Якорь эфира и комнат — на новое место того же трека.
+            from .models import Station, Room
             for st in Station.objects.filter(playlist=pl, anchor_track__isnull=False):
                 pos = next((t.position for t in order if t.id == st.anchor_track_id), None)
                 if pos is not None and st.anchor_position != pos:
                     st.anchor_position = pos
                     st.save(update_fields=["anchor_position"])
+            for rm in Room.objects.filter(playlist=pl, anchor_track__isnull=False):
+                pos = next((t.position for t in order if t.id == rm.anchor_track_id), None)
+                if pos is not None and rm.anchor_position != pos:
+                    rm.anchor_position = pos
+                    rm.save(update_fields=["anchor_position"])
             pl.save(update_fields=["updated_at"])
         return Response({
             "playlist": PlaylistSerializer(pl, context={"me": pl.owner}).data,

@@ -226,10 +226,12 @@ def _rebase(st, now, tracks=None):
 
 
 def before_playlist_change(playlist_id) -> None:
-    """Перед правкой плейлиста закрепить текущий трек у его эфиров."""
+    """Перед правкой плейлиста закрепить текущий трек у его эфиров и комнат."""
     now = timezone.now()
     for st in Station.objects.filter(playlist_id=playlist_id):
         _rebase(st, now)
+    from .rooms import rooms_before_playlist_change
+    rooms_before_playlist_change(playlist_id)
 
 
 def before_track_removed(track) -> None:
@@ -248,6 +250,8 @@ def before_track_removed(track) -> None:
         st.anchor_position = nxt.position
         st.anchor_at = st.paused_at or now
         st.save(update_fields=["anchor_track", "anchor_position", "anchor_at", "shuffle_order"])
+    from .rooms import rooms_before_track_removed
+    rooms_before_track_removed(track)
 
 
 # ---- Кто видит и кто ведёт ----
@@ -292,6 +296,10 @@ def next_position(playlist) -> int:
             PlaylistTrack.objects.filter(playlist=playlist, position__gt=p).update(position=F("position") + 1)
             Station.objects.filter(playlist=playlist, anchor_position__gt=p).update(anchor_position=F("anchor_position") + 1)
             return p + 1
+    from .rooms import room_next_position
+    r_pos = room_next_position(playlist)
+    if r_pos is not None:
+        return r_pos
     last = PlaylistTrack.objects.filter(playlist=playlist).order_by("-position").values_list("position", flat=True).first() or 0
     return last + 1
 
@@ -312,13 +320,16 @@ def _can_control(st, me) -> bool:
 
 
 def track_on_air_for(me, *, file_url=None, track_id=None) -> bool:
-    """Трек из эфира, который мне виден: его можно слушать и забрать себе."""
+    """Трек из эфира или комнаты, который мне виден: его можно слушать и забрать себе."""
     qs = PlaylistTrack.objects.filter(playlist__stations__in=visible_stations(me))
     if file_url is not None:
         qs = qs.filter(file_url=file_url)
     if track_id is not None:
         qs = qs.filter(id=track_id)
-    return qs.exists()
+    if qs.exists():
+        return True
+    from .rooms import track_in_room_for
+    return track_in_room_for(me, file_url=file_url, track_id=track_id)
 
 
 # ---- Ответ клиенту ----

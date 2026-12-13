@@ -3,13 +3,16 @@ import { confirmDialog } from "@/lib/confirm";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ListMusic, ListPlus, Music2, Pause, Play, Plus, Trash2, ChevronLeft, Pencil, Share2, Send, Globe, Radio, Headphones, Upload, Link2, Link2Off,
-         Shuffle, Repeat, Repeat1, SkipBack, SkipForward, X, Volume1, Volume2, VolumeX, Check, Loader2, FolderUp } from "lucide-react";
+         Shuffle, Repeat, Repeat1, SkipBack, SkipForward, X, Volume1, Volume2, VolumeX, Check, Loader2, FolderUp, Film, Lock, Sparkles, Users } from "lucide-react";
 import BottomNav from "@/components/BottomNav";
 import { SettingsCard, SettingsRow } from "@/components/settings";
-import { api, type Playlist, type PlaylistTrack, type PublicPlaylist, type StationInfo } from "@/api/client";
+import { api, type Playlist, type PlaylistTrack, type PublicPlaylist, type RoomInfo, type RoomMode, type StationInfo } from "@/api/client";
 import PublicPlaylistView from "@/components/music/PublicPlaylistView";
 import StationView, { stationName } from "@/components/music/StationView";
+import RoomView from "@/components/music/RoomView";
+import RoomCreateModal from "@/components/music/RoomCreateModal";
 import { joinStation, setRadioNotice, useRadio } from "@/lib/radio";
+import { useRoomSync } from "@/lib/roomSync";
 import { readCache, writeCache } from "@/lib/session-cache";
 import { playlistLink, sharePlaylistLink } from "@/lib/share";
 import Identicon from "@/components/Identicon";
@@ -169,27 +172,48 @@ const Music = () => {
   // Из кеша — сразу, сеть только обновляет: иначе вкладка каждый раз
   // открывалась с «Загрузка…», хотя список не меняется от захода к заходу.
   const [lists, setLists] = useState<Playlist[] | null>(() => readCache<Playlist[]>("playlists"));
-  // Открытые плейлисты собеседников — отдельным списком под своими.
-  const [shared, setShared] = useState<PublicPlaylist[] | null>(() => readCache<PublicPlaylist[]>("publicPlaylists"));
+  // Комнаты (единая замена эфирам и публичным плейлистам).
+  const [rooms, setRooms] = useState<RoomInfo[] | null>(() => readCache<RoomInfo[]>("rooms"));
+  const [roomChannels, setRoomChannels] = useState<{ id: string; name: string; avatar_url?: string | null }[]>([]);
+  const [openRoomId, setOpenRoomId] = useState<string | null>(null);
+  const [openRoomInfo, setOpenRoomInfo] = useState<RoomInfo | null>(null);
+  const [roomFilter, setRoomFilter] = useState<"all" | "mine" | "music" | "video">("all");
+  const [createRoomOpen, setCreateRoomOpen] = useState(false);
+  const [createRoomDefaults, setCreateRoomDefaults] = useState<{ playlistId?: string | null; mode?: RoomMode }>({});
+  const roomSync = useRoomSync();
+
+  // Оставляем только для фоллбека, если пришла старая ссылка /air/<id> без комнаты.
   const [openShared, setOpenShared] = useState<PublicPlaylist | null>(null);
-  // Эфиры: свои и собеседников/каналов; каналы, от которых я могу вести эфир.
   const [stations, setStations] = useState<StationInfo[] | null>(() => readCache<StationInfo[]>("stations"));
   const [airChannels, setAirChannels] = useState<{ id: string; name: string; avatar_url?: string | null }[]>([]);
   const [openStation, setOpenStation] = useState<StationInfo | null>(null);
-  // Пришли по ссылке на эфир (/air/<id> → StationLinkCard, AirLink): открыть его
-  // и подключиться; станции уже нет — скажем, что эфир закончен.
+  // Пришли по ссылке (/room/<id> или /air/<id>): открываем комнату, с фоллбеком на старый эфир.
   const location = useLocation();
-  const linkStationId = (location.state as { stationId?: string } | null)?.stationId;
+  const navState = location.state as { roomId?: string; stationId?: string } | null;
+  const linkTargetId = navState?.roomId || navState?.stationId;
   useEffect(() => {
-    if (!linkStationId) return;
+    if (!linkTargetId) return;
     let alive = true;
-    api.getStation(linkStationId).then((st) => {
-      if (!alive) return;
-      setOpenStation(st.station);
-      void joinStation(st.station.id, st);
-    }).catch(() => { if (alive) toast(tr("Эфир закончен")); });
+    api.getRoom(linkTargetId)
+      .then((res) => {
+        if (!alive) return;
+        setOpenRoomInfo(res.room);
+        setOpenRoomId(res.room.id);
+      })
+      .catch((e: any) => {
+        if (!alive) return;
+        if (navState?.stationId && !navState?.roomId) {
+          api.getStation(navState.stationId).then((st) => {
+            if (!alive) return;
+            setOpenStation(st.station);
+            void joinStation(st.station.id, st);
+          }).catch(() => { if (alive) toast(tr("Комната или эфир не найдены")); });
+          return;
+        }
+        toast.error(e?.message || tr("Комната не найдена"));
+      });
     return () => { alive = false; };
-  }, [linkStationId]);
+  }, [linkTargetId]);
   // Выбор «от себя / от канала» при запуске эфира.
   const [airPick, setAirPick] = useState<Playlist | null>(null);
   const radio = useRadio();
@@ -226,22 +250,27 @@ const Music = () => {
     api.listPlaylists()
       .then((rows) => { setLists(rows); writeCache("playlists", rows); })
       .catch(() => setLists((l) => l ?? []));
-  const loadShared = () =>
-    api.listPublicPlaylists()
-      .then((rows) => { setShared(rows); writeCache("publicPlaylists", rows); })
-      .catch(() => setShared((l) => l ?? []));
+  const loadRooms = () =>
+    api.listRooms()
+      .then((r) => { setRooms(r.rooms); setRoomChannels(r.channels); writeCache("rooms", r.rooms); })
+      .catch(() => setRooms((l) => l ?? []));
   const loadStations = () =>
     api.listStations()
       .then((r) => { setStations(r.stations); setAirChannels(r.channels); writeCache("stations", r.stations); })
       .catch(() => setStations((l) => l ?? []));
-  useEffect(() => { load(); loadShared(); loadStations(); }, []);
+  useEffect(() => { load(); loadRooms(); }, []);
   // «Эфир закончился» — тостом, пока открыта вкладка.
   useEffect(() => {
     setRadioNotice((msg) => { toast(msg); loadStations(); });
     return () => setRadioNotice(null);
   }, []);
-  // Слушаю эфир, а его карточки в списке нет — открыть экран по плееру.
+  // Слушаю комнату или эфир — открыть экран по плееру.
   const openLive = () => {
+    if (roomSync.roomId && player.live?.stationId === roomSync.roomId) {
+      setOpenRoomInfo(roomSync.data?.room || null);
+      setOpenRoomId(roomSync.roomId);
+      return;
+    }
     const d = radio.data?.station;
     if (d) setOpenStation(d);
   };
@@ -446,7 +475,24 @@ const Music = () => {
     catch { toast.error(tr("Не удалось убрать трек")); setTracks(before); }
   };
 
-  // ── Эфир
+  // ── Комната
+  if (openRoomId) {
+    return (
+      <div className="h-screen flex flex-col bg-background nav-rail-pad">
+        <RoomView
+          roomId={openRoomId}
+          initialRoom={openRoomInfo || undefined}
+          playlists={lists || []}
+          onBack={() => { setOpenRoomId(null); loadRooms(); }}
+          onListChanged={loadRooms}
+        />
+        <PlayerPanel onLive={openLive} />
+        <BottomNav />
+      </div>
+    );
+  }
+
+  // ── Эфир (устаревшие ссылки)
   if (openStation) {
     return (
       <div className="h-screen flex flex-col bg-background nav-rail-pad">
@@ -457,13 +503,13 @@ const Music = () => {
     );
   }
 
-  // ── Открытый плейлист собеседника
+  // ── Открытый плейлист собеседника (устаревшие ссылки)
   if (openShared) {
     return (
       <div className="h-screen flex flex-col bg-background nav-rail-pad">
         <PublicPlaylistView
           item={openShared}
-          onBack={() => { setOpenShared(null); loadShared(); }}
+          onBack={() => { setOpenShared(null); }}
           onSaved={(pl) => { setOpenShared(null); load(); void openList(pl); }}
         />
         <PlayerPanel onLive={openLive} />
@@ -536,18 +582,20 @@ const Music = () => {
               ) : null;
             })()}
             {(() => {
-              // Этот плейлист уже в эфире (от меня или от канала) — кнопка ведёт в эфир.
-              const air = (stations || []).find((st) => st.mine && st.playlist_id === open.id);
-              return air ? (
-                <button type="button" onClick={() => { setOpen(null); setOpenStation(air); }}
-                  className="w-full h-11 rounded-md bg-destructive text-destructive-foreground font-medium flex items-center justify-center gap-2 active:opacity-90">
-                  <Radio className="w-4 h-4" /> {tr("В эфире")} · {tn(air.listeners, "{n} слушает", "{n} слушают", "{n} слушают")}
+              const existingRoom = (rooms || []).find((r) => r.mine && r.playlist_id === open.id && r.mode === "music");
+              return existingRoom ? (
+                <button type="button" onClick={() => { setOpen(null); setOpenRoomInfo(existingRoom); setOpenRoomId(existingRoom.id); }}
+                  className="w-full h-11 rounded-md bg-primary text-primary-foreground font-medium flex items-center justify-center gap-2 active:opacity-90">
+                  <Music2 className="w-4 h-4" /> {tr("В комнате")} · {tn(existingRoom.participants_count, "{n} участник", "{n} участника", "{n} участников")}
                 </button>
               ) : (
-                <button type="button" disabled={busy}
-                  onClick={() => (airChannels.length ? setAirPick(open) : void startAir(open))}
-                  className="w-full h-11 rounded-md border border-border font-medium flex items-center justify-center gap-2 active:opacity-80 disabled:opacity-50">
-                  <Radio className="w-4 h-4" /> {tr("Запустить эфир")}
+                <button type="button"
+                  onClick={() => {
+                    setCreateRoomDefaults({ playlistId: open.id, mode: "music" });
+                    setCreateRoomOpen(true);
+                  }}
+                  className="w-full h-11 rounded-md border border-border font-medium flex items-center justify-center gap-2 active:opacity-80">
+                  <Sparkles className="w-4 h-4" /> {tr("Запустить в комнате")}
                 </button>
               );
             })()}
@@ -756,6 +804,20 @@ const Music = () => {
             </div>
           </div>
         )}
+        <RoomCreateModal
+          open={createRoomOpen}
+          playlists={lists || []}
+          channels={roomChannels}
+          defaultPlaylistId={createRoomDefaults.playlistId}
+          defaultMode={createRoomDefaults.mode}
+          onClose={() => setCreateRoomOpen(false)}
+          onCreated={(created) => {
+            setOpen(null);
+            setOpenRoomInfo(created.room);
+            setOpenRoomId(created.room.id);
+            loadRooms();
+          }}
+        />
       </div>
     );
   }
@@ -790,40 +852,119 @@ const Music = () => {
           </div>
         )}
 
-        {/* Эфиры — сверху: это то, что идёт прямо сейчас. Свой — тоже здесь. */}
-        {!!stations?.length && (
-          <>
-            <p className="px-1 text-small font-semibold text-subtle">{tr("В эфире")}</p>
+        {/* Комнаты — заменили эфиры и плейлисты собеседников. */}
+        <div className="flex items-center justify-between pt-1">
+          <p className="px-1 text-small font-semibold text-subtle">{tr("Комнаты")}</p>
+          <button
+            type="button"
+            onClick={() => {
+              setCreateRoomDefaults({ mode: "idle", playlistId: lists?.[0]?.id || null });
+              setCreateRoomOpen(true);
+            }}
+            className="h-8 px-3 rounded-full bg-primary/15 text-primary text-caption font-semibold flex items-center gap-1"
+          >
+            <Plus className="w-3.5 h-3.5" /> {tr("Создать комнату")}
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          {([
+            ["all", tr("Все")],
+            ["mine", tr("Мои")],
+            ["music", tr("Музыка")],
+            ["video", tr("Видео")],
+          ] as const).map(([f, label]) => (
+            <button
+              key={f}
+              type="button"
+              onClick={() => setRoomFilter(f)}
+              className={cn(
+                "px-3 h-7 rounded-full text-caption font-medium shrink-0",
+                roomFilter === f ? "bg-primary text-primary-foreground" : "bg-surface-2 text-subtle border border-border",
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {(() => {
+          const filtered = (rooms || []).filter((r) => {
+            if (roomFilter === "mine") return r.mine;
+            if (roomFilter === "music") return r.mode === "music";
+            if (roomFilter === "video") return r.mode === "video";
+            return true;
+          });
+          if (rooms === null) {
+            return <p className="px-1 text-small text-subtle">{tr("Загрузка…")}</p>;
+          }
+          if (filtered.length === 0) {
+            return (
+              <p className="px-1 text-caption text-subtle">
+                {tr("Пока нет комнат. Создайте свою — для музыки или синхронного просмотра видео.")}
+              </p>
+            );
+          }
+          return (
             <SettingsCard>
-              {stations.map((st) => {
-                const src = st.channel ? { id: st.channel.id, avatar: st.channel.avatar_url, name: st.channel.name }
-                                       : { id: st.owner.id, avatar: st.owner.avatar_url, name: st.mine ? tr("Ваш эфир") : st.owner.username };
-                const listening = radio.stationId === st.id;
+              {filtered.map((rm) => {
+                const src = rm.channel
+                  ? { id: rm.channel.id, avatar: rm.channel.avatar_url, name: rm.channel.name }
+                  : { id: rm.owner.id, avatar: rm.owner.avatar_url, name: rm.mine ? tr("Ваша комната") : rm.owner.username };
+                const active = roomSync.roomId === rm.id;
+                const ModeIcon = rm.mode === "video" ? Film : rm.mode === "music" ? Music2 : Sparkles;
+                const hint = !rm.unlocked
+                  ? `${src.name} · ${tr("По паролю")}`
+                  : rm.mode === "video"
+                  ? `${src.name}${rm.video_name ? ` · ${rm.video_playing ? "▶" : tr("пауза")} ${rm.video_name}` : ` · ${tr("Видео")}`}`
+                  : rm.mode === "music"
+                  ? `${src.name}${rm.now_title ? ` · ${rm.paused ? tr("пауза") : "▶"} ${rm.now_title}` : ` · ${tr("Музыка")}`}`
+                  : `${src.name} · ${tr("Ожидание")}`;
                 return (
                   <SettingsRow
-                    key={st.id}
+                    key={rm.id}
                     leading={
                       <span className="relative shrink-0">
-                        {st.cover_url
-                          ? <PlaylistCover url={st.cover_url} className="w-9 h-9 rounded-md" />
+                        {rm.cover_url
+                          ? <PlaylistCover url={rm.cover_url} className="w-9 h-9 rounded-md" />
                           : <Identicon id={src.id} avatarUrl={src.avatar} className="w-9 h-9 rounded-md" />}
-                        <span className={cn("absolute -right-1 -bottom-1 w-4 h-4 rounded-full ring-2 ring-background flex items-center justify-center",
-                          st.paused ? "bg-surface-4" : "bg-destructive")}>
-                          <Radio className="w-2.5 h-2.5 text-white" />
+                        <span
+                          className={cn(
+                            "absolute -right-1 -bottom-1 w-4 h-4 rounded-full ring-2 ring-background flex items-center justify-center",
+                            rm.mode === "video"
+                              ? (rm.video_playing ? "bg-primary text-primary-foreground" : "bg-surface-4 text-foreground")
+                              : rm.mode === "music"
+                              ? (rm.paused ? "bg-surface-4 text-foreground" : "bg-primary text-primary-foreground")
+                              : "bg-surface-4 text-subtle",
+                          )}
+                        >
+                          <ModeIcon className="w-2.5 h-2.5" />
                         </span>
                       </span>
                     }
-                    label={stationName(st)}
-                    hint={`${src.name}${st.now_title ? ` · ${st.paused ? tr("пауза") : "▶"} ${st.now_title}` : ""}`}
-                    value={<span className={cn("inline-flex items-center gap-1", listening && "text-primary")}><Headphones className="w-3.5 h-3.5" />{st.listeners}</span>}
-                    onClick={() => setOpenStation(st)}
+                    label={rm.name}
+                    hint={hint}
+                    value={
+                      <span className={cn("inline-flex items-center gap-1.5", active && "text-primary font-medium")}>
+                        {rm.has_password && <Lock className="w-3.5 h-3.5 text-subtle" />}
+                        <span className="inline-flex items-center gap-1">
+                          <Users className="w-3.5 h-3.5" />
+                          {rm.participants_count}
+                        </span>
+                      </span>
+                    }
+                    onClick={() => {
+                      setOpenRoomInfo(rm);
+                      setOpenRoomId(rm.id);
+                    }}
                   />
                 );
               })}
             </SettingsCard>
-          </>
-        )}
+          );
+        })()}
 
+        <p className="px-1 pt-2 text-small font-semibold text-subtle">{tr("Мои плейлисты")}</p>
         {lists === null ? (
           <p className="text-small text-subtle">{tr("Загрузка…")}</p>
         ) : (
@@ -833,7 +974,7 @@ const Music = () => {
                 key={pl.id}
                 leading={<PlaylistCover url={pl.cover_url} isDefault={pl.is_default} className="w-9 h-9 rounded-md" />}
                 label={playlistName(pl)}
-                hint={[pl.is_public ? tr("Видят собеседники") : null, playsHint(pl.plays, pl.likes)].filter(Boolean).join(" · ") || undefined}
+                hint={playsHint(pl.plays, pl.likes) || undefined}
                 value={pluralTracks(pl.tracks_count || 0)}
                 onClick={() => void openList(pl)}
               />
@@ -844,31 +985,21 @@ const Music = () => {
         <p className="px-1 text-caption text-subtle">
           {tr("Музыка берётся из переписки: нажмите «+» у аудиофайла в чате, на Стене или в канале.")}
         </p>
-
-        <p className="px-1 pt-3 text-small font-semibold text-subtle">{tr("Плейлисты собеседников")}</p>
-        {shared === null ? (
-          <p className="px-1 text-small text-subtle">{tr("Загрузка…")}</p>
-        ) : shared.length === 0 ? (
-          <p className="px-1 text-caption text-subtle">
-            {tr("Пока никто из собеседников не открыл свои плейлисты. Свой можно открыть значком глобуса в плейлисте.")}
-          </p>
-        ) : (
-          <SettingsCard>
-            {shared.map((pl) => (
-              <SettingsRow
-                key={pl.id}
-                leading={pl.cover_url
-                  ? <PlaylistCover url={pl.cover_url} className="w-9 h-9 rounded-md" />
-                  : <Identicon id={pl.owner.id} avatarUrl={pl.owner.avatar_url} className="w-9 h-9 rounded-md shrink-0" />}
-                label={pl.is_default ? tr(pl.name) : pl.name}
-                hint={[pl.owner.username, playsHint(pl.plays, pl.likes)].filter(Boolean).join(" · ")}
-                value={pluralTracks(pl.tracks_count || 0)}
-                onClick={() => setOpenShared(pl)}
-              />
-            ))}
-          </SettingsCard>
-        )}
       </div>
+      <RoomCreateModal
+        open={createRoomOpen}
+        playlists={lists || []}
+        channels={roomChannels}
+        defaultPlaylistId={createRoomDefaults.playlistId}
+        defaultMode={createRoomDefaults.mode}
+        onClose={() => setCreateRoomOpen(false)}
+        onCreated={(created) => {
+          setOpen(null);
+          setOpenRoomInfo(created.room);
+          setOpenRoomId(created.room.id);
+          loadRooms();
+        }}
+      />
       <PlayerPanel onLive={openLive} />
       <BottomNav />
     </div>

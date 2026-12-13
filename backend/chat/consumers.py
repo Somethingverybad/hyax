@@ -1711,3 +1711,159 @@ def activity_targets_for(chat_id, profile, max_people=50):
     for a, b in Block.objects.filter(Q(blocker=profile, blocked_id__in=ids) | Q(blocked=profile, blocker_id__in=ids)).values_list('blocker_id', 'blocked_id'):
         blocked.add(b if a == profile.id else a)
     return (*me, [str(i) for i in ids if i not in blocked])
+
+
+_ROOM_CONNS = {}
+
+
+def _room_join_state(room_id, user):
+    from .models import Profile
+    from .rooms import _can_control, _has_unlocked, _is_banned, _resolve_room, room_state
+
+    profile = Profile.objects.filter(user=user).first()
+    if not profile:
+        return None, None, "no_profile", None
+    room = _resolve_room(room_id)
+    if not room:
+        return None, profile, "not_found", None
+    if _is_banned(room, profile) and not _can_control(room, profile):
+        return room, profile, "banned", None
+    if not _has_unlocked(room, profile):
+        return room, profile, "locked", None
+    return room, profile, "ok", room_state(room, profile)
+
+
+class RoomConsumer(AsyncWebsocketConsumer):
+    """WebSocket комнаты (музыка / видео): мгновенная доставка состояния,
+    мини-чата, реакций и автопауза видео при выходе контроллера."""
+
+    async def connect(self):
+        self.room_id = self.scope["url_route"]["kwargs"]["room_id"]
+        self.canonical_room_id = None
+        self.room_group_name = None
+        self.profile_id = None
+        self.user = _ws_user(self.scope)
+
+        if isinstance(self.user, AnonymousUser):
+            query_string = self.scope.get("query_string", b"").decode()
+            token_key = None
+            if "token=" in query_string:
+                token_key = query_string.split("token=")[-1].split("&")[0]
+            elif "access_token=" in query_string:
+                token_key = query_string.split("access_token=")[-1].split("&")[0]
+            if token_key:
+                try:
+                    UntypedToken(token_key)
+                    decoded = jwt_decode(token_key, options={"verify_signature": False})
+                    user_id = decoded.get("user_id")
+                    if user_id:
+                        self.user = await database_sync_to_async(User.objects.get)(id=user_id)
+                except (InvalidToken, TokenError, User.DoesNotExist):
+                    await self.close(code=4001)
+                    return
+
+        if not self.user or not self.user.is_authenticated:
+            await self.close(code=4001)
+            return
+
+        room, profile, status, initial_state = await database_sync_to_async(_room_join_state)(
+            self.room_id, self.user
+        )
+        if status != "ok" or not room or not profile:
+            await self.close(code=4003 if status in ("banned", "locked") else 4004)
+            return
+
+        self.canonical_room_id = str(room.id)
+        self.room_group_name = f"room_{self.canonical_room_id}"
+        self.profile_id = str(profile.id)
+
+        await self.channel_layer.group_add(self.room_group_name, self.channel_name)
+        by_profile = _ROOM_CONNS.setdefault(self.canonical_room_id, {})
+        by_profile.setdefault(self.profile_id, set()).add(self.channel_name)
+
+        await self.accept()
+        await self.send(text_data=json.dumps({"type": "room.state", **initial_state}))
+
+    async def disconnect(self, close_code):
+        if self.room_group_name:
+            await self.channel_layer.group_discard(self.room_group_name, self.channel_name)
+        if self.canonical_room_id and self.profile_id:
+            by_profile = _ROOM_CONNS.get(self.canonical_room_id)
+            if by_profile is not None:
+                chans = by_profile.get(self.profile_id)
+                if chans:
+                    chans.discard(self.channel_name)
+                    if not chans:
+                        by_profile.pop(self.profile_id, None)
+                remaining_ids = set(by_profile.keys())
+                if not by_profile:
+                    _ROOM_CONNS.pop(self.canonical_room_id, None)
+            else:
+                remaining_ids = set()
+            from .rooms import auto_pause_video_if_controller_left
+            await database_sync_to_async(auto_pause_video_if_controller_left)(
+                self.canonical_room_id, remaining_ids
+            )
+
+    async def receive(self, text_data=None, bytes_data=None):
+        if not text_data or len(text_data) > 8192:
+            return
+        try:
+            msg = json.loads(text_data)
+        except json.JSONDecodeError:
+            return
+        kind = msg.get("type")
+        if kind == "ping":
+            await self.send(text_data=json.dumps({"type": "pong"}))
+        elif kind == "room.ping":
+            await self.send(
+                text_data=json.dumps(
+                    {
+                        "type": "room.pong",
+                        "client_ts": msg.get("client_ts"),
+                        "server_now": int(timezone.now().timestamp() * 1000),
+                    }
+                )
+            )
+
+    async def room_state_event(self, event):
+        payload = dict(event.get("payload") or {})
+        control_ids = set(payload.pop("control_ids", []) or [])
+        room_info = dict(payload.get("room") or {})
+        owner_id = (room_info.get("owner") or {}).get("id")
+        room_info["mine"] = owner_id == self.profile_id
+        room_info["can_control"] = self.profile_id in control_ids
+        room_info["unlocked"] = True
+        payload["room"] = room_info
+        await self.send(text_data=json.dumps({"type": "room.state", **payload}))
+
+    async def room_chat_event(self, event):
+        await self.send(text_data=json.dumps({"type": "room.chat", "message": event.get("payload")}))
+
+    async def room_reaction_event(self, event):
+        await self.send(text_data=json.dumps({"type": "room.reaction", **(event.get("payload") or {})}))
+
+    async def room_relock_event(self, event):
+        payload = event.get("payload") or {}
+        if self.profile_id in set(payload.get("control_ids") or []):
+            return
+        await self.send(
+            text_data=json.dumps(
+                {"type": "room.relock", "password_version": payload.get("password_version")}
+            )
+        )
+        await self.close(code=4003)
+
+    async def room_kicked_event(self, event):
+        payload = event.get("payload") or {}
+        if payload.get("user_id") == self.profile_id:
+            await self.send(
+                text_data=json.dumps(
+                    {"type": "room.kicked", "banned": bool(payload.get("banned"))}
+                )
+            )
+            await self.close(code=4003)
+
+    async def room_closed_event(self, event):
+        await self.send(text_data=json.dumps({"type": "room.closed"}))
+        await self.close(code=1000)

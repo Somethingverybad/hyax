@@ -2029,3 +2029,105 @@ class PzdTransaction(models.Model):
 
     class Meta:
         ordering = ("-created_at",)
+
+
+class Room(models.Model):
+    """Комната для совместного прослушивания музыки или синхронного просмотра видео."""
+    VISIBILITY_CHOICES = [
+        ("public", "Для всех"),
+        ("contacts", "Для контактов"),
+        ("link", "По ссылке"),
+    ]
+    MODE_CHOICES = [
+        ("idle", "Ожидание"),
+        ("music", "Музыка"),
+        ("video", "Видео"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    owner = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="rooms")
+    channel = models.ForeignKey(Chat, on_delete=models.CASCADE, null=True, blank=True, related_name="rooms")
+    name = models.CharField(max_length=120)
+    cover_url = models.CharField(max_length=500, blank=True, default="")
+    visibility = models.CharField(max_length=16, choices=VISIBILITY_CHOICES, default="contacts")
+    password_hash = models.CharField(max_length=255, blank=True, default="")
+    password_version = models.PositiveIntegerField(default=1)
+
+    mode = models.CharField(max_length=16, choices=MODE_CHOICES, default="idle")
+
+    playlist = models.ForeignKey(Playlist, on_delete=models.SET_NULL, null=True, blank=True, related_name="rooms")
+    anchor_track = models.ForeignKey(PlaylistTrack, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    anchor_position = models.IntegerField(default=0)
+    anchor_at = models.DateTimeField(default=timezone.now)
+    paused_at = models.DateTimeField(null=True, blank=True)
+    shuffle = models.BooleanField(default=False)
+    shuffle_order = models.JSONField(null=True, blank=True)
+
+    video_name = models.CharField(max_length=255, blank=True, default="")
+    video_size = models.BigIntegerField(default=0)
+    video_duration = models.FloatField(default=0.0)
+    video_position = models.FloatField(default=0.0)
+    video_playing = models.BooleanField(default=False)
+    video_updated_at = models.DateTimeField(default=timezone.now)
+
+    legacy_station_id = models.UUIDField(null=True, blank=True, db_index=True)
+
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    @property
+    def has_password(self):
+        return bool(self.password_hash)
+
+    def __str__(self):
+        return f"🚪 {self.name} ({self.mode})"
+
+
+class RoomAccess(models.Model):
+    """Запомненный вход в комнату с паролем (сбрасывается при росте password_version)."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    room = models.ForeignKey(Room, on_delete=models.CASCADE, related_name="accesses")
+    profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="room_accesses")
+    password_version = models.PositiveIntegerField(default=1)
+    unlocked_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        unique_together = ("room", "profile")
+
+
+class RoomBan(models.Model):
+    """Запрет на вход в конкретную комнату (кик/бан владельцем)."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    room = models.ForeignKey(Room, on_delete=models.CASCADE, related_name="bans")
+    profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="room_bans")
+    banned_by = models.ForeignKey(Profile, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        unique_together = ("room", "profile")
+
+
+class RoomParticipant(models.Model):
+    """Текущие участники комнаты в сети (TTL по seen_at)."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    room = models.ForeignKey(Room, on_delete=models.CASCADE, related_name="participants")
+    profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="+")
+    video_ready = models.BooleanField(default=False)
+    video_file_name = models.CharField(max_length=255, blank=True, default="")
+    video_file_size = models.BigIntegerField(default=0)
+    seen_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        unique_together = ("room", "profile")
+
+
+class RoomMessage(models.Model):
+    """Эфемерный мини-чат комнаты (до 100 последних сообщений)."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    room = models.ForeignKey(Room, on_delete=models.CASCADE, related_name="messages")
+    sender = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="+")
+    text = models.CharField(max_length=500)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ("created_at",)

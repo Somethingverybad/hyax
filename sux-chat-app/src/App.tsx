@@ -27,6 +27,7 @@ import { useScreenScroll } from "@/lib/screenScroll";
 import ThemeTryBar from "@/components/ThemeTryBar";
 import { App as CapApp } from "@capacitor/app";
 import MiniPlayer from "./components/MiniPlayer";
+import RoomVideoPiP from "./components/music/RoomVideoPiP";
 import VideoNoteHost from "./components/VideoNoteHost";
 import Index from "./pages/Index";
 import Auth from "./pages/Auth";
@@ -69,6 +70,7 @@ const ProfileSavedAccess = lazy(() => import("@/pages/ProfileSavedAccess"));
 const Music = lazy(() => import("@/pages/Music"));
 const SharedPlaylist = lazy(() => import("@/pages/SharedPlaylist"));
 const AirLink = lazy(() => import("@/pages/AirLink"));
+const RoomLink = lazy(() => import("@/pages/RoomLink"));
 const ProfileAppearance = lazy(() => import("./pages/ProfileAppearance"));
 const ProfileBugReport = lazy(() => import("./pages/ProfileBugReport"));
 const AdminMetrics = lazy(() => import("./pages/AdminMetrics"));
@@ -375,10 +377,10 @@ const DeepLinks = () => {
         if (u.protocol === "whoyax:") {
           if (u.host === "share") { window.dispatchEvent(new CustomEvent("hyax:share-inbox")); return; }
           // whoyax://u/<ник>[?app], whoyax://stp/<id>… — кнопка «Открыть в WYX» на карточке wyx.su.
-          if (["u", "c", "pl", "t", "sp", "stp"].includes(u.host)) navRef.current(`/${u.host}${u.pathname}${u.search}`);
+          if (["u", "c", "pl", "t", "sp", "stp", "room", "air"].includes(u.host)) navRef.current(`/${u.host}${u.pathname}${u.search}`);
           return;
         }
-        if (["/u/", "/c/", "/t/", "/sp/", "/stp/", "/kt/", "/pl/"].some((pre) => u.pathname.startsWith(pre))) navRef.current(u.pathname + u.search + u.hash);
+        if (["/u/", "/c/", "/t/", "/sp/", "/stp/", "/kt/", "/pl/", "/room/", "/air/"].some((pre) => u.pathname.startsWith(pre))) navRef.current(u.pathname + u.search + u.hash);
       } catch { /* не URL — игнорируем */ }
     };
     CapApp.getLaunchUrl().then((r) => toPath(r?.url)).catch(() => {});
@@ -512,6 +514,7 @@ const App = () => {
             <ThemeTryBar />
             {/* Плеер живёт выше экранов: музыка не обрывается при переходе. */}
             <MiniPlayer />
+            <RoomVideoPiP />
             {/* Видео-сообщение во весь экран и виджетом — тоже выше экранов (lib/videoNote). */}
             <VideoNoteHost />
             {/* Звонки — тоже выше экранов: разговор идёт, куда бы ни перешли;
@@ -549,8 +552,9 @@ const App = () => {
               <Route path="/profile" element={<ProfileRoute />} />
               {/* Плейлист по ссылке «Поделиться». */}
               <Route path="/pl/:token" element={<SharedPlaylist />} />
-              {/* Эфир по ссылке «Поделиться эфиром». */}
+              {/* Эфир и комната по ссылке «Поделиться». */}
               <Route path="/air/:id" element={<AirLink />} />
+              <Route path="/room/:id" element={<RoomLink />} />
               <Route path="/profile/premium" element={<ProfilePremium />} />
               <Route path="/profile/pzd" element={<ProfilePzd />} />
               {/* Настройки и их подэкраны: на широком окне — колонкой по центру. */}

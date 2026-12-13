@@ -18,6 +18,7 @@ const KEYS = {
   // Открытые плейлисты собеседников и эфиры — разделы той же вкладки.
   publicPlaylists: "cache_public_playlists",
   stations: "cache_stations",
+  rooms: "cache_rooms",
   wall: "cache_wall",
 } as const;
 

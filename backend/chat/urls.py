@@ -4,6 +4,19 @@ from .aura_gifts import AuraGiftsView, AuraGiftAcceptView, AuraGiftGrantView
 from .views import *
 from .scheduled import ScheduledItemView, ScheduledListView, ScheduledSendView
 from .radio import StationsView, StationView, StationControlView, StationListenView
+from .rooms import (
+    RoomsView,
+    RoomDetailView,
+    RoomCoverView,
+    RoomUnlockView,
+    RoomModeView,
+    RoomControlView,
+    RoomParticipantView,
+    RoomChatView,
+    RoomReactionView,
+    RoomKickView,
+    RoomUnbanView,
+)
 from .push_reply import PushReplyView
 from .webapp import WebAppInitView, WebAppDataView, WebAppCatalogView, wyx_user_page, wyx_link_page
 from .obs import ObsKeyView
@@ -166,6 +179,17 @@ urlpatterns = [
     path('radio/<uuid:pk>/', StationView.as_view(), name='radio-station'),
     path('radio/<uuid:pk>/control/', StationControlView.as_view(), name='radio-control'),
     path('radio/<uuid:pk>/listen/', StationListenView.as_view(), name='radio-listen'),
+    path('rooms/', RoomsView.as_view(), name='rooms'),
+    path('rooms/<uuid:pk>/', RoomDetailView.as_view(), name='room-detail'),
+    path('rooms/<uuid:pk>/cover/', RoomCoverView.as_view(), name='room-cover'),
+    path('rooms/<uuid:pk>/unlock/', RoomUnlockView.as_view(), name='room-unlock'),
+    path('rooms/<uuid:pk>/mode/', RoomModeView.as_view(), name='room-mode'),
+    path('rooms/<uuid:pk>/control/', RoomControlView.as_view(), name='room-control'),
+    path('rooms/<uuid:pk>/participant/', RoomParticipantView.as_view(), name='room-participant'),
+    path('rooms/<uuid:pk>/chat/', RoomChatView.as_view(), name='room-chat'),
+    path('rooms/<uuid:pk>/reaction/', RoomReactionView.as_view(), name='room-reaction'),
+    path('rooms/<uuid:pk>/kick/', RoomKickView.as_view(), name='room-kick'),
+    path('rooms/<uuid:pk>/unban/', RoomUnbanView.as_view(), name='room-unban'),
     path('playlists/tracks/upload/', PlaylistTrackUploadView.as_view(), name='playlist-upload-default'),
     path('playlists/<uuid:pk>/tracks/upload/', PlaylistTrackUploadView.as_view(), name='playlist-upload'),
     path('scheduled/', ScheduledListView.as_view(), name='scheduled'),

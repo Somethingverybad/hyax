@@ -1,0 +1,1115 @@
+import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import {
+  AlertTriangle,
+  Captions,
+  Check,
+  ChevronLeft,
+  Film,
+  FolderOpen,
+  Heart,
+  Lock,
+  LogOut,
+  Maximize2,
+  MessageSquare,
+  Music2,
+  Pause,
+  Play,
+  Plus,
+  RotateCcw,
+  RotateCw,
+  Send,
+  Settings,
+  Share2,
+  Shuffle,
+  SkipBack,
+  SkipForward,
+  Sparkles,
+  UserX,
+  Users,
+  Volume1,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
+import { api, mediaUrl, type Playlist, type RoomInfo, type RoomMode, type RoomState } from "@/api/client";
+import Identicon from "@/components/Identicon";
+import ShareToChat from "@/components/ShareToChat";
+import RoomSettingsModal from "@/components/music/RoomSettingsModal";
+import { useCachedImage } from "@/lib/imageCache";
+import { t as tr, tn } from "@/lib/i18n";
+import { fmtTime, setVolume, toggle as toggleAudioPlayer, usePlayer } from "@/lib/player";
+import {
+  applyStateFromControl,
+  clearLocalSubtitle,
+  getExpectedVideoPosition,
+  joinRoom,
+  leaveRoom,
+  selectLocalSubtitleFile,
+  selectLocalVideoFile,
+  setRoomViewOpen,
+  setVideoMuted,
+  setVideoVolume,
+  unlockActiveRoom,
+  useRoomSync,
+} from "@/lib/roomSync";
+import { readCache } from "@/lib/session-cache";
+import { roomLink, shareRoomLink } from "@/lib/share";
+import { cn } from "@/lib/utils";
+
+const QUICK_REACTIONS = ["🔥", "😂", "❤️", "👏", "😮", "🎵"];
+
+const fmtSize = (bytes: number) => {
+  if (!bytes) return "";
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} ГБ`;
+  return `${Math.max(1, Math.round(bytes / (1024 * 1024)))} МБ`;
+};
+
+interface Props {
+  roomId: string;
+  initialRoom?: RoomInfo;
+  playlists: Playlist[];
+  onBack: () => void;
+  onListChanged: () => void;
+}
+
+const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Props) => {
+  const roomSync = useRoomSync();
+  const player = usePlayer();
+  const [passwordInput, setPasswordInput] = useState("");
+  const [unlockBusy, setUnlockBusy] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [playlistPickOpen, setPlaylistPickOpen] = useState(false);
+  const [participantsOpen, setParticipantsOpen] = useState(false);
+  const [chatText, setChatText] = useState("");
+  const [chatBusy, setChatBusy] = useState(false);
+  const [taken, setTaken] = useState<Set<string>>(new Set());
+  const [seekPreview, setSeekPreview] = useState<number | null>(null);
+  const [videoTime, setVideoTime] = useState(0);
+  const [videoDurationLocal, setVideoDurationLocal] = useState(0);
+  const [subVisible, setSubVisible] = useState(true);
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const videoContainerRef = useRef<HTMLDivElement | null>(null);
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
+  const subInputRef = useRef<HTMLInputElement | null>(null);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  const meId = readCache<{ id?: string }>("user")?.id;
+  const activeState = roomSync.data && (roomSync.data.room.id === roomId || roomSync.data.room.legacy_station_id === roomId)
+    ? roomSync.data
+    : null;
+  const rm = activeState?.room || initialRoom;
+  const canonicalId = rm?.id || roomId;
+
+  useEffect(() => {
+    void joinRoom(roomId);
+  }, [roomId]);
+
+  useEffect(() => {
+    setRoomViewOpen(canonicalId);
+    return () => setRoomViewOpen(null);
+  }, [canonicalId]);
+
+  // Синхронизация элемента <video> с сервером и локальными настройками звука/субтитров
+  useEffect(() => {
+    const el = videoRef.current;
+    const v = activeState?.video;
+    const vf = roomSync.videoFile;
+    if (!el || !v || !vf || rm?.mode !== "video") return;
+
+    el.volume = roomSync.videoVolume;
+    el.muted = roomSync.videoMuted;
+
+    const tracks = el.textTracks;
+    if (tracks && tracks.length > 0) {
+      tracks[0].mode = subVisible && roomSync.subtitle ? "showing" : "hidden";
+    }
+
+    const sync = () => {
+      if (!el.duration && el.readyState < 1) return;
+      const target = getExpectedVideoPosition();
+      const diff = Math.abs(el.currentTime - target);
+      if (diff > (v.playing ? 0.45 : 0.25)) {
+        try {
+          el.currentTime = target;
+        } catch {
+          /* ignore */
+        }
+      }
+      if (v.playing && el.paused) {
+        void el.play().catch(() => undefined);
+      } else if (!v.playing && !el.paused) {
+        el.pause();
+      }
+      setVideoTime(seekPreview ?? el.currentTime ?? target);
+      if (el.duration && isFinite(el.duration)) setVideoDurationLocal(el.duration);
+    };
+
+    sync();
+    const timer = window.setInterval(sync, 500);
+    return () => clearInterval(timer);
+  }, [
+    vfUrl(roomSync.videoFile?.url),
+    activeState?.video?.playing,
+    activeState?.video?.position,
+    activeState?.video?.updated_at,
+    rm?.mode,
+    roomSync.videoVolume,
+    roomSync.videoMuted,
+    roomSync.subtitle?.url,
+    subVisible,
+  ]);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [activeState?.messages?.length]);
+
+  const coverUrl = rm?.cover_url ? mediaUrl(rm.cover_url) : null;
+  const coverImg = useCachedImage(coverUrl);
+
+  const handleUnlock = async () => {
+    if (!passwordInput.trim() || unlockBusy) return;
+    setUnlockBusy(true);
+    try {
+      await unlockActiveRoom(passwordInput);
+      setPasswordInput("");
+      onListChanged();
+    } catch (e: any) {
+      toast.error(e?.message || tr("Неверный пароль"));
+    } finally {
+      setUnlockBusy(false);
+    }
+  };
+
+  const switchMode = async (mode: RoomMode, playlistId?: string) => {
+    if (mode === "music" && !playlistId && !rm?.playlist_id) {
+      setPlaylistPickOpen(true);
+      return;
+    }
+    setBusy(true);
+    try {
+      const next = await api.setRoomMode(canonicalId, {
+        mode,
+        playlist_id: playlistId,
+      });
+      applyStateFromControl(next);
+      setPlaylistPickOpen(false);
+      onListChanged();
+    } catch (e: any) {
+      toast.error(e?.message || tr("Не удалось сменить режим"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runControl = async (
+    action: "skip" | "prev" | "play" | "pause" | "resume" | "seek" | "shuffle" | "playlist" | "video_set" | "video_play" | "video_pause" | "video_seek",
+    extra?: Record<string, unknown>,
+  ) => {
+    setBusy(true);
+    try {
+      const next = await api.controlRoom(canonicalId, action, extra);
+      applyStateFromControl(next);
+    } catch (e: any) {
+      toast.error(e?.message || tr("Не получилось"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const takeTrack = async (trackId: string) => {
+    if (taken.has(trackId)) return;
+    try {
+      const r = await api.addTrackFromPublic(trackId);
+      setTaken((s) => new Set(s).add(trackId));
+      toast.success(r.already ? tr("Уже есть в «Моей музыке»") : tr("Добавлено в «Мою музыку»"));
+    } catch (e: any) {
+      toast.error(e?.message || tr("Не получилось"));
+    }
+  };
+
+  const sendChat = async () => {
+    const t = chatText.trim();
+    if (!t || chatBusy) return;
+    setChatBusy(true);
+    try {
+      await api.sendRoomChat(canonicalId, t);
+      setChatText("");
+    } catch (e: any) {
+      toast.error(e?.message || tr("Не удалось отправить"));
+    } finally {
+      setChatBusy(false);
+    }
+  };
+
+  const toggleFullscreen = async () => {
+    const container = videoContainerRef.current as (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> }) | null;
+    const videoEl = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else if (container?.requestFullscreen) {
+        await container.requestFullscreen();
+      } else if (container?.webkitRequestFullscreen) {
+        await container.webkitRequestFullscreen();
+      } else if (videoEl?.webkitEnterFullscreen) {
+        videoEl.webkitEnterFullscreen();
+      }
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const handleVideoPick = async (file: File) => {
+    try {
+      const info = await selectLocalVideoFile(file);
+      if (info.mismatch) {
+        toast.warning(tr("Файл отличается от файла ведущего — проверьте, что выбрали то же видео"));
+      } else {
+        toast.success(tr("Видео готово к синхронному просмотру"));
+      }
+    } catch (e: any) {
+      toast.error(e?.message || tr("Не удалось открыть видео"));
+    }
+  };
+
+  const handleSubPick = async (file: File) => {
+    try {
+      const s = await selectLocalSubtitleFile(file);
+      setSubVisible(true);
+      toast.success(tr("Субтитры подключены: {name}", { name: s.name }));
+    } catch {
+      toast.error(tr("Не удалось прочитать файл субтитров"));
+    }
+  };
+
+  const kickUser = async (uid: string, username: string, ban: boolean) => {
+    try {
+      const next = await api.kickRoomUser(canonicalId, uid, ban);
+      applyStateFromControl(next);
+      toast.success(ban ? tr("{name} заблокирован в комнате", { name: username }) : tr("{name} удалён из комнаты", { name: username }));
+    } catch (e: any) {
+      toast.error(e?.message || tr("Не получилось"));
+    }
+  };
+
+  const host = rm ? (rm.channel ? rm.channel.name : rm.owner.username) : "";
+  const hostAvatar = rm ? (rm.channel ? rm.channel.avatar_url : rm.owner.avatar_url) : null;
+  const hostId = rm ? (rm.channel ? rm.channel.id : rm.owner.id) : "";
+
+  const vState = activeState?.video;
+  const vDur = videoDurationLocal || vState?.duration || roomSync.videoFile?.duration || 0;
+  const effectiveVideoPos = seekPreview ?? (vState ? videoTime || getExpectedVideoPosition() : 0);
+
+  const mState = activeState?.music;
+  const curTrack = mState?.now?.track || null;
+  const liveMusic = player.live?.stationId === canonicalId;
+  const musicDuration = curTrack?.duration || player.duration || 0;
+  const musicTime = liveMusic ? player.time : (mState?.now?.position ?? 0);
+
+  return (
+    <div className="h-screen flex flex-col bg-background nav-rail-pad">
+      {/* Шапка */}
+      <div className="shrink-0 px-3 py-2.5 pad-safe-top bg-background border-b border-border flex items-center gap-2">
+        <button
+          type="button"
+          onClick={onBack}
+          className="w-9 h-9 rounded-full flex items-center justify-center active:bg-surface-4"
+          aria-label={tr("Назад")}
+        >
+          <ChevronLeft className="w-5 h-5" />
+        </button>
+
+        {coverImg ? (
+          <img src={coverImg} alt="" className="w-9 h-9 rounded-lg object-cover shrink-0 bg-surface-4" />
+        ) : hostId ? (
+          <Identicon id={hostId} avatarUrl={hostAvatar} className="w-9 h-9 rounded-lg shrink-0" />
+        ) : null}
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <p className="text-body font-semibold truncate">{rm?.name || tr("Комната")}</p>
+            {rm?.has_password && <Lock className="w-3.5 h-3.5 text-subtle shrink-0" />}
+          </div>
+          {rm && (
+            <p className="text-caption text-subtle truncate">
+              {host} · {tn(rm.participants_count, "{n} участник", "{n} участника", "{n} участников")}
+            </p>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setShareOpen(true)}
+          className="w-9 h-9 rounded-full flex items-center justify-center text-subtle hover:text-foreground"
+          aria-label={tr("Поделиться комнатой")}
+        >
+          <Share2 className="w-4 h-4" />
+        </button>
+
+        {rm?.can_control && activeState && (
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="w-9 h-9 rounded-full flex items-center justify-center text-subtle hover:text-foreground"
+            aria-label={tr("Настройки комнаты")}
+          >
+            <Settings className="w-4 h-4" />
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => {
+            leaveRoom();
+            onListChanged();
+            onBack();
+          }}
+          className="px-2.5 h-8 rounded-full bg-surface-4 text-caption font-medium text-subtle hover:text-destructive flex items-center gap-1"
+          title={tr("Выйти из комнаты")}
+        >
+          <LogOut className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">{tr("Выйти")}</span>
+        </button>
+      </div>
+
+      {/* Тело */}
+      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4" style={{ paddingBottom: "calc(24px + var(--mint-nav-space, 0px))" }}>
+        {roomSync.error && !activeState ? (
+          <div className="ui-card rounded-xl bg-surface-2 border border-border p-6 text-center space-y-3">
+            <p className="text-body font-medium text-destructive">{roomSync.error}</p>
+            <button type="button" onClick={onBack} className="h-10 px-4 rounded-md bg-primary text-primary-foreground text-small font-medium">
+              {tr("К списку комнат")}
+            </button>
+          </div>
+        ) : !activeState ? (
+          <div className="ui-card rounded-xl bg-surface-2 border border-border p-6 text-center text-small text-subtle">
+            {tr("Подключение к комнате…")}
+          </div>
+        ) : !activeState.room.unlocked ? (
+          /* Экран ввода пароля */
+          <div className="ui-card max-w-sm mx-auto rounded-xl bg-surface-2 border border-border p-5 space-y-3 text-center">
+            <div className="w-12 h-12 rounded-full bg-primary/15 text-primary mx-auto flex items-center justify-center">
+              <Lock className="w-6 h-6" />
+            </div>
+            <h3 className="text-h2">{tr("Комната защищена паролем")}</h3>
+            <p className="text-small text-subtle">{tr("Введите пароль, чтобы войти в «{name}»", { name: activeState.room.name })}</p>
+            <input
+              type="password"
+              value={passwordInput}
+              onChange={(e) => setPasswordInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") void handleUnlock(); }}
+              placeholder={tr("Пароль")}
+              autoFocus
+              className="w-full h-11 px-3 rounded-md bg-surface-4 outline-none text-body text-center"
+            />
+            <button
+              type="button"
+              disabled={unlockBusy || !passwordInput.trim()}
+              onClick={() => void handleUnlock()}
+              className="w-full h-11 rounded-md bg-primary text-primary-foreground text-small font-semibold disabled:opacity-50"
+            >
+              {unlockBusy ? tr("Проверяем…") : tr("Войти")}
+            </button>
+          </div>
+        ) : (
+          <>
+            {/* Переключатель режима (только владелец/админ) */}
+            {activeState.room.can_control && (
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-lg bg-surface-3 p-1 border border-border">
+                  {([
+                    ["music", tr("Музыка"), Music2],
+                    ["video", tr("Видео"), Film],
+                    ["idle", tr("Ожидание"), Sparkles],
+                  ] as const).map(([m, label, Icon]) => (
+                    <button
+                      key={m}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void switchMode(m)}
+                      className={cn(
+                        "h-8 px-3 rounded-md text-caption font-medium flex items-center gap-1.5 transition",
+                        activeState.room.mode === m ? "bg-primary text-primary-foreground" : "text-subtle hover:text-foreground",
+                      )}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {activeState.room.mode === "music" && (
+                  <button
+                    type="button"
+                    onClick={() => setPlaylistPickOpen(true)}
+                    className="h-9 px-3 rounded-lg bg-surface-4 text-caption font-medium hover:text-foreground"
+                  >
+                    {tr("Сменить плейлист")}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Режим Ожидание */}
+            {activeState.room.mode === "idle" && (
+              <div className="ui-card rounded-xl bg-surface-2 border border-border p-6 text-center space-y-2">
+                <Sparkles className="w-8 h-8 text-primary mx-auto opacity-80" />
+                <p className="text-body font-medium">{tr("Комната ждёт запуска")}</p>
+                <p className="text-small text-subtle">
+                  {activeState.room.can_control
+                    ? tr("Выберите сверху «Музыка» или «Видео», чтобы начать совместный эфир.")
+                    : tr("Ведущий скоро запустит музыку или фильм.")}
+                </p>
+              </div>
+            )}
+
+            {/* Режим Музыка */}
+            {activeState.room.mode === "music" && (
+              <div className="space-y-3">
+                <div className="ui-card rounded-xl bg-surface-2 border border-border p-4 space-y-3 relative overflow-hidden">
+                  {/* Плавающие реакции */}
+                  <div className="pointer-events-none absolute inset-0 overflow-hidden z-10">
+                    {roomSync.reactions.map((r, i) => (
+                      <span
+                        key={r.id}
+                        className="absolute bottom-3 text-2xl animate-bounce"
+                        style={{ left: `${15 + ((i * 19) % 70)}%` }}
+                      >
+                        {r.emoji}
+                      </span>
+                    ))}
+                  </div>
+
+                  {curTrack ? (
+                    <>
+                      <div className="flex items-center gap-3">
+                        <div className="w-12 h-12 rounded-lg bg-primary/15 text-primary flex items-center justify-center shrink-0">
+                          <Music2 className="w-6 h-6" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-h2 truncate">{curTrack.title}</p>
+                          <p className="text-small text-subtle truncate">
+                            {curTrack.artist || mState?.playlist_name}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void takeTrack(curTrack.id)}
+                          className={cn(
+                            "h-9 px-3 rounded-full border border-border flex items-center gap-1.5 text-caption font-medium",
+                            taken.has(curTrack.id) ? "text-primary" : "text-foreground",
+                          )}
+                        >
+                          {taken.has(curTrack.id) ? <Check className="w-3.5 h-3.5" /> : <Heart className="w-3.5 h-3.5" />}
+                          {taken.has(curTrack.id) ? tr("У вас") : tr("Себе")}
+                        </button>
+                      </div>
+
+                      {/* Прогресс + перемотка владельцем */}
+                      {activeState.room.can_control && musicDuration > 0 ? (
+                        <input
+                          type="range"
+                          min={0}
+                          max={Math.max(1, Math.floor(musicDuration))}
+                          value={Math.floor(seekPreview ?? musicTime)}
+                          onChange={(e) => setSeekPreview(Number(e.target.value))}
+                          onMouseUp={(e) => {
+                            const val = Number((e.target as HTMLInputElement).value);
+                            setSeekPreview(null);
+                            void runControl("seek", { position: val });
+                          }}
+                          onTouchEnd={(e) => {
+                            const val = Number((e.target as HTMLInputElement).value);
+                            setSeekPreview(null);
+                            void runControl("seek", { position: val });
+                          }}
+                          className="w-full accent-primary cursor-pointer"
+                        />
+                      ) : (
+                        <div className="h-1.5 rounded-full bg-black/20 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-primary transition-[width] duration-300"
+                            style={{ width: `${musicDuration ? Math.min(100, (musicTime / musicDuration) * 100) : 0}%` }}
+                          />
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between text-caption text-subtle tabular-nums">
+                        <span>{fmtTime(seekPreview ?? musicTime)}</span>
+                        <span>
+                          {activeState.room.paused
+                            ? tr("На паузе")
+                            : player.liveMuted
+                            ? tr("Без звука у вас")
+                            : fmtTime(musicDuration)}
+                        </span>
+                      </div>
+
+                      {/* Кнопки управления */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        {activeState.room.can_control ? (
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void runControl("prev")}
+                              className="w-10 h-10 rounded-full bg-surface-4 flex items-center justify-center"
+                              aria-label={tr("Предыдущий")}
+                            >
+                              <SkipBack className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void runControl(activeState.room.paused ? "resume" : "pause")}
+                              className="w-12 h-12 rounded-full bg-primary text-primary-foreground flex items-center justify-center"
+                              aria-label={activeState.room.paused ? tr("Играть") : tr("Пауза")}
+                            >
+                              {activeState.room.paused ? <Play className="w-5 h-5" /> : <Pause className="w-5 h-5" />}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void runControl("skip")}
+                              className="w-10 h-10 rounded-full bg-surface-4 flex items-center justify-center"
+                              aria-label={tr("Следующий")}
+                            >
+                              <SkipForward className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void runControl("shuffle", { on: !activeState.room.shuffle })}
+                              className={cn(
+                                "w-10 h-10 rounded-full flex items-center justify-center",
+                                activeState.room.shuffle ? "bg-primary/20 text-primary" : "bg-surface-4 text-subtle",
+                              )}
+                              aria-label={tr("Вперемешку")}
+                            >
+                              <Shuffle className="w-4 h-4" />
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void toggleAudioPlayer()}
+                            className="h-10 px-4 rounded-full bg-primary text-primary-foreground flex items-center gap-2 text-small font-medium"
+                          >
+                            {player.playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                            {player.playing ? tr("Без звука") : tr("Слушать")}
+                          </button>
+                        )}
+
+                        {/* Индивидуальная громкость */}
+                        <div className="flex items-center gap-1.5 min-w-[120px]">
+                          <Volume1 className="w-4 h-4 text-subtle shrink-0" />
+                          <input
+                            type="range"
+                            min={0}
+                            max={1}
+                            step={0.02}
+                            value={player.volume}
+                            onChange={(e) => setVolume(Number(e.target.value))}
+                            className="w-24 accent-primary cursor-pointer"
+                            aria-label={tr("Громкость")}
+                          />
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-small text-subtle text-center py-4">{tr("В выбранном плейлисте пока нет треков с длительностью")}</p>
+                  )}
+                </div>
+
+                {/* Очередь треков плейлиста */}
+                {!!mState?.tracks?.length && (
+                  <div className="ui-card rounded-xl bg-surface-2 border border-border p-3 space-y-1">
+                    <p className="text-caption font-semibold text-subtle px-1 pb-1">
+                      {tr("Треки плейлиста")} ({mState.tracks_count})
+                    </p>
+                    <div className="max-h-56 overflow-y-auto divide-y divide-border/60">
+                      {mState.tracks.map((t) => {
+                        const isCur = curTrack?.id === t.id;
+                        return (
+                          <div
+                            key={t.id}
+                            onClick={() => activeState.room.can_control && void runControl("play", { track_id: t.id })}
+                            className={cn(
+                              "px-2 py-2 flex items-center gap-2.5 text-left rounded-md",
+                              activeState.room.can_control && "cursor-pointer hover:bg-surface-4/60",
+                              isCur && "bg-primary/10 text-primary",
+                            )}
+                          >
+                            <span className="w-5 text-caption text-subtle text-center shrink-0">
+                              {isCur ? "▶" : ""}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <p className="text-small font-medium truncate">{t.title}</p>
+                              {t.artist && <p className="text-caption text-subtle truncate">{t.artist}</p>}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={(e) => { e.stopPropagation(); void takeTrack(t.id); }}
+                              className="p-1.5 text-subtle hover:text-primary"
+                              aria-label={tr("В «Мою музыку»")}
+                            >
+                              {taken.has(t.id) ? <Check className="w-4 h-4 text-primary" /> : <Plus className="w-4 h-4" />}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Режим Видео */}
+            {activeState.room.mode === "video" && (
+              <div className="space-y-3">
+                {/* Подсказка по файлу ведущего */}
+                <div className="ui-card rounded-xl bg-surface-2 border border-border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-caption text-subtle">{tr("Файл комнаты (ориентир)")}</p>
+                    <p className="text-small font-medium truncate">
+                      {vState?.name
+                        ? `${vState.name}${vState.size ? ` · ${fmtSize(vState.size)}` : ""}${vState.duration ? ` · ${fmtTime(vState.duration)}` : ""}`
+                        : tr("Ведущий ещё не выбрал видеофайл")}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => videoInputRef.current?.click()}
+                      className="h-9 px-3 rounded-md bg-primary text-primary-foreground text-caption font-semibold flex items-center gap-1.5"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5" />
+                      {roomSync.videoFile ? tr("Другой файл") : tr("Выбрать видео")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => subInputRef.current?.click()}
+                      className="h-9 px-2.5 rounded-md bg-surface-4 text-caption font-medium flex items-center gap-1"
+                      title={tr("Загрузить субтитры .srt / .vtt")}
+                    >
+                      <Captions className="w-3.5 h-3.5" />
+                      <span>{roomSync.subtitle ? tr("Субт. ✓") : tr("Субтитры")}</span>
+                    </button>
+                    {roomSync.subtitle && (
+                      <button
+                        type="button"
+                        onClick={() => clearLocalSubtitle()}
+                        className="h-9 px-2 rounded-md bg-surface-4 text-caption text-subtle hover:text-destructive"
+                        title={tr("Убрать субтитры")}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    ref={videoInputRef}
+                    type="file"
+                    accept="video/*,.mkv,.avi,.mov,.mp4,.webm"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleVideoPick(f);
+                    }}
+                  />
+                  <input
+                    ref={subInputRef}
+                    type="file"
+                    accept=".vtt,.srt,text/vtt"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleSubPick(f);
+                    }}
+                  />
+                </div>
+
+                {roomSync.videoFile?.mismatch && (
+                  <div className="rounded-lg bg-amber-500/15 border border-amber-500/40 px-3 py-2 flex items-center gap-2 text-caption text-amber-200">
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
+                    <span>
+                      {tr("Выбранный файл ({mine}) отличается по размеру/имени от файла ведущего ({host}). Тайминг может не совпадать.", {
+                        mine: roomSync.videoFile.name,
+                        host: vState?.name || "",
+                      })}
+                    </span>
+                  </div>
+                )}
+
+                {/* Видеоплеер */}
+                <div
+                  ref={videoContainerRef}
+                  className="ui-card relative rounded-xl overflow-hidden bg-black border border-border aspect-video flex flex-col justify-center"
+                >
+                  {roomSync.videoFile ? (
+                    <video
+                      ref={videoRef}
+                      src={roomSync.videoFile.url}
+                      playsInline
+                      className="w-full h-full object-contain bg-black"
+                      onClick={() => {
+                        if (activeState.room.can_control) {
+                          void runControl(vState?.playing ? "video_pause" : "video_play", {
+                            position: videoRef.current?.currentTime ?? effectiveVideoPos,
+                          });
+                        }
+                      }}
+                    >
+                      {roomSync.subtitle && (
+                        <track
+                          kind="subtitles"
+                          src={roomSync.subtitle.url}
+                          srcLang="ru"
+                          label={roomSync.subtitle.name}
+                          default
+                        />
+                      )}
+                    </video>
+                  ) : (
+                    <div className="p-6 text-center space-y-3">
+                      <Film className="w-10 h-10 text-subtle mx-auto" />
+                      <p className="text-small text-white/80">
+                        {tr("Выберите видеофайл с устройства — сервер синхронизирует только время и плей/паузу.")}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => videoInputRef.current?.click()}
+                        className="h-10 px-4 rounded-md bg-primary text-primary-foreground text-small font-semibold"
+                      >
+                        {tr("Выбрать видео с диска")}
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Плавающие реакции поверх видео */}
+                  <div className="pointer-events-none absolute inset-0 overflow-hidden">
+                    {roomSync.reactions.map((r, i) => (
+                      <span
+                        key={r.id}
+                        className="absolute bottom-14 text-3xl animate-bounce drop-shadow"
+                        style={{ left: `${10 + ((i * 17) % 80)}%` }}
+                      >
+                        {r.emoji}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Панель управления видео */}
+                <div className="ui-card rounded-xl bg-surface-2 border border-border p-3 space-y-2.5">
+                  {activeState.room.can_control ? (
+                    <input
+                      type="range"
+                      min={0}
+                      max={Math.max(1, Math.floor(vDur || 100))}
+                      value={Math.floor(effectiveVideoPos)}
+                      onChange={(e) => setSeekPreview(Number(e.target.value))}
+                      onMouseUp={(e) => {
+                        const val = Number((e.target as HTMLInputElement).value);
+                        setSeekPreview(null);
+                        void runControl("video_seek", { position: val });
+                      }}
+                      onTouchEnd={(e) => {
+                        const val = Number((e.target as HTMLInputElement).value);
+                        setSeekPreview(null);
+                        void runControl("video_seek", { position: val });
+                      }}
+                      className="w-full accent-primary cursor-pointer"
+                    />
+                  ) : (
+                    <div className="h-1.5 rounded-full bg-black/25 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-primary transition-[width] duration-300"
+                        style={{ width: `${vDur ? Math.min(100, (effectiveVideoPos / vDur) * 100) : 0}%` }}
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      {activeState.room.can_control ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void runControl("video_seek", { position: Math.max(0, effectiveVideoPos - 10) })}
+                            className="h-9 px-2.5 rounded-md bg-surface-4 text-caption flex items-center gap-1"
+                            title="-10s"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" /> 10
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void runControl(vState?.playing ? "video_pause" : "video_play")}
+                            className="h-9 px-4 rounded-md bg-primary text-primary-foreground text-small font-semibold flex items-center gap-1.5"
+                          >
+                            {vState?.playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                            {vState?.playing ? tr("Пауза") : tr("Играть")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void runControl("video_seek", { position: effectiveVideoPos + 10 })}
+                            className="h-9 px-2.5 rounded-md bg-surface-4 text-caption flex items-center gap-1"
+                            title="+10s"
+                          >
+                            10 <RotateCw className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      ) : (
+                        <span className="text-caption text-subtle">
+                          {vState?.playing ? tr("Воспроизведение") : tr("Пауза у ведущего")}
+                        </span>
+                      )}
+                      <span className="text-caption text-subtle tabular-nums ml-1">
+                        {fmtTime(effectiveVideoPos)}{vDur ? ` / ${fmtTime(vDur)}` : ""}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setVideoMuted(!roomSync.videoMuted)}
+                        className="p-1.5 rounded bg-surface-4 text-subtle hover:text-foreground"
+                        aria-label={tr("Звук")}
+                      >
+                        {roomSync.videoMuted || roomSync.videoVolume === 0 ? (
+                          <VolumeX className="w-4 h-4" />
+                        ) : roomSync.videoVolume < 0.5 ? (
+                          <Volume1 className="w-4 h-4" />
+                        ) : (
+                          <Volume2 className="w-4 h-4" />
+                        )}
+                      </button>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.02}
+                        value={roomSync.videoMuted ? 0 : roomSync.videoVolume}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          if (val > 0 && roomSync.videoMuted) setVideoMuted(false);
+                          setVideoVolume(val);
+                        }}
+                        className="w-20 accent-primary cursor-pointer"
+                      />
+                      {roomSync.subtitle && (
+                        <button
+                          type="button"
+                          onClick={() => setSubVisible((s) => !s)}
+                          className={cn("p-1.5 rounded", subVisible ? "bg-primary/20 text-primary" : "bg-surface-4 text-subtle")}
+                          title={tr("Вкл/выкл субтитры")}
+                        >
+                          <Captions className="w-4 h-4" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void toggleFullscreen()}
+                        className="p-1.5 rounded bg-surface-4 text-subtle hover:text-foreground"
+                        aria-label={tr("Во весь экран")}
+                      >
+                        <Maximize2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Быстрые реакции */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              {QUICK_REACTIONS.map((emoji) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  onClick={() => void api.sendRoomReaction(canonicalId, emoji)}
+                  className="h-9 px-3 rounded-full bg-surface-2 border border-border text-base hover:bg-surface-4 active:scale-95 transition"
+                >
+                  {emoji}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setParticipantsOpen((o) => !o)}
+                className="ml-auto h-9 px-3 rounded-full bg-surface-2 border border-border text-caption font-medium flex items-center gap-1.5 shrink-0"
+              >
+                <Users className="w-3.5 h-3.5 text-primary" />
+                {activeState.participants.length}
+              </button>
+            </div>
+
+            {/* Участники онлайн (и готовность видео + кик/бан для владельца) */}
+            {(participantsOpen || activeState.room.mode === "video") && (
+              <div className="ui-card rounded-xl bg-surface-2 border border-border p-3 space-y-2">
+                <p className="text-caption font-semibold text-subtle">
+                  {tr("Участники в комнате")} ({activeState.participants.length})
+                </p>
+                {activeState.participants.length === 0 ? (
+                  <p className="text-caption text-subtle">{tr("Пока никого нет")}</p>
+                ) : (
+                  <div className="space-y-1.5 max-h-44 overflow-y-auto">
+                    {activeState.participants.map((p) => (
+                      <div key={p.id} className="flex items-center gap-2 py-1">
+                        <Identicon id={p.id} avatarUrl={p.avatar_url} className="w-7 h-7 rounded-full shrink-0" />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-small font-medium truncate">
+                            {p.username}
+                            {p.is_owner ? ` · ${tr("ведущий")}` : ""}
+                          </p>
+                          {activeState.room.mode === "video" && (
+                            <p className={cn("text-caption truncate", p.video_ready ? "text-emerald-400" : "text-amber-400")}>
+                              {p.video_ready
+                                ? (p.video_file_name ? tr("Готов ({name})", { name: p.video_file_name }) : tr("Файл готов"))
+                                : tr("Выбирает видео")}
+                            </p>
+                          )}
+                        </div>
+                        {activeState.room.can_control && !p.is_owner && p.id !== meId && (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => void kickUser(p.id, p.username, false)}
+                              className="px-2 h-7 rounded bg-surface-4 text-caption text-subtle hover:text-foreground"
+                            >
+                              {tr("Выгнать")}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void kickUser(p.id, p.username, true)}
+                              className="px-2 h-7 rounded bg-destructive/15 text-caption text-destructive flex items-center gap-1"
+                            >
+                              <UserX className="w-3 h-3" /> {tr("Бан")}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Эфемерный мини-чат комнаты */}
+            <div className="ui-card rounded-xl bg-surface-2 border border-border p-3 space-y-2">
+              <div className="flex items-center gap-1.5 text-caption font-semibold text-subtle">
+                <MessageSquare className="w-3.5 h-3.5" />
+                <span>{tr("Чат комнаты")}</span>
+              </div>
+              <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+                {activeState.messages.length === 0 ? (
+                  <p className="text-caption text-subtle py-2">{tr("Сообщений пока нет — напишите что-нибудь")}</p>
+                ) : (
+                  activeState.messages.map((m) => (
+                    <div key={m.id} className="flex items-start gap-2 text-small">
+                      <Identicon id={m.sender.id} avatarUrl={m.sender.avatar_url} className="w-6 h-6 rounded-full shrink-0 mt-0.5" />
+                      <div className="min-w-0 flex-1">
+                        <span className="font-semibold text-primary mr-1.5">{m.sender.username}</span>
+                        <span className="break-words">{m.text}</span>
+                      </div>
+                    </div>
+                  ))
+                )}
+                <div ref={chatEndRef} />
+              </div>
+              <div className="flex gap-2 pt-1">
+                <input
+                  value={chatText}
+                  onChange={(e) => setChatText(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") void sendChat(); }}
+                  placeholder={tr("Сообщение в комнату…")}
+                  maxLength={500}
+                  className="flex-1 h-10 px-3 rounded-md bg-surface-4 outline-none text-small min-w-0"
+                />
+                <button
+                  type="button"
+                  disabled={chatBusy || !chatText.trim()}
+                  onClick={() => void sendChat()}
+                  className="w-10 h-10 rounded-md bg-primary text-primary-foreground flex items-center justify-center disabled:opacity-50"
+                  aria-label={tr("Отправить")}
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Выбор плейлиста для режима музыки */}
+      {playlistPickOpen && activeState && (
+        <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => setPlaylistPickOpen(false)}>
+          <div className="absolute inset-0 bg-black/50" />
+          <div
+            className="ui-card relative w-full sm:max-w-md rounded-t-[16px] sm:rounded-[16px] bg-surface-2 p-4 pb-[calc(var(--sab)+20px)] space-y-2 max-h-[70vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <p className="text-h2">{tr("Выберите плейлист")}</p>
+            {playlists.length === 0 ? (
+              <p className="text-small text-subtle">{tr("У вас нет плейлистов")}</p>
+            ) : (
+              playlists.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void switchMode("music", p.id)}
+                  className="w-full min-h-12 px-3 rounded-md bg-surface-4 flex items-center justify-between text-left"
+                >
+                  <span className="text-body font-medium truncate">{p.is_default ? tr(p.name) : p.name}</span>
+                  <span className="text-caption text-subtle">{p.tracks_count}</span>
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Настройки комнаты */}
+      {settingsOpen && activeState && (
+        <RoomSettingsModal
+          open={settingsOpen}
+          state={activeState}
+          onClose={() => setSettingsOpen(false)}
+          onUpdated={(next) => {
+            applyStateFromControl(next);
+            onListChanged();
+          }}
+          onDeleted={() => {
+            setSettingsOpen(false);
+            leaveRoom();
+            onListChanged();
+            onBack();
+          }}
+        />
+      )}
+
+      {/* Поделиться комнатой */}
+      {shareOpen && rm && (
+        <ShareToChat
+          open
+          title={tr("Поделиться комнатой")}
+          onClose={() => setShareOpen(false)}
+          text={`${tr("Комната «{name}»", { name: rm.name })} ${roomLink(rm.id)}`}
+          onShareOutside={() => {
+            setShareOpen(false);
+            void shareRoomLink(rm.name, rm.id).then((r) => {
+              if (r === "copied") toast.success(tr("Ссылка скопирована"));
+            });
+          }}
+        />
+      )}
+    </div>
+  );
+};
+
+function vfUrl(u?: string) {
+  return u || "";
+}
+
+export default RoomView;
