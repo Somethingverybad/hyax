@@ -397,8 +397,10 @@ def access_for(request):
         acc, created = VpnAccess.objects.get_or_create(profile=profile)
         if created:
             log.info("vpn: доступ Premium выдан автоматически: %s", profile.username)
+            from .vpn_agent import sync_agents_soon
             from .vpn_xui import sync_soon
             sync_soon()
+            sync_agents_soon()
     return acc if acc.enabled and (acc.legacy_grant or premium) else None
 
 
@@ -470,4 +472,7 @@ class VpnReportView(APIView):
 
 
 def prune_reports():
-    VpnReport.objects.filter(at__lt=timezone.now() - timedelta(days=REPORT_KEEP_DAYS)).delete()
+    from .models import VpnNodeSample
+    cutoff = timezone.now() - timedelta(days=REPORT_KEEP_DAYS)
+    VpnReport.objects.filter(at__lt=cutoff).delete()
+    VpnNodeSample.objects.filter(at__lt=cutoff).delete()

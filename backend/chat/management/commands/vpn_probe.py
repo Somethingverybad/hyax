@@ -17,14 +17,16 @@ import logging
 import socket
 import ssl
 import time
+from datetime import timedelta
 from urllib.parse import urlparse
 
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
-from chat.models import VpnNode
+from chat.models import VpnNode, VpnNodeSample, VpnReport
 from chat.vpn import prune_reports
 from chat.bypen_login import prune as prune_logins
+from chat.vpn_agent import poll_node_stats, sync_node_users
 from chat.vpn_xui import configured as xui_configured, sync_pending
 
 log = logging.getLogger("chat.vpn.probe")
@@ -87,6 +89,7 @@ def probe(n: VpnNode):
 
 def run_once(out=None):
     now = timezone.now()
+    active_since = now - timedelta(minutes=10)
     for n in VpnNode.objects.filter(enabled=True):
         ok, rtt, err = probe(n)
         if ok != n.ok:
@@ -98,6 +101,38 @@ def run_once(out=None):
         if ips:
             fields["ips"] = ",".join(ips)
         VpnNode.objects.filter(pk=n.pk).update(**fields)
+
+        stats = {}
+        if n.agent_url:
+            try:
+                sync_node_users(n)
+            except Exception as e:  # noqa: BLE001
+                log.warning("vpn узел %s sync: %s", n.slug, e)
+            try:
+                stats = poll_node_stats(n)
+            except Exception as e:  # noqa: BLE001
+                log.warning("vpn узел %s stats: %s", n.slug, e)
+
+        report_users = set(
+            VpnReport.objects.filter(node=n, ok=True, at__gte=active_since)
+            .values_list("access__profile__username", flat=True)
+            .distinct()
+        )
+        agent_emails = {
+            e[4:] if e.startswith("wyx-") else e
+            for e in (stats.get("online_emails") or [])
+            if isinstance(e, str)
+        }
+        VpnNodeSample.objects.create(
+            node=n,
+            at=now,
+            ok=ok,
+            rtt_ms=rtt,
+            active_users=len(report_users | agent_emails),
+            rx_bytes=int(stats.get("rx_bytes") or 0),
+            tx_bytes=int(stats.get("tx_bytes") or 0),
+            disk_pct=stats.get("disk_pct") if isinstance(stats.get("disk_pct"), int) else None,
+        )
         if out:
             out.write(f"{'ok ' if ok else 'ERR'} {n.slug:<24} {n.kind:<8} {n.host}:{n.port}  {rtt if ok else err}")
 

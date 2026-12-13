@@ -1,0 +1,17 @@
+services:
+  bypen-node:
+    build: .
+    container_name: bypen-node
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "${XRAY_PORT:-8444}:${XRAY_PORT:-8444}/tcp"
+      - "${AGENT_PORT:-8445}:${AGENT_PORT:-8445}/tcp"
+    volumes:
+      - ./data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

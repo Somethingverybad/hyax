@@ -14,13 +14,13 @@ ALLOWED_HOSTS = [
     # Запасной домен с DNS у Selectel: 2026-11-02 лёг DNS Beget, где живёт e-tree.su.
     "hyax.ru",
     "cdn.hyax.ru",
-    "localhost", 
-    "127.0.0.1", 
-    "95.214.63.151",
-    "192.168.0.5",  # Ваш локальный IP-адрес
+    "localhost",
+    "127.0.0.1",
     "api",  # имя сервиса в docker-compose: по нему ходит бот (bots/media-bot)
     # Или для разработки: ALLOWED_HOSTS = ["*"]
 ]
+_extra_hosts = [h.strip() for h in os.getenv("EXTRA_ALLOWED_HOSTS", "").split(",") if h.strip()]
+ALLOWED_HOSTS.extend(_extra_hosts)
 
 # === Приложения ===
 INSTALLED_APPS = [
@@ -200,11 +200,8 @@ CORS_ALLOWED_ORIGINS = [
     "http://localhost:5143",  # Electron версия
     "http://localhost:5173",  # PWA версия (dev)
     "http://localhost:5174",  # PWA версия (preview)
-    "http://95.214.63.151:8080",
-    # Добавьте IP вашего компьютера для доступа из локальной сети:
-    # "http://192.168.0.5",  # Замените на ваш IP
-    # "http://192.168.0.5:80",
 ]
+CORS_ALLOWED_ORIGINS.extend([u.strip() for u in os.getenv("EXTRA_CORS_ORIGINS", "").split(",") if u.strip()])
 
 # ВРЕМЕННО для локальной разработки - разрешить все источники
 # ⚠️ ВНИМАНИЕ: Закомментируйте это в продакшене!
@@ -246,8 +243,9 @@ CSRF_TRUSTED_ORIGINS = [
     "http://localhost:5143",
     "http://localhost:5173",
     "http://localhost:5174",
-    "http://95.214.63.151:8080",
 ]
+CSRF_TRUSTED_ORIGINS.extend([f"https://{h}" for h in _extra_hosts])
+CSRF_TRUSTED_ORIGINS.extend([u.strip() for u in os.getenv("EXTRA_CSRF_ORIGINS", "").split(",") if u.strip()])
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (

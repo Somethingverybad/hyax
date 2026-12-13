@@ -20,6 +20,13 @@ from .polls import PollVoteView, PollVotersView
 from .live import LiveSpeechView, LiveTextView
 from .graffiti import GraffitiView
 from .vpn import VpnDirectShareView, VpnDirectView, VpnProfileView, VpnReportView
+from .vpn_admin import (
+    AdminVpnBundleView,
+    AdminVpnNodeActionView,
+    AdminVpnNodeDetailView,
+    AdminVpnNodesView,
+    AdminVpnOverviewView,
+)
 from .bypen_login import LoginStartView, LoginPollView
 from .premium import PremiumPlansView, PremiumLookupView, PremiumCheckoutView, PremiumOrderStatusView, LavaWebhookView
 from .collectibles import ArtworkUploadView, FontUploadView, MySeriesView, SeriesDetailView, IssueCardView, MyCollectionView, CollectionOfView, CardSeenView
@@ -60,6 +67,11 @@ urlpatterns = [
     path('admin/metrics/', AdminMetricsView.as_view(), name='admin-metrics'),
     path('admin/registrations/', AdminRegistrationsView.as_view(), name='admin-registrations'),
     path('admin/graph/', AdminGraphView.as_view(), name='admin-graph'),
+    path('admin/vpn/overview/', AdminVpnOverviewView.as_view(), name='admin-vpn-overview'),
+    path('admin/vpn/nodes/', AdminVpnNodesView.as_view(), name='admin-vpn-nodes'),
+    path('admin/vpn/nodes/<int:pk>/', AdminVpnNodeDetailView.as_view(), name='admin-vpn-node-detail'),
+    path('admin/vpn/nodes/<int:pk>/action/', AdminVpnNodeActionView.as_view(), name='admin-vpn-node-action'),
+    path('admin/vpn/bundle/', AdminVpnBundleView.as_view(), name='admin-vpn-bundle'),
     path('secret-chats/', SecretChatCreateView.as_view(), name='secret-create'),
     path('ideabox/', IdeaboxView.as_view(), name='ideabox'),
     path('ideas/', IdeasListView.as_view(), name='ideas'),

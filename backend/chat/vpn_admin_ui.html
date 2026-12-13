@@ -1,0 +1,764 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Бупень · Мониторинг и узлы</title>
+  <style>
+    :root {
+      --bg: #f6f6f4;
+      --surface: #ffffff;
+      --surface-2: #efefec;
+      --border: #ddddda;
+      --text: #161614;
+      --muted: #686862;
+      --accent: #2563eb;
+      --accent-fg: #ffffff;
+      --good: #15803d;
+      --warn: #d97706;
+      --crit: #dc2626;
+      color-scheme: light dark;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111110;
+        --surface: #1a1a18;
+        --surface-2: #242421;
+        --border: #2e2e2a;
+        --text: #f3f3ef;
+        --muted: #9b9b93;
+        --accent: #3b82f6;
+        --accent-fg: #ffffff;
+        --good: #22c55e;
+        --warn: #f59e0b;
+        --crit: #ef4444;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 14px;
+      line-height: 1.45;
+    }
+    code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .wrap { max-width: 1180px; margin: 0 auto; padding: 16px; }
+    .topbar {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+      padding-bottom: 14px; border-bottom: 1px solid var(--border); margin-bottom: 14px;
+    }
+    .topbar h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; margin-right: 8px; }
+    .spacer { flex: 1; }
+    .seg { display: inline-flex; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 2px; }
+    .seg button {
+      border: 0; background: transparent; color: var(--text); padding: 6px 12px;
+      border-radius: 6px; cursor: pointer; font-size: 13px;
+    }
+    .seg button.active { background: var(--accent); color: var(--accent-fg); font-weight: 600; }
+    .btn {
+      height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--surface); color: var(--text); cursor: pointer; font-size: 13px;
+      font-weight: 500; display: inline-flex; align-items: center; gap: 6px; text-decoration: none;
+    }
+    .btn:hover { background: var(--surface-2); }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+    .btn.primary:hover { opacity: 0.92; }
+    .btn.danger { color: var(--crit); }
+    .btn.sm { height: 28px; padding: 0 9px; font-size: 12px; border-radius: 6px; }
+    .btn:disabled { opacity: 0.45; cursor: default; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .grid4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+    .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+    @media (max-width: 900px) { .grid4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .grid2 { grid-template-columns: 1fr; } }
+    @media (max-width: 520px) { .grid4 { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px;
+      margin-bottom: 14px;
+    }
+    .grid4 .card, .grid2 .card { margin-bottom: 0; }
+    .card-hd { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+    .card-hd h2 { margin: 0; font-size: 15px; font-weight: 600; }
+    .kpi-label { font-size: 12px; color: var(--muted); display: flex; align-items: center; justify-content: space-between; }
+    .kpi-val { font-size: 28px; font-weight: 700; margin: 6px 0 4px; font-variant-numeric: tabular-nums; line-height: 1.1; }
+    .dot { width: 8px; height: 8px; border-radius: 999px; display: inline-block; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px;
+      font-size: 12px; font-weight: 600;
+    }
+    .filter-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+    .filter-pills button {
+      height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--border);
+      background: var(--surface-2); color: var(--text); font-size: 12px; cursor: pointer;
+    }
+    .filter-pills button.active { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+    .row {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+      padding: 8px 0; border-top: 1px solid var(--border);
+    }
+    .row:first-child { border-top: 0; padding-top: 2px; }
+    .ava {
+      width: 28px; height: 28px; border-radius: 8px; display: inline-flex; align-items: center;
+      justify-content: center; font-weight: 700; font-size: 12px; color: #fff; flex-shrink: 0; object-fit: cover;
+    }
+    .badge { padding: 2px 8px; border-radius: 6px; background: var(--surface-2); font-size: 12px; font-weight: 500; }
+    .node-card {
+      border: 1px solid var(--border); background: var(--bg); border-radius: 8px; padding: 12px; margin-top: 10px;
+    }
+    .node-card:first-child { margin-top: 0; }
+    .node-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .node-metrics {
+      display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px;
+      margin-top: 8px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums;
+    }
+    @media (max-width: 850px) { .node-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    @media (max-width: 500px) { .node-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .node-metrics strong { color: var(--text); }
+    .agent-bar { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .err-line { margin-top: 6px; font-size: 12px; color: var(--crit); word-break: break-word; }
+    .flash {
+      background: var(--surface); border: 1px solid var(--accent); border-radius: 8px; padding: 9px 12px;
+      margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px;
+    }
+    .scroll-list { max-height: 280px; overflow-y: auto; }
+    .modal-bg {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.55); display: none;
+      align-items: center; justify-content: center; padding: 16px; z-index: 50;
+    }
+    .modal-bg.open { display: flex; }
+    .modal {
+      width: 100%; max-width: 480px; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; padding: 16px; box-shadow: 0 18px 50px rgba(0,0,0,0.35);
+    }
+    .modal h3 { margin: 0 0 8px; font-size: 16px; }
+    .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+    .field label { font-size: 12px; color: var(--muted); }
+    input[type="text"], input[type="password"], input[type="number"] {
+      height: 36px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--text); font-size: 13px; width: 100%;
+    }
+    .form-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .edit-grid {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+      margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border);
+    }
+    @media (max-width: 700px) { .edit-grid { grid-template-columns: 1fr 1fr; } }
+    .cmd-box {
+      background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px;
+      font-size: 12px; word-break: break-all; margin: 10px 0; display: flex; gap: 8px; align-items: flex-start;
+    }
+    .login-box { max-width: 360px; margin: 70px auto; }
+    svg.chart { width: 100%; height: 200px; display: block; }
+  </style>
+</head>
+<body>
+  <div id="login-view" class="wrap" style="display:none;">
+    <div class="card login-box">
+      <h2 style="margin:0 0 6px;">Бупень · Вход для админа</h2>
+      <p class="muted" style="margin:0 0 14px;">Войдите под админ-аккаунтом WYX или через <a href="/admin/login/?next=/admin/bypen/" style="color:var(--accent);">Django Admin</a>.</p>
+      <form id="login-form">
+        <div class="field"><label>Логин</label><input type="text" id="login-user" required autocomplete="username" /></div>
+        <div class="field"><label>Пароль</label><input type="password" id="login-pass" required autocomplete="current-password" /></div>
+        <div id="login-err" class="err-line" style="margin-bottom:8px;"></div>
+        <button type="submit" class="btn primary" style="width:100%;justify-content:center;">Войти</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="app-view" class="wrap" style="display:none;">
+    <header class="topbar">
+      <h1>Бупень · Мониторинг</h1>
+      <div class="seg" role="tablist">
+        <button type="button" data-range="24h" class="active">24 часа</button>
+        <button type="button" data-range="7d">7 дней</button>
+      </div>
+      <button type="button" class="btn primary" id="btn-open-add">+ Добавить узел</button>
+      <button type="button" class="btn" id="btn-open-bundle">Docker-бандл</button>
+      <button type="button" class="btn" id="btn-refresh">Обновить</button>
+      <a class="btn" href="/admin/chat/vpnnode/">Django Admin</a>
+      <span class="spacer"></span>
+      <span class="muted mono" id="updated-at"></span>
+      <button type="button" class="btn sm" id="btn-logout">Выйти</button>
+    </header>
+
+    <div id="flash" class="flash" style="display:none;">
+      <span id="flash-text"></span>
+      <button type="button" class="btn sm" id="flash-close">×</button>
+    </div>
+
+    <div class="grid4" id="kpi-grid"></div>
+
+    <section class="card">
+      <div class="card-hd">
+        <div>
+          <h2>Кто на какой стране сидит сейчас</h2>
+          <div class="muted">По отчётам клиентов за 10 минут и свежему онлайну Docker-агентов</div>
+        </div>
+        <div class="filter-pills" id="country-filters"></div>
+      </div>
+      <div id="online-list"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-hd">
+        <div>
+          <h2>Узлы: статус, загрузка и управление</h2>
+          <div class="muted">Пробник из Москвы раз в минуту; узлы с Docker-агентом сами синхронизируют UUID и отдают диск/трафик</div>
+        </div>
+      </div>
+      <div id="nodes-list"></div>
+    </section>
+
+    <div class="grid2">
+      <section class="card">
+        <div class="card-hd"><div><h2>Загрузка узлов</h2><div class="muted">Онлайн сейчас (зелёный) и за 24 часа (синий)</div></div></div>
+        <div id="chart-load"></div>
+      </section>
+      <section class="card">
+        <div class="card-hd"><div><h2>Активность и сбои по времени</h2><div class="muted" id="chart-tl-sub">Шаг 1 час</div></div></div>
+        <div id="chart-timeline"></div>
+      </section>
+    </div>
+
+    <div class="grid2">
+      <section class="card">
+        <div class="card-hd"><div><h2>Последние сбои клиентов</h2><div class="muted">Последние 25 ошибок из VpnReport</div></div></div>
+        <div class="scroll-list" id="errors-list"></div>
+      </section>
+      <section class="card">
+        <div class="card-hd"><div><h2>Топ пользователей (7 дней)</h2><div class="muted">По количеству отчётов активности</div></div></div>
+        <div class="scroll-list" id="top-users-list"></div>
+      </section>
+    </div>
+  </div>
+
+  <!-- Модалка: Добавить узел -->
+  <div id="modal-add" class="modal-bg">
+    <div class="modal">
+      <h3>Добавить узел Бупеня</h3>
+      <p class="muted" style="margin:0 0 12px;">Для сервера с Docker-бандлом достаточно ввести IP и название — ключи и список пользователей подтянутся автоматически.</p>
+      <form id="add-form">
+        <div class="field"><label>IP или домен сервера</label><input type="text" id="add-host" placeholder="1.2.3.4" required /></div>
+        <div class="field"><label>Название (страна / канал)</label><input type="text" id="add-name" placeholder="Германия · Reality" required /></div>
+        <div class="form-2">
+          <div class="field"><label>Вес</label><input type="number" id="add-weight" value="14" /></div>
+          <div class="field" id="add-agent-port-wrap"><label>Порт агента</label><input type="number" id="add-agent-port" value="8445" /></div>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);margin-bottom:10px;cursor:pointer;">
+          <input type="checkbox" id="add-manual" /> Ручной режим (без Docker-агента)
+        </label>
+        <div id="add-manual-fields" style="display:none;">
+          <div class="form-2">
+            <div class="field"><label>Порт Xray</label><input type="number" id="add-port" value="443" /></div>
+            <div class="field"><label>SNI</label><input type="text" id="add-sni" value="dl.google.com" /></div>
+          </div>
+          <div class="field"><label>Public key (pbk)</label><input type="text" id="add-pbk" /></div>
+          <div class="field"><label>Short ID (sid)</label><input type="text" id="add-sid" /></div>
+        </div>
+        <div id="add-err" class="err-line" style="margin-bottom:8px;"></div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <button type="button" class="btn" data-close="modal-add">Отмена</button>
+          <button type="submit" class="btn primary" id="add-submit">Подключить</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Модалка: Docker-бандл -->
+  <div id="modal-bundle" class="modal-bg">
+    <div class="modal">
+      <h3>Генератор Docker-бандла узла</h3>
+      <p class="muted" style="margin:0 0 10px;">Архив включает <code>Dockerfile</code>, <code>agent.py</code>, <code>docker-compose.yml</code>, <code>deploy.sh</code> и <code>.env</code> с токеном из настроек сервера.</p>
+      <div id="bundle-token-warn" class="err-line" style="display:none;margin-bottom:8px;">
+        В <code>.env</code> сервера не задан <code>VPN_NODE_AGENT_TOKEN</code> — добавьте его и перезапустите <code>api</code>.
+      </div>
+      <div class="form-2">
+        <div class="field"><label>Порт Xray</label><input type="number" id="b-xray-port" value="8444" /></div>
+        <div class="field"><label>Порт агента</label><input type="number" id="b-agent-port" value="8445" /></div>
+        <div class="field"><label>SNI Reality</label><input type="text" id="b-sni" value="dl.google.com" /></div>
+        <div class="field"><label>IP diwatch для UFW (необяз.)</label><input type="text" id="b-diwatch-ip" placeholder="пусто = по Bearer" /></div>
+      </div>
+      <div class="cmd-box">
+        <span class="mono" id="deploy-cmd">mkdir -p /opt/bypen-node && tar -xzf bypen-node-bundle.tar.gz -C /opt/bypen-node && cd /opt/bypen-node && ./deploy.sh</span>
+        <button type="button" class="btn sm" id="btn-copy-cmd">Копировать</button>
+      </div>
+      <div id="bundle-err" class="err-line" style="margin-bottom:8px;"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" class="btn" data-close="modal-bundle">Закрыть</button>
+        <button type="button" class="btn primary" id="btn-dl-bundle">Скачать .tar.gz</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  (() => {
+    const JWT_KEY = "bypen_admin_jwt";
+    const state = { range: "24h", data: null, filterNode: "all", editingId: null };
+
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const fmt = (n) => (n == null ? "—" : new Intl.NumberFormat("ru-RU").format(n));
+    const bytes = (n) => {
+      if (n == null) return "—";
+      const u = ["Б", "КБ", "МБ", "ГБ", "ТБ"];
+      let i = 0, v = Number(n);
+      while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+      return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${u[i]}`;
+    };
+    const relTime = (iso) => {
+      if (!iso) return "—";
+      const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+      if (s < 60) return `${s} с назад`;
+      if (s < 3600) return `${Math.floor(s / 60)} мин назад`;
+      if (s < 86400) return `${Math.floor(s / 3600)} ч назад`;
+      return new Date(iso).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    };
+    const colorOf = (s) => {
+      let h = 5381;
+      for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+      const pal = ["#bc1c15", "#299248", "#d97b19", "#244cb6", "#6d28d9", "#0f766e"];
+      return pal[h % pal.length];
+    };
+    const csrfToken = () => {
+      const m = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+      return m ? decodeURIComponent(m[1]) : "";
+    };
+    const flash = (msg) => {
+      if (!msg) { $("flash").style.display = "none"; return; }
+      $("flash-text").textContent = msg;
+      $("flash").style.display = "flex";
+    };
+
+    async function apiFetch(url, opts = {}) {
+      const headers = Object.assign({}, opts.headers || {});
+      const tok = localStorage.getItem(JWT_KEY);
+      if (tok) headers["Authorization"] = `Bearer ${tok}`;
+      const method = (opts.method || "GET").toUpperCase();
+      if (method !== "GET" && method !== "HEAD") {
+        headers["X-CSRFToken"] = csrfToken();
+        if (!headers["Content-Type"] && opts.body) headers["Content-Type"] = "application/json";
+      }
+      const res = await fetch(url, { ...opts, headers, credentials: "same-origin" });
+      if (res.status === 401 || res.status === 403) {
+        const body = await res.json().catch(() => ({}));
+        const err = new Error(body.error || body.detail || `HTTP ${res.status}`);
+        err.auth = res.status;
+        throw err;
+      }
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error || body.detail || `HTTP ${res.status}`);
+      }
+      return res;
+    }
+
+    function showLogin(msg = "") {
+      $("app-view").style.display = "none";
+      $("login-view").style.display = "block";
+      $("login-err").textContent = msg;
+    }
+
+    function showApp() {
+      $("login-view").style.display = "none";
+      $("app-view").style.display = "block";
+    }
+
+    async function load() {
+      try {
+        const res = await apiFetch(`/api/admin/vpn/overview/?range=${encodeURIComponent(state.range)}`);
+        state.data = await res.json();
+        showApp();
+        render();
+        $("updated-at").textContent = new Date().toLocaleTimeString("ru-RU");
+      } catch (e) {
+        if (e.auth) {
+          showLogin(e.auth === 403 ? "У текущего аккаунта нет прав администратора." : "");
+        } else {
+          flash(e.message || "Ошибка загрузки");
+        }
+      }
+    }
+
+    function render() {
+      const d = state.data;
+      if (!d) return;
+      const s = d.summary;
+
+      $("b-agent-port").value = $("b-agent-port").value || s.default_agent_port || 8445;
+      $("bundle-token-warn").style.display = s.agent_token_configured ? "none" : "block";
+
+      $("kpi-grid").innerHTML = `
+        <div class="card">
+          <div class="kpi-label"><span>Сейчас на VPN</span><span style="color:var(--good);font-weight:600;">● live</span></div>
+          <div class="kpi-val">${fmt(s.online_now)}</div>
+          <div class="muted">доступов ${fmt(s.access_total)} · за 10 мин</div>
+        </div>
+        <div class="card">
+          <div class="kpi-label"><span>Узлы (живые / вкл)</span></div>
+          <div class="kpi-val">${s.nodes_alive} / ${s.nodes_enabled}</div>
+          <div class="muted">${s.nodes_dead > 0 ? `<span style="color:var(--crit)">отвалилось: ${s.nodes_dead}</span>` : `всего в БД: ${s.nodes_total}`}</div>
+        </div>
+        <div class="card">
+          <div class="kpi-label"><span>Активные за 24 ч</span></div>
+          <div class="kpi-val">${fmt(s.active_24h)}</div>
+          <div class="muted">за 7 дней: ${fmt(s.active_7d)}</div>
+        </div>
+        <div class="card">
+          <div class="kpi-label"><span>Успешность (24 ч)</span></div>
+          <div class="kpi-val">${s.success_rate_24h != null ? s.success_rate_24h + "%" : "—"}</div>
+          <div class="muted">отчётов ${fmt(s.reports_24h)} · ↓${bytes(s.total_rx_bytes)} ↑${bytes(s.total_tx_bytes)}</div>
+        </div>
+      `;
+
+      // Фильтры стран
+      const activeNodes = d.nodes.filter((n) => n.online_users > 0 || n.id === state.filterNode);
+      $("country-filters").innerHTML = [
+        `<button type="button" data-filter="all" class="${state.filterNode === "all" ? "active" : ""}">Все (${d.online.length})</button>`,
+        ...activeNodes.map((n) => `<button type="button" data-filter="${n.id}" class="${state.filterNode === n.id ? "active" : ""}">${esc(n.name)} (${n.online_users})</button>`),
+      ].join("");
+
+      const online = state.filterNode === "all" ? d.online : d.online.filter((u) => u.node_id === state.filterNode);
+      $("online-list").innerHTML = online.length === 0
+        ? `<div class="muted">Сейчас активных сессий не зафиксировано.</div>`
+        : online.map((u) => `
+          <div class="row">
+            ${u.avatar_url
+              ? `<img class="ava" src="${esc(u.avatar_url)}" alt="" />`
+              : `<span class="ava" style="background:${colorOf(u.profile_id)}">${esc((u.username || "?")[0].toUpperCase())}</span>`}
+            <strong style="min-width:110px;">@${esc(u.username)}</strong>
+            <span class="badge">${esc(u.node_name)}</span>
+            <span class="muted mono">${u.rtt_ms != null ? u.rtt_ms + " мс" : "—"}</span>
+            ${u.net ? `<span class="muted">${esc(u.net)}</span>` : ""}
+            ${u.app ? `<span class="muted">${esc(u.app)}</span>` : ""}
+            ${(u.rx_bytes != null || u.tx_bytes != null) ? `<span class="muted mono">↓${bytes(u.rx_bytes)} ↑${bytes(u.tx_bytes)}</span>` : ""}
+            <span class="spacer"></span>
+            <span class="muted mono">${relTime(u.at)}</span>
+          </div>
+        `).join("");
+
+      // Узлы
+      $("nodes-list").innerHTML = d.nodes.map((n) => {
+        const stColor = !n.enabled ? "var(--muted)" : n.ok ? "var(--good)" : "var(--crit)";
+        const stLabel = !n.enabled ? "Выкл" : n.ok ? "Жив" : "Отвалился";
+        const a = n.agent_stats;
+        const diskWarn = a && a.disk_pct != null && a.disk_pct >= 85;
+        const isEditing = state.editingId === n.id;
+        return `
+          <div class="node-card" data-node="${n.id}">
+            <div class="node-head">
+              <span class="pill" style="color:${stColor};border:1px solid ${stColor};"><span class="dot" style="background:${stColor};"></span>${stLabel}</span>
+              <strong>${esc(n.name)}</strong>
+              <span class="muted mono">${esc(n.host)}:${n.port}</span>
+              <span class="muted">· ${esc(n.kind)} · вес ${n.weight}</span>
+              ${n.has_agent ? `<span class="badge">Docker-агент</span>` : ""}
+              <span class="spacer"></span>
+              <button type="button" class="btn sm" data-act="toggle" data-id="${n.id}">${n.enabled ? "Выкл" : "Вкл"}</button>
+              <button type="button" class="btn sm" data-act="probe" data-id="${n.id}">Проверить</button>
+              ${n.has_agent ? `<button type="button" class="btn sm" data-act="sync" data-id="${n.id}">Синхр.</button>` : ""}
+              <button type="button" class="btn sm" data-act="edit" data-id="${n.id}">Изм.</button>
+              <button type="button" class="btn sm danger" data-act="delete" data-id="${n.id}">Удалить</button>
+            </div>
+            <div class="node-metrics">
+              <div>Онлайн: <strong>${n.online_users}</strong> (24ч: ${n.users_24h})</div>
+              <div>Пробник: <strong>${n.rtt_ms != null ? n.rtt_ms + " мс" : "—"}</strong></div>
+              <div>Клиенты ср.: <strong>${n.client_avg_rtt_ms != null ? n.client_avg_rtt_ms + " мс" : "—"}</strong></div>
+              <div>Успех 24ч: <strong>${n.success_rate_24h != null ? n.success_rate_24h + "%" : "—"}</strong></div>
+              <div>Аптайм 24ч: <strong>${n.uptime_24h != null ? n.uptime_24h + "%" : "—"}</strong></div>
+              <div>Отчётов 24ч: <strong>${fmt(n.reports_24h)}</strong></div>
+            </div>
+            ${a ? `
+              <div class="agent-bar">
+                <span style="${diskWarn ? "color:var(--crit);font-weight:700;" : ""}">Диск: ${a.disk_pct != null ? a.disk_pct + "%" : "—"} (${a.disk_free_gb ?? "—"} ГБ своб.)</span>
+                <span>RAM: ${a.mem_pct != null ? a.mem_pct + "%" : "—"}</span>
+                <span>Load: ${a.load1 ?? "—"}</span>
+                <span>Трафик: ↓${bytes(a.rx_bytes)} ↑${bytes(a.tx_bytes)}</span>
+                <span>UUID: ${a.users_count ?? "—"} · синк: ${relTime(n.last_sync_at)}</span>
+              </div>
+            ` : ""}
+            ${(n.last_error || n.last_sync_error) ? `<div class="err-line">⚠ ${esc(n.last_error || n.last_sync_error)}</div>` : ""}
+            ${isEditing ? `
+              <form class="edit-grid" data-edit-form="${n.id}">
+                <input type="text" name="name" value="${esc(n.name)}" placeholder="Название" />
+                <input type="text" name="host" value="${esc(n.host)}" placeholder="IP / хост" />
+                <input type="number" name="port" value="${n.port}" placeholder="Порт" />
+                <input type="text" name="sni" value="${esc(n.sni)}" placeholder="SNI" />
+                <input type="number" name="weight" value="${n.weight}" placeholder="Вес" />
+                <input type="text" name="agent_url" value="${esc(n.agent_url)}" placeholder="Agent URL" />
+                <div style="grid-column:1/-1;display:flex;gap:8px;">
+                  <button type="submit" class="btn sm primary">Сохранить</button>
+                  <button type="button" class="btn sm" data-act="cancel-edit">Отмена</button>
+                </div>
+              </form>
+            ` : ""}
+          </div>
+        `;
+      }).join("");
+
+      renderLoadChart(d.nodes);
+      renderTimelineChart(d.timeline);
+
+      $("errors-list").innerHTML = d.recent_errors.length === 0
+        ? `<div class="muted">Ошибок не зафиксировано.</div>`
+        : d.recent_errors.map((e) => `
+          <div class="row" style="display:block;">
+            <div style="display:flex;gap:8px;align-items:center;">
+              <strong>@${esc(e.username)}</strong>
+              <span class="muted">${esc(e.node_name)}</span>
+              ${e.net ? `<span class="muted">${esc(e.net)}</span>` : ""}
+              <span class="spacer"></span>
+              <span class="muted mono">${relTime(e.at)}</span>
+            </div>
+            <div class="err-line">${esc(e.error || "connection error")}</div>
+          </div>
+        `).join("");
+
+      $("top-users-list").innerHTML = d.top_users.length === 0
+        ? `<div class="muted">Данных за 7 дней пока нет.</div>`
+        : d.top_users.map((u) => `
+          <div class="row">
+            <strong>@${esc(u.username)}</strong>
+            <span class="muted">${esc(u.last_node_name)}</span>
+            <span class="spacer"></span>
+            <span class="muted mono">${u.ok_cnt}/${u.reports} · ${relTime(u.last_seen_at)}</span>
+          </div>
+        `).join("");
+    }
+
+    function renderLoadChart(nodes) {
+      if (!nodes.length) { $("chart-load").innerHTML = `<div class="muted">Нет узлов</div>`; return; }
+      const W = 520, H = 200, padL = 32, padB = 34, padT = 12, padR = 10;
+      const maxV = Math.max(1, ...nodes.map((n) => Math.max(n.online_users, n.users_24h)));
+      const cw = W - padL - padR, ch = H - padT - padB;
+      const bw = cw / nodes.length;
+      const bars = nodes.map((n, i) => {
+        const x0 = padL + i * bw + bw * 0.16;
+        const w = Math.max(6, bw * 0.3);
+        const h1 = (n.online_users / maxV) * ch;
+        const h2 = (n.users_24h / maxV) * ch;
+        const lbl = esc(n.name.length > 10 ? n.name.slice(0, 9) + "…" : n.name);
+        return `
+          <rect x="${x0.toFixed(1)}" y="${(padT + ch - h1).toFixed(1)}" width="${w.toFixed(1)}" height="${h1.toFixed(1)}" fill="var(--good)" rx="2"><title>${esc(n.name)}: сейчас ${n.online_users}</title></rect>
+          <rect x="${(x0 + w + 2).toFixed(1)}" y="${(padT + ch - h2).toFixed(1)}" width="${w.toFixed(1)}" height="${h2.toFixed(1)}" fill="var(--accent)" rx="2"><title>${esc(n.name)}: за 24ч ${n.users_24h}</title></rect>
+          <text x="${(x0 + w).toFixed(1)}" y="${H - 12}" text-anchor="middle" fill="var(--muted)" font-size="10">${lbl}</text>
+        `;
+      }).join("");
+      $("chart-load").innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}">
+        <line x1="${padL}" y1="${padT + ch}" x2="${W - padR}" y2="${padT + ch}" stroke="var(--border)" />
+        <text x="${padL - 6}" y="${padT + 8}" text-anchor="end" fill="var(--muted)" font-size="10">${maxV}</text>
+        <text x="${padL - 6}" y="${padT + ch}" text-anchor="end" fill="var(--muted)" font-size="10">0</text>
+        ${bars}
+      </svg>`;
+    }
+
+    function renderTimelineChart(tl) {
+      $("chart-tl-sub").textContent = state.range === "7d" ? "Шаг 6 часов" : "Шаг 1 час";
+      if (!tl || tl.length < 2) { $("chart-timeline").innerHTML = `<div class="muted">Недостаточно данных</div>`; return; }
+      const W = 520, H = 200, padL = 32, padB = 28, padT = 12, padR = 10;
+      const cw = W - padL - padR, ch = H - padT - padB;
+      const maxU = Math.max(1, ...tl.map((p) => p.active_users));
+      const maxE = Math.max(1, ...tl.map((p) => p.err));
+      const pts = tl.map((p, i) => {
+        const x = padL + (i / (tl.length - 1)) * cw;
+        const y = padT + ch - (p.active_users / maxU) * ch;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(" ");
+      const errBars = tl.map((p, i) => {
+        if (!p.err) return "";
+        const x = padL + (i / (tl.length - 1)) * cw - 2;
+        const h = (p.err / maxE) * (ch * 0.65);
+        return `<rect x="${x.toFixed(1)}" y="${(padT + ch - h).toFixed(1)}" width="4" height="${h.toFixed(1)}" fill="var(--crit)" opacity="0.6" />`;
+      }).join("");
+      const firstLbl = new Date(tl[0].t).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+      const lastLbl = new Date(tl[tl.length - 1].t).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+      $("chart-timeline").innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}">
+        <line x1="${padL}" y1="${padT + ch}" x2="${W - padR}" y2="${padT + ch}" stroke="var(--border)" />
+        <text x="${padL - 6}" y="${padT + 8}" text-anchor="end" fill="var(--muted)" font-size="10">${maxU}</text>
+        <text x="${padL - 6}" y="${padT + ch}" text-anchor="end" fill="var(--muted)" font-size="10">0</text>
+        ${errBars}
+        <polyline fill="none" stroke="var(--accent)" stroke-width="2" points="${pts}" />
+        <text x="${padL}" y="${H - 8}" fill="var(--muted)" font-size="10">${firstLbl}</text>
+        <text x="${W - padR}" y="${H - 8}" text-anchor="end" fill="var(--muted)" font-size="10">${lastLbl}</text>
+      </svg>`;
+    }
+
+    // События
+    document.querySelectorAll("[data-range]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.range = btn.dataset.range;
+        document.querySelectorAll("[data-range]").forEach((b) => b.classList.toggle("active", b === btn));
+        load();
+      });
+    });
+
+    $("btn-refresh").addEventListener("click", load);
+    $("flash-close").addEventListener("click", () => flash(""));
+    $("btn-open-add").addEventListener("click", () => { $("add-err").textContent = ""; $("modal-add").classList.add("open"); });
+    $("btn-open-bundle").addEventListener("click", () => { $("bundle-err").textContent = ""; $("modal-bundle").classList.add("open"); });
+    document.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => $(b.dataset.close).classList.remove("open")));
+    document.querySelectorAll(".modal-bg").forEach((bg) => bg.addEventListener("click", (e) => { if (e.target === bg) bg.classList.remove("open"); }));
+
+    $("add-manual").addEventListener("change", (e) => {
+      const m = e.target.checked;
+      $("add-manual-fields").style.display = m ? "block" : "none";
+      $("add-agent-port-wrap").style.display = m ? "none" : "flex";
+    });
+
+    $("login-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      $("login-err").textContent = "";
+      try {
+        const res = await fetch("/api/token/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username: $("login-user").value.trim(), password: $("login-pass").value }),
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok || !body.access) throw new Error(body.detail || "Неверный логин или пароль");
+        localStorage.setItem(JWT_KEY, body.access);
+        await load();
+      } catch (err) {
+        $("login-err").textContent = err.message;
+      }
+    });
+
+    $("btn-logout").addEventListener("click", () => {
+      localStorage.removeItem(JWT_KEY);
+      window.location.href = "/admin/logout/?next=/admin/bypen/";
+    });
+
+    $("country-filters").addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-filter]");
+      if (!btn) return;
+      state.filterNode = btn.dataset.filter === "all" ? "all" : Number(btn.dataset.filter);
+      render();
+    });
+
+    $("nodes-list").addEventListener("click", async (e) => {
+      const btn = e.target.closest("button[data-act]");
+      if (!btn) return;
+      const act = btn.dataset.act;
+      const id = Number(btn.dataset.id);
+      const node = state.data?.nodes.find((x) => x.id === id);
+      if (act === "edit") { state.editingId = id; render(); return; }
+      if (act === "cancel-edit") { state.editingId = null; render(); return; }
+      if (!node) return;
+      btn.disabled = true;
+      try {
+        if (act === "toggle") {
+          await apiFetch(`/api/admin/vpn/nodes/${id}/`, { method: "PATCH", body: JSON.stringify({ enabled: !node.enabled }) });
+        } else if (act === "probe" || act === "sync") {
+          const res = await (await apiFetch(`/api/admin/vpn/nodes/${id}/action/`, { method: "POST", body: JSON.stringify({ action: act }) })).json();
+          if (act === "probe") flash(`${node.name}: ${res.node.ok ? `жив (${res.node.rtt_ms} мс)` : res.node.last_error}`);
+          else flash(`${node.name}: синхронизация ${res.sync?.status ?? "ok"} (${res.sync?.count ?? 0} UUID)`);
+        } else if (act === "delete") {
+          if (!confirm(`Удалить узел «${node.name}» (${node.host})?`)) { btn.disabled = false; return; }
+          await apiFetch(`/api/admin/vpn/nodes/${id}/`, { method: "DELETE" });
+          flash(`Узел «${node.name}» удалён`);
+        }
+        await load();
+      } catch (err) {
+        flash(err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    $("nodes-list").addEventListener("submit", async (e) => {
+      const form = e.target.closest("form[data-edit-form]");
+      if (!form) return;
+      e.preventDefault();
+      const id = Number(form.dataset.editForm);
+      const fd = new FormData(form);
+      try {
+        await apiFetch(`/api/admin/vpn/nodes/${id}/`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            name: String(fd.get("name") || "").trim(),
+            host: String(fd.get("host") || "").trim(),
+            port: Number(fd.get("port")),
+            sni: String(fd.get("sni") || "").trim(),
+            weight: Number(fd.get("weight")),
+            agent_url: String(fd.get("agent_url") || "").trim(),
+          }),
+        });
+        state.editingId = null;
+        await load();
+      } catch (err) {
+        flash(err.message);
+      }
+    });
+
+    $("add-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      $("add-err").textContent = "";
+      $("add-submit").disabled = true;
+      try {
+        const manual = $("add-manual").checked;
+        const payload = {
+          host: $("add-host").value.trim(),
+          name: $("add-name").value.trim(),
+          weight: Number($("add-weight").value) || 14,
+        };
+        if (manual) {
+          payload.manual = true;
+          payload.kind = "reality";
+          payload.port = Number($("add-port").value) || 443;
+          payload.sni = $("add-sni").value.trim() || "dl.google.com";
+          payload.public_key = $("add-pbk").value.trim();
+          payload.short_id = $("add-sid").value.trim();
+        } else {
+          payload.agent_port = Number($("add-agent-port").value) || 8445;
+        }
+        const res = await (await apiFetch("/api/admin/vpn/nodes/", { method: "POST", body: JSON.stringify(payload) })).json();
+        $("modal-add").classList.remove("open");
+        $("add-host").value = "";
+        $("add-name").value = "";
+        flash(`Узел «${res.node.name}» подключён${res.sync?.count != null ? ` (синхронизировано ${res.sync.count} UUID)` : ""}`);
+        await load();
+      } catch (err) {
+        $("add-err").textContent = err.message;
+      } finally {
+        $("add-submit").disabled = false;
+      }
+    });
+
+    $("btn-copy-cmd").addEventListener("click", () => {
+      navigator.clipboard?.writeText($("deploy-cmd").textContent);
+      $("btn-copy-cmd").textContent = "Скопировано";
+      setTimeout(() => { $("btn-copy-cmd").textContent = "Копировать"; }, 1500);
+    });
+
+    $("btn-dl-bundle").addEventListener("click", async () => {
+      $("bundle-err").textContent = "";
+      $("btn-dl-bundle").disabled = true;
+      try {
+        const q = new URLSearchParams({
+          xray_port: $("b-xray-port").value || "8444",
+          agent_port: $("b-agent-port").value || "8445",
+          sni: $("b-sni").value.trim() || "dl.google.com",
+          diwatch_ip: $("b-diwatch-ip").value.trim(),
+        });
+        const res = await apiFetch(`/api/admin/vpn/bundle/?${q.toString()}`);
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "bypen-node-bundle.tar.gz";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      } catch (err) {
+        $("bundle-err").textContent = err.message;
+      } finally {
+        $("btn-dl-bundle").disabled = false;
+      }
+    });
+
+    load();
+    setInterval(() => { if (document.visibilityState === "visible" && $("app-view").style.display === "block") load(); }, 30000);
+  })();
+  </script>
+</body>
+</html>

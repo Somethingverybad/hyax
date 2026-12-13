@@ -1734,6 +1734,14 @@ class VpnNode(models.Model):
     # Адреса host по DNS из Москвы (пробник, через запятую): клиент ходит по IP,
     # чтобы внутри туннеля не зависеть от своего DNS
     ips = models.CharField(max_length=300, blank=True, default="")
+    # Агент Docker-узла (backend/chat/vpn_agent.py): URL вида https://ip:8445,
+    # индивидуальный токен (пустой → берётся VPN_NODE_AGENT_TOKEN из .env),
+    # последняя телеметрия /stats и статус синхронизации UUID.
+    agent_url = models.CharField(max_length=250, blank=True, default="")
+    agent_token = models.CharField(max_length=128, blank=True, default="")
+    agent_stats = models.JSONField(default=dict, blank=True)
+    last_sync_at = models.DateTimeField(null=True, blank=True)
+    last_sync_error = models.CharField(max_length=300, blank=True, default="")
     created_at = models.DateTimeField(default=timezone.now)
 
     class Meta:
@@ -1741,6 +1749,25 @@ class VpnNode(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.kind})"
+
+
+class VpnNodeSample(models.Model):
+    """Минутный снимок доступности и нагрузки узла Бупеня (для графика и аптайма)."""
+    node = models.ForeignKey(VpnNode, on_delete=models.CASCADE, related_name="samples")
+    at = models.DateTimeField(default=timezone.now, db_index=True)
+    ok = models.BooleanField()
+    rtt_ms = models.IntegerField(null=True, blank=True)
+    active_users = models.PositiveIntegerField(default=0)
+    rx_bytes = models.BigIntegerField(default=0)
+    tx_bytes = models.BigIntegerField(default=0)
+    disk_pct = models.PositiveSmallIntegerField(null=True, blank=True)
+
+    class Meta:
+        ordering = ("-at",)
+        indexes = [models.Index(fields=["node", "-at"])]
+
+    def __str__(self):
+        return f"{self.node.slug} {'ok' if self.ok else 'ERR'} @ {self.at:%Y-%m-%d %H:%M}"
 
 
 class VpnAccess(models.Model):

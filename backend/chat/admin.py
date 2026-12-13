@@ -394,15 +394,22 @@ class ChatActionAdmin(admin.ModelAdmin):
 
 
 # ---- «Сеть WYX» (chat/vpn.py) ----
-from .models import VpnAccess, VpnLogin, VpnNode, VpnReport  # noqa: E402
+from .models import VpnAccess, VpnLogin, VpnNode, VpnNodeSample, VpnReport  # noqa: E402
 
 
 @admin.register(VpnNode)
 class VpnNodeAdmin(admin.ModelAdmin):
-    list_display = ("slug", "name", "kind", "host", "port", "sni", "weight", "enabled", "ok", "rtt_ms", "checked_at", "last_error")
+    list_display = ("slug", "name", "kind", "host", "port", "sni", "weight", "enabled", "ok", "rtt_ms", "checked_at", "last_sync_at", "last_error")
     list_editable = ("weight", "enabled")
-    readonly_fields = ("ok", "rtt_ms", "checked_at", "last_ok_at", "last_error")
-    search_fields = ("slug", "name", "host")
+    readonly_fields = ("ok", "rtt_ms", "checked_at", "last_ok_at", "last_error", "last_sync_at", "last_sync_error", "agent_stats")
+    search_fields = ("slug", "name", "host", "agent_url")
+
+
+@admin.register(VpnNodeSample)
+class VpnNodeSampleAdmin(admin.ModelAdmin):
+    list_display = ("at", "node", "ok", "rtt_ms", "active_users", "disk_pct")
+    list_filter = ("ok", "node")
+    date_hierarchy = "at"
 
 
 @admin.register(VpnAccess)
