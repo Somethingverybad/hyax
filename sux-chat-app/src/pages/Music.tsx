@@ -478,7 +478,7 @@ const Music = () => {
   // ── Комната
   if (openRoomId) {
     return (
-      <div className="h-screen flex flex-col bg-background nav-rail-pad">
+      <div className="h-screen overflow-hidden flex flex-col bg-background nav-rail-pad">
         <RoomView
           roomId={openRoomId}
           initialRoom={openRoomInfo || undefined}

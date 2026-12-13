@@ -94,7 +94,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
   const videoContainerRef = useRef<HTMLDivElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
   const subInputRef = useRef<HTMLInputElement | null>(null);
-  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const chatListRef = useRef<HTMLDivElement | null>(null);
 
   const meId = readCache<{ id?: string }>("user")?.id;
   const activeState = roomSync.data && (roomSync.data.room.id === roomId || roomSync.data.room.legacy_station_id === roomId)
@@ -163,7 +163,9 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
   ]);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (chatListRef.current) {
+      chatListRef.current.scrollTop = chatListRef.current.scrollHeight;
+    }
   }, [activeState?.messages?.length]);
 
   const coverUrl = rm?.cover_url ? mediaUrl(rm.cover_url) : null;
@@ -310,7 +312,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
   const musicTime = liveMusic ? player.time : (mState?.now?.position ?? 0);
 
   return (
-    <div className="h-screen flex flex-col bg-background nav-rail-pad">
+    <>
       {/* Шапка */}
       <div className="shrink-0 px-3 py-2.5 pad-safe-top bg-background border-b border-border flex items-center gap-2">
         <button
@@ -376,7 +378,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
       </div>
 
       {/* Тело */}
-      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4" style={{ paddingBottom: "calc(24px + var(--mint-nav-space, 0px))" }}>
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 space-y-4" style={{ paddingBottom: "calc(24px + var(--mint-nav-space, 0px))" }}>
         {roomSync.error && !activeState ? (
           <div className="ui-card rounded-xl bg-surface-2 border border-border p-6 text-center space-y-3">
             <p className="text-body font-medium text-destructive">{roomSync.error}</p>
@@ -745,7 +747,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                 {/* Видеоплеер */}
                 <div
                   ref={videoContainerRef}
-                  className="ui-card relative rounded-xl overflow-hidden bg-black border border-border aspect-video flex flex-col justify-center"
+                  className="ui-card relative rounded-xl overflow-hidden bg-black border border-border aspect-video max-h-[55vh] flex flex-col justify-center"
                 >
                   {roomSync.videoFile ? (
                     <video
@@ -1001,7 +1003,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                 <MessageSquare className="w-3.5 h-3.5" />
                 <span>{tr("Чат комнаты")}</span>
               </div>
-              <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+              <div ref={chatListRef} className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
                 {activeState.messages.length === 0 ? (
                   <p className="text-caption text-subtle py-2">{tr("Сообщений пока нет — напишите что-нибудь")}</p>
                 ) : (
@@ -1015,7 +1017,6 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                     </div>
                   ))
                 )}
-                <div ref={chatEndRef} />
               </div>
               <div className="flex gap-2 pt-1">
                 <input
@@ -1104,7 +1105,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
           }}
         />
       )}
-    </div>
+    </>
   );
 };
 
