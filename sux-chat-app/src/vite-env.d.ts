@@ -27,6 +27,12 @@ interface ElectronAPI {
   /** macOS: granted | denied | not-determined | restricted; остальные — granted. */
   screenAccess?: () => Promise<string>;
   openScreenSettings?: () => void;
+  /** Обновление внутри приложения (electron-updater). */
+  checkUpdate?: () => Promise<{ ok: boolean; version?: string | null; reason?: string; error?: string }>;
+  downloadUpdate?: () => Promise<{ ok: boolean; error?: string }>;
+  applyUpdate?: () => void;
+  onUpdate?: (cb: (payload: Record<string, unknown>) => void) => () => void;
+  appVersion?: () => Promise<string>;
   /** Тип стеклянного окна Electron: native (vibrancy/acrylic), css (transparent fallback) или none. */
   windowGlass?: "native" | "css" | "none";
 }

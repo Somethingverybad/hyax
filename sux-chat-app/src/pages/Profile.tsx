@@ -24,6 +24,15 @@ import { shareProfile, profileLink } from "@/lib/share";
 import ShareToChat from "@/components/ShareToChat";
 import { useTheme } from "@/lib/theme";
 import { checkForUpdate, startUpdate, describeUpdateError, updatesViaPlay, PLAY_URL } from "@/lib/updateCheck";
+import UpdateBanner from "@/components/UpdateBanner";
+import {
+  applyDesktopUpdate,
+  clearDismissedUpdateVersion,
+  downloadDesktopUpdate,
+  hasDesktopUpdater,
+  triggerDesktopUpdateCheck,
+  useDesktopUpdaterState,
+} from "@/lib/desktopUpdater";
 import { clearAppCache } from "@/lib/cacheReset";
 import { SettingsCard, SettingsRow } from "@/components/settings";
 import { getMicSettings } from "@/lib/micSettings";
@@ -271,11 +280,52 @@ const ProfilePage = () => {
   // но она одноразовая (закрыл — до следующей версии не вернётся), а спросить
   // «а есть ли новая» человек хочет тогда, когда сам решил.
   const [checking, setChecking] = useState(false);
+  const desktopUpd = useDesktopUpdaterState();
+  const [installedAppVer, setInstalledAppVer] = useState<string | null>(null);
+  useEffect(() => {
+    window.electronAPI?.appVersion?.().then((v) => { if (v) setInstalledAppVer(v); }).catch(() => {});
+  }, []);
+
   const checkUpdates = async () => {
     if (checking) return;
     if (updatesViaPlay()) {
       window.open(PLAY_URL, "_blank");
       return;
+    }
+    if (hasDesktopUpdater()) {
+      if (desktopUpd?.state === "downloaded") {
+        toast.success(t("Перезапускаюсь для установки обновления"));
+        applyDesktopUpdate();
+        return;
+      }
+      if (desktopUpd?.state === "downloading") {
+        toast(t("Качаю… {percent}%", { percent: desktopUpd.percent }));
+        return;
+      }
+      setChecking(true);
+      try {
+        const res = await triggerDesktopUpdateCheck();
+        if (res.supported) {
+          if (res.state === "downloaded") {
+            toast.success(t("Перезапускаюсь для установки обновления"));
+            applyDesktopUpdate();
+            return;
+          }
+          if (res.hasUpdate && res.version) {
+            clearDismissedUpdateVersion();
+            toast.success(t("Доступна версия {version} — начинаю загрузку", { version: res.version }));
+            const dl = await downloadDesktopUpdate();
+            if (!dl.ok) toast.error(t("Не удалось скачать обновление"));
+            return;
+          }
+          if (res.ok) {
+            toast.success(t("Установлена последняя версия"));
+            return;
+          }
+        }
+      } finally {
+        setChecking(false);
+      }
     }
     setChecking(true);
     try {
@@ -664,11 +714,27 @@ const ProfilePage = () => {
             />
           </SettingsCard>
 
+          {desktopUpd && desktopUpd.state !== "none" && desktopUpd.state !== "error" && (
+            <div className="mb-3">
+              <UpdateBanner rounded />
+            </div>
+          )}
+
           <SettingsCard>
             <SettingsRow
               icon={RefreshCw}
               label={t("Проверить обновления")}
-              value={checking ? t("Проверяю…") : APP_VERSION}
+              value={
+                checking
+                  ? t("Проверяю…")
+                  : desktopUpd?.state === "downloading"
+                  ? t("Качаю… {percent}%", { percent: desktopUpd.percent })
+                  : desktopUpd?.state === "downloaded"
+                  ? t("Перезапустить")
+                  : desktopUpd?.state === "available"
+                  ? desktopUpd.version
+                  : (installedAppVer || APP_VERSION)
+              }
               onClick={checkUpdates}
             />
             {chooseOtaChannel && (

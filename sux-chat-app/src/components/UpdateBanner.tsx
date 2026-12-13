@@ -1,21 +1,18 @@
 import { useEffect, useState } from "react";
 import { X, Download, RefreshCw } from "lucide-react";
 import { checkForUpdate, startUpdate, describeUpdateError, type UpdateInfo } from "@/lib/updateCheck";
+import {
+  applyDesktopUpdate,
+  dismissUpdateVersion,
+  downloadDesktopUpdate,
+  ensureDesktopUpdateChecked,
+  getDismissedUpdateVersion,
+  hasDesktopUpdater,
+  useDesktopUpdaterState,
+  useDismissedUpdateVersion,
+} from "@/lib/desktopUpdater";
 import { toast } from "sonner";
 import { t } from "@/lib/i18n";
-
-const DISMISS_KEY = "update_dismissed_version";
-
-/** Состояние автообновления с десктопа (electron-updater, см. electron/main.cjs). */
-type UpdaterState =
-  | { state: "available"; version: string; notes?: string }
-  | { state: "downloading"; percent: number }
-  | { state: "downloaded"; version: string }
-  | { state: "error"; message: string }
-  | { state: "none" };
-
-const dismissed = () => { try { return localStorage.getItem(DISMISS_KEY) || ""; } catch { return ""; } };
-const dismiss = (v: string) => { try { localStorage.setItem(DISMISS_KEY, v); } catch { /* ignore */ } };
 
 /**
  * Плашка «доступна новая версия».
@@ -31,48 +28,56 @@ const UpdateBanner = ({ rounded }: { rounded?: boolean } = {}) => {
   const shell = rounded
     ? "shrink-0 bg-primary text-primary-foreground px-3 py-2 flex items-center gap-2 rounded-lg"
     : "shrink-0 bg-primary text-primary-foreground px-3 py-2 flex items-center gap-2";
-  const api = (window as any).electronAPI;
   const [info, setInfo] = useState<UpdateInfo | null>(null);
-  const [upd, setUpd] = useState<UpdaterState | null>(null);
+  const upd = useDesktopUpdaterState();
+  const dismissedVersion = useDismissedUpdateVersion();
   const [busy, setBusy] = useState(false);
 
   // Запасной путь через манифест version.json (телефон, веб, десктоп без апдейтера).
   const checkManifest = () => {
     checkForUpdate().then((u) => {
       if (!u) return;
-      if (dismissed() === u.version) return;
+      if (getDismissedUpdateVersion() === u.version) return;
       setInfo(u);
     });
   };
 
   useEffect(() => {
-    if (!api?.checkUpdate || !api?.onUpdate) { checkManifest(); return; }
-    const off = api.onUpdate((p: UpdaterState) => {
-      if (p.state === "available" && dismissed() === p.version) return;
-      if (p.state === "error") { checkManifest(); setUpd(null); return; }
-      if (p.state === "none") { setUpd(null); return; }
-      setUpd(p);
-    });
-    api.checkUpdate().then((r: { ok: boolean; reason?: string }) => {
+    if (!hasDesktopUpdater()) {
+      checkManifest();
+      return;
+    }
+    void ensureDesktopUpdateChecked().then((r) => {
       // dev-сборка или апдейтер недоступен — как раньше, по манифесту.
       if (!r?.ok) checkManifest();
     });
-    return () => { off?.(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    if (upd?.state === "error") {
+      checkManifest();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [upd?.state]);
+
   // ---- Автообновление (десктоп) ----
-  if (upd && upd.state !== "none" && upd.state !== "error") {
+  const showDesktopBanner = upd
+    && upd.state !== "none"
+    && upd.state !== "error"
+    && (upd.state !== "available" || dismissedVersion !== upd.version);
+
+  if (showDesktopBanner) {
     const version = "version" in upd ? upd.version : "";
-    const close = () => { if (version) dismiss(version); setUpd(null); };
+    const close = () => { if (version) dismissUpdateVersion(version); };
     const act = async () => {
       if (upd.state === "available") {
         setBusy(true);
-        const r = await api.downloadUpdate();
+        const r = await downloadDesktopUpdate();
         setBusy(false);
         if (!r?.ok) toast.error(t("Не удалось скачать обновление"));
       } else if (upd.state === "downloaded") {
-        api.applyUpdate();
+        applyDesktopUpdate();
       }
     };
     return (
@@ -112,7 +117,7 @@ const UpdateBanner = ({ rounded }: { rounded?: boolean } = {}) => {
   // ---- Запасной путь: манифест version.json ----
   if (!info) return null;
 
-  const close = () => { dismiss(info.version); setInfo(null); };
+  const close = () => { dismissUpdateVersion(info.version); setInfo(null); };
 
   const update = async () => {
     setBusy(true);

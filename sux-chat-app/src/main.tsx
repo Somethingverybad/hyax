@@ -18,6 +18,8 @@ import { installErrorSound } from "./lib/errorSound";
 import { otaBoot, otaRestoreRoute, startOtaAutoApply, startOtaChecks } from "./lib/ota";
 // Мини-плеер и кнопки плеера в оболочке компьютера (electron/playerWidget.cjs).
 import "./lib/desktopPlayer";
+// Единый слушатель состояния автообновления десктопа (electron-updater).
+import "./lib/desktopUpdater";
 // Android: музыка и эфир при заблокированном экране (MediaPlaybackService.java).
 import "./lib/nativeMedia";
 
