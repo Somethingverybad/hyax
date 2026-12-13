@@ -7,7 +7,7 @@ import django.utils.timezone
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("chat", "0172_worm_edition"),
+        ("chat", "0173_vpn_node_agent_and_samples"),
     ]
 
     operations = [

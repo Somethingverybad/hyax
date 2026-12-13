@@ -54,7 +54,7 @@ def migrate_to_rooms(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("chat", "0173_rooms"),
+        ("chat", "0174_rooms"),
     ]
 
     operations = [
