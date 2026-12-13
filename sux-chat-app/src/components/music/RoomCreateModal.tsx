@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Film, Globe, ImagePlus, Link2, Lock, Music2, Sparkles, Users, X } from "lucide-react";
+import { Check, Film, Globe, ImagePlus, Link2, Lock, Music2, Sparkles, Users, X } from "lucide-react";
 import { api, type Playlist, type RoomMode, type RoomState, type RoomVisibility } from "@/api/client";
 import Identicon from "@/components/Identicon";
 import { t as tr } from "@/lib/i18n";
@@ -254,17 +254,30 @@ const RoomCreateModal = ({
             {playlists.length === 0 ? (
               <p className="text-caption text-subtle">{tr("Сначала добавьте хотя бы один плейлист с треками")}</p>
             ) : (
-              <select
-                value={playlistId}
-                onChange={(e) => setPlaylistId(e.target.value)}
-                className="w-full h-10 px-2.5 rounded-md bg-surface-4 text-body outline-none"
-              >
-                {playlists.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {(p.is_default ? tr(p.name) : p.name)} ({p.tracks_count})
-                  </option>
-                ))}
-              </select>
+              <div className="max-h-36 overflow-y-auto space-y-1 pr-0.5">
+                {playlists.map((p) => {
+                  const selected = playlistId === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setPlaylistId(p.id)}
+                      className={cn(
+                        "w-full h-9 px-2.5 rounded-md flex items-center justify-between gap-2 text-left text-small border",
+                        selected
+                          ? "bg-primary/15 border-primary text-primary font-medium"
+                          : "bg-surface-4 border-transparent text-foreground/90 hover:bg-surface-4/80",
+                      )}
+                    >
+                      <span className="truncate">{p.is_default ? tr(p.name) : p.name}</span>
+                      <span className="inline-flex items-center gap-1.5 text-caption opacity-80 shrink-0">
+                        <span>{p.tracks_count}</span>
+                        {selected && <Check className="w-3.5 h-3.5" />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             )}
             <label className="flex items-center gap-2 text-small cursor-pointer select-none">
               <input type="checkbox" checked={shuffle} onChange={(e) => setShuffle(e.target.checked)} className="rounded" />

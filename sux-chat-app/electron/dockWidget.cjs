@@ -440,7 +440,10 @@ function reposition(forceNotify = false, isMoveEvent = false, animate = false) {
         verifyTimer = setTimeout(() => {
           verifyTimer = null;
           const curMain = deps.getMainWindow();
-          if (!curMain || curMain.isDestroyed() || !win || win.isDestroyed() || dragging || !isMainOrEarFocused(curMain) || !win.isVisible()) return;
+          if (!curMain || curMain.isDestroyed() || !win || win.isDestroyed() || dragging || !isMainOrEarFocused(curMain) || !win.isVisible()) {
+            if (win && !win.isDestroyed() && win.isVisible()) hideEarSilently();
+            return;
+          }
           if (isEarClamped(curMain, win)) {
             markClampedAndHide(curMain);
             return;
@@ -522,7 +525,7 @@ function onMainBlur() {
 function onMainFocus() {
   if (blurTimer) { clearTimeout(blurTimer); blurTimer = null; }
   if (dragging) return;
-  if (win && !win.isDestroyed() && win.isVisible()) return;
+  if (win && !win.isDestroyed() && win.isVisible() && win.getOpacity() >= 0.99) return;
   if (focusTimer) clearTimeout(focusTimer);
   focusTimer = setTimeout(() => {
     focusTimer = null;

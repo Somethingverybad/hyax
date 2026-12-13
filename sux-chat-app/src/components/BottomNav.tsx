@@ -291,10 +291,27 @@ const NavRail = ({ mint }: { mint: boolean }) => {
       });
     };
     send();
+    let focusTimer: number | null = null;
+    const onFocusLike = () => {
+      if (document.visibilityState === "hidden") return;
+      send();
+      if (focusTimer !== null) clearTimeout(focusTimer);
+      focusTimer = window.setTimeout(() => {
+        focusTimer = null;
+        send();
+      }, 140);
+    };
+    window.addEventListener("focus", onFocusLike);
+    document.addEventListener("visibilitychange", onFocusLike);
     const mo = new MutationObserver(send);
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-base", "data-theme", "class", "style"] });
     mo.observe(document.body, { attributes: true, attributeFilter: ["class", "style"] });
-    return () => mo.disconnect();
+    return () => {
+      if (focusTimer !== null) clearTimeout(focusTimer);
+      window.removeEventListener("focus", onFocusLike);
+      document.removeEventListener("visibilitychange", onFocusLike);
+      mo.disconnect();
+    };
   }, [mint, pathname, idx, items, wallNew, wallpaper, glassTransparency]);
 
   return (
