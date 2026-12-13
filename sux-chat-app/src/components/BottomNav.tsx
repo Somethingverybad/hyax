@@ -17,6 +17,7 @@ import { setRailCallSlot } from "@/lib/railSlot";
 import { openAccountSwitcher, useAccounts } from "@/lib/accounts";
 import Identicon from "@/components/Identicon";
 import { DesktopQuickChats } from "@/components/chat/QuickChatRail";
+import { useDesktopGlassTransparency } from "@/lib/desktopGlass";
 
 /** Новые посты на Стене — бейдж на вкладке. Состояние кладёт Chat.tsx в кеш
  *  сессии и сообщает событием hyax:wall; при открытии Стены счётчик обнуляется. */
@@ -181,6 +182,7 @@ const NavRail = ({ mint }: { mint: boolean }) => {
   const wallNew = useWallNew();
   const profileHold = useProfileSwitcherProps();
   const { accounts, active } = useAccounts();
+  const glassTransparency = useDesktopGlassTransparency();
   const items = useTabs(mint);
   const idx = items.findIndex((i) => pathname === i.to || pathname.startsWith(i.to + "/"));
   const [pos, setPos] = useState(lastMintIndex >= 0 ? lastMintIndex : idx);
@@ -283,6 +285,7 @@ const NavRail = ({ mint }: { mint: boolean }) => {
         accent,
         light,
         wallpaper: chatWallpaper,
+        glassTransparency,
         newLabel: t(pathname === "/wall" ? "Новый пост" : "Новый чат"),
         playerLabel: t("Музыка"),
       });
@@ -292,7 +295,7 @@ const NavRail = ({ mint }: { mint: boolean }) => {
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-base", "data-theme", "class", "style"] });
     mo.observe(document.body, { attributes: true, attributeFilter: ["class", "style"] });
     return () => mo.disconnect();
-  }, [mint, pathname, idx, items, wallNew, wallpaper]);
+  }, [mint, pathname, idx, items, wallNew, wallpaper, glassTransparency]);
 
   return (
     <div

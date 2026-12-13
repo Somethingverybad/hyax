@@ -16,6 +16,8 @@ export function applyDesktopGlassTransparency(value: number = getDesktopGlassTra
   root.setProperty("--wyx-glass-opacity", alpha.toFixed(3));
   root.setProperty("--wyx-glass-inner-opacity", (alpha * 0.72).toFixed(3));
   root.setProperty("--wyx-glass-compose-opacity", (alpha * 0.7).toFixed(3));
+  root.setProperty("--wyx-window-glass-opacity", (alpha * 0.92).toFixed(3));
+  root.setProperty("--wyx-window-css-opacity", (0.15 + alpha * 0.8).toFixed(3));
   root.setProperty("--wyx-glass-blur", pct >= 98 ? "0px" : `${Math.round(8 + (1 - alpha) * 10)}px`);
   root.setProperty("--wyx-glass-border-opacity", (0.08 + alpha * 0.2).toFixed(2));
 }

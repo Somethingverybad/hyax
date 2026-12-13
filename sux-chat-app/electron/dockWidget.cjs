@@ -67,6 +67,7 @@ let state = {
   accent: '#c7f964',
   light: false,
   wallpaper: null,
+  glassTransparency: 82,
   newLabel: 'Новый чат',
   playerLabel: 'Музыка',
 };
@@ -102,9 +103,9 @@ function html() {
     html,body{width:100%;height:100%;background:transparent;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}
     .ear{
       position:relative;overflow:hidden;
-      width:calc(100% - 2px);height:100%;
+      ${IS_NATIVE_MAC_GLASS ? 'width:100%;' : 'width:calc(100% - 2px);'}height:100%;
       ${earBgCss}
-      border-radius:0 24px 24px 0;
+      ${IS_NATIVE_MAC_GLASS ? 'border-radius:10px;border:1px solid rgba(255,255,255,.16);' : 'border-radius:0 24px 24px 0;'}
       display:flex;flex-direction:column;align-items:center;
       padding:10px 0;gap:2px;
       box-shadow:6px 0 18px rgba(0,0,0,.35);
@@ -163,6 +164,7 @@ function html() {
       const { ipcRenderer } = require('electron');
       const ICONS = ${JSON.stringify(ICONS)};
       const IS_GLASS = ${JSON.stringify(IS_GLASS)};
+      const HAS_NATIVE_GLASS = ${JSON.stringify(HAS_NATIVE_GLASS)};
       const earEl = document.getElementById('ear');
       const tabsEl = document.getElementById('tabs');
       const pillEl = document.getElementById('pill');
@@ -181,7 +183,17 @@ function html() {
 
       ipcRenderer.on('state', (_e, s) => {
         document.body.classList.toggle('light', !!s.light);
-        if (!IS_GLASS) {
+        const pct = Math.max(0, Math.min(100, Number.isFinite(s.glassTransparency) ? s.glassTransparency : 82));
+        const a = (100 - pct) / 100;
+        if (HAS_NATIVE_GLASS) {
+          earEl.style.background = s.light
+            ? 'rgba(244,244,248,' + (0.06 + a * 0.86).toFixed(3) + ')'
+            : 'rgba(18,18,22,' + (0.04 + a * 0.88).toFixed(3) + ')';
+        } else if (IS_GLASS) {
+          earEl.style.background = s.light
+            ? 'rgba(244,244,248,' + (0.18 + a * 0.76).toFixed(3) + ')'
+            : 'rgba(18,18,22,' + (0.14 + a * 0.80).toFixed(3) + ')';
+        } else {
           earEl.style.background = s.bg || (s.light ? '#f4f4f6' : '#0a0a0a');
         }
         earEl.style.color = s.accent || s.fg || (s.light ? 'rgba(20,20,24,.78)' : '#c7f964');
@@ -247,7 +259,7 @@ function ensureWindow(main) {
     height: h,
     parent: main,
     frame: false,
-    transparent: true,
+    transparent: !IS_NATIVE_MAC_GLASS,
     resizable: false,
     maximizable: false,
     minimizable: false,
@@ -256,7 +268,7 @@ function ensureWindow(main) {
     show: false,
     hasShadow: false,
     backgroundColor: '#00000000',
-    ...(IS_NATIVE_MAC_GLASS ? { vibrancy: 'under-window', visualEffectState: 'active' } : {}),
+    ...(IS_NATIVE_MAC_GLASS ? { vibrancy: 'under-window', visualEffectState: 'active', roundedCorners: true } : {}),
     ...(IS_WIN11_GLASS ? { backgroundMaterial: 'acrylic' } : {}),
     webPreferences: { nodeIntegration: true, contextIsolation: false, webSecurity: false, backgroundThrottling: false },
   });
@@ -275,7 +287,12 @@ function ensureWindow(main) {
 }
 
 function hideEar() {
-  if (win && !win.isDestroyed() && win.isVisible()) win.hide();
+  if (win && !win.isDestroyed()) {
+    if (IS_MAC) {
+      try { win.setParentWindow(null); } catch {}
+    }
+    if (win.isVisible()) win.hide();
+  }
   lastBounds = null;
   sendAttached(false);
 }
@@ -299,13 +316,22 @@ function reposition(forceNotify = false, isMoveEvent = false) {
     return;
   }
 
-  if (IS_MAC && isMoveEvent && win && !win.isDestroyed() && win.isVisible()) {
-    return;
+  const x = b.x + b.width;
+  const y = Math.max(wa.y, Math.min(wa.y + wa.height - h, Math.round(b.y + (b.height - h) / 2)));
+
+  let drifted = false;
+  if (IS_MAC && win && !win.isDestroyed() && win.isVisible()) {
+    const wb = win.getBounds();
+    const inSync = Math.abs(wb.x - x) <= 2 && Math.abs(wb.y - y) <= 2 && wb.height === h;
+    if (isMoveEvent && inSync) {
+      lastBounds = { x: wb.x, y: wb.y, width: W, height: h };
+      return;
+    }
+    drifted = !inSync;
   }
 
   const w = ensureWindow(main);
-  const x = b.x + b.width;
-  const y = Math.max(wa.y, Math.min(wa.y + wa.height - h, Math.round(b.y + (b.height - h) / 2)));
+  const wasHidden = !w.isVisible();
 
   if (!lastBounds || lastBounds.width !== W || lastBounds.height !== h) {
     lastBounds = { x, y, width: W, height: h };
@@ -314,7 +340,7 @@ function reposition(forceNotify = false, isMoveEvent = false) {
       w.setBounds(lastBounds, false);
       w.setResizable(false);
     } catch { /* На части WM при сворачивании setBounds бросает ошибку */ }
-  } else if (lastBounds.x !== x || lastBounds.y !== y) {
+  } else if (lastBounds.x !== x || lastBounds.y !== y || drifted) {
     lastBounds = { x, y, width: W, height: h };
     try {
       w.setPosition(x, y, false);
@@ -324,6 +350,13 @@ function reposition(forceNotify = false, isMoveEvent = false) {
   if (!w.webContents.isLoading()) {
     w.webContents.send('state', state);
     if (!w.isVisible()) w.showInactive();
+    if (IS_MAC && (wasHidden || drifted)) {
+      try {
+        w.setParentWindow(null);
+        w.setPosition(x, y, false);
+        w.setParentWindow(main);
+      } catch {}
+    }
     sendAttached(true, true);
   }
 }
@@ -355,6 +388,7 @@ function init(d) {
       accent: (next && next.accent) || (next && next.fg) || '#c7f964',
       light: !!(next && next.light),
       wallpaper: (next && next.wallpaper) || null,
+      glassTransparency: typeof (next && next.glassTransparency) === 'number' ? next.glassTransparency : 82,
       newLabel: (next && next.newLabel) || 'Новый чат',
       playerLabel: (next && next.playerLabel) || 'Музыка',
     };

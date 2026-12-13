@@ -40,25 +40,25 @@
     background: transparent !important;
   }
   html[data-window-glass="native"][data-theme="mint-dark"] .wyx-desktop {
-    background: color-mix(in srgb, #141b18 42%, transparent);
+    background: rgb(20 27 24 / var(--wyx-window-glass-opacity, 0.24));
   }
   html[data-window-glass="css"][data-theme="mint-dark"] .wyx-desktop {
-    background: linear-gradient(155deg, rgba(22, 30, 27, 0.72), rgba(14, 19, 17, 0.64));
+    background: rgb(20 27 24 / var(--wyx-window-css-opacity, 0.35));
   }
   html[data-window-glass="native"][data-theme="mint-light"] .wyx-desktop,
   html[data-window-glass="native"]:not([data-theme]) .wyx-desktop {
-    background: color-mix(in srgb, #f2f5f3 46%, transparent);
+    background: rgb(242 245 243 / var(--wyx-window-glass-opacity, 0.24));
   }
   html[data-window-glass="css"][data-theme="mint-light"] .wyx-desktop,
   html[data-window-glass="css"]:not([data-theme]) .wyx-desktop {
-    background: linear-gradient(155deg, rgba(244, 247, 245, 0.76), rgba(232, 238, 234, 0.68));
+    background: rgb(242 245 243 / var(--wyx-window-css-opacity, 0.35));
   }
   html[data-window-glass] .wyx-desktop-chat:not(.chat-has-wallpaper),
   html[data-window-glass] .wyx-desktop-empty {
     background: transparent !important;
   }
   html[data-window-glass] .nav-rail-wrap.wyx-desktop-dock {
-    background: color-mix(in srgb, var(--mint-surface) 44%, transparent);
+    background: hsl(var(--surface-1) / var(--wyx-glass-opacity, .18));
   }
   .wyx-desktop-dock .mint-rail {
     width: 52px;
