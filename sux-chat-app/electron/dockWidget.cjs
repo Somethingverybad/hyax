@@ -62,12 +62,17 @@ let dragging = false;
 let settleTimer = null;
 let blurTimer = null;
 let focusTimer = null;
+let verifyTimer = null;
+let postVerifyTimer = null;
+let positioning = false;
 const DRAG_SETTLE_MS = 280;
 
 function clearTimers() {
   if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
   if (blurTimer) { clearTimeout(blurTimer); blurTimer = null; }
   if (focusTimer) { clearTimeout(focusTimer); focusTimer = null; }
+  if (verifyTimer) { clearTimeout(verifyTimer); verifyTimer = null; }
+  if (postVerifyTimer) { clearTimeout(postVerifyTimer); postVerifyTimer = null; }
 }
 let state = {
   visible: false,
@@ -297,6 +302,11 @@ function ensureWindow(main) {
   });
   if (IS_MAC) {
     win.on('blur', onMainBlur);
+    win.on('move', () => {
+      if (positioning || dragging || !win || win.isDestroyed() || !win.isVisible()) return;
+      const curMain = deps.getMainWindow();
+      if (isEarClamped(curMain, win)) hideEar();
+    });
   }
   win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html()));
   win.webContents.once('did-finish-load', () => {
@@ -313,7 +323,16 @@ function isMainOrEarFocused(main) {
   return !!(win && !win.isDestroyed() && win.isFocused());
 }
 
+function isEarClamped(main, w) {
+  if (!main || main.isDestroyed() || !w || w.isDestroyed()) return false;
+  const mb = main.getBounds();
+  const wb = w.getBounds();
+  return Math.abs(wb.x - (mb.x + mb.width)) > 4;
+}
+
 function hideEarSilently() {
+  if (verifyTimer) { clearTimeout(verifyTimer); verifyTimer = null; }
+  if (postVerifyTimer) { clearTimeout(postVerifyTimer); postVerifyTimer = null; }
   if (win && !win.isDestroyed()) {
     if (IS_MAC) {
       try { win.setParentWindow(null); } catch {}
@@ -362,34 +381,75 @@ function reposition(forceNotify = false, isMoveEvent = false, animate = false) {
   const w = ensureWindow(main);
   const wasHidden = !w.isVisible();
 
-  if (!lastBounds || lastBounds.width !== W || lastBounds.height !== h) {
-    lastBounds = { x, y, width: W, height: h };
-    try {
-      w.setResizable(true);
-      w.setBounds(lastBounds, false);
-      w.setResizable(false);
-    } catch { /* На части WM при сворачивании setBounds бросает ошибку */ }
-  } else if (lastBounds.x !== x || lastBounds.y !== y || wasHidden) {
-    lastBounds = { x, y, width: W, height: h };
-    try {
-      w.setPosition(x, y, false);
-    } catch { /* На части WM при сворачивании setPosition бросает ошибку */ }
+  positioning = true;
+  try {
+    if (!lastBounds || lastBounds.width !== W || lastBounds.height !== h) {
+      lastBounds = { x, y, width: W, height: h };
+      try {
+        w.setResizable(true);
+        w.setBounds(lastBounds, false);
+        w.setResizable(false);
+      } catch { /* На части WM при сворачивании setBounds бросает ошибку */ }
+    } else if (lastBounds.x !== x || lastBounds.y !== y || wasHidden) {
+      lastBounds = { x, y, width: W, height: h };
+      try {
+        w.setPosition(x, y, false);
+      } catch { /* На части WM при сворачивании setPosition бросает ошибку */ }
+    }
+  } finally {
+    positioning = false;
   }
 
   if (!w.webContents.isLoading()) {
     w.webContents.send('state', state);
-    if (wasHidden) {
-      if (animate) w.webContents.send('reveal');
-      w.showInactive();
-      if (IS_MAC) {
+    if (IS_MAC) {
+      if (wasHidden) {
+        if (verifyTimer) { clearTimeout(verifyTimer); verifyTimer = null; }
+        if (postVerifyTimer) { clearTimeout(postVerifyTimer); postVerifyTimer = null; }
+        try { w.setOpacity(0.01); } catch {}
+        w.showInactive();
+        positioning = true;
         try {
           w.setParentWindow(null);
           w.setPosition(x, y, false);
           w.setParentWindow(main);
-        } catch {}
+        } catch {} finally {
+          positioning = false;
+        }
+        verifyTimer = setTimeout(() => {
+          verifyTimer = null;
+          const curMain = deps.getMainWindow();
+          if (!curMain || curMain.isDestroyed() || !win || win.isDestroyed() || dragging || !isMainOrEarFocused(curMain) || !win.isVisible()) return;
+          if (isEarClamped(curMain, win)) {
+            hideEar();
+            return;
+          }
+          try { win.setOpacity(1); } catch {}
+          if (animate) win.webContents.send('reveal');
+          sendAttached(true, true);
+          postVerifyTimer = setTimeout(() => {
+            postVerifyTimer = null;
+            const m2 = deps.getMainWindow();
+            if (!dragging && m2 && !m2.isDestroyed() && win && !win.isDestroyed() && win.isVisible() && isEarClamped(m2, win)) {
+              hideEar();
+            }
+          }, 220);
+        }, 75);
+      } else {
+        if (isEarClamped(main, w)) {
+          hideEar();
+          return;
+        }
+        try { w.setOpacity(1); } catch {}
+        sendAttached(true, true);
       }
+    } else {
+      if (wasHidden) {
+        if (animate) w.webContents.send('reveal');
+        w.showInactive();
+      }
+      sendAttached(true, true);
     }
-    sendAttached(true, true);
   }
 }
 
