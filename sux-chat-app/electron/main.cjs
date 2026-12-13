@@ -119,6 +119,7 @@ function detectWindowGlass() {
 
 function createWindow() {
   const glassMode = detectWindowGlass();
+  logLine('windowGlass', glassMode);
   const isNativeMacGlass = process.platform === 'darwin' && glassMode === 'native';
   const isCssGlass = glassMode === 'css';
   const isWin11Glass = process.platform === 'win32' && glassMode === 'native';
@@ -130,7 +131,7 @@ function createWindow() {
     minHeight: 600,
     show: false,
     backgroundColor: glassMode === 'none' ? '#0a0a0a' : '#00000000',
-    ...(isNativeMacGlass ? { vibrancy: 'under-window', visualEffectState: 'active' } : {}),
+    ...(isNativeMacGlass ? { vibrancy: 'hud', visualEffectState: 'active' } : {}),
     ...(isCssGlass ? { transparent: true } : {}),
     ...(isWin11Glass ? { backgroundMaterial: 'acrylic' } : {}),
     title: 'WYX',

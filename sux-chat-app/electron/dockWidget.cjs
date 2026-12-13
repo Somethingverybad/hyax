@@ -58,6 +58,9 @@ const ICONS = {
 let deps = { getMainWindow: () => null };
 let win = null;
 let lastBounds = null;
+let dragging = false;
+let settleTimer = null;
+const DRAG_SETTLE_MS = 160;
 let state = {
   visible: false,
   activePath: '/chat',
@@ -109,7 +112,9 @@ function html() {
       display:flex;flex-direction:column;align-items:center;
       padding:10px 0;gap:2px;
       box-shadow:6px 0 18px rgba(0,0,0,.35);
+      transition:transform 200ms cubic-bezier(.22,1,.36,1),opacity 180ms ease-out;
     }
+    .ear.reveal-prep{opacity:0;transform:translateX(-16px);transition:none}
     body.light .ear{
       ${earLightCss}
     }
@@ -187,8 +192,8 @@ function html() {
         const a = (100 - pct) / 100;
         if (HAS_NATIVE_GLASS) {
           earEl.style.background = s.light
-            ? 'rgba(244,244,248,' + (0.06 + a * 0.86).toFixed(3) + ')'
-            : 'rgba(18,18,22,' + (0.04 + a * 0.88).toFixed(3) + ')';
+            ? 'rgba(244,244,248,' + (a * 0.90).toFixed(3) + ')'
+            : 'rgba(18,18,22,' + (a * 0.90).toFixed(3) + ')';
         } else if (IS_GLASS) {
           earEl.style.background = s.light
             ? 'rgba(244,244,248,' + (0.18 + a * 0.76).toFixed(3) + ')'
@@ -243,6 +248,11 @@ function html() {
           pillEl.style.opacity = '0';
         }
       });
+      ipcRenderer.on('reveal', () => {
+        earEl.classList.add('reveal-prep');
+        void earEl.offsetWidth;
+        requestAnimationFrame(() => earEl.classList.remove('reveal-prep'));
+      });
     </script>
   </body></html>`;
 }
@@ -268,7 +278,7 @@ function ensureWindow(main) {
     show: false,
     hasShadow: false,
     backgroundColor: '#00000000',
-    ...(IS_NATIVE_MAC_GLASS ? { vibrancy: 'under-window', visualEffectState: 'active', roundedCorners: true } : {}),
+    ...(IS_NATIVE_MAC_GLASS ? { vibrancy: 'hud', visualEffectState: 'active', roundedCorners: true } : {}),
     ...(IS_WIN11_GLASS ? { backgroundMaterial: 'acrylic' } : {}),
     webPreferences: { nodeIntegration: true, contextIsolation: false, webSecurity: false, backgroundThrottling: false },
   });
@@ -297,7 +307,8 @@ function hideEar() {
   sendAttached(false);
 }
 
-function reposition(forceNotify = false, isMoveEvent = false) {
+function reposition(forceNotify = false, isMoveEvent = false, animate = false) {
+  if (IS_MAC && dragging) return;
   const main = deps.getMainWindow();
   if (
     !main || main.isDestroyed() ||
@@ -319,15 +330,8 @@ function reposition(forceNotify = false, isMoveEvent = false) {
   const x = b.x + b.width;
   const y = Math.max(wa.y, Math.min(wa.y + wa.height - h, Math.round(b.y + (b.height - h) / 2)));
 
-  let drifted = false;
-  if (IS_MAC && win && !win.isDestroyed() && win.isVisible()) {
-    const wb = win.getBounds();
-    const inSync = Math.abs(wb.x - x) <= 2 && Math.abs(wb.y - y) <= 2 && wb.height === h;
-    if (isMoveEvent && inSync) {
-      lastBounds = { x: wb.x, y: wb.y, width: W, height: h };
-      return;
-    }
-    drifted = !inSync;
+  if (!IS_MAC && isMoveEvent && win && !win.isDestroyed() && win.isVisible() && lastBounds && lastBounds.x === x && lastBounds.y === y && lastBounds.height === h) {
+    return;
   }
 
   const w = ensureWindow(main);
@@ -340,7 +344,7 @@ function reposition(forceNotify = false, isMoveEvent = false) {
       w.setBounds(lastBounds, false);
       w.setResizable(false);
     } catch { /* На части WM при сворачивании setBounds бросает ошибку */ }
-  } else if (lastBounds.x !== x || lastBounds.y !== y || drifted) {
+  } else if (lastBounds.x !== x || lastBounds.y !== y || wasHidden) {
     lastBounds = { x, y, width: W, height: h };
     try {
       w.setPosition(x, y, false);
@@ -349,25 +353,72 @@ function reposition(forceNotify = false, isMoveEvent = false) {
 
   if (!w.webContents.isLoading()) {
     w.webContents.send('state', state);
-    if (!w.isVisible()) w.showInactive();
-    if (IS_MAC && (wasHidden || drifted)) {
-      try {
-        w.setParentWindow(null);
-        w.setPosition(x, y, false);
-        w.setParentWindow(main);
-      } catch {}
+    if (wasHidden) {
+      if (animate) w.webContents.send('reveal');
+      w.showInactive();
+      if (IS_MAC) {
+        try {
+          w.setParentWindow(null);
+          w.setPosition(x, y, false);
+          w.setParentWindow(main);
+        } catch {}
+      }
     }
     sendAttached(true, true);
   }
 }
 
+function onMainDragOrResize() {
+  if (!dragging) {
+    dragging = true;
+    if (win && !win.isDestroyed()) {
+      try { win.setParentWindow(null); } catch {}
+      if (win.isVisible()) win.hide();
+    }
+  }
+  if (settleTimer) clearTimeout(settleTimer);
+  settleTimer = setTimeout(() => {
+    settleTimer = null;
+    dragging = false;
+    reposition(false, false, true);
+  }, DRAG_SETTLE_MS);
+}
+
+function onMainDragEnd() {
+  if (settleTimer) {
+    clearTimeout(settleTimer);
+    settleTimer = null;
+  }
+  if (!dragging && win && !win.isDestroyed() && win.isVisible()) {
+    reposition(false, false, false);
+    return;
+  }
+  dragging = false;
+  reposition(false, false, true);
+}
+
 function attach(main) {
   if (!main || main.isDestroyed()) return;
-  main.on('move', () => reposition(false, true));
-  for (const ev of ['moved', 'resize', 'resized', 'maximize', 'unmaximize', 'minimize', 'restore', 'show', 'hide', 'enter-full-screen', 'leave-full-screen']) {
-    main.on(ev, () => reposition(false, false));
+  if (IS_MAC) {
+    main.on('move', onMainDragOrResize);
+    main.on('resize', onMainDragOrResize);
+    main.on('moved', onMainDragEnd);
+    main.on('resized', onMainDragEnd);
+    for (const ev of ['maximize', 'unmaximize', 'minimize', 'restore', 'show', 'hide', 'enter-full-screen', 'leave-full-screen']) {
+      main.on(ev, () => reposition(false, false, false));
+    }
+  } else {
+    main.on('move', () => reposition(false, true));
+    for (const ev of ['moved', 'resize', 'resized', 'maximize', 'unmaximize', 'minimize', 'restore', 'show', 'hide', 'enter-full-screen', 'leave-full-screen']) {
+      main.on(ev, () => reposition(false, false));
+    }
   }
   main.on('closed', () => {
+    if (settleTimer) {
+      clearTimeout(settleTimer);
+      settleTimer = null;
+    }
+    dragging = false;
     if (win && !win.isDestroyed()) win.close();
     win = null;
     lastBounds = null;

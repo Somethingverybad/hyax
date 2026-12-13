@@ -32,30 +32,41 @@
     pointer-events: auto;
   }
 
-  /* Десктопное окно со стеклом: при отсутствии обоев в чате сквозь фон просвечивает рабочий стол */
+  /* Десктопное окно со стеклом: перекрываем плотные #root/.chat-scroll, чтобы просвечивал рабочий стол */
   html[data-window-glass="native"],
   html[data-window-glass="native"] body,
   html[data-window-glass="css"],
   html[data-window-glass="css"] body {
     background: transparent !important;
+    background-image: none !important;
   }
-  html[data-window-glass="native"][data-theme="mint-dark"] .wyx-desktop {
-    background: rgb(20 27 24 / var(--wyx-window-glass-opacity, 0.24));
+  html[data-window-glass="native"] #root,
+  html[data-window-glass="native"][data-base="dark"] #root {
+    background: rgb(20 27 24 / var(--wyx-window-glass-opacity, 0.24)) !important;
+    background-image: none !important;
   }
-  html[data-window-glass="css"][data-theme="mint-dark"] .wyx-desktop {
-    background: rgb(20 27 24 / var(--wyx-window-css-opacity, 0.35));
+  html[data-window-glass="native"][data-base="light"] #root,
+  html[data-window-glass="native"][data-theme="mint-light"] #root {
+    background: rgb(242 245 243 / var(--wyx-window-glass-opacity, 0.24)) !important;
+    background-image: none !important;
   }
-  html[data-window-glass="native"][data-theme="mint-light"] .wyx-desktop,
-  html[data-window-glass="native"]:not([data-theme]) .wyx-desktop {
-    background: rgb(242 245 243 / var(--wyx-window-glass-opacity, 0.24));
+  html[data-window-glass="css"] #root,
+  html[data-window-glass="css"][data-base="dark"] #root {
+    background: rgb(20 27 24 / var(--wyx-window-css-opacity, 0.35)) !important;
+    background-image: none !important;
   }
-  html[data-window-glass="css"][data-theme="mint-light"] .wyx-desktop,
-  html[data-window-glass="css"]:not([data-theme]) .wyx-desktop {
-    background: rgb(242 245 243 / var(--wyx-window-css-opacity, 0.35));
+  html[data-window-glass="css"][data-base="light"] #root,
+  html[data-window-glass="css"][data-theme="mint-light"] #root {
+    background: rgb(242 245 243 / var(--wyx-window-css-opacity, 0.35)) !important;
+    background-image: none !important;
   }
+  html[data-window-glass] .wyx-desktop,
+  html[data-window-glass] .nav-rail-pad.bg-background,
   html[data-window-glass] .wyx-desktop-chat:not(.chat-has-wallpaper),
+  html[data-window-glass] .wyx-desktop-chat:not(.chat-has-wallpaper) .chat-scroll,
   html[data-window-glass] .wyx-desktop-empty {
     background: transparent !important;
+    background-image: none !important;
   }
   html[data-window-glass] .nav-rail-wrap.wyx-desktop-dock {
     background: hsl(var(--surface-1) / var(--wyx-glass-opacity, .18));
