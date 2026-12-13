@@ -25,11 +25,13 @@ import {
   SkipBack,
   SkipForward,
   Sparkles,
+  Upload,
   UserX,
   Users,
   Volume1,
   Volume2,
   VolumeX,
+  X,
 } from "lucide-react";
 import { api, mediaUrl, type Playlist, type RoomInfo, type RoomMode, type RoomState } from "@/api/client";
 import Identicon from "@/components/Identicon";
@@ -40,16 +42,20 @@ import { t as tr, tn } from "@/lib/i18n";
 import { fmtTime, setVolume, toggle as toggleAudioPlayer, usePlayer } from "@/lib/player";
 import {
   applyStateFromControl,
+  cancelRoomVideoUpload,
   clearLocalSubtitle,
+  getActiveVideoSrc,
   getExpectedVideoPosition,
   joinRoom,
   leaveRoom,
+  refreshRoomVideoUrl,
   selectLocalSubtitleFile,
   selectLocalVideoFile,
   setRoomViewOpen,
   setVideoMuted,
   setVideoVolume,
   unlockActiveRoom,
+  uploadRoomVideo,
   useRoomSync,
 } from "@/lib/roomSync";
 import { readCache } from "@/lib/session-cache";
@@ -89,6 +95,8 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
   const [videoTime, setVideoTime] = useState(0);
   const [videoDurationLocal, setVideoDurationLocal] = useState(0);
   const [subVisible, setSubVisible] = useState(true);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const [videoRetried, setVideoRetried] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const videoContainerRef = useRef<HTMLDivElement | null>(null);
@@ -102,6 +110,12 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
     : null;
   const rm = activeState?.room || initialRoom;
   const canonicalId = rm?.id || roomId;
+  const activeVideoSrc = getActiveVideoSrc(roomSync);
+
+  useEffect(() => {
+    setAutoplayBlocked(false);
+    setVideoRetried(false);
+  }, [activeVideoSrc]);
 
   useEffect(() => {
     void joinRoom(roomId);
@@ -116,8 +130,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
   useEffect(() => {
     const el = videoRef.current;
     const v = activeState?.video;
-    const vf = roomSync.videoFile;
-    if (!el || !v || !vf || rm?.mode !== "video") return;
+    if (!el || !v || !activeVideoSrc || rm?.mode !== "video") return;
 
     el.volume = roomSync.videoVolume;
     el.muted = roomSync.videoMuted;
@@ -139,9 +152,10 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
         }
       }
       if (v.playing && el.paused) {
-        void el.play().catch(() => undefined);
+        void el.play().then(() => setAutoplayBlocked(false)).catch(() => setAutoplayBlocked(true));
       } else if (!v.playing && !el.paused) {
         el.pause();
+        setAutoplayBlocked(false);
       }
       setVideoTime(seekPreview ?? el.currentTime ?? target);
       if (el.duration && isFinite(el.duration)) setVideoDurationLocal(el.duration);
@@ -151,7 +165,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
     const timer = window.setInterval(sync, 500);
     return () => clearInterval(timer);
   }, [
-    vfUrl(roomSync.videoFile?.url),
+    activeVideoSrc,
     activeState?.video?.playing,
     activeState?.video?.position,
     activeState?.video?.updated_at,
@@ -207,7 +221,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
   };
 
   const runControl = async (
-    action: "skip" | "prev" | "play" | "pause" | "resume" | "seek" | "shuffle" | "playlist" | "video_set" | "video_play" | "video_pause" | "video_seek",
+    action: "skip" | "prev" | "play" | "pause" | "resume" | "seek" | "shuffle" | "playlist" | "video_set" | "video_clear" | "video_play" | "video_pause" | "video_seek",
     extra?: Record<string, unknown>,
   ) => {
     setBusy(true);
@@ -266,14 +280,19 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
 
   const handleVideoPick = async (file: File) => {
     try {
-      const info = await selectLocalVideoFile(file);
-      if (info.mismatch) {
-        toast.warning(tr("Файл отличается от файла ведущего — проверьте, что выбрали то же видео"));
+      if (rm?.can_control) {
+        await uploadRoomVideo(file);
+        toast.success(tr("Видео загружено для всей комнаты"));
       } else {
-        toast.success(tr("Видео готово к синхронному просмотру"));
+        const info = await selectLocalVideoFile(file);
+        if (info.mismatch) {
+          toast.warning(tr("Файл отличается от файла ведущего — проверьте, что выбрали то же видео"));
+        } else {
+          toast.success(tr("Видео готово к синхронному просмотру"));
+        }
       }
     } catch (e: any) {
-      toast.error(e?.message || tr("Не удалось открыть видео"));
+      toast.error(e?.message || tr("Не удалось загрузить видео"));
     }
   };
 
@@ -671,45 +690,83 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
             {/* Режим Видео */}
             {activeState.room.mode === "video" && (
               <div className="space-y-3">
-                {/* Подсказка по файлу ведущего */}
-                <div className="ui-card rounded-xl bg-surface-2 border border-border px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                  <div className="min-w-0 w-full sm:flex-1">
-                    <p className="text-caption text-subtle">{tr("Файл комнаты (ориентир)")}</p>
-                    <p className="text-small font-medium truncate">
-                      {vState?.name
-                        ? `${vState.name}${vState.size ? ` · ${fmtSize(vState.size)}` : ""}${vState.duration ? ` · ${fmtTime(vState.duration)}` : ""}`
-                        : tr("Ведущий ещё не выбрал видеофайл")}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => videoInputRef.current?.click()}
-                      className="h-9 px-3 rounded-md bg-primary text-primary-foreground text-caption font-semibold flex items-center gap-1.5"
-                    >
-                      <FolderOpen className="w-3.5 h-3.5" />
-                      {roomSync.videoFile ? tr("Другой файл") : tr("Выбрать видео")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => subInputRef.current?.click()}
-                      className="h-9 px-2.5 rounded-md bg-surface-4 text-caption font-medium flex items-center gap-1"
-                      title={tr("Загрузить субтитры .srt / .vtt")}
-                    >
-                      <Captions className="w-3.5 h-3.5" />
-                      <span>{roomSync.subtitle ? tr("Субт. ✓") : tr("Субтитры")}</span>
-                    </button>
-                    {roomSync.subtitle && (
+                {/* Панель текущего видео и управления загрузкой */}
+                <div className="ui-card rounded-xl bg-surface-2 border border-border px-3.5 py-2.5 flex flex-col gap-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div className="min-w-0 w-full sm:flex-1">
+                      <p className="text-caption text-subtle">{tr("Видео комнаты")}</p>
+                      <p className="text-small font-medium truncate">
+                        {vState?.name
+                          ? `${vState.name}${vState.size ? ` · ${fmtSize(vState.size)}` : ""}${vState.duration ? ` · ${fmtTime(vState.duration)}` : ""}`
+                          : tr("Ведущий ещё не загрузил видео")}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {activeState.room.can_control && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={roomSync.videoUploadProgress !== null}
+                            onClick={() => videoInputRef.current?.click()}
+                            className="h-9 px-3 rounded-md bg-primary text-primary-foreground text-caption font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                          >
+                            <Upload className="w-3.5 h-3.5" />
+                            {vState?.url ? tr("Заменить видео") : tr("Загрузить видео")}
+                          </button>
+                          {vState?.url && roomSync.videoUploadProgress === null && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void runControl("video_clear")}
+                              className="h-9 px-2.5 rounded-md bg-surface-4 text-caption text-subtle hover:text-destructive"
+                              title={tr("Убрать видео")}
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </>
+                      )}
                       <button
                         type="button"
-                        onClick={() => clearLocalSubtitle()}
-                        className="h-9 px-2 rounded-md bg-surface-4 text-caption text-subtle hover:text-destructive"
-                        title={tr("Убрать субтитры")}
+                        onClick={() => subInputRef.current?.click()}
+                        className="h-9 px-2.5 rounded-md bg-surface-4 text-caption font-medium flex items-center gap-1"
+                        title={tr("Загрузить субтитры .srt / .vtt")}
                       >
-                        ×
+                        <Captions className="w-3.5 h-3.5" />
+                        <span>{roomSync.subtitle ? tr("Субт. ✓") : tr("Субтитры")}</span>
                       </button>
-                    )}
+                      {roomSync.subtitle && (
+                        <button
+                          type="button"
+                          onClick={() => clearLocalSubtitle()}
+                          className="h-9 px-2 rounded-md bg-surface-4 text-caption text-subtle hover:text-destructive"
+                          title={tr("Убрать субтитры")}
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
                   </div>
+                  {roomSync.videoUploadProgress !== null && (
+                    <div className="flex items-center gap-2 pt-1">
+                      <div className="flex-1 h-1.5 rounded-full bg-black/30 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-primary transition-[width] duration-200"
+                          style={{ width: `${Math.min(100, Math.max(0, roomSync.videoUploadProgress))}%` }}
+                        />
+                      </div>
+                      <span className="text-caption text-subtle tabular-nums shrink-0">
+                        {tr("Загрузка… {pct}%", { pct: Math.round(roomSync.videoUploadProgress) })}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => cancelRoomVideoUpload()}
+                        className="px-2 h-6 rounded bg-surface-4 text-caption text-subtle hover:text-destructive shrink-0"
+                      >
+                        {tr("Отмена")}
+                      </button>
+                    </div>
+                  )}
                   <input
                     ref={videoInputRef}
                     type="file"
@@ -717,6 +774,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                     className="hidden"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
+                      e.target.value = "";
                       if (f) void handleVideoPick(f);
                     }}
                   />
@@ -727,12 +785,13 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                     className="hidden"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
+                      e.target.value = "";
                       if (f) void handleSubPick(f);
                     }}
                   />
                 </div>
 
-                {roomSync.videoFile?.mismatch && (
+                {roomSync.videoFile?.mismatch && !vState?.url && (
                   <div className="rounded-lg bg-amber-500/15 border border-amber-500/40 px-3 py-2 flex items-center gap-2 text-caption text-amber-200">
                     <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
                     <span>
@@ -749,47 +808,105 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                   ref={videoContainerRef}
                   className="ui-card relative w-full rounded-xl overflow-hidden bg-black border border-border aspect-video max-h-[50vh] flex flex-col justify-center"
                 >
-                  {roomSync.videoFile ? (
-                    <video
-                      ref={videoRef}
-                      src={roomSync.videoFile.url}
-                      playsInline
-                      className="w-full h-full object-contain bg-black"
-                      onClick={() => {
-                        if (activeState.room.can_control) {
-                          void runControl(vState?.playing ? "video_pause" : "video_play", {
-                            position: videoRef.current?.currentTime ?? effectiveVideoPos,
-                          });
-                        }
-                      }}
-                    >
-                      {roomSync.subtitle && (
-                        <track
-                          kind="subtitles"
-                          src={roomSync.subtitle.url}
-                          srcLang="ru"
-                          label={roomSync.subtitle.name}
-                          default
-                        />
+                  {activeVideoSrc ? (
+                    <>
+                      <video
+                        ref={videoRef}
+                        src={activeVideoSrc}
+                        playsInline
+                        preload="metadata"
+                        className="w-full h-full object-contain bg-black"
+                        onLoadedMetadata={(e) => {
+                          const el = e.currentTarget;
+                          if (el.duration && isFinite(el.duration)) setVideoDurationLocal(el.duration);
+                          const target = getExpectedVideoPosition();
+                          if (target > 0) {
+                            try { el.currentTime = target; } catch { /* ignore */ }
+                          }
+                        }}
+                        onError={() => {
+                          if (!videoRetried && vState?.url?.startsWith("s3://")) {
+                            setVideoRetried(true);
+                            void refreshRoomVideoUrl();
+                          }
+                        }}
+                        onClick={() => {
+                          if (activeState.room.can_control) {
+                            void runControl(vState?.playing ? "video_pause" : "video_play", {
+                              position: videoRef.current?.currentTime ?? effectiveVideoPos,
+                            });
+                          }
+                        }}
+                      >
+                        {roomSync.subtitle && (
+                          <track
+                            kind="subtitles"
+                            src={roomSync.subtitle.url}
+                            srcLang="ru"
+                            label={roomSync.subtitle.name}
+                            default
+                          />
+                        )}
+                      </video>
+                      {autoplayBlocked && vState?.playing && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const el = videoRef.current;
+                            if (!el) return;
+                            try { el.currentTime = getExpectedVideoPosition(); } catch { /* ignore */ }
+                            void el.play().then(() => setAutoplayBlocked(false)).catch(() => undefined);
+                          }}
+                          className="absolute inset-0 flex items-center justify-center bg-black/55 backdrop-blur-xs"
+                        >
+                          <span className="px-4 h-11 rounded-full bg-primary text-primary-foreground text-small font-semibold flex items-center gap-2 shadow-lg">
+                            <Play className="w-4 h-4" />
+                            {tr("Нажмите, чтобы смотреть со звуком")}
+                          </span>
+                        </button>
                       )}
-                    </video>
+                    </>
                   ) : (
                     <div className="p-6 text-center space-y-3 max-w-md mx-auto">
                       <Film className="w-10 h-10 text-subtle mx-auto" />
-                      <p className="text-small text-white/85">
-                        {vState?.name
-                          ? tr("Ведущий открыл файл «{name}». В этом режиме каждый выбирает этот же файл у себя на устройстве — комната синхронизирует время и паузу.", {
+                      {roomSync.videoUploadProgress !== null ? (
+                        <p className="text-small text-white/85">
+                          {tr("Загружаем видео на сервер… {pct}%", { pct: Math.round(roomSync.videoUploadProgress) })}
+                        </p>
+                      ) : activeState.room.can_control ? (
+                        <>
+                          <p className="text-small text-white/85">
+                            {tr("Загрузите видеофайл — его увидят все участники комнаты с синхронным временем и паузой.")}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => videoInputRef.current?.click()}
+                            className="h-10 px-4 rounded-md bg-primary text-primary-foreground text-small font-semibold inline-flex items-center gap-2"
+                          >
+                            <Upload className="w-4 h-4" />
+                            {tr("Загрузить видео")}
+                          </button>
+                        </>
+                      ) : vState?.name && !vState?.url ? (
+                        <>
+                          <p className="text-small text-white/85">
+                            {tr("Ведущий открыл файл «{name}». В этом режиме каждый выбирает этот же файл у себя на устройстве — комната синхронизирует время и паузу.", {
                               name: vState.name,
-                            })
-                          : tr("Выберите видеофайл с устройства — комната синхронизирует время и плей/паузу для всех участников.")}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => videoInputRef.current?.click()}
-                        className="h-10 px-4 rounded-md bg-primary text-primary-foreground text-small font-semibold"
-                      >
-                        {tr("Выбрать видео с устройства")}
-                      </button>
+                            })}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => videoInputRef.current?.click()}
+                            className="h-10 px-4 rounded-md bg-primary text-primary-foreground text-small font-semibold"
+                          >
+                            {tr("Выбрать видео с устройства")}
+                          </button>
+                        </>
+                      ) : (
+                        <p className="text-small text-white/85">
+                          {tr("Ведущий ещё не загрузил видео — как только он выберет файл, просмотр начнётся здесь автоматически.")}
+                        </p>
+                      )}
                     </div>
                   )}
 
@@ -970,9 +1087,11 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                           </p>
                           {activeState.room.mode === "video" && (
                             <p className={cn("text-caption truncate", p.video_ready ? "text-emerald-400" : "text-amber-400")}>
-                              {p.video_ready
-                                ? (p.video_file_name ? tr("Готов ({name})", { name: p.video_file_name }) : tr("Файл готов"))
-                                : tr("Выбирает видео")}
+                              {vState?.url
+                                ? (p.video_ready ? tr("Смотрит") : tr("Подключается…"))
+                                : (p.video_ready
+                                  ? (p.video_file_name ? tr("Готов ({name})", { name: p.video_file_name }) : tr("Файл готов"))
+                                  : tr("Выбирает видео"))}
                             </p>
                           )}
                         </div>

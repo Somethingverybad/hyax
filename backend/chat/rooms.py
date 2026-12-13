@@ -239,8 +239,38 @@ def _music_payload(room: Room, now, *, full=True):
     return music, now_title, now_artist, tracks_count
 
 
+def _clean_room_video_url(raw) -> str | None:
+    if raw is None:
+        return ""
+    s = str(raw).strip().replace("\\", "/")
+    if not s:
+        return ""
+    if ".." in s or len(s) > 500:
+        return None
+    if s.startswith("s3://") or s.startswith("/media/"):
+        return s
+    return None
+
+
+def _signed_video_url(raw: str) -> str:
+    if not raw:
+        return ""
+    if raw.startswith("s3://"):
+        from .s3 import presigned_get_cached, s3_enabled
+        if s3_enabled():
+            try:
+                return presigned_get_cached(raw[len("s3://"):])
+            except Exception:
+                logger.exception("rooms: presigned_get_cached failed for %s", raw)
+                return ""
+        return ""
+    return raw
+
+
 def _video_payload(room: Room):
     return {
+        "url": room.video_url or "",
+        "signed_url": _signed_video_url(room.video_url or ""),
         "name": room.video_name or "",
         "size": int(room.video_size or 0),
         "duration": float(room.video_duration or 0.0),
@@ -781,6 +811,11 @@ class RoomModeView(APIView):
             if room.mode == "music" and not room.paused_at:
                 room.paused_at = now
             room.mode = "video"
+            if "video_url" in request.data:
+                clean_url = _clean_room_video_url(request.data.get("video_url"))
+                if clean_url is None:
+                    return Response({"error": "Некорректная ссылка на видео"}, status=400)
+                room.video_url = clean_url
             if "video_name" in request.data:
                 room.video_name = str(request.data.get("video_name") or "")[:255]
                 room.video_size = max(0, int(request.data.get("video_size") or 0))
@@ -814,14 +849,27 @@ class RoomControlView(APIView):
         now = timezone.now()
 
         # ---- Управление видео ----
-        if action in ("video_set", "video_play", "video_pause", "video_seek", "video_stop"):
+        if action in ("video_set", "video_play", "video_pause", "video_seek", "video_stop", "video_clear"):
             if room.mode != "video" and action != "video_set":
                 return Response({"error": "Комната не в режиме видео"}, status=400)
             if action == "video_set":
+                if "url" in request.data:
+                    clean_url = _clean_room_video_url(request.data.get("url"))
+                    if clean_url is None:
+                        return Response({"error": "Некорректная ссылка на видео"}, status=400)
+                    room.video_url = clean_url
                 room.mode = "video"
                 room.video_name = str(request.data.get("name") or "")[:255]
                 room.video_size = max(0, int(request.data.get("size") or 0))
                 room.video_duration = max(0.0, float(request.data.get("duration") or 0.0))
+                room.video_position = 0.0
+                room.video_playing = False
+                room.video_updated_at = now
+            elif action == "video_clear":
+                room.video_url = ""
+                room.video_name = ""
+                room.video_size = 0
+                room.video_duration = 0.0
                 room.video_position = 0.0
                 room.video_playing = False
                 room.video_updated_at = now
@@ -1165,3 +1213,12 @@ def track_in_room_for(me, *, file_url=None, track_id=None) -> bool:
     if track_id is not None:
         qs = qs.filter(id=track_id)
     return qs.exists()
+
+
+def video_in_room_for(me, file_url: str) -> bool:
+    if not me or not file_url:
+        return False
+    for r in visible_rooms(me).filter(video_url=file_url):
+        if _has_unlocked(r, me):
+            return True
+    return False

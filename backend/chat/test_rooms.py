@@ -193,6 +193,39 @@ class RoomsApiTests(APITestCase):
         self.c_owner.post(f"/api/rooms/{room_id}/unban/", {"user_id": str(self.friend.id)}, format="json")
         self.assertEqual(self.c_friend.get(f"/api/rooms/{room_id}/").status_code, 200)
 
+    def test_video_server_url_validation_and_clear(self):
+        r = self.c_owner.post("/api/rooms/", {"name": "Server Kino", "visibility": "public", "mode": "video"}, format="json")
+        self.assertEqual(r.status_code, 201)
+        room_id = r.data["room"]["id"]
+
+        # Reject external URL
+        bad = self.c_owner.post(
+            f"/api/rooms/{room_id}/control/",
+            {"action": "video_set", "url": "https://evil.com/x.mp4", "name": "x.mp4"},
+            format="json",
+        )
+        self.assertEqual(bad.status_code, 400)
+
+        # Accept s3:// video URL
+        ok = self.c_owner.post(
+            f"/api/rooms/{room_id}/control/",
+            {"action": "video_set", "url": "s3://messages/test.mp4", "name": "test.mp4", "size": 555, "duration": 90},
+            format="json",
+        )
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(ok.data["video"]["url"], "s3://messages/test.mp4")
+
+        det = self.c_friend.get(f"/api/rooms/{room_id}/")
+        self.assertEqual(det.status_code, 200)
+        self.assertEqual(det.data["video"]["url"], "s3://messages/test.mp4")
+
+        # video_clear resets url and state
+        clr = self.c_owner.post(f"/api/rooms/{room_id}/control/", {"action": "video_clear"}, format="json")
+        self.assertEqual(clr.status_code, 200)
+        self.assertEqual(clr.data["video"]["url"], "")
+        self.assertEqual(clr.data["video"]["name"], "")
+        self.assertFalse(clr.data["video"]["playing"])
+
 
 class RoomWebsocketTests(TransactionTestCase):
     def test_ws_broadcast_and_controller_disconnect_pauses_video(self):

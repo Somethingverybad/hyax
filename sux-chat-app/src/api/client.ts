@@ -246,8 +246,9 @@ export const WS_URL = WS_URLS[0];
 // до абсолютного URL от текущего хоста API (CDN или прямой).
 export function mediaUrl(path?: string | null): string {
   if (!path) return "";
-  if (/^(https?:|blob:|data:)/.test(path)) return path;
-  return `${apiOrigin}${path.startsWith("/") ? "" : "/"}${path}`;
+  const clean = path.replace(/\\/g, "/");
+  if (/^(https?:|blob:|data:)/.test(clean)) return clean;
+  return `${apiOrigin}${clean.startsWith("/") ? "" : "/"}${clean}`;
 }
 
 interface AuthResponse {
@@ -718,6 +719,8 @@ export interface RoomMusicState {
 }
 
 export interface RoomVideoState {
+  url?: string;
+  signed_url?: string;
   name: string;
   size: number;
   duration: number;
@@ -2319,6 +2322,7 @@ export const api = {
     mode: RoomMode;
     playlist_id?: string;
     shuffle?: boolean;
+    video_url?: string;
     video_name?: string;
     video_size?: number;
     video_duration?: number;
@@ -2335,7 +2339,7 @@ export const api = {
 
   controlRoom: async (
     id: string,
-    action: "skip" | "prev" | "play" | "pause" | "resume" | "seek" | "shuffle" | "playlist" | "video_set" | "video_play" | "video_pause" | "video_seek" | "video_stop",
+    action: "skip" | "prev" | "play" | "pause" | "resume" | "seek" | "shuffle" | "playlist" | "video_set" | "video_clear" | "video_play" | "video_pause" | "video_seek" | "video_stop",
     extra?: Record<string, unknown>,
   ): Promise<RoomState> => {
     const res = await fetchWithAuth(`${API_URL}/rooms/${id}/control/`, {

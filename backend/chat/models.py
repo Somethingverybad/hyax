@@ -2064,6 +2064,7 @@ class Room(models.Model):
     shuffle = models.BooleanField(default=False)
     shuffle_order = models.JSONField(null=True, blank=True)
 
+    video_url = models.CharField(max_length=500, blank=True, default="")
     video_name = models.CharField(max_length=255, blank=True, default="")
     video_size = models.BigIntegerField(default=0)
     video_duration = models.FloatField(default=0.0)

@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { Film, Volume2, VolumeX, X } from "lucide-react";
 import {
+  getActiveVideoSrc,
   getExpectedVideoPosition,
   leaveRoom,
   setVideoMuted,
@@ -12,7 +13,7 @@ import { t as tr } from "@/lib/i18n";
 /**
  * Компактный плавающий мини-плеер видео (PiP) в углу экрана:
  * появляется, когда пользователь перешёл на другой экран приложения,
- * оставаясь в комнате в режиме «Видео» с выбранным локальным файлом.
+ * оставаясь в комнате в режиме «Видео».
  */
 const RoomVideoPiP = () => {
   const navigate = useNavigate();
@@ -22,17 +23,17 @@ const RoomVideoPiP = () => {
   const data = roomSync.data;
   const rm = data?.room;
   const v = data?.video;
-  const vf = roomSync.videoFile;
+  const activeVideoSrc = getActiveVideoSrc(roomSync);
   const show =
     !!roomSync.roomId &&
     !!rm?.unlocked &&
     rm.mode === "video" &&
-    !!vf &&
+    !!activeVideoSrc &&
     roomSync.viewOpenRoomId !== rm.id;
 
   useEffect(() => {
     const el = videoRef.current;
-    if (!show || !el || !v || !vf) return;
+    if (!show || !el || !v || !activeVideoSrc) return;
     el.volume = roomSync.videoVolume;
     el.muted = roomSync.videoMuted;
 
@@ -57,9 +58,9 @@ const RoomVideoPiP = () => {
     sync();
     const id = window.setInterval(sync, 900);
     return () => clearInterval(id);
-  }, [show, vf?.url, v?.playing, v?.position, v?.updated_at, roomSync.videoVolume, roomSync.videoMuted]);
+  }, [show, activeVideoSrc, v?.playing, v?.position, v?.updated_at, roomSync.videoVolume, roomSync.videoMuted]);
 
-  if (!show || !rm || !vf) return null;
+  if (!show || !rm || !activeVideoSrc) return null;
 
   return (
     <div
@@ -73,7 +74,7 @@ const RoomVideoPiP = () => {
       >
         <video
           ref={videoRef}
-          src={vf.url}
+          src={activeVideoSrc}
           playsInline
           className="w-full h-full object-contain"
         />

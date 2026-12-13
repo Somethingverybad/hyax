@@ -5543,7 +5543,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                           <div className="flex items-center gap-1 min-w-0">
                             <VoiceBubble
                               id={message.id}
-                              url={mediaUrl(message.voice_url)}
+                              url={message.voice_url}
                               seconds={message.voice_duration || 0}
                               own={isOwn}
                               play={(at) => playVoiceFrom(message.id, at)}
@@ -7114,18 +7114,19 @@ const VoiceBubble = ({ id, url, seconds, play }: { id: string; url: string; seco
   const setDrag = (v: number | null) => { dragRef.current = v; setDragState(v); };
   const progress = drag ?? (current && dur > 0 ? Math.min(1, time / dur) : 0); // 0..1
   const [peaks, setPeaks] = useState<number[] | null>(null);
+  const resolvedUrl = useMediaUrl(url);
 
   // Настоящая форма волны из файла (с кэшем). Ошибку глушим — останется запас.
   // Длинное голосовое (больше 3 минут) не раскодируем: волна строится из всего
   // файла в памяти, а 15 минут — это ~170 МБ на одно сообщение (iPhone).
   useEffect(() => {
-    if (seconds > 180) return;
+    if (!resolvedUrl || seconds > 180) return;
     let alive = true;
-    loadWaveform(url, WAVE_BARS)
+    loadWaveform(resolvedUrl, WAVE_BARS)
       .then((p) => alive && setPeaks(p))
       .catch(() => {});
     return () => { alive = false; };
-  }, [url]);
+  }, [resolvedUrl, seconds]);
 
   /** Перемотка: доля 0..1 от длины. Это голосовое в плеере — встаём на место
    *  (и играем, если стояло на паузе); нет — запускаем с этого места. */

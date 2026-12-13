@@ -2574,6 +2574,7 @@ def _make_preview(path):
 
 
 def _save_derived(full, rel, mime, local_only=False):
+    rel = rel.replace("\\", "/").lstrip("/")
     if s3_enabled() and not local_only:
         try:
             url = s3_upload(full, rel, mime)
@@ -2770,9 +2771,10 @@ def _finalize_file(file_path, original_name, out_size, file_extension, compress,
         preview = _make_preview(full_path)
     elif poster_url and poster_url.startswith('/media/'):
         preview = _make_preview(os.path.join(settings.MEDIA_ROOT, poster_url[len('/media/'):]))
+    rel_posix = file_path.replace("\\", "/").lstrip("/")
     if s3_enabled() and not local_only:
         try:
-            url = s3_upload(full_path, file_path)
+            url = s3_upload(full_path, rel_posix)
             try:
                 os.remove(full_path)
             except Exception:
@@ -2780,9 +2782,9 @@ def _finalize_file(file_path, original_name, out_size, file_extension, compress,
             file_url = url
         except Exception:
             logger.exception("S3: загрузка не удалась, отдаю локально")
-            file_url = f'/media/{file_path}'
+            file_url = f'/media/{rel_posix}'
     else:
-        file_url = f'/media/{file_path}'
+        file_url = f'/media/{rel_posix}'
 
     return {
         "file_url": file_url,
@@ -3482,7 +3484,7 @@ class StickerUploadView(APIView):
         os.makedirs(stickers_dir, exist_ok=True)
         
         # Сохраняем файл
-        file_path = os.path.join('stickers', unique_filename)
+        file_path = os.path.join('stickers', unique_filename).replace('\\', '/')
         full_path = os.path.join(settings.MEDIA_ROOT, file_path)
         with open(full_path, 'wb+') as destination:
             for chunk in file.chunks():
@@ -3640,11 +3642,21 @@ class VoiceUploadView(APIView):
                 destination.write(chunk)
         # Моно, громкость и сжатие длинных (_process_voice); путь меняется на .m4a.
         full_path = _process_voice(full_path)
-        file_path = os.path.relpath(full_path, settings.MEDIA_ROOT)
-        
-        # Используем относительный путь
-        file_url = f'/media/{file_path}'
-        
+        file_path = os.path.relpath(full_path, settings.MEDIA_ROOT).replace("\\", "/")
+
+        if s3_enabled():
+            try:
+                file_url = s3_upload(full_path, file_path)
+                try:
+                    os.remove(full_path)
+                except OSError:
+                    pass
+            except Exception:
+                logger.exception("S3: загрузка голосового не удалась, отдаю локально")
+                file_url = f'/media/{file_path}'
+        else:
+            file_url = f'/media/{file_path}'
+
         return Response({
             "file_url": file_url,
             "file_name": file.name,
@@ -3743,7 +3755,7 @@ def _save_profile_image(request, *, field, subdir, prefix, max_mb, stamped, prof
             destination.write(chunk)
     # Аватар — до 640 px по стороне, обложка — до 1600: в интерфейсе больше не нужно.
     final = _shrink_image(abs_path, 640 if subdir == 'avatars' else 1600)
-    file_path = os.path.relpath(final, settings.MEDIA_ROOT)
+    file_path = os.path.relpath(final, settings.MEDIA_ROOT).replace("\\", "/")
 
     file_url = f'/media/{file_path}'
     setattr(profile, field, file_url)
@@ -4058,6 +4070,9 @@ class MediaSignView(APIView):
         if not in_my_playlist:
             from .radio import track_on_air_for
             in_my_playlist = track_on_air_for(profile, file_url=marker)
+        # Видео из комнаты, в которую есть доступ.
+        from .rooms import video_in_room_for
+        is_room_video = video_in_room_for(profile, marker)
         # Обои чата: ключ wallpapers/… подписываем участнику чата, у которого
         # они стоят (общие или личные), — это не сообщение, в Message их нет.
         is_wallpaper = key.startswith('wallpapers/') and (
@@ -4068,7 +4083,7 @@ class MediaSignView(APIView):
         # кто видит список, — как и читать текст. Убранную админом — нет.
         from .models import Idea
         is_idea_voice = Idea.objects.filter(Q(message__voice_url=marker) | Q(message__video_url=marker)).exclude(status="hidden").exists()
-        if not is_wallpaper and not in_my_playlist and not is_idea_voice and not any(can_see_saved(owner_id, profile.id) for owner_id in saved_owners):
+        if not is_wallpaper and not in_my_playlist and not is_room_video and not is_idea_voice and not any(can_see_saved(owner_id, profile.id) for owner_id in saved_owners):
             # Один файл может лежать в нескольких сообщениях или комментариях к посту:
             # переслали, отправили в два чата или прикрепили в комментарии. Право на
             # скачивание — если он виден хотя бы в одном чате/канале, где человек

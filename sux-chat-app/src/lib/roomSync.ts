@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { api, getFreshAccessToken, type RoomMessageInfo, type RoomState, WS_URLS } from "@/api/client";
+import { api, getFreshAccessToken, isUploadCancelled, mediaUrl, type RoomMessageInfo, type RoomState, WS_URLS } from "@/api/client";
 import { t as tr } from "@/lib/i18n";
 import { applog } from "@/lib/applog";
 import { WebSocketService } from "@/services/websocket";
@@ -20,7 +20,7 @@ import {
  * Синхронизация комнаты («Музыка» / «Видео») через WebSocket (/ws/room/<id>/)
  * + резервный heartbeat раз в 15 с и min-RTT калибровка часов.
  *
- * Локальный видеофайл и субтитры хранятся в этом же модуле (через ObjectURL),
+ * Серверное видео (S3 /media) и субтитры хранятся в этом же модуле,
  * чтобы при уходе с экрана комнаты видео продолжало синхронно играть в
  * плавающем PiP-окошке (RoomVideoPiP) до явного «Выйти из комнаты».
  */
@@ -57,6 +57,10 @@ export interface RoomSyncStore {
   subtitle: LocalSubtitleInfo | null;
   videoVolume: number;
   videoMuted: boolean;
+  videoUploadProgress: number | null;
+  videoUploadError: string | null;
+  resolvedVideoUrl: string | null;
+  resolvedVideoMarker: string | null;
   reactions: RoomReactionItem[];
   kickedBanner: { banned: boolean } | null;
 }
@@ -94,9 +98,50 @@ let state: RoomSyncStore = {
   subtitle: null,
   videoVolume: readVideoVol(),
   videoMuted: readVideoMuted(),
+  videoUploadProgress: null,
+  videoUploadError: null,
+  resolvedVideoUrl: null,
+  resolvedVideoMarker: null,
   reactions: [],
   kickedBanner: null,
 };
+
+let videoUploadAbort: AbortController | null = null;
+let signingMarker: string | null = null;
+
+export function getActiveVideoSrc(s: RoomSyncStore = state): string | null {
+  const v = s.data?.video;
+  if (s.videoFile && (!v?.url || (!s.videoFile.mismatch && v?.name === s.videoFile.name))) {
+    return s.videoFile.url;
+  }
+  if (v?.signed_url) return v.signed_url;
+  if (v?.url) {
+    if (v.url.startsWith("s3://")) {
+      return s.resolvedVideoMarker === v.url ? s.resolvedVideoUrl : null;
+    }
+    return mediaUrl(v.url);
+  }
+  return null;
+}
+
+export async function refreshRoomVideoUrl(): Promise<string | null> {
+  const marker = state.data?.video?.url;
+  if (!marker || !marker.startsWith("s3://")) return null;
+  if (signingMarker === marker) return state.resolvedVideoUrl;
+  signingMarker = marker;
+  try {
+    const signed = await api.signMedia(marker);
+    if (state.data?.video?.url === marker) {
+      state = { ...state, resolvedVideoUrl: signed, resolvedVideoMarker: marker };
+      emit();
+    }
+    return signed;
+  } catch {
+    return null;
+  } finally {
+    if (signingMarker === marker) signingMarker = null;
+  }
+}
 
 export function setRoomViewOpen(id: string | null) {
   if (state.viewOpenRoomId === id) return;
@@ -275,9 +320,22 @@ function applyState(d: RoomState, partial = false) {
       }
     : d;
 
-  const nextVideoFile = state.videoFile
-    ? { ...state.videoFile, mismatch: computeVideoMismatch(state.videoFile, merged) }
-    : null;
+  const prevActiveSrc = getActiveVideoSrc(state);
+  const prevUrl = state.data?.video?.url || "";
+  const nextUrl = merged.video?.url || "";
+  let nextVideoFile = state.videoFile;
+  if (nextVideoFile) {
+    const mismatch = computeVideoMismatch(nextVideoFile, merged);
+    if (nextUrl && prevUrl !== nextUrl && mismatch) {
+      try { URL.revokeObjectURL(nextVideoFile.url); } catch { /* ignore */ }
+      nextVideoFile = null;
+    } else {
+      nextVideoFile = { ...nextVideoFile, mismatch };
+    }
+  }
+
+  const nextResolvedUrl = nextUrl && prevUrl === nextUrl ? state.resolvedVideoUrl : null;
+  const nextResolvedMarker = nextUrl && prevUrl === nextUrl ? state.resolvedVideoMarker : null;
 
   state = {
     ...state,
@@ -287,8 +345,19 @@ function applyState(d: RoomState, partial = false) {
     banned: false,
     error: null,
     videoFile: nextVideoFile,
+    resolvedVideoUrl: nextResolvedUrl,
+    resolvedVideoMarker: nextResolvedMarker,
   };
   emit();
+
+  if (nextUrl && nextUrl.startsWith("s3://") && !merged.video?.signed_url && state.resolvedVideoMarker !== nextUrl) {
+    void refreshRoomVideoUrl();
+  }
+
+  const nextActiveSrc = getActiveVideoSrc(state);
+  if (merged.room.mode === "video" && !prevActiveSrc && nextActiveSrc && merged.room.unlocked) {
+    void sendHeartbeat();
+  }
 
   if (merged.room.unlocked) {
     applyMusicState(merged);
@@ -389,13 +458,14 @@ function connectSocket(canonicalRoomId: string) {
 async function sendHeartbeat() {
   const id = state.roomId;
   if (!id) return;
-  const vf = state.videoFile;
+  const activeSrc = getActiveVideoSrc(state);
+  const v = state.data?.video;
   try {
     const t0 = Date.now();
     const d = await api.heartbeatRoomParticipant(id, {
-      video_ready: !!vf,
-      video_file_name: vf?.name || "",
-      video_file_size: vf?.size || 0,
+      video_ready: !!activeSrc,
+      video_file_name: state.videoFile?.name || v?.name || "",
+      video_file_size: state.videoFile?.size || v?.size || 0,
     });
     recordClock(d.server_now, t0, Date.now());
     if (state.roomId === id || state.roomId === d.room.id) {
@@ -492,6 +562,8 @@ export async function unlockActiveRoom(password: string): Promise<void> {
 
 export function leaveRoom(stopLiveMusic = true) {
   const id = state.roomId;
+  videoUploadAbort?.abort();
+  videoUploadAbort = null;
   clearTimers();
   closeSocket();
   clearLocalMedia();
@@ -507,11 +579,117 @@ export function leaveRoom(stopLiveMusic = true) {
     error: null,
     videoFile: null,
     subtitle: null,
+    videoUploadProgress: null,
+    videoUploadError: null,
+    resolvedVideoUrl: null,
+    resolvedVideoMarker: null,
     reactions: [],
   };
   emit();
   if (id) {
     void api.leaveRoomParticipant(id);
+  }
+}
+
+function probeLocalVideo(file: File): Promise<{ url: string; duration: number }> {
+  const url = URL.createObjectURL(file);
+  return new Promise<{ url: string; duration: number }>((resolve) => {
+    const v = document.createElement("video");
+    v.preload = "metadata";
+    const done = (d: number) => {
+      v.removeAttribute("src");
+      resolve({ url, duration: isFinite(d) && d > 0 ? Math.round(d * 100) / 100 : 0 });
+    };
+    v.onloadedmetadata = () => done(v.duration);
+    v.onerror = () => done(0);
+    v.src = url;
+  });
+}
+
+export function cancelRoomVideoUpload() {
+  videoUploadAbort?.abort();
+  videoUploadAbort = null;
+  state = { ...state, videoUploadProgress: null, videoUploadError: null };
+  emit();
+}
+
+export async function uploadRoomVideo(file: File): Promise<void> {
+  const room = state.data?.room;
+  if (!room?.id || !room.can_control) return;
+  const targetRoomId = room.id;
+
+  videoUploadAbort?.abort();
+  const ac = new AbortController();
+  videoUploadAbort = ac;
+
+  state = { ...state, videoUploadProgress: 0, videoUploadError: null };
+  emit();
+
+  const { url: localUrl, duration } = await probeLocalVideo(file);
+  const compress = /\.(mov|mkv|avi)$/i.test(file.name) ? "video" : undefined;
+
+  try {
+    const up = await api.uploadFile(
+      file,
+      compress,
+      (pct) => {
+        if (videoUploadAbort === ac) {
+          state = { ...state, videoUploadProgress: pct };
+          emit();
+        }
+      },
+      false,
+      ac.signal,
+    );
+
+    if (ac.signal.aborted || state.roomId !== targetRoomId) {
+      try { URL.revokeObjectURL(localUrl); } catch { /* ignore */ }
+      return;
+    }
+
+    const outName = up.file_name || file.name;
+    const outSize = up.file_size || file.size;
+    const d = await api.controlRoom(targetRoomId, "video_set", {
+      url: up.file_url,
+      name: outName,
+      size: outSize,
+      duration,
+    });
+
+    const keepLocal = !compress && outSize === file.size;
+    if (state.videoFile?.url) {
+      try { URL.revokeObjectURL(state.videoFile.url); } catch { /* ignore */ }
+    }
+    let nextVideoFile: LocalVideoInfo | null = null;
+    if (keepLocal) {
+      nextVideoFile = {
+        url: localUrl,
+        file,
+        name: outName,
+        size: outSize,
+        duration,
+        mismatch: false,
+      };
+    } else {
+      try { URL.revokeObjectURL(localUrl); } catch { /* ignore */ }
+    }
+
+    state = { ...state, videoFile: nextVideoFile, videoUploadProgress: null, videoUploadError: null };
+    if (videoUploadAbort === ac) videoUploadAbort = null;
+    applyState(d);
+    await sendHeartbeat();
+  } catch (e: any) {
+    try { URL.revokeObjectURL(localUrl); } catch { /* ignore */ }
+    if (videoUploadAbort === ac) videoUploadAbort = null;
+    if (isUploadCancelled(e)) {
+      state = { ...state, videoUploadProgress: null, videoUploadError: null };
+      emit();
+      return;
+    }
+    const msg = e?.message || tr("Не удалось загрузить видео");
+    state = { ...state, videoUploadProgress: null, videoUploadError: msg };
+    emit();
+    throw e;
   }
 }
 
