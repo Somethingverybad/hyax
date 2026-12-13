@@ -60,7 +60,15 @@ let win = null;
 let lastBounds = null;
 let dragging = false;
 let settleTimer = null;
-const DRAG_SETTLE_MS = 160;
+let blurTimer = null;
+let focusTimer = null;
+const DRAG_SETTLE_MS = 280;
+
+function clearTimers() {
+  if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
+  if (blurTimer) { clearTimeout(blurTimer); blurTimer = null; }
+  if (focusTimer) { clearTimeout(focusTimer); focusTimer = null; }
+}
 let state = {
   visible: false,
   activePath: '/chat',
@@ -287,6 +295,9 @@ function ensureWindow(main) {
     lastBounds = null;
     sendAttached(false, true);
   });
+  if (IS_MAC) {
+    win.on('blur', onMainBlur);
+  }
   win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html()));
   win.webContents.once('did-finish-load', () => {
     if (!win || win.isDestroyed()) return;
@@ -296,13 +307,23 @@ function ensureWindow(main) {
   return win;
 }
 
-function hideEar() {
+function isMainOrEarFocused(main) {
+  if (!main || main.isDestroyed()) return false;
+  if (main.isFocused()) return true;
+  return !!(win && !win.isDestroyed() && win.isFocused());
+}
+
+function hideEarSilently() {
   if (win && !win.isDestroyed()) {
     if (IS_MAC) {
       try { win.setParentWindow(null); } catch {}
     }
     if (win.isVisible()) win.hide();
   }
+}
+
+function hideEar() {
+  hideEarSilently();
   lastBounds = null;
   sendAttached(false);
 }
@@ -310,6 +331,10 @@ function hideEar() {
 function reposition(forceNotify = false, isMoveEvent = false, animate = false) {
   if (IS_MAC && dragging) return;
   const main = deps.getMainWindow();
+  if (IS_MAC && !isMainOrEarFocused(main)) {
+    hideEarSilently();
+    return;
+  }
   if (
     !main || main.isDestroyed() ||
     !state.visible || !state.items.length ||
@@ -369,41 +394,63 @@ function reposition(forceNotify = false, isMoveEvent = false, animate = false) {
 }
 
 function onMainDragOrResize() {
+  const main = deps.getMainWindow();
+  if (focusTimer) { clearTimeout(focusTimer); focusTimer = null; }
+  if (!isMainOrEarFocused(main)) {
+    if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
+    dragging = false;
+    hideEarSilently();
+    return;
+  }
   if (!dragging) {
     dragging = true;
-    if (win && !win.isDestroyed()) {
-      try { win.setParentWindow(null); } catch {}
-      if (win.isVisible()) win.hide();
-    }
+    hideEarSilently();
   }
   if (settleTimer) clearTimeout(settleTimer);
   settleTimer = setTimeout(() => {
     settleTimer = null;
     dragging = false;
-    reposition(false, false, true);
+    const cur = deps.getMainWindow();
+    if (isMainOrEarFocused(cur)) reposition(false, false, true);
+    else hideEarSilently();
   }, DRAG_SETTLE_MS);
 }
 
-function onMainDragEnd() {
-  if (settleTimer) {
-    clearTimeout(settleTimer);
-    settleTimer = null;
-  }
-  if (!dragging && win && !win.isDestroyed() && win.isVisible()) {
-    reposition(false, false, false);
-    return;
-  }
-  dragging = false;
-  reposition(false, false, true);
+function onMainBlur() {
+  if (focusTimer) { clearTimeout(focusTimer); focusTimer = null; }
+  if (blurTimer) clearTimeout(blurTimer);
+  blurTimer = setTimeout(() => {
+    blurTimer = null;
+    const main = deps.getMainWindow();
+    if (!isMainOrEarFocused(main)) {
+      if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
+      dragging = false;
+      hideEarSilently();
+    }
+  }, 60);
+}
+
+function onMainFocus() {
+  if (blurTimer) { clearTimeout(blurTimer); blurTimer = null; }
+  if (dragging) return;
+  if (focusTimer) clearTimeout(focusTimer);
+  focusTimer = setTimeout(() => {
+    focusTimer = null;
+    const main = deps.getMainWindow();
+    if (!dragging && isMainOrEarFocused(main)) {
+      reposition(false, false, true);
+    }
+  }, 80);
 }
 
 function attach(main) {
   if (!main || main.isDestroyed()) return;
   if (IS_MAC) {
-    main.on('move', onMainDragOrResize);
-    main.on('resize', onMainDragOrResize);
-    main.on('moved', onMainDragEnd);
-    main.on('resized', onMainDragEnd);
+    for (const ev of ['will-move', 'move', 'will-resize', 'resize']) {
+      main.on(ev, onMainDragOrResize);
+    }
+    main.on('blur', onMainBlur);
+    main.on('focus', onMainFocus);
     for (const ev of ['maximize', 'unmaximize', 'minimize', 'restore', 'show', 'hide', 'enter-full-screen', 'leave-full-screen']) {
       main.on(ev, () => reposition(false, false, false));
     }
@@ -414,10 +461,7 @@ function attach(main) {
     }
   }
   main.on('closed', () => {
-    if (settleTimer) {
-      clearTimeout(settleTimer);
-      settleTimer = null;
-    }
+    clearTimers();
     dragging = false;
     if (win && !win.isDestroyed()) win.close();
     win = null;
