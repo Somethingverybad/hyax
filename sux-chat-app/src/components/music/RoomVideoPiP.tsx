@@ -63,7 +63,7 @@ const RoomVideoPiP = () => {
 
   return (
     <div
-      className="fixed bottom-[calc(var(--sab)+76px)] right-3 z-50 w-56 rounded-xl overflow-hidden bg-black/95 border border-white/15 shadow-2xl"
+      className="fixed bottom-[calc(var(--mint-nav-space,76px)+12px)] right-3 z-50 w-44 sm:w-56 rounded-xl overflow-hidden bg-black/95 border border-white/15 shadow-2xl"
       role="region"
       aria-label={rm.name}
     >

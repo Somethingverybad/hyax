@@ -314,11 +314,11 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
   return (
     <>
       {/* Шапка */}
-      <div className="shrink-0 px-3 py-2.5 pad-safe-top bg-background border-b border-border flex items-center gap-2">
+      <div className="shrink-0 min-h-14 px-2 py-2.5 pad-safe-top bg-background border-b border-border flex items-center gap-2">
         <button
           type="button"
           onClick={onBack}
-          className="w-9 h-9 rounded-full flex items-center justify-center active:bg-surface-4"
+          className="w-9 h-9 shrink-0 rounded-full flex items-center justify-center active:bg-surface-4"
           aria-label={tr("Назад")}
         >
           <ChevronLeft className="w-5 h-5" />
@@ -345,7 +345,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
         <button
           type="button"
           onClick={() => setShareOpen(true)}
-          className="w-9 h-9 rounded-full flex items-center justify-center text-subtle hover:text-foreground"
+          className="w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-subtle hover:text-foreground"
           aria-label={tr("Поделиться комнатой")}
         >
           <Share2 className="w-4 h-4" />
@@ -355,7 +355,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            className="w-9 h-9 rounded-full flex items-center justify-center text-subtle hover:text-foreground"
+            className="w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-subtle hover:text-foreground"
             aria-label={tr("Настройки комнаты")}
           >
             <Settings className="w-4 h-4" />
@@ -369,7 +369,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
             onListChanged();
             onBack();
           }}
-          className="px-2.5 h-8 rounded-full bg-surface-4 text-caption font-medium text-subtle hover:text-destructive flex items-center gap-1"
+          className="px-2.5 h-8 shrink-0 rounded-full bg-surface-4 text-caption font-medium text-subtle hover:text-destructive flex items-center gap-1"
           title={tr("Выйти из комнаты")}
         >
           <LogOut className="w-3.5 h-3.5" />
@@ -378,7 +378,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
       </div>
 
       {/* Тело */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 space-y-4" style={{ paddingBottom: "calc(24px + var(--mint-nav-space, 0px))" }}>
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 space-y-4" style={{ paddingBottom: "calc(28px + var(--mint-nav-space, 0px) + var(--kb-sab, var(--sab, 0px)))" }}>
         {roomSync.error && !activeState ? (
           <div className="ui-card rounded-xl bg-surface-2 border border-border p-6 text-center space-y-3">
             <p className="text-body font-medium text-destructive">{roomSync.error}</p>
@@ -405,7 +405,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
               onKeyDown={(e) => { if (e.key === "Enter") void handleUnlock(); }}
               placeholder={tr("Пароль")}
               autoFocus
-              className="w-full h-11 px-3 rounded-md bg-surface-4 outline-none text-body text-center"
+              className="w-full h-11 px-3 rounded-md bg-surface-4 outline-none text-[16px] sm:text-body text-center"
             />
             <button
               type="button"
@@ -550,7 +550,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                       </div>
 
                       {/* Кнопки управления */}
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div className="flex flex-wrap items-center justify-center sm:justify-between gap-2 pt-1">
                         {activeState.room.can_control ? (
                           <div className="flex items-center gap-2">
                             <button
@@ -605,7 +605,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                         )}
 
                         {/* Индивидуальная громкость */}
-                        <div className="flex items-center gap-1.5 min-w-[120px]">
+                        <div className="hidden sm:flex items-center gap-1.5 min-w-[120px]">
                           <Volume1 className="w-4 h-4 text-subtle shrink-0" />
                           <input
                             type="range"
@@ -672,8 +672,8 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
             {activeState.room.mode === "video" && (
               <div className="space-y-3">
                 {/* Подсказка по файлу ведущего */}
-                <div className="ui-card rounded-xl bg-surface-2 border border-border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0">
+                <div className="ui-card rounded-xl bg-surface-2 border border-border px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="min-w-0 w-full sm:flex-1">
                     <p className="text-caption text-subtle">{tr("Файл комнаты (ориентир)")}</p>
                     <p className="text-small font-medium truncate">
                       {vState?.name
@@ -681,7 +681,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                         : tr("Ведущий ещё не выбрал видеофайл")}
                     </p>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => videoInputRef.current?.click()}
@@ -898,7 +898,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                           if (val > 0 && roomSync.videoMuted) setVideoMuted(false);
                           setVideoVolume(val);
                         }}
-                        className="w-20 accent-primary cursor-pointer"
+                        className="hidden sm:block w-20 accent-primary cursor-pointer"
                       />
                       {roomSync.subtitle && (
                         <button
@@ -931,7 +931,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                   key={emoji}
                   type="button"
                   onClick={() => void api.sendRoomReaction(canonicalId, emoji)}
-                  className="h-9 px-3 rounded-full bg-surface-2 border border-border text-base hover:bg-surface-4 active:scale-95 transition"
+                  className="h-9 px-2.5 sm:px-3 shrink-0 rounded-full bg-surface-2 border border-border text-base hover:bg-surface-4 active:scale-95 transition"
                 >
                   {emoji}
                 </button>
@@ -1025,7 +1025,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                   onKeyDown={(e) => { if (e.key === "Enter") void sendChat(); }}
                   placeholder={tr("Сообщение в комнату…")}
                   maxLength={500}
-                  className="flex-1 h-10 px-3 rounded-md bg-surface-4 outline-none text-small min-w-0"
+                  className="flex-1 h-10 px-3 rounded-md bg-surface-4 outline-none text-[16px] sm:text-small min-w-0"
                 />
                 <button
                   type="button"

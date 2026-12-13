@@ -486,7 +486,6 @@ const Music = () => {
           onBack={() => { setOpenRoomId(null); loadRooms(); }}
           onListChanged={loadRooms}
         />
-        <PlayerPanel onLive={openLive} />
         <BottomNav />
       </div>
     );
