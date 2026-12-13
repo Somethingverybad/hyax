@@ -331,8 +331,14 @@ def acc_shades(view):
     if view == "back":
         return None
     if view == "side":
-        frame = [sh(poly(_lens(32), closed=True)), _rect(-12, -9, 29, -5)]
-        hi = [_rect(12, -4, 15, -1), _rect(16, -1, 19, 2)]
+        far_lens = [(33, -6), (42, -6), (42, 0), (40, 0), (40, 3), (38, 3), (38, 5), (34, 5), (34, 3), (33, 3)]
+        frame = [
+            sh(poly(_lens(32), closed=True)),
+            sh(poly(far_lens, closed=True)),
+            _rect(-30, -9, 42, -5),
+            _rect(-34, -7, -30, -3),
+        ]
+        hi = [_rect(12, -4, 15, -1), _rect(16, -1, 19, 2), _rect(36, -4, 39, -1)]
     else:
         frame = [sh(poly(_lens(), closed=True)), sh(poly(mx(_lens()), closed=True)), _rect(-28, -9, 28, -5)]
         hi = [_rect(-20, -4, -17, -1), _rect(-16, -1, -13, 2), _rect(9, -4, 12, -1), _rect(13, -1, 16, 2)]
@@ -624,7 +630,7 @@ def doc_(n, groups):
 MANIFEST = {
     "format": 2,
     "species": "worm",
-    "rev": 4,
+    "rev": 5,
     "name": {"ru": "Червяк", "en": "Worm", "ko": "지렁이"},
     "defaultName": {"ru": "МС Червь", "en": "MC Worm", "ko": "MC 지렁이"},
     "sexes": ["m", "f"],
