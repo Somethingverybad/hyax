@@ -66,7 +66,7 @@ const PetCatalog = () => {
 
   const [index, setIndex] = useState(() => {
     const cur = me?.id ? cachedPetOf(me.id, true)?.species : undefined;
-    const i = cur ? PET_KINDS.indexOf(cur) : 0;
+    const i = cur ? (PET_KINDS as readonly string[]).indexOf(cur) : 0;
     return i >= 0 ? i : 0;
   });
   const [turn, setTurn] = useState(0);
@@ -112,7 +112,7 @@ const PetCatalog = () => {
         setPet(p);
         storePetOf(me.id!, p, true);
         if (p?.species) {
-          const i = PET_KINDS.indexOf(p.species);
+          const i = (PET_KINDS as readonly string[]).indexOf(p.species);
           if (i >= 0) setIndex(i);
         }
       }).catch(() => {});

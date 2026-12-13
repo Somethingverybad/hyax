@@ -1704,7 +1704,7 @@ const ChatSidebar = ({
           if (!(await confirmDialog(t("Очистить всю историю сообщений в «{title}»?", { title }), { ok: t("Очистить"), danger: true }))) return;
           try {
             await api.clearChat(id);
-            setChats((prev) => prev.map((x) => (x.id === id ? { ...x, last_message: undefined, unread_count: 0 } : x)));
+            void onRefresh?.();
             window.dispatchEvent(new CustomEvent("hyax:chat-cleared", { detail: { chatId: id } }));
             toast.success(t("История очищена"));
           } catch (e) {

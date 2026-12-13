@@ -229,8 +229,8 @@ const PostMedia = ({ post, album, onOpenImage, onPlayAudio, onAddAudio }: {
       </div>
     );
   }
-  if ((post as { voice_url?: string | null }).voice_url) {
-    const vurl = (post as { voice_url: string }).voice_url;
+  const vurl = (post as unknown as { voice_url?: string | null }).voice_url;
+  if (vurl) {
     return (
       <div className="mt-2">
         <MessageAudioFile raw={vurl} name={tr("Голосовое сообщение")} isOwn={false} onSave={(url, name) => void saveFileToDevice(url, name)} onPlay={() => onPlayAudio?.(post)} onAdd={add([post])} />

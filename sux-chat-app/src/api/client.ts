@@ -358,6 +358,7 @@ export interface Profile {
   terms_accepted_at?: string | null;
   /** Анимация ауры — настройка аккаунта, зеркалится в локальную aura_anim. */
   aura_anim?: boolean;
+  aura_color?: string | null;
   aura_style?: "classic" | "neon" | "pixel_fire" | "garland";
   /** Быстрая реакция (двойной тап) — настройка аккаунта, см. lib/reactions. */
   quick_reaction?: { key: string; emoji?: string; custom?: { url: string; repaint?: boolean } } | null;
@@ -3421,6 +3422,8 @@ export const api = {
     vibe: number;
     rate: number;
     max_convert: number;
+    claimed?: number;
+    next_in?: number;
     transactions: { id: string; amount: number; kind: string; meta: Record<string, unknown>; created_at: string }[];
   }> => {
     const res = await fetchWithAuth(`${API_URL}/pzd/wallet/`, {
