@@ -3881,6 +3881,10 @@ def _save_chat_row_video(uploaded_file, profile):
             os.remove(src_path)
         except OSError:
             pass
+    try:
+        anim_webp(out_path)
+    except Exception:
+        pass
     _remove_media(profile.chat_row_bg)
     profile.chat_row_bg = f"/media/chat_row_bgs/{filename}"
     profile.save(update_fields=["chat_row_bg"])

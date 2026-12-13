@@ -12,7 +12,7 @@ import StationView, { stationName } from "@/components/music/StationView";
 import RoomView from "@/components/music/RoomView";
 import RoomCreateModal from "@/components/music/RoomCreateModal";
 import { joinStation, setRadioNotice, useRadio } from "@/lib/radio";
-import { useRoomSync } from "@/lib/roomSync";
+import { leaveRoom, useRoomSync } from "@/lib/roomSync";
 import { readCache, writeCache } from "@/lib/session-cache";
 import { playlistLink, sharePlaylistLink } from "@/lib/share";
 import Identicon from "@/components/Identicon";
@@ -254,6 +254,18 @@ const Music = () => {
     api.listRooms()
       .then((r) => { setRooms(r.rooms); setRoomChannels(r.channels); writeCache("rooms", r.rooms); })
       .catch(() => setRooms((l) => l ?? []));
+  const deleteRoom = async (rm: RoomInfo) => {
+    if (!(await confirmDialog(tr("Удалить комнату «{name}»?", { name: rm.name }), { ok: tr("Удалить") }))) return;
+    try {
+      await api.deleteRoom(rm.id);
+      if (roomSync.roomId === rm.id) leaveRoom();
+      setRooms((prev) => (prev ? prev.filter((x) => x.id !== rm.id) : prev));
+      toast.success(tr("Комната удалена"));
+      loadRooms();
+    } catch (e: any) {
+      toast.error(e?.message || tr("Не удалось удалить комнату"));
+    }
+  };
   const loadStations = () =>
     api.listStations()
       .then((r) => { setStations(r.stations); setAirChannels(r.channels); writeCache("stations", r.stations); })
@@ -951,6 +963,22 @@ const Music = () => {
                           {rm.participants_count}
                         </span>
                       </span>
+                    }
+                    trailing={
+                      rm.mine ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void deleteRoom(rm);
+                          }}
+                          className="p-2 text-subtle hover:text-destructive active:text-destructive"
+                          aria-label={tr("Удалить комнату")}
+                          title={tr("Удалить комнату")}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      ) : undefined
                     }
                     onClick={() => {
                       setOpenRoomInfo(rm);

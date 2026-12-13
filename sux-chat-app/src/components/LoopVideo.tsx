@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { applog } from "@/lib/applog";
 import { directMediaUrl } from "@/api/client";
 import { useCachedImage } from "@/lib/imageCache";
+import { usePlayerSlice } from "@/lib/player";
+
+const IS_IOS = typeof navigator !== "undefined" && /iPhone|iPad|iPod/i.test(navigator.userAgent);
 
 /** Анимированный WebP рядом с видео: «….mp4» → «….mp4.webp» (chat/views.py: anim_webp). */
 const webpOf = (src: string) => src.replace(/\.mp4(\?.*)?$/i, ".mp4.webp$1");
@@ -42,6 +45,14 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
   const [denied, setDenied] = useState(false);
   const [noWebp, setNoWebp] = useState(false);
   const [webpSrc, setWebpSrc] = useState(() => preferWebp ? preferredWebp(src) : webpOf(src));
+  const [pageHidden, setPageHidden] = useState(() => typeof document !== "undefined" && document.visibilityState === "hidden");
+  const musicPlaying = usePlayerSlice((s) => s.playing);
+  useEffect(() => {
+    if (!IS_IOS || typeof document === "undefined") return;
+    const onVis = () => setPageHidden(document.visibilityState === "hidden");
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
   useEffect(() => { setDenied(false); setNoWebp(false); setWebpSrc(preferWebp ? preferredWebp(src) : webpOf(src)); }, [src, preferWebp]);
   useEffect(() => {
     const el = box.current;
@@ -50,9 +61,10 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
     io.observe(el);
     return () => io.disconnect();
   }, []);
+  const blockIosVideo = IS_IOS && (pageHidden || (preferWebp && noWebp && musicPlaying));
   useEffect(() => {
     const v = video.current;
-    if (!visible || !v || (preferWebp && !noWebp)) { setPlaying(false); return; }
+    if (!visible || !v || (preferWebp && !noWebp) || blockIosVideo) { setPlaying(false); return; }
     // iOS запускает автовоспроизведение только у беззвучного видео — и
     // проверяет атрибуты, а React ставит лишь свойства.
     v.muted = true;
@@ -79,7 +91,7 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
     };
     if (v.readyState >= 2) tryPlay(); else v.addEventListener("loadeddata", tryPlay, { once: true });
     return () => { alive = false; v.removeEventListener("loadeddata", tryPlay); };
-  }, [visible, src, denied, preferWebp, noWebp]);
+  }, [visible, src, denied, preferWebp, noWebp, blockIosVideo]);
   const showWebp = (preferWebp || denied) && !noWebp;
   // Постер и анимация имеют разные URL. Кэш кадра не сохранял движение;
   // сам WebP теперь хранится в том же IndexedDB-кэше, пока аватар на экране.
@@ -96,7 +108,7 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
         }}
           className="absolute inset-0 w-full h-full object-cover" style={{ objectFit: "inherit" }} />
       )}
-      {visible && !denied && (!preferWebp || noWebp) && (
+      {visible && !denied && !blockIosVideo && (!preferWebp || noWebp) && (
         <video
           ref={video}
           src={preferWebp ? directMediaUrl(src) ?? src : src}

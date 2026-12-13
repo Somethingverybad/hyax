@@ -190,11 +190,13 @@ export function useMediaRecorder() {
   const startedAtRef = useRef(0);
   const resolveRef = useRef<((r: VoiceRecording | null) => void) | null>(null);
   const cancelledRef = useRef(false);
+  const startGenRef = useRef(0);
   // Запись дошла до лимита и остановилась сама: отдаём результат сюда — иначе
   // при закреплённой записи (палец уже отпущен) файл было некому забрать.
   const autoStopRef = useRef<((r: VoiceRecording | null) => void) | null>(null);
 
   const cleanup = useCallback(() => {
+    startGenRef.current += 1;
     if (timerRef.current) clearInterval(timerRef.current);
     timerRef.current = null;
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -210,25 +212,54 @@ export function useMediaRecorder() {
     setSeconds(0);
   }, []);
 
-  // Микрофон — выбранный в настройках (как у звонков, lib/micSettings): раньше
-  // запись брала системный, и с подключёнными AirPods их было не обойти.
-  const acquire = (kind: RecordKind, facing: Facing): Promise<MediaStream> =>
-    getMedia(kind === "video" ? { audio: micConstraints(), video: camera(facing) } : { audio: micConstraints() });
+  // Микрофон — выбранный в настройках (как у звонков, lib/micSettings): с фоллбеком
+  // на базовые ограничения, чтобы застрявший deviceId или профиль камеры не
+  // оставлял пользователя с «Нет доступа» до перезапуска.
+  const acquire = async (kind: RecordKind, facing: Facing): Promise<MediaStream> => {
+    try {
+      return await getMedia(kind === "video" ? { audio: micConstraints(), video: camera(facing) } : { audio: micConstraints() });
+    } catch (err) {
+      const name = (err as { name?: string } | null)?.name;
+      if (name === "NotAllowedError" || name === "SecurityError") throw err;
+      if (kind === "video") {
+        try {
+          return await getMedia({ audio: true, video: { facingMode: facing } });
+        } catch {
+          return await getMedia({ audio: true, video: true });
+        }
+      }
+      return await getMedia({ audio: true });
+    }
+  };
 
   const start = useCallback(async (
     kind: RecordKind = "audio",
     facing: Facing = "user",
     onAutoStop?: (r: VoiceRecording | null) => void,
   ): Promise<boolean> => {
-    if (recorderRef.current) return false;
+    if (recorderRef.current) {
+      if (recorderRef.current.state === "inactive") cleanup();
+      else return false;
+    }
+    const gen = ++startGenRef.current;
     kindRef.current = kind;
     autoStopRef.current = onAutoStop ?? null;
     try {
       const media = await acquire(kind, facing);
+      if (startGenRef.current !== gen) {
+        media.getTracks().forEach((t) => t.stop());
+        return false;
+      }
+      // Держим поток в ref сразу: любое прерывание на waitMicLive/mixCamera освободит треки.
+      streamRef.current = media;
       // Ждём, пока микрофон реально зазвучит (waitMicLive). Не на iPhone:
       // там звук приложения ведёт аудиосессия, лишний AudioContext в неё не тащим.
       if (Capacitor.getPlatform() !== "ios") {
         const waited = await waitMicLive(media);
+        if (startGenRef.current !== gen) {
+          cleanup();
+          return false;
+        }
         const label = media.getAudioTracks()[0]?.label || "?";
         applog.info(`rec mic «${label.slice(0, 40)}» ${waited < 0 ? "без проверки" : waited >= MIC_WAIT_MS ? `звука нет и через ${waited} мс — пишем как есть` : `звук через ${waited} мс`}`);
       }
@@ -252,6 +283,11 @@ export function useMediaRecorder() {
       let mix: CameraMix | null = null;
       if (kind === "video") {
         try { mix = await mixCamera(media, facing === "user"); } catch { mix = null; }
+        if (startGenRef.current !== gen) {
+          mix?.stop();
+          cleanup();
+          return false;
+        }
       }
       const make = (src: MediaStream) => {
         try { return new MediaRecorder(src, options); }
@@ -269,6 +305,15 @@ export function useMediaRecorder() {
 
       chunksRef.current = [];
       cancelledRef.current = false;
+      recorder.onerror = (ev) => {
+        const ename = (ev as { error?: { name?: string } })?.error?.name || "?";
+        applog.warn(`rec recorder error (${kind}): ${ename}`);
+        const done = resolveRef.current ?? autoStopRef.current;
+        resolveRef.current = null;
+        autoStopRef.current = null;
+        cleanup();
+        done?.(null);
+      };
       recorder.ondataavailable = (e) => {
         if (e.data.size > 0) chunksRef.current.push(e.data);
       };
@@ -327,7 +372,9 @@ export function useMediaRecorder() {
         }
       }, 250);
       return true;
-    } catch {
+    } catch (err) {
+      const e = err as { name?: string; message?: string } | null;
+      applog.warn(`rec start failed (${kind}): ${e?.name || "?"} ${e?.message || ""}`.trim());
       cleanup();
       return false;
     }
@@ -336,13 +383,31 @@ export function useMediaRecorder() {
   /** Останавливает запись. cancel — выбросить, иначе вернуть файл. */
   const stop = useCallback((cancel = false): Promise<VoiceRecording | null> => {
     const recorder = recorderRef.current;
-    if (!recorder) return Promise.resolve(null);
+    if (!recorder || recorder.state === "inactive") {
+      cleanup();
+      return Promise.resolve(null);
+    }
     cancelledRef.current = cancel;
     return new Promise((resolve) => {
-      resolveRef.current = resolve;
+      const timer = window.setTimeout(() => {
+        if (resolveRef.current === wrapped) {
+          applog.warn("rec stop timeout — forced cleanup");
+          resolveRef.current = null;
+          autoStopRef.current = null;
+          cleanup();
+          resolve(null);
+        }
+      }, 1500);
+      const wrapped = (r: VoiceRecording | null) => {
+        window.clearTimeout(timer);
+        resolve(r);
+      };
+      resolveRef.current = wrapped;
       try {
         recorder.stop();
       } catch {
+        window.clearTimeout(timer);
+        resolveRef.current = null;
         cleanup();
         resolve(null);
       }

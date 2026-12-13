@@ -747,7 +747,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                 {/* Видеоплеер */}
                 <div
                   ref={videoContainerRef}
-                  className="ui-card relative rounded-xl overflow-hidden bg-black border border-border aspect-video max-h-[55vh] flex flex-col justify-center"
+                  className="ui-card relative w-full rounded-xl overflow-hidden bg-black border border-border aspect-video max-h-[50vh] flex flex-col justify-center"
                 >
                   {roomSync.videoFile ? (
                     <video
@@ -774,17 +774,21 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                       )}
                     </video>
                   ) : (
-                    <div className="p-6 text-center space-y-3">
+                    <div className="p-6 text-center space-y-3 max-w-md mx-auto">
                       <Film className="w-10 h-10 text-subtle mx-auto" />
-                      <p className="text-small text-white/80">
-                        {tr("Выберите видеофайл с устройства — сервер синхронизирует только время и плей/паузу.")}
+                      <p className="text-small text-white/85">
+                        {vState?.name
+                          ? tr("Ведущий открыл файл «{name}». В этом режиме каждый выбирает этот же файл у себя на устройстве — комната синхронизирует время и паузу.", {
+                              name: vState.name,
+                            })
+                          : tr("Выберите видеофайл с устройства — комната синхронизирует время и плей/паузу для всех участников.")}
                       </p>
                       <button
                         type="button"
                         onClick={() => videoInputRef.current?.click()}
                         className="h-10 px-4 rounded-md bg-primary text-primary-foreground text-small font-semibold"
                       >
-                        {tr("Выбрать видео с диска")}
+                        {tr("Выбрать видео с устройства")}
                       </button>
                     </div>
                   )}

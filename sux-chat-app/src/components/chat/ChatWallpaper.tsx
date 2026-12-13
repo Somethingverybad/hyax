@@ -68,6 +68,14 @@ export const WallpaperVideo = ({ src, poster, anim, active = true }: { src: stri
   const [playing, setPlaying] = useState(false);
   const [denied, setDenied] = useState(false);
   const [broken, setBroken] = useState(false);
+  const isIos = Capacitor.getPlatform() === "ios" || (typeof navigator !== "undefined" && /iPhone|iPad|iPod/i.test(navigator.userAgent));
+  const [pageHidden, setPageHidden] = useState(() => typeof document !== "undefined" && document.visibilityState === "hidden");
+  useEffect(() => {
+    if (!isIos || typeof document === "undefined") return;
+    const onVis = () => setPageHidden(document.visibilityState === "hidden");
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [isIos]);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -76,7 +84,7 @@ export const WallpaperVideo = ({ src, poster, anim, active = true }: { src: stri
     el.defaultMuted = true;
     el.setAttribute("muted", "");
     el.setAttribute("playsinline", "");
-    if (!active) { el.pause(); return; }
+    if (!active || (isIos && pageHidden)) { el.pause(); return; }
     let gestureBound = false;
     const unbind = () => { window.removeEventListener("touchend", onGesture); window.removeEventListener("pointerdown", onGesture); gestureBound = false; };
     const onGesture = () => { unbind(); el.play().catch(() => {}); };
@@ -91,13 +99,13 @@ export const WallpaperVideo = ({ src, poster, anim, active = true }: { src: stri
     };
     if (el.readyState >= 2) tryPlay(); else el.addEventListener("loadeddata", tryPlay, { once: true });
     return () => { el.removeEventListener("loadeddata", tryPlay); unbind(); };
-  }, [src, active]);
+  }, [src, active, isIos, pageHidden]);
   const showAnim = denied && !playing && !!anim;
   return (
     <>
       {poster && <img src={poster} alt="" className="absolute inset-0 w-full h-full object-cover" />}
       {showAnim && <img src={anim!} alt="" className="absolute inset-0 w-full h-full object-cover" />}
-      {!broken && (
+      {!broken && !(isIos && pageHidden) && (
         <video
           ref={ref}
           src={src}
