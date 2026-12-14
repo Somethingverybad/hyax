@@ -1,24 +1,28 @@
-import { useId } from "react";
+import { useId, useRef, useState } from "react";
+import { Capacitor } from "@capacitor/core";
 import { cn } from "@/lib/utils";
+import "./PzdCoin.css";
 
-/** Золотая монетка PZD — внутриприложенческая валюта WYX. */
-export default function PzdCoin({
-  size = 24,
+function CoinFaceSvg({
+  size,
+  label,
+  uid,
   glow = false,
   className,
 }: {
-  size?: number;
+  size: number;
+  label: string;
+  uid: string;
   glow?: boolean;
   className?: string;
 }) {
-  const uid = useId().replace(/:/g, "");
   return (
     <svg
       width={size}
       height={size}
       viewBox="0 0 64 64"
       fill="none"
-      className={cn("shrink-0 select-none", glow && "drop-shadow-[0_0_16px_rgba(251,191,36,0.55)]", className)}
+      className={cn("shrink-0 select-none block", glow && "drop-shadow-[0_0_16px_rgba(251,191,36,0.55)]", className)}
       aria-hidden
     >
       <defs>
@@ -49,33 +53,119 @@ export default function PzdCoin({
       <circle cx="32" cy="32" r="25" fill={`url(#pzd-sheen-${uid})`} />
       {/* Звёздочка-блик сверху справа */}
       <path d="M46 15l1.3 3.2L50.5 19.5l-3.2 1.3L46 24l-1.3-3.2-3.2-1.3 3.2-1.3z" fill="#fffbeb" fillOpacity="0.92" />
-      {/* Монограмма PZD */}
+      {/* Монограмма */}
       <text
         x="32"
         y="37.5"
         textAnchor="middle"
         fill="#78350f"
         fillOpacity="0.35"
-        fontSize="16"
+        fontSize={label.length > 3 ? "14" : "16"}
         fontWeight="900"
         fontFamily="system-ui, -apple-system, sans-serif"
         letterSpacing="0.6"
         transform="translate(0, 1.2)"
       >
-        PZD
+        {label}
       </text>
       <text
         x="32"
         y="37.5"
         textAnchor="middle"
         fill="#fffbeb"
-        fontSize="16"
+        fontSize={label.length > 3 ? "14" : "16"}
         fontWeight="900"
         fontFamily="system-ui, -apple-system, sans-serif"
         letterSpacing="0.6"
       >
-        PZD
+        {label}
       </text>
     </svg>
+  );
+}
+
+/** Золотая монетка PZD — внутриприложенческая валюта WYX. */
+export default function PzdCoin({
+  size = 24,
+  glow = false,
+  className,
+}: {
+  size?: number;
+  glow?: boolean;
+  className?: string;
+}) {
+  const uid = useId().replace(/:/g, "");
+  return <CoinFaceSvg size={size} label="PZD" uid={uid} glow={glow} className={className} />;
+}
+
+const RIM_SLICES = [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5];
+
+/** Объёмная 3D-монетка PZD с золотым гуртом, реверсом WYX и ускорением по тапу. */
+export function PzdCoin3D({
+  size = 88,
+  className,
+}: {
+  size?: number;
+  className?: string;
+}) {
+  const uid = useId().replace(/:/g, "");
+  const [boostKey, setBoostKey] = useState(0);
+  const [boosting, setBoosting] = useState(false);
+  const timerRef = useRef(0);
+
+  const spinBoost = () => {
+    try {
+      if (Capacitor.isNativePlatform()) {
+        void import("@capacitor/haptics").then(({ Haptics, ImpactStyle }) => Haptics.impact({ style: ImpactStyle.Light })).catch(() => {});
+      } else if ("vibrate" in navigator) {
+        navigator.vibrate(12);
+      }
+    } catch { /* ignore */ }
+    setBoosting(true);
+    setBoostKey((k) => k + 1);
+    window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => setBoosting(false), 1180);
+  };
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={spinBoost}
+      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") spinBoost(); }}
+      className={cn("pzd-coin-3d-wrap", className)}
+      aria-label="PZD"
+    >
+      <div className="pzd-coin-3d-float" style={{ width: size, height: size }}>
+        <div
+          key={boosting ? `boost-${boostKey}` : "idle"}
+          className={cn("pzd-coin-3d-rotor", boosting && "pzd-coin-3d-rotor--boost")}
+        >
+          {/* Слои объёмного золотого гурта */}
+          {RIM_SLICES.map((z, idx) => (
+            <span
+              key={z}
+              aria-hidden
+              className="pzd-coin-3d-slice"
+              style={{
+                transform: `translateZ(${z}px)`,
+                background: idx % 2 === 0
+                  ? "linear-gradient(180deg, #fde047 0%, #d97706 50%, #92400e 100%)"
+                  : "linear-gradient(180deg, #f59e0b 0%, #b45309 50%, #78350f 100%)",
+              }}
+            />
+          ))}
+          {/* Аверс: PZD */}
+          <div className="pzd-coin-3d-face" style={{ transform: "translateZ(5.6px)" }}>
+            <CoinFaceSvg size={size} label="PZD" uid={`${uid}-f`} />
+          </div>
+          {/* Реверс: WYX */}
+          <div className="pzd-coin-3d-face" style={{ transform: "rotateY(180deg) translateZ(5.6px)" }}>
+            <CoinFaceSvg size={size} label="WYX" uid={`${uid}-b`} />
+          </div>
+        </div>
+      </div>
+      <span aria-hidden className="pzd-coin-3d-shadow" style={{ width: Math.round(size * 0.72) }} />
+    </div>
   );
 }

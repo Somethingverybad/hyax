@@ -4,7 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { Check, Loader2, MessageSquare, Sparkles, X } from "lucide-react";
 import ScreenHeader from "@/components/ScreenHeader";
-import PzdCoin from "@/components/PzdCoin";
+import PzdCoin, { PzdCoin3D } from "@/components/PzdCoin";
 import { api, type PzdPack } from "@/api/client";
 import { onUserMessage } from "@/lib/userSocket";
 import { getLang, t } from "@/lib/i18n";
@@ -188,8 +188,8 @@ export default function ProfilePzd() {
           {/* Баланс + кнопка «Купить PZD» */}
           <div className="rounded-2xl bg-surface-4 p-5 flex flex-col items-center text-center relative overflow-hidden">
             <div className="absolute -top-10 w-44 h-44 rounded-full bg-amber-400/15 blur-3xl pointer-events-none" />
-            <PzdCoin size={76} glow />
-            <p className="mt-3 text-3xl font-bold tabular-nums">{balance} PZD</p>
+            <PzdCoin3D size={88} />
+            <p className="mt-2 text-3xl font-bold tabular-nums">{balance} PZD</p>
             <p className="mt-1 text-small text-subtle">{t("Внутренняя валюта WYX для питомцев, подарков и бонусов")}</p>
             <button
               type="button"
