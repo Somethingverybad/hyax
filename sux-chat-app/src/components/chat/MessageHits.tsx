@@ -3,6 +3,7 @@ import { Mic, Search as SearchIcon, X } from "lucide-react";
 import Identicon from "@/components/Identicon";
 import { api, type MessageHit } from "@/api/client";
 import { getLang, t } from "@/lib/i18n";
+import { searchHistoryLocal } from "@/lib/messageCache";
 
 
 /**
@@ -74,7 +75,15 @@ export function MessageHits({ hits, q, showChat, onPick, hasMore, onMore, loadin
   );
 }
 
-/** Поиск, который сам ходит на сервер: запрос с задержкой, «ещё» — курсором. */
+function buildSnippet(text: string, needle: string): string {
+  const idx = text.toLowerCase().indexOf(needle);
+  if (idx < 0 || text.length <= 160) return text;
+  const start = Math.max(0, idx - 50);
+  const end = Math.min(text.length, idx + needle.length + 90);
+  return `${start > 0 ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`;
+}
+
+/** Поиск, который сначала мгновенно ищет в локальной истории (IndexedDB), затем дополняет с сервера. */
 export function useMessageSearch(q: string, chatId?: string) {
   const [hits, setHits] = useState<MessageHit[]>([]);
   const [hasMore, setHasMore] = useState(false);
@@ -87,12 +96,43 @@ export function useMessageSearch(q: string, chatId?: string) {
   useEffect(() => {
     const my = ++seq.current;
     if (query.length < 2) { setHits([]); setHasMore(false); setLoading(false); setError(null); return; }
+    let localFound = false;
     setLoading(true);
+    setError(null);
+    if (chatId) {
+      const needle = query.toLowerCase();
+      void searchHistoryLocal(chatId, query, 40).then((rows) => {
+        if (my !== seq.current || !rows.length) return;
+        localFound = true;
+        const mapped: MessageHit[] = rows.map((m) => {
+          const content = typeof m.content === "string" ? m.content : "";
+          const trText = typeof m.voice_transcript === "string" ? m.voice_transcript : "";
+          const useTr = !content.toLowerCase().includes(needle) && trText.toLowerCase().includes(needle);
+          const rawText = useTr ? trText : content;
+          return {
+            id: m.id,
+            chat: { id: chatId, kind: "", is_group: false, title: "" },
+            sender: m.sender ? { id: m.sender.id, username: m.sender.username || "", avatar_url: m.sender.avatar_url || null } : null,
+            text: buildSnippet(rawText, needle),
+            transcript: useTr,
+            created_at: m.created_at,
+          };
+        });
+        setHits(mapped);
+      }).catch(() => {});
+    }
     const timer = setTimeout(() => {
       api.searchMessages(query, { chat: chatId }).then((r) => {
         if (my !== seq.current) return;
         setHits(r.items); setHasMore(r.has_more); setLoading(false); setError(null);
-      }).catch((e: Error) => { if (my === seq.current) { setHits([]); setHasMore(false); setLoading(false); setError(e?.message || t("Поиск сейчас недоступен")); } });
+      }).catch((e: Error) => {
+        if (my === seq.current) {
+          if (!localFound) setHits([]);
+          setHasMore(false);
+          setLoading(false);
+          setError(localFound ? null : (e?.message || t("Поиск сейчас недоступен")));
+        }
+      });
     }, 350);
     return () => clearTimeout(timer);
   }, [query, chatId]);

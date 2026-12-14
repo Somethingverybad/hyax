@@ -108,7 +108,16 @@ import GroupSettingsModal from "@/components/chat/GroupSettingsModal";
 import type { ChatInfo } from "@/api/client";
 import { LivePreview, GlassTriangle, VideoNoteShapeIcon, MessageImage, MessageVideoFile, MessageAudioFile, AudioAddAll, MessageFile, VideoNote, AlbumGrid, AttachVideoPreview, isImageFile, isAudioFile, isVideoFile, previewSize, dimsOf } from "@/components/chat/media";
 import { nextVideoNoteShape, type VideoNoteShape } from "@/lib/videoNoteShape";
-import { readMessages, writeMessages } from "@/lib/messageCache";
+import {
+  deleteFromHistory,
+  getHistoryNewer,
+  getHistoryOlder,
+  getHistoryWindow,
+  mergeHistory,
+  readMessages,
+  writeMessages,
+} from "@/lib/messageCache";
+import { startHistorySync } from "@/lib/historySync";
 import { appOnScreen, onScreenChange } from "@/lib/onScreen";
 import type { ViewerItem } from "@/components/ImageViewer";
 const ImageViewer = lazy(() => import("@/components/ImageViewer"));
@@ -953,17 +962,53 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     }
   };
 
-  // Прокрутка к закреплённому: сообщение есть в ленте — едем к нему.
+  // Прокрутка к закреплённому или найденному в поиске:
+  // 1) если строка уже в DOM — сразу едем к ней без пересборки ленты;
+  // 2) если в памяти или в локальном кэше истории (IndexedDB) — вырезаем окно ±35
+  //    сообщений вокруг цели (НЕ раздувая DOM на весь чат до 1_000_000);
+  // 3) иначе запрашиваем окно на сервере.
+  const jumpAnchorRef = useRef<{ el: HTMLElement; top: number; until: number } | null>(null);
   const jumpToMessage = async (id: string) => {
+    jumpAnchorRef.current = null;
     let el = document.getElementById(`msg-${id}`);
-    if (!el && messagesListRef.current.some((m) => m.id === id)) {
-      setRenderLimit(1_000_000);
-      await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => res(null))));
-      el = document.getElementById(`msg-${id}`);
+    if (!el && chatId) {
+      const all = messagesListRef.current;
+      const localIdx = all.findIndex((m) => m.id === id);
+      if (localIdx >= 0) {
+        const radius = 35;
+        const start = Math.max(0, localIdx - radius);
+        const end = Math.min(all.length, localIdx + radius + 1);
+        const slice = all.slice(start, end);
+        const newerLeft = end < all.length;
+        const olderLeft = start > 0 || hasMoreRef.current;
+        windowedRef.current = newerLeft;
+        setWindowed(newerLeft);
+        setHasMore(olderLeft);
+        hasMoreRef.current = olderLeft;
+        setRenderLimit(Math.max(100, slice.length));
+        setMessages(slice);
+        await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => res(null))));
+        el = document.getElementById(`msg-${id}`);
+      }
     }
-    // Цели нет в загруженной части — просим у сервера окно вокруг неё одним
-    // запросом. Раньше клиент листал страницы по одной: полтора десятка
-    // запросов и около десяти секунд до закреплённого сообщения.
+    if (!el && chatId && !isSecret) {
+      try {
+        const win = await getHistoryWindow(chatId, id, 35);
+        if (chatId !== chatIdRef.current) return;
+        if (win?.messages.length) {
+          windowedRef.current = win.hasNewer;
+          setWindowed(win.hasNewer);
+          setHasMore(win.hasMore);
+          hasMoreRef.current = win.hasMore;
+          setRenderLimit(Math.max(100, win.messages.length));
+          setMessages(win.messages.map(prefillSecret));
+          await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => res(null))));
+          el = document.getElementById(`msg-${id}`);
+        }
+      } catch {
+        /* кэш недоступен — пойдём на сервер */
+      }
+    }
     if (!el && chatId) {
       setJumping(true);
       try {
@@ -977,7 +1022,9 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
           setWindowed(!!r.has_newer);
           setHasMore(r.has_more);
           hasMoreRef.current = r.has_more;
+          setRenderLimit(Math.max(100, r.messages.length));
           setMessages(r.messages);
+          if (!isSecret) void mergeHistory(chatId, r.messages);
           await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => res(null))));
           el = document.getElementById(`msg-${id}`);
         }
@@ -1001,6 +1048,10 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     // переход по закрепу.
     await new Promise((res) => setTimeout(res, 120));
     await centerMessage(el);
+    // Удерживаем найденное сообщение ровно на месте, пока вокруг догружаются медиа.
+    if (el.isConnected) {
+      jumpAnchorRef.current = { el, top: el.getBoundingClientRect().top, until: Date.now() + 4000 };
+    }
     // Подсветка держится, пока человек сам не тронет ленту.
     highlightFound(el);
   };
@@ -1050,6 +1101,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     setFoundId(el.id.replace(/^msg-/, ""));
     const off = () => {
       setFoundId(null);
+      jumpAnchorRef.current = null;
       for (const ev of ["wheel", "touchstart", "pointerdown", "keydown"] as const) window.removeEventListener(ev, off, true);
     };
     // Чуть позже: касание, которым открыли закреп/результат поиска, не в счёт.
@@ -2163,6 +2215,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     pinnedRef.current = true;
     windowedRef.current = false;
     setWindowed(false);
+    jumpAnchorRef.current = null;
     setRenderLimit(FIRST_ROWS);
     unreadOpenRef.current = unreadAtOpen || 0;
     setUnreadMarkId(null);
@@ -2183,6 +2236,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     // подставляем присланные файлы и текст в поле ввода, отправка за человеком.
     const shared = takePendingShare(chatId);
     if (shared) setTimeout(() => applySharedRef.current(shared), 0);
+    let stopHist: () => void = () => {};
 
     (async () => {
       // Секретный чат уже открывали в этой сессии — лента готова в памяти.
@@ -2192,7 +2246,16 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         scrollToBottomOnOpen(true);
         await syncSince(chatId);
         primedRef.current = true;
-        if (alive) void openPosition(chatId);
+        if (alive) {
+          void openPosition(chatId);
+          if (!isSecret && !memo.messages.some((m) => m.cipher)) {
+            stopHist = startHistorySync(chatId, {
+              initialMessages: memo.messages,
+              syncedAt: syncedAtRef.current || memo.syncedAt,
+              hasMore: hasMoreRef.current,
+            });
+          }
+        }
         return;
       }
       const sess = secretSession.get(chatId);
@@ -2211,10 +2274,14 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       if (!alive) return;
       // Чужие сообщения в кэше чата (остатки прежних сбоев) — выбрасываем.
       const cached = cachedRaw ? { ...cachedRaw, messages: cachedRaw.messages.filter((m: Message) => belongsTo(m, chatId)) } : null;
+      let histInitial: Message[] = [];
+      let histHasMore = false;
       if (cached && cached.messages.length) {
         syncedAtRef.current = cached.syncedAt;
         setHasMore(cached.hasMore);
         setMessages(cached.messages);
+        histInitial = cached.messages;
+        histHasMore = cached.hasMore;
         scrollToBottomOnOpen(true);
         await syncSince(chatId);
       } else {
@@ -2223,7 +2290,10 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
           if (!alive) return;
           syncedAtRef.current = r.now;
           setHasMore(r.has_more);
-          setMessages(r.messages.map(prefillSecret));
+          const pre = r.messages.map(prefillSecret);
+          setMessages(pre);
+          histInitial = pre;
+          histHasMore = r.has_more;
           void writeMessages(chatId, r.messages, r.now, r.has_more);
           scrollToBottomOnOpen(true);
         } catch {
@@ -2231,7 +2301,16 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         }
       }
       primedRef.current = true;
-      if (alive) void openPosition(chatId);
+      if (alive) {
+        void openPosition(chatId);
+        if (!isSecret && histInitial.length && !histInitial.some((m) => m.cipher)) {
+          stopHist = startHistorySync(chatId, {
+            initialMessages: histInitial,
+            syncedAt: syncedAtRef.current || undefined,
+            hasMore: histHasMore,
+          });
+        }
+      }
     })();
 
     // Новые сообщения приносит личный сокет (new_message → messagePing).
@@ -2247,7 +2326,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     const openedAt = Date.now();
     const onSocketOpen = () => { if (Date.now() - openedAt > 5000) syncSince(chatId); schedule(); };
     window.addEventListener("hyax:socket-open", onSocketOpen);
-    return () => { alive = false; window.clearTimeout(pollTimer); window.removeEventListener("hyax:socket-open", onSocketOpen); };
+    return () => { alive = false; stopHist(); window.clearTimeout(pollTimer); window.removeEventListener("hyax:socket-open", onSocketOpen); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId]);
 
@@ -2369,15 +2448,39 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     if (!el || !feed || typeof ResizeObserver === "undefined") return;
     let anchor: { row: HTMLElement; top: number } | null = null;
     const pick = () => {
-      const r = el.getBoundingClientRect();
-      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height * 0.35);
-      const row = hit?.closest<HTMLElement>('[id^="msg-"]');
-      anchor = row && el.contains(row) ? { row, top: row.getBoundingClientRect().top } : null;
+      const viewTop = el.getBoundingClientRect().top + 8;
+      const rows = feed.querySelectorAll<HTMLElement>('[id^="msg-"]');
+      let row: HTMLElement | null = null;
+      for (const candidate of rows) {
+        if (candidate.getBoundingClientRect().bottom > viewTop) {
+          row = candidate;
+          break;
+        }
+      }
+      if (!row && rows.length) row = rows[rows.length - 1];
+      anchor = row ? { row, top: row.getBoundingClientRect().top } : null;
     };
+    const clearJumpAnchor = () => { jumpAnchorRef.current = null; };
     let raf = 0;
     const onScroll = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; pick(); }); };
     let lastLogged = 0;
     const ro = new ResizeObserver(() => {
+      const ja = jumpAnchorRef.current;
+      if (!pinnedRef.current && ja) {
+        if (Date.now() < ja.until && ja.el.isConnected) {
+          if (Date.now() > jumpingRef.current) {
+            const drift = ja.el.getBoundingClientRect().top - ja.top;
+            if (Math.abs(drift) > 1) {
+              el.scrollTop += drift;
+              if (Date.now() - lastLogged > 1000) { lastLogged = Date.now(); logFeed(`jump-hold ${drift > 0 ? "+" : ""}${Math.round(drift)}`); }
+            }
+          }
+          ja.top = ja.el.getBoundingClientRect().top;
+          pick();
+          return;
+        }
+        jumpAnchorRef.current = null;
+      }
       // Прижатую к низу ленту держит соседний наблюдатель; свой доезд — не трогаем.
       if (pinnedRef.current || Date.now() <= jumpingRef.current || !anchor?.row.isConnected) { pick(); return; }
       const drift = anchor.row.getBoundingClientRect().top - anchor.top;
@@ -2389,8 +2492,18 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     });
     ro.observe(feed);
     el.addEventListener("scroll", onScroll, { passive: true });
+    el.addEventListener("wheel", clearJumpAnchor, { passive: true });
+    el.addEventListener("touchstart", clearJumpAnchor, { passive: true });
+    el.addEventListener("pointerdown", clearJumpAnchor, { passive: true });
     pick();
-    return () => { ro.disconnect(); el.removeEventListener("scroll", onScroll); cancelAnimationFrame(raf); };
+    return () => {
+      ro.disconnect();
+      el.removeEventListener("scroll", onScroll);
+      el.removeEventListener("wheel", clearJumpAnchor);
+      el.removeEventListener("touchstart", clearJumpAnchor);
+      el.removeEventListener("pointerdown", clearJumpAnchor);
+      cancelAnimationFrame(raf);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId]);
 
@@ -2673,7 +2786,15 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         clearTimeout(markReadTimerRef.current);
         markReadTimerRef.current = setTimeout(() => { api.markChatAsRead(id).catch(() => {}); }, 400);
       }
-      setMessages(prev => { void writeMessages(id, prev.filter((m) => belongsTo(m, id)), r.now, hasMoreRef.current); return prev; });
+      setMessages(prev => {
+        const own = prev.filter((m) => belongsTo(m, id));
+        void writeMessages(id, own, r.now, hasMoreRef.current);
+        return prev;
+      });
+      if (!isSecret) {
+        if (r.messages.length) void mergeHistory(id, r.messages, { syncedAt: r.now });
+        if (r.deleted?.length) void deleteFromHistory(id, new Set(r.deleted));
+      }
     } catch {
       console.log("Не удалось синхронизировать сообщения");
     }
@@ -2694,6 +2815,25 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     setLoadingOlder(true);
     let deferredUnlock = false;
     try {
+      if (!isSecret) {
+        const local = await getHistoryOlder(id, first.created_at, 50).catch(() => null);
+        if (id !== chatIdRef.current) return false;
+        if (local && (local.messages.length > 0 || !local.hasMore)) {
+          const el = scrollRef.current;
+          if (el) rememberScrollAnchor(el);
+          setHasMore(local.hasMore);
+          hasMoreRef.current = local.hasMore;
+          if (local.messages.length) {
+            if (el) {
+              deferredUnlock = true;
+              window.setTimeout(() => { loadingOlderRef.current = false; setLoadingOlder(false); }, 150);
+            }
+            applyBatch(local.messages.map(prefillSecret), [], "prepend");
+            setRenderLimit((l) => l + local.messages.length);
+          }
+          return local.messages.length > 0;
+        }
+      }
       const r = await api.syncMessages(id, { before: first.created_at, limit: 50 });
       if (id !== chatIdRef.current) return false;
       // В журнал: в нём запросы истории неотличимы от синхронизации
@@ -2711,6 +2851,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         applyBatch(r.messages, [], "prepend");
         setRenderLimit((l) => l + r.messages.length);
       }
+      if (!isSecret) void mergeHistory(id, r.messages, { complete: !r.has_more });
       return r.messages.length > 0;
     } catch (e) {
       applog.warn(`feed older: не загрузилось — ${(e as Error)?.message || e}`);
@@ -2797,11 +2938,28 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     if (!last) return;
     loadingNewerRef.current = true;
     try {
-      const r = await api.syncMessages(chatId, { after: last.created_at, limit: 50 });
+      let afterCursor = last.created_at;
+      if (!isSecret) {
+        const local = await getHistoryNewer(chatId, afterCursor, 50).catch(() => null);
+        if (chatId !== chatIdRef.current) return;
+        if (local?.messages.length) {
+          const freshLocal = local.messages.map(prefillSecret);
+          setMessages((prev) => {
+            const ids = new Set(prev.map((m) => m.id));
+            return [...prev, ...freshLocal.filter((m) => !ids.has(m.id))];
+          });
+          setRenderLimit((l) => l + freshLocal.length);
+          afterCursor = freshLocal[freshLocal.length - 1].created_at;
+          if (local.hasNewer) return;
+        }
+      }
+      const r = await api.syncMessages(chatId, { after: afterCursor, limit: 50 });
       if (chatId !== chatIdRef.current) return;
       if (r.messages.length) {
         const fresh = r.messages.map(prefillSecret);
         setMessages((prev) => { const ids = new Set(prev.map((m) => m.id)); return [...prev, ...fresh.filter((m) => !ids.has(m.id))]; });
+        setRenderLimit((l) => l + fresh.length);
+        if (!isSecret) void mergeHistory(chatId, r.messages);
       }
       if (!r.has_newer) {
         windowedRef.current = false;
@@ -2816,6 +2974,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   /** Вернуться к последним сообщениям из окна вокруг старого. */
   const backToLatest = async () => {
     if (!chatId) return;
+    jumpAnchorRef.current = null;
     setJumping(true);
     // Сначала хвост из кэша — он уже на устройстве, лента возвращается сразу;
     // сеть догоняет следом. Без этого возврат ждал ответа сервера.
@@ -2826,6 +2985,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         setWindowed(false);
         setHasMore(cached.hasMore);
         hasMoreRef.current = cached.hasMore;
+        setRenderLimit(FIRST_ROWS);
         setMessages(cached.messages);
         scrollToBottomOnOpen();
       }
@@ -2839,8 +2999,10 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       syncedAtRef.current = r.now;
       setHasMore(r.has_more);
       hasMoreRef.current = r.has_more;
+      setRenderLimit(FIRST_ROWS);
       setMessages(r.messages);
       void writeMessages(chatId, r.messages, r.now, r.has_more);
+      if (!isSecret) void mergeHistory(chatId, r.messages, { syncedAt: r.now, hasMore: r.has_more });
       scrollToBottomOnOpen();
     } catch {
       toast.error(tr("Не удалось вернуться к последним сообщениям"));
@@ -4427,7 +4589,10 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
           // И из кэша ленты — иначе при следующем входе они показались бы снова.
           const cid = chatIdRef.current;
           const gone = new Set(pd.ids);
-          if (cid) void readMessages(cid).then((c) => c && writeMessages(cid, c.messages.filter((m: { id: string }) => !gone.has(m.id)), c.syncedAt, c.hasMore));
+          if (cid) {
+            void readMessages(cid).then((c) => c && writeMessages(cid, c.messages.filter((m: { id: string }) => !gone.has(m.id)), c.syncedAt, c.hasMore));
+            void deleteFromHistory(cid, gone);
+          }
         }
       }
       soundStopRef.current?.();

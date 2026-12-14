@@ -113,7 +113,7 @@ const PlaylistLinkCard = ({ url, own }: { url: string; own?: boolean }) => {
           )}
         <span className="min-w-0 flex-1">
           <span className="block text-small font-medium truncate">{name}</span>
-          <span className="block text-caption opacity-70 truncate">
+          <span className="block text-caption opacity-70 truncate min-h-[16px]">
             {data ? `${tr("Плейлист {owner}", { owner: data.owner })} · ${tn(data.tracks.length, "{n} трек", "{n} трека", "{n} треков")}` : " "}
           </span>
         </span>
@@ -121,13 +121,17 @@ const PlaylistLinkCard = ({ url, own }: { url: string; own?: boolean }) => {
 
       {/* Прослушивания и лайк — своей строкой: в ряду кнопок им места нет,
           «Слушать» сжималась до полоски. */}
-      {data && (
+      {data ? (
         <div className="px-2.5 -mt-1 pb-1.5 pl-[62px]">
           <PlaylistStatsBar id={data.playlist.id} token={token} own={mine} plays={data.playlist.plays}
             likes={data.playlist.likes} liked={data.playlist.liked} className="opacity-90 [&_*]:!text-inherit" />
         </div>
+      ) : (
+        <div className="px-2.5 -mt-1 pb-1.5 pl-[62px]" aria-hidden="true">
+          <div className="h-4 w-24 rounded bg-surface-3/70 animate-pulse" />
+        </div>
       )}
-      {data && (
+      {data ? (
         <div className="px-2.5 pb-2 flex gap-1.5">
           <button type="button" onClick={playAll} disabled={!queue.length}
             className="h-8 flex-1 min-w-0 rounded-md bg-primary text-primary-foreground text-caption font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap active:opacity-90 disabled:opacity-50">
@@ -149,6 +153,12 @@ const PlaylistLinkCard = ({ url, own }: { url: string; own?: boolean }) => {
               <Plus className="w-3.5 h-3.5" /> {busy ? "…" : tr("Себе")}
             </button>
           )}
+        </div>
+      ) : (
+        <div className="px-2.5 pb-2 flex gap-1.5" aria-hidden="true">
+          <span className="h-8 flex-1 rounded-md bg-surface-3/70 animate-pulse" />
+          <span className="h-8 w-16 rounded-md bg-surface-3/70 animate-pulse" />
+          <span className="h-8 w-14 rounded-md bg-surface-3/70 animate-pulse" />
         </div>
       )}
 

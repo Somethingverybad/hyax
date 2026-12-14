@@ -77,7 +77,7 @@ const ChannelLinkCard = ({ url, own }: { url: string; own?: boolean }) => {
           </span>
         </span>
       </span>
-      {info && (
+      {info ? (
         <span className="block px-2.5 pb-2">
           <span
             role="button"
@@ -89,6 +89,10 @@ const ChannelLinkCard = ({ url, own }: { url: string; own?: boolean }) => {
           >
             <ArrowRight className="w-3.5 h-3.5" /> {label}
           </span>
+        </span>
+      ) : (
+        <span className="block px-2.5 pb-2" aria-hidden="true">
+          <span className="h-8 w-full rounded-md bg-surface-3/70 animate-pulse block" />
         </span>
       )}
     </button>

@@ -55,10 +55,10 @@ const StationLinkCard = ({ url, text, own }: { url: string; text?: string | null
         </span>
         <span className="min-w-0 flex-1">
           <span className="block text-small font-medium truncate">{st ? stationName(st) : fromText || tr("Загрузка…")}</span>
-          <span className="block text-caption opacity-70 truncate">
-            {st ? `${host} · ${st.paused ? tr("Пауза") : tn(st.listeners, "{n} слушает", "{n} слушают", "{n} слушают")}` : ""}
+          <span className="block text-caption opacity-70 truncate min-h-[16px]">
+            {st ? `${host} · ${st.paused ? tr("Пауза") : tn(st.listeners, "{n} слушает", "{n} слушают", "{n} слушают")}` : " "}
           </span>
-          {now && <span className="block text-caption opacity-70 truncate">{now.artist ? `${now.artist} — ${now.title}` : now.title}</span>}
+          {(now || data === undefined) && <span className="block text-caption opacity-70 truncate min-h-[16px]">{now ? (now.artist ? `${now.artist} — ${now.title}` : now.title) : " "}</span>}
         </span>
         <span className="shrink-0 px-2 h-6 rounded-full text-caption font-semibold flex items-center bg-primary text-primary-foreground">{tr("Слушать")}</span>
       </div>

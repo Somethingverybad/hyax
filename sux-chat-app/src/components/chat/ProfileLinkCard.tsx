@@ -78,7 +78,7 @@ const ProfileLinkCard = ({ url, own }: { url: string; own?: boolean }) => {
           <span className="block text-caption opacity-70 truncate">{info ? info.subtitle : t("Загрузка…")}</span>
         </span>
       </span>
-      {info && (
+      {info ? (
         <span className="block px-2.5 pb-2">
           {isMe ? (
             <span className="h-8 w-full rounded-md bg-surface-4 text-caption font-medium flex items-center justify-center">
@@ -96,6 +96,10 @@ const ProfileLinkCard = ({ url, own }: { url: string; own?: boolean }) => {
               <MessageSquare className="w-3.5 h-3.5" /> {busy ? t("Открываю…") : t("Написать")}
             </span>
           )}
+        </span>
+      ) : (
+        <span className="block px-2.5 pb-2" aria-hidden="true">
+          <span className="h-8 w-full rounded-md bg-surface-3/70 animate-pulse block" />
         </span>
       )}
     </button>

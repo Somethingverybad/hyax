@@ -106,9 +106,9 @@ const RoomLinkCard = ({ url, text, own }: { url: string; text?: string | null; o
           <span className="block text-small font-medium truncate">
             {rm ? rm.name : fromText || tr("Загрузка…")}
           </span>
-          <span className="block text-caption opacity-70 truncate">{subtitle}</span>
-          {nowDetail && (
-            <span className="block text-caption opacity-70 truncate">{nowDetail}</span>
+          <span className="block text-caption opacity-70 truncate min-h-[16px]">{subtitle || " "}</span>
+          {(nowDetail || data === undefined) && (
+            <span className="block text-caption opacity-70 truncate min-h-[16px]">{nowDetail || " "}</span>
           )}
         </span>
         <span className="shrink-0 px-2.5 h-6 rounded-full text-caption font-semibold flex items-center bg-primary text-primary-foreground">
