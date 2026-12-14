@@ -90,6 +90,35 @@ export function channelLinkRef(raw: string): { handle: string; post?: string } |
   return { handle, post: post ? decodeURIComponent(post) : undefined };
 }
 
+const DIRECT_MEDIA_EXT_RE = /\.(?:jpe?g|png|webp|gif|mp4|mov|webm|mp3|ogg|wav)$/i;
+
+/** Первая внешняя http(s)-ссылка (не WYX и не голый медиафайл) — для карточки предпросмотра. */
+export function extractExternalUrl(text: string): string | null {
+  if (!text) return null;
+  let m: RegExpExecArray | null;
+  URL_RE.lastIndex = 0;
+  let pubHost = "";
+  let linkHost = "";
+  try { pubHost = new URL(PUBLIC_ORIGIN).host.toLowerCase(); } catch { /* ignore */ }
+  try { linkHost = new URL(LINK_ORIGIN).host.toLowerCase(); } catch { /* ignore */ }
+  while ((m = URL_RE.exec(text)) !== null) {
+    const [raw] = trimTail(m[0]);
+    const href = raw.startsWith("http") ? raw : `https://${raw}`;
+    if (internalPath(href)) continue;
+    try {
+      const u = new URL(href);
+      const h = u.host.toLowerCase();
+      if ((pubHost && (h === pubHost || h === `www.${pubHost}`)) ||
+          (linkHost && (h === linkHost || h === `www.${linkHost}`))) continue;
+      if (DIRECT_MEDIA_EXT_RE.test(u.pathname)) continue;
+      return href;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
 export const openExternal = (url: string) => {
   const href = url.startsWith("http") ? url : `https://${url}`;
   const w = window as unknown as { electronAPI?: { openExternal?: (u: string) => void } };

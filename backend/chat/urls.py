@@ -33,6 +33,7 @@ from .ideabox import IdeaboxView, IdeasListView, IdeaActionView, VibeView, VibeH
 from .polls import PollVoteView, PollVotersView
 from .live import LiveSpeechView, LiveTextView
 from .graffiti import GraffitiView
+from .link_preview import LinkPreviewView
 from .vpn import VpnDirectShareView, VpnDirectView, VpnProfileView, VpnReportView
 from .vpn_admin import (
     AdminVpnBundleView,
@@ -158,6 +159,7 @@ urlpatterns = [
     path('stickers/upload/', StickerUploadView.as_view(), name='sticker-upload'),
     path('stickers/recent/', RecentStickersView.as_view(), name='stickers-recent'),
     path('graffiti/', GraffitiView.as_view(), name='graffiti'),
+    path('link-preview/', LinkPreviewView.as_view(), name='link-preview'),
     path('voice/upload/', VoiceUploadView.as_view(), name='voice-upload'),
     path('avatar/upload/', AvatarUploadView.as_view(), name='avatar-upload'),
     path('avatar/animated/', AnimatedAvatarUploadView.as_view(), name='avatar-animated'),

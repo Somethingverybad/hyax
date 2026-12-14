@@ -40,7 +40,9 @@ import { playSfx } from "@/lib/sfx";
 import { shareChannel, sharePost, channelLink } from "@/lib/share";
 import ShareToChat from "@/components/ShareToChat";
 import { sendToTargets, type ShareTarget } from "@/lib/forward";
-import { Linkify, packLinkKind, profileLinkName, channelLinkRef, playlistLinkToken, stationLinkId, roomLinkId } from "@/lib/linkify";
+import { Linkify, extractExternalUrl, packLinkKind, profileLinkName, channelLinkRef, playlistLinkToken, stationLinkId, roomLinkId } from "@/lib/linkify";
+import { matchStore, splitShopCaption } from "@/lib/storeMeta";
+import ExternalLinkCard from "./ExternalLinkCard";
 import { FormattedText, carryCustomEmoji, type CustomEmojiRange, type Mention, type TextEntity } from "@/lib/format";
 import ComposeMirror from "./ComposeMirror";
 import PackLinkCard from "./PackLinkCard";
@@ -2151,6 +2153,21 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
                   onOpenImage={(_url, p) => openViewer(p.id)}
                   onPlayAudio={playAudioFrom}
                   onAddAudio={(list) => setPlaylistFor(list.map((p) => ({ key: p.id, message: p.id, title: fileTitle(p.file_name) })))} />
+                {(() => {
+                  const internal = (post.content || "").match(/https?:\/\/\S+/g)?.some((u) => packLinkKind(u) || profileLinkName(u) || channelLinkRef(u) || playlistLinkToken(u) || stationLinkId(u) || roomLinkId(u));
+                  if (internal || post.action || post.poll) return null;
+                  const extUrl = extractExternalUrl(post.content || "");
+                  if (!extUrl) return null;
+                  const store = matchStore(extUrl);
+                  const cap = store?.isShop ? splitShopCaption(post.content || "", extUrl).cardTitle : null;
+                  return (
+                    <ExternalLinkCard
+                      url={extUrl}
+                      captionTitle={cap}
+                      hasAttachedImage={!!post.file_url && isImageFile(post.file_name, post.file_url)}
+                    />
+                  );
+                })()}
                 {post._pending && post._failed && (
                   <div className="mt-2 flex items-center gap-3 text-caption">
                     <span className="text-destructive font-medium">{tr("Не опубликовано")}</span>

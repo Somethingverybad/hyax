@@ -1,4 +1,5 @@
 import UIKit
+import ImageIO
 import UniformTypeIdentifiers
 
 /// «Поделиться → WYX» из Фото, Файлов, Safari и других приложений.
@@ -63,11 +64,50 @@ final class ShareViewController: UIViewController {
                 lock.lock(); items.append(Item(path: dst.path, name: name, type: mime)); lock.unlock()
             }
         }
-        func copyFile(_ p: NSItemProvider, _ type: String) {
+        func imageLongSide(_ url: URL) -> Int {
+            guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+                  let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+                  let w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+                  let h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue else {
+                return 0
+            }
+            return max(w, h)
+        }
+        func storeDataAsJpeg(_ img: UIImage, minSide: Int) {
+            let maxPx = max(img.size.width * img.scale, img.size.height * img.scale)
+            guard Int(maxPx) >= minSide, let jpg = img.jpegData(compressionQuality: 0.9) else { return }
+            let dst = inbox.appendingPathComponent("\(UUID().uuidString.prefix(8))-share.jpg")
+            if (try? jpg.write(to: dst, options: .atomic)) != nil {
+                lock.lock(); items.append(Item(path: dst.path, name: "share.jpg", type: "image/jpeg")); lock.unlock()
+            }
+        }
+        func copyFile(_ p: NSItemProvider, _ type: String, minImageSide: Int = 0) {
             group.enter()
             p.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
-                defer { group.leave() }
-                if let url = url { store(url) }
+                if let url = url {
+                    defer { group.leave() }
+                    if minImageSide > 0 {
+                        // Не сохраняем крошечные фавиконки рядом со ссылкой, а фото товара оставляем.
+                        let side = imageLongSide(url)
+                        if side > 0 && side < minImageSide { return }
+                    }
+                    store(url)
+                    return
+                }
+                if type == UTType.image.identifier {
+                    p.loadItem(forTypeIdentifier: type, options: nil) { obj, _ in
+                        defer { group.leave() }
+                        if let u = obj as? URL {
+                            if minImageSide == 0 || imageLongSide(u) >= minImageSide { store(u) }
+                        } else if let img = obj as? UIImage {
+                            storeDataAsJpeg(img, minSide: minImageSide)
+                        } else if let d = obj as? Data, let img = UIImage(data: d) {
+                            storeDataAsJpeg(img, minSide: minImageSide)
+                        }
+                    }
+                    return
+                }
+                group.leave()
             }
         }
         func addText(_ s: String) { lock.lock(); texts.append(s); lock.unlock() }
@@ -128,6 +168,10 @@ final class ShareViewController: UIViewController {
                         else if let attr = obj as? NSAttributedString { addAttributed(attr) }
                         else if let d = obj as? Data, let s = String(data: d, encoding: .utf8) { addText(s) }
                     }
+                }
+                // Если приложение положило рядом со ссылкой фото товара — сохраняем и его.
+                if p.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                    copyFile(p, UTType.image.identifier, minImageSide: 80)
                 }
                 continue
             }

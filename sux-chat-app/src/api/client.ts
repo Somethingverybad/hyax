@@ -1566,6 +1566,21 @@ export type PremiumPlans = { enabled: boolean; currencies: string[]; plans: Prem
 export type PremiumAccount = { id: string; username: string; avatar_url: string | null; is_premium: boolean; premium_until: string | null };
 export type PremiumOrder = { order_id: string; status: string; periodicity: string; username: string; is_premium: boolean; premium_until: string | null };
 
+export interface LinkPreview {
+  url: string;
+  final_url: string;
+  domain: string;
+  site_name: string;
+  accent: string;
+  is_shop: boolean;
+  title: string;
+  description: string;
+  image: string | null;
+  price: string;
+  blocked: boolean;
+  has_preview: boolean;
+}
+
 export const api = {
   getPremiumPlans: async (): Promise<PremiumPlans> => {
     const res = await fetchWithAuth(`${API_URL}/premium/plans/`, { headers: authHeaders() });
@@ -4195,6 +4210,14 @@ export const api = {
       body: JSON.stringify({ token, platform, secret: secret || undefined, device_id }),
     });
     if (!res.ok) throw new LError("Не удалось зарегистрировать устройство");
+    return res.json();
+  },
+
+  getLinkPreview: async (url: string): Promise<LinkPreview> => {
+    const res = await fetchWithAuth(`${API_URL}/link-preview/?url=${encodeURIComponent(url)}`, {
+      headers: authHeaders(),
+    });
+    if (!res.ok) throw new LError("Не удалось загрузить предпросмотр ссылки");
     return res.json();
   },
 

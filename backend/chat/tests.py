@@ -5529,3 +5529,50 @@ class CollectibleCardTests(TestCase):
         self.assertEqual((cards[0]['series']['back_content'], cards[0]['note']), ('# Gift\n- For helping', 'For the launch'))
         self.assertEqual(cards[0]['reveal_revision'], 0)
         self.assertEqual(client_for(outsider).get('/api/collectibles/').data['cards'], [])
+
+
+class LinkPreviewTests(TestCase):
+    def test_parses_opengraph_and_jsonld_product(self):
+        from .link_preview import parse_html_metadata
+
+        html = """
+        <html><head>
+          <title>Шуба из искусственного меха — купить в Снежной Королеве</title>
+          <meta property="og:title" content="Шуба из искусственного меха">
+          <meta property="og:description" content="Тёплая зимняя модель из новой коллекции">
+          <meta property="og:image" content="/media/fur.jpg">
+          <script type="application/ld+json">
+            {"@context": "https://schema.org", "@type": "Product", "name": "Шуба",
+             "offers": {"@type": "Offer", "price": "29990", "priceCurrency": "RUB"}}
+          </script>
+        </head></html>
+        """
+        with mock.patch("chat.link_preview._public_host", return_value=True):
+            parsed = parse_html_metadata(html, "https://snowqueen.ru/product/shuba-855727003", 200)
+        self.assertEqual(parsed["site_name"], "Снежная Королева")
+        self.assertTrue(parsed["is_shop"])
+        self.assertFalse(parsed["blocked"])
+        self.assertEqual(parsed["title"], "Шуба из искусственного меха")
+        self.assertEqual(parsed["price"], "29 990 ₽")
+        self.assertEqual(parsed["image"], "https://snowqueen.ru/media/fur.jpg")
+        self.assertTrue(parsed["has_preview"])
+
+    def test_antibot_interstitial_returns_store_branding_without_garbage_title(self):
+        from .link_preview import parse_html_metadata
+
+        html = '<html><head><title>Antibot Captcha</title></head><body><div class="captcha-wrapper"></div></body></html>'
+        parsed = parse_html_metadata(html, "https://www.ozon.ru/product/123/", 200)
+        self.assertTrue(parsed["blocked"])
+        self.assertFalse(parsed["has_preview"])
+        self.assertEqual(parsed["site_name"], "Ozon")
+        self.assertTrue(parsed["is_shop"])
+        self.assertEqual(parsed["title"], "")
+        self.assertIsNone(parsed["image"])
+
+    def test_endpoint_blocks_private_ips(self):
+        user = make_user("zz_test_lp_user")
+        c = client_for(user)
+        self.assertEqual(c.get("/api/link-preview/", {"url": "http://127.0.0.1/admin"}).status_code, 400)
+        self.assertEqual(c.get("/api/link-preview/", {"url": "http://169.254.169.254/latest/meta-data/"}).status_code, 400)
+        self.assertEqual(c.get("/api/link-preview/", {"url": "ftp://example.com"}).status_code, 400)
+

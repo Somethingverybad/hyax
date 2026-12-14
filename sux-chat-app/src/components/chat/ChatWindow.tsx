@@ -57,7 +57,9 @@ const GraffitiSheet = lazy(() => import("@/components/chat/Graffiti").then((m) =
 import PlaylistPicker, { fileTitle, type PickTrack } from "@/components/chat/PlaylistPicker";
 import type { Playlist } from "@/api/client";
 import { playSfx } from "@/lib/sfx";
-import { Linkify, packLinkKind, profileLinkName, channelLinkRef, playlistLinkToken, stationLinkId, roomLinkId } from "@/lib/linkify";
+import { Linkify, extractExternalUrl, packLinkKind, profileLinkName, channelLinkRef, playlistLinkToken, stationLinkId, roomLinkId } from "@/lib/linkify";
+import { matchStore, splitShopCaption } from "@/lib/storeMeta";
+import ExternalLinkCard from "./ExternalLinkCard";
 import { registerComposeFormatBridge } from "@/lib/composeFormatBridge";
 import { FormattedText, type Mention, carryCustomEmoji, customEmojiAt, parseMarkup, parseMarkupWithEmoji, toMarkupWithEmoji, maskPreview, toggleMarker, type EntityType, type TextEntity, type CustomEmojiRange } from "@/lib/format";
 import { cachedCipherFile, chatKey, decryptFile, decryptPayload, deviceId, encryptFile, encryptPayload, fingerprintEmoji, hasLocalHalf, imageThumb, newKeyPair, rememberPending, secretSupported, storeCipherFile, type SecretInfo, type SecretMedia, type SecretPayload, videoThumb } from "@/lib/secret";
@@ -5360,9 +5362,17 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
             // Ссылка на пак, тему или профиль разворачивается карточкой
             // (PackLinkCard / ProfileLinkCard), и в тексте её уже не показываем.
             const packLink = (message.content || "").match(/https?:\/\/\S+/g)?.find((u) => packLinkKind(u) || profileLinkName(u) || channelLinkRef(u) || playlistLinkToken(u) || stationLinkId(u) || roomLinkId(u)) || null;
+            const externalLink = !packLink && message.geo_lat == null && !message.sticker?.file_url
+              ? extractExternalUrl(message.content || "")
+              : null;
+            const externalStore = externalLink ? matchStore(externalLink) : null;
+            const isShopCard = !!externalLink && !!externalStore?.isShop;
+            const shopSplit = isShopCard ? splitShopCaption(message.content || "", externalLink!) : null;
             const shownText = packLink
               // Схлопываем пробелы, оставшиеся от вырезанной ссылки, но переносы строк храним.
               ? (message.content || "").replace(packLink, "").replace(/[ \t]{2,}/g, " ").trim()
+              : shopSplit
+              ? shopSplit.displayText
               : (message.content || "");
             // Альбом: несколько фото/видео одной отправки склеены в сетку —
             // рисуем их на первом сообщении группы, остальные пропущены выше.
@@ -5880,7 +5890,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                         </div>
                       )}
                       {/* Текст сообщения */}
-                      {message.content && !bigEmoji && !albumText.length && message.geo_lat == null && (
+                      {message.content && !bigEmoji && !albumText.length && message.geo_lat == null && (!isShopCard || !!shownText) && (
                         <p className="text-body break-words whitespace-pre-wrap">
                           {/* Карточка вырезала ссылку из текста — диапазоны оформления к нему
                               уже не подходят, такой текст рисуем без них. */}
@@ -5947,7 +5957,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                           ))}
                         </div>
                       ) : message.file_url && (
-                        <div className={cn(!imageOnly && "mt-2")}>
+                        <div className={cn(!imageOnly && !(isShopCard && !shownText) && "mt-2")}>
                           {hasImage ? (
                             <MessageImage
                               raw={message.file_url}
@@ -5972,6 +5982,23 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                             />
                           )}
                         </div>
+                      )}
+                      {externalLink && !albumText.length && (
+                        <>
+                          <ExternalLinkCard
+                            url={externalLink}
+                            captionTitle={shopSplit?.cardTitle}
+                            own={isOwn && !bareBubble}
+                            hasAttachedImage={hasImage || (isAlbum && albumMedia.length > 0)}
+                            offlineOnly={!!isSecret}
+                          />
+                          {isShopCard && !shownText && !bareBubble && !bigEmoji && (
+                            <div className="mt-1 flex justify-end items-center gap-1 text-[10px] leading-[12px] opacity-[0.55] whitespace-nowrap">
+                              {message.is_edited ? `${tr("изм.")} ` : ""}{formatTime(message.created_at)}
+                              {isOwn && (message.pending ? <Clock className="w-3 h-3" /> : readByOthers(message) ? <span className="msg-check2" aria-label={tr("Прочитано")} /> : <Check className="w-3 h-3" strokeWidth={1.75} aria-label={tr("Доставлено")} />)}
+                            </div>
+                          )}
+                        </>
                       )}
                       {/* Не ушло (или отменили): запись на месте, можно повторить или
                           убрать. У альбома — сразу за все его не ушедшие вложения. */}
