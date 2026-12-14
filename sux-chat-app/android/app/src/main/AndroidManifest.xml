@@ -83,6 +83,21 @@
 
         </activity>
 
+        <!-- Сменная иконка лаунчера (выбирается во «Внешнем виде» через AndroidAppIcon). -->
+        <activity-alias
+            android:name=".MainActivityDarkGlass"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_dark_glass"
+            android:roundIcon="@mipmap/ic_launcher_dark_glass_round"
+            android:label="@string/title_activity_main"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="messages_v2" />

@@ -4349,7 +4349,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       }
       if (isVideo) {
         applog.info(`recording upload start video ${Math.round(result.file.size / 1024)}KB`);
-        const uploaded = await api.uploadFile(result.file, undefined, (p) => setProgressFor(tempId, p));
+        const uploaded = await api.uploadFile(result.file, "note", (p) => setProgressFor(tempId, p));
         applog.info("recording upload ok video");
         setProgressFor(tempId, 100);
         // Фронтальная камера снимается в зеркальном (селфи) виде — помечаем,
@@ -5663,7 +5663,11 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                   <div className={cn(
                     // Голосовое: плеер с волной и «Аа» шире текста — на узком экране
                     // пузырю нужно больше места, иначе кнопка выезжала за край (баг-репорт da0b1f1b).
-                    message.voice_url ? "flex flex-col max-w-[90%] sm:max-w-[70%] md:max-w-[55%]" : "flex flex-col max-w-[72%] sm:max-w-[65%] md:max-w-[55%]",
+                    bigNoteId === message.id
+                      ? "flex flex-col max-w-full"
+                      : message.voice_url
+                        ? "flex flex-col max-w-[90%] sm:max-w-[70%] md:max-w-[55%]"
+                        : "flex flex-col max-w-[72%] sm:max-w-[65%] md:max-w-[55%]",
                     isOwn ? "items-end" : "items-start"
                   )}>
                     {/* Имя отправителя (только для чужих сообщений). «Мята» — как в

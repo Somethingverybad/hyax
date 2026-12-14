@@ -28,6 +28,7 @@ import { DEFAULT_DESKTOP_GLASS, setDesktopGlassTransparency, useDesktopGlassTran
 import { animationsOn, getNavAnimChoice, navAnimTrialVisible, reducedMotion, setAnimationsOn, setNavAnim, NAV_ANIMS, NAV_ANIM_LABELS, NAV_TRIAL, type NavAnim } from "@/lib/navAnim";
 import DockEditor from "@/components/DockEditor";
 import ImageCropper from "@/components/ImageCropper";
+import { APP_ICONS, setAppIcon, useAppIcon } from "@/lib/appIcon";
 
 /** Образец темы: фон, полоса шапки, акцент и обводка — цветами самой темы. */
 export const Swatch = ({ theme }: { theme: ThemeDef }) => {
@@ -169,6 +170,7 @@ const ProfileAppearance = () => {
         </p>
 
         <ThemeSyncCard />
+        <AppIconCard />
         <ChatRowBgCard />
         <DockEditor />
         <SectionsCard />
@@ -243,6 +245,66 @@ const ThemeSyncCard = () => {
             }
           />
         )}
+      </SettingsCard>
+    </>
+  );
+};
+
+/** Сменная иконка приложения: каталог APP_ICONS (iOS / Android / Electron / Web). */
+const AppIconCard = () => {
+  const activeId = useAppIcon();
+  const [busy, setBusy] = useState(false);
+
+  const pick = async (id: string) => {
+    if (busy || id === activeId) return;
+    setBusy(true);
+    try {
+      const res = await setAppIcon(id);
+      if (res.needsNativeUpdate) toast.info(tr("Новая иконка заработает после обновления приложения"));
+      else if (res.ok) toast.success(tr("Иконка изменена"));
+      else toast.error(tr("Не удалось сменить иконку"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <SettingsTitle>{tr("Иконка приложения")}</SettingsTitle>
+      <SettingsCard>
+        <div className="px-4 py-3.5 grid grid-cols-4 sm:grid-cols-5 gap-3">
+          {APP_ICONS.map((icon) => {
+            const active = icon.id === activeId;
+            return (
+              <button
+                key={icon.id}
+                type="button"
+                disabled={busy}
+                onClick={() => void pick(icon.id)}
+                aria-pressed={active}
+                className="flex flex-col items-center gap-1.5 text-center group active:scale-95 transition-transform disabled:opacity-60"
+              >
+                <span className="relative block">
+                  <img
+                    src={icon.preview}
+                    alt={tr(icon.label)}
+                    className={`w-14 h-14 rounded-[22%] object-cover bg-surface-2 border border-border transition-shadow ${
+                      active ? "ring-2 ring-primary ring-offset-2 ring-offset-surface-1" : "group-hover:brightness-110"
+                    }`}
+                  />
+                  {active && (
+                    <span className="absolute -right-1 -bottom-1 w-5 h-5 rounded-full bg-primary text-primary-foreground flex items-center justify-center shadow">
+                      <Check className="w-3 h-3" strokeWidth={2.5} />
+                    </span>
+                  )}
+                </span>
+                <span className={`text-caption leading-tight line-clamp-2 ${active ? "text-primary font-medium" : "text-subtle"}`}>
+                  {tr(icon.label)}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </SettingsCard>
     </>
   );

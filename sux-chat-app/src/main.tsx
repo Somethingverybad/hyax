@@ -7,6 +7,7 @@ import RootBoundary from "./components/RootBoundary";
 import "./index.css";
 import { initAccounts } from "./lib/accounts";
 import { initTheme } from "./lib/theme";
+import { initAppIcon } from "./lib/appIcon";
 import { applyNavAnimAttr } from "./lib/navAnim";
 import { applyDesktopGlassTransparency } from "./lib/desktopGlass";
 import { installAppLog, applog } from "./lib/applog";
@@ -40,6 +41,7 @@ installErrorSound();
 initAccounts();
 // Тему ставим до первой отрисовки: иначе светлая тема моргнёт тёмным кадром.
 initTheme();
+initAppIcon();
 // «Без анимации» (lib/navAnim) — до первого кадра, чтобы не сыграл и первый переход.
 applyNavAnimAttr();
 // Прозрачность правого меню и стекла на компьютере (lib/desktopGlass).

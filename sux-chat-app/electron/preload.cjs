@@ -66,4 +66,5 @@ contextBridge.exposeInMainWorld('electronAPI', {
   screenAudio: true,
   screenAccess: () => ipcRenderer.invoke('screen-access'),
   openScreenSettings: () => ipcRenderer.send('open-screen-settings'),
+  setAppIcon: (iconId) => ipcRenderer.send('set-app-icon', iconId),
 });

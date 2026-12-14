@@ -196,8 +196,10 @@ export function triMask(w: number, h: number, flip = false) {
 }
 
 /** Скруглённый параллелограмм той же квадратной видео-заметки. */
-export function parallelogramClip(w: number, h: number, d = Math.min(w, h) * 0.07) {
-  const points = [[w * 0.26, 0], [w, 0], [w * 0.74, h], [0, h]];
+export function parallelogramClip(w: number, h: number, d = Math.min(w, h) * 0.07, mirror = false) {
+  const points = mirror
+    ? [[w * 0.74, 0], [0, 0], [w * 0.26, h], [w, h]]
+    : [[w * 0.26, 0], [w, 0], [w * 0.74, h], [0, h]];
   const toward = (a: number[], b: number[]) => {
     const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
     return [a[0] + dx * d / len, a[1] + dy * d / len];
@@ -208,8 +210,8 @@ export function parallelogramClip(w: number, h: number, d = Math.min(w, h) * 0.0
   ).join(" ") + " Z')";
 }
 
-export const noteClip = (w: number, h: number, shape: VideoNoteShape) =>
-  shape === "parallelogram" ? parallelogramClip(w, h) : triClip(w, h, shape === "down");
+export const noteClip = (w: number, h: number, shape: VideoNoteShape, mirror = false) =>
+  shape === "parallelogram" ? parallelogramClip(w, h, Math.min(w, h) * 0.07, mirror) : triClip(w, h, shape === "down");
 
 export const VideoNoteShapeIcon = ({ shape, size = 20 }: { shape: VideoNoteShape; size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden>
@@ -248,7 +250,7 @@ export const GlassTriangle = ({ size, rim = 3, flip = false, shape, className, i
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chosen]);
   return (
-    <div className={cn("relative shrink-0", turning && "tri-turn", className)} data-flip={shown === "down" ? "1" : undefined}
+    <div className={cn("relative shrink-0", turning && "tri-turn", className)} data-flip={shown === "down" ? "1" : undefined} data-shape={shown}
       style={{ width: size, height: size, transition: "width .3s cubic-bezier(.2,.8,.2,1), height .3s cubic-bezier(.2,.8,.2,1)" }} onClick={onClick}>
       {/* Тень — отдельный размытый треугольник позади, а не filter: drop-shadow
           на всей рамке: тот перерисовывался с каждым кадром видео и скелетона,
@@ -564,7 +566,7 @@ const bigSize = (box: HTMLElement | null) => {
     // справа у своих); места — до противоположного края ленты минус отступ.
     const sc = (box.closest(".overflow-y-auto") as HTMLElement | null) || document.documentElement;
     const r = box.getBoundingClientRect(), c = sc.getBoundingClientRect();
-    avail = Math.max(r.right - c.left, c.right - r.left) - 16;
+    avail = Math.min(c.width - 24, Math.max(r.right - c.left, c.right - r.left) - 16);
   }
   return Math.round(Math.max(NOTE_SIZE, Math.min(avail, 420)));
 };
@@ -607,8 +609,8 @@ export const VideoNote = ({ id, url, seconds, mirror, flip, parallelogram, poste
     window.dispatchEvent(new CustomEvent("hyax:reveal", { detail: boxRef.current }));
   }, [big]);
   const innerH = shape === "parallelogram" ? size - 6 : size - 3 - 3 * Math.sqrt(5);
-  const clip = noteClip(innerH, innerH, shape);
-  const hostRef = useNoteHost(mode === "inline" || mode === "big", { fit: "cover", clip });
+  const videoClip = noteClip(innerH, innerH, shape, !!mirror);
+  const hostRef = useNoteHost(mode === "inline" || mode === "big", { fit: "cover", clip: videoClip });
   // Треугольник на экране? Уехал за край ленты — ролик продолжает виджетом,
   // вернулся — снова здесь. Следим только пока играет это сообщение.
   const boxRef = useRef<HTMLDivElement | null>(null);
@@ -741,7 +743,7 @@ export const VideoNote = ({ id, url, seconds, mirror, flip, parallelogram, poste
         onSeeked={() => setReady(true)}
         onError={() => setReady(true)}
         className={cn("absolute inset-0 w-full h-full object-cover transition-opacity duration-300", ready && !active ? "opacity-100" : "opacity-0")}
-        style={{ transform: mirror ? "scaleX(-1)" : undefined, clipPath: clip }}
+        style={{ transform: mirror ? "scaleX(-1)" : undefined, clipPath: videoClip }}
       />
       <div ref={hostRef} className={cn("absolute inset-0", mode === "float" && "hidden")} />
       {mode === "float" && (

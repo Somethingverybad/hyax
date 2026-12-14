@@ -2705,7 +2705,9 @@ def _sha256_file(path) -> str:
 
 def _blob_variant(compress, file_extension) -> str:
     is_video = file_extension.lower() in ('.mp4', '.mov', '.m4v', '.webm', '.avi', '.mkv')
-    return 'video' if (compress == 'video' and is_video) else ''
+    if is_video and compress in ('video', 'note'):
+        return compress
+    return ''
 
 
 def _blob_lookup(sha, variant, original_name):
@@ -2808,6 +2810,12 @@ def _finalize_file(file_path, original_name, out_size, file_extension, compress,
                     os.remove(transcoded_full)
             except Exception:
                 pass
+    elif compress == 'note' and is_video:
+        out = _process_video_note_audio(full_path, file_extension)
+        if out:
+            full_path, file_path, out_size, out_ext = out
+            if out_ext != file_extension.lower():
+                out_name = f"{os.path.splitext(original_name)[0]}{out_ext}"
 
     # Хранилище: при включённом S3 отправляем итоговый файл в бакет и отдаём
     # его публичный URL, локальную копию удаляем. Иначе раздаём локально через
@@ -3610,6 +3618,51 @@ def _voice_channels_rms(path):
     return out
 
 
+def _voice_mono_pan(path):
+    """Возвращает (pan_filter, picked_channel) для стерео с одним пустым каналом."""
+    rms = _voice_channels_rms(path)
+    if len(rms) >= 2:
+        loud = max(rms, key=lambda c: c[1])
+        quiet = min(rms, key=lambda c: c[1])
+        if quiet[1] < VOICE_SILENT_DB and loud[1] > VOICE_SILENT_DB:
+            return f"pan=mono|c0=c{loud[0] - 1},", loud[0]
+    return "", None
+
+
+def _process_video_note_audio(full_path, file_extension):
+    """Выравнивает громкость аудио в видео-сообщении до VOICE_LUFS без пересжатия видео."""
+    import subprocess
+    pan, picked = _voice_mono_pan(full_path)
+    ext = file_extension.lower()
+    is_webm = ext == '.webm'
+    out_ext = '.webm' if is_webm else '.mp4'
+    stem = os.path.splitext(full_path)[0]
+    out_full = f"{stem}.n{out_ext}"
+    audio_args = ["-c:a", "libopus", "-b:a", "64k"] if is_webm else ["-ar", "48000", "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart"]
+    try:
+        subprocess.run(
+            ["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-i", full_path,
+             "-c:v", "copy", "-af", f"{pan}loudnorm=I={VOICE_LUFS}:TP=-1.5:LRA=11", "-ac", "1",
+             *audio_args, out_full],
+            check=True, timeout=180,
+        )
+        new_size = os.path.getsize(out_full)
+        if new_size > 0:
+            os.remove(full_path)
+            rel = os.path.relpath(out_full, settings.MEDIA_ROOT)
+            logger.info("note audio: %s → моно%s, %s LUFS", os.path.basename(full_path),
+                        f" (только канал {picked})" if picked else "", VOICE_LUFS)
+            return out_full, rel, new_size, out_ext
+    except (OSError, subprocess.SubprocessError):
+        logger.exception("note audio process %s", full_path)
+    try:
+        if os.path.exists(out_full):
+            os.remove(out_full)
+    except OSError:
+        pass
+    return None
+
+
 def _process_voice(path):
     """Голосовое — в моно с выровненной громкостью (m4a, AAC):
     - стерео, где один канал пустой (VOICE_SILENT_DB), — берём живой канал: так
@@ -3621,14 +3674,7 @@ def _process_voice(path):
     m4a играют все платформы, включая iPhone. Не вышло — исходный файл."""
     import subprocess
     dur = _audio_seconds(path)
-    rms = _voice_channels_rms(path)
-    pan, picked = "", None
-    if len(rms) >= 2:
-        loud = max(rms, key=lambda c: c[1])
-        quiet = min(rms, key=lambda c: c[1])
-        if quiet[1] < VOICE_SILENT_DB and loud[1] > VOICE_SILENT_DB:
-            picked = loud[0]
-            pan = f"pan=mono|c0=c{picked - 1},"
+    pan, picked = _voice_mono_pan(path)
     long_voice = bool(dur and dur > VOICE_COMPRESS_AFTER)
     rate, bitrate = ("24000", "40k") if long_voice else ("48000", "64k")
     out = os.path.splitext(path)[0] + ".m4a"

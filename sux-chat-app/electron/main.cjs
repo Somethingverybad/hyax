@@ -69,6 +69,31 @@ const DIST = path.join(__dirname, '../dist');
 // нужно указать явно — иначе в панели задач висит стандартный Electron.
 const LINUX_ICON = path.join(__dirname, '../assets/icons/512x512.png');
 
+function resolveAppIconPath(iconId) {
+  const safe = typeof iconId === 'string' && /^[a-z0-9_-]{1,32}$/.test(iconId) ? iconId : 'default';
+  const rel = path.join('app-icons', `${safe}.png`);
+  const roots = isDev
+    ? [path.join(__dirname, '../public')]
+    : [ota.root(), DIST];
+  for (const r of roots) {
+    if (!r) continue;
+    const p = path.join(r, rel);
+    if (fs.existsSync(p)) return p;
+  }
+  return LINUX_ICON;
+}
+
+function applyAppIcon(iconId) {
+  try {
+    const img = nativeImage.createFromPath(resolveAppIconPath(iconId));
+    if (!img || img.isEmpty()) return;
+    if (process.platform === 'darwin' && app.dock) app.dock.setIcon(img);
+    else if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setIcon(img);
+  } catch (e) {
+    logLine('applyAppIcon failed', String(e));
+  }
+}
+
 // Собственная схема app:// вместо file:// и локального http-сервера:
 // это «безопасный контекст» (getUserMedia для звонков работает), у приложения
 // стабильный origin для localStorage, и не нужно занимать порт.
@@ -765,6 +790,11 @@ function showToast(payload) {
 }
 ipcMain.handle('notify', (_e, payload) => showToast(payload || {}));
 ipcMain.handle('toast-supported', () => ['win32', 'linux'].includes(process.platform));
+ipcMain.on('set-app-icon', (_e, id) => {
+  const safe = typeof id === 'string' && /^[a-z0-9_-]{1,32}$/.test(id) ? id : 'default';
+  writeSettings({ appIcon: safe });
+  applyAppIcon(safe);
+});
 
 // Второй запуск (двойной клик по ярлыку, автозапуск) поднимает уже открытое
 // окно вместо второй копии приложения с тем же localStorage и сокетом.
@@ -788,6 +818,8 @@ if (!gotLock) {
     allowMediaPermissions();
     setupScreenShare();
     createWindow();
+    const savedIcon = readSettings().appIcon;
+    if (savedIcon && savedIcon !== 'default') applyAppIcon(savedIcon);
     if (!isDev) { ota.watch(mainWindow); ota.startChecks(); }
     playerWidget.init({
       getMain: () => mainWindow, focusMain: focusMainWindow, readSettings, writeSettings, tr, getLang: getShellLang,

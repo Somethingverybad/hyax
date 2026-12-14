@@ -742,7 +742,7 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
   const publishNote = async (temp: ReturnType<typeof addPending>, file: File, seconds: number, mirror: boolean, shape: VideoNoteShape) => {
     try {
       temp.restart();
-      const uploaded = await api.uploadFile(file, undefined, (p) => temp.progress(p));
+      const uploaded = await api.uploadFile(file, "note", (p) => temp.progress(p));
       temp.progress(100);
       temp.confirm(await api.sendMessageWithVideo(channelId, uploaded.file_url, seconds, mirror, undefined, shape, wall ? { wall_safe: safe } : undefined));
       await sync();
@@ -854,7 +854,7 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
     if (result.kind === "audio") {
       setSending(true);
       try {
-        const uploaded = await api.uploadFile(result.file);
+        const uploaded = await api.uploadVoice(result.file);
         await api.sendMessageWithVoice(channelId, uploaded.file_url, result.seconds);
         await sync();
         setTimeout(() => feedRef.current?.scrollTo({ top: feedRef.current.scrollHeight, behavior: "smooth" }), 60);

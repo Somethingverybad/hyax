@@ -21,7 +21,7 @@ const FloatNote = () => {
   const rim = 3;
   const shape = videoNoteShape(s.note?.flip, s.note?.parallelogram);
   const innerH = shape === "parallelogram" ? FLOAT_SIZE - 2 * rim : FLOAT_SIZE - rim - rim * Math.sqrt(5);
-  const clip = noteClip(innerH, innerH, shape);
+  const clip = noteClip(innerH, innerH, shape, !!s.note?.mirror);
   const hostRef = useNoteHost(s.mode === "float", { fit: "cover", clip });
   const [shift, setShift] = useState<{ x: number; y: number } | null>(null);
   const pan = useRef<{ id: number; x: number; y: number; at: number; moved: boolean } | null>(null);

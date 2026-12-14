@@ -1030,6 +1030,7 @@ html.theme-switch, html.theme-switch * {
 @media (prefers-reduced-motion: reduce) { .tri-turn { animation: none; } }
 .tri-play-pos { position: absolute; inset: 0; display: flex; justify-content: center; align-items: flex-end; padding-bottom: 34px; pointer-events: none; }
 [data-flip] .tri-play-pos { align-items: flex-start; padding-bottom: 0; padding-top: 34px; }
+[data-shape="parallelogram"] .tri-play-pos { align-items: center; padding-top: 0; padding-bottom: 0; }
 .tri-pill-pos { bottom: 8px; }
 [data-flip] .tri-pill-pos { bottom: auto; top: 8px; }
 /* Длительность — тёмное мятное стекло с белым текстом: читается на любом кадре. */

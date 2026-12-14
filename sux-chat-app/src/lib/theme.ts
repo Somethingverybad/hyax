@@ -44,27 +44,6 @@ function syncStatusBar(t: ThemeDef) {
   StatusBar.setStyle({ style: t.base === "light" ? Style.Light : Style.Dark }).catch(() => {});
 }
 
-/** Иконка приложения на домашнем экране — по теме.
- *
- *  Набор иконок зашит в сборку: iOS умеет переключаться только между теми,
- *  что лежат внутри приложения (CFBundleAlternateIcons), подгрузить картинку
- *  на лету нельзя. Своя тема получает иконку по светлому или тёмному тону.
- *
- *  Меняем, только если иконка и правда другая: на каждую смену iOS показывает
- *  своё окно «Вы изменили иконку», и дёргать его на ровном месте незачем. */
-// Основная иконка теперь мятная — и тема одна. Если на телефоне стоит
-// альтернативная (от прежних тем), возвращаем основную, один раз.
-function syncAppIcon(_t: ThemeDef) {
-  if (Capacitor.getPlatform() !== "ios") return;
-  void import("@capacitor-community/app-icon")
-    .then(async ({ AppIcon }) => {
-      const { value: now } = await AppIcon.getName();
-      if (!now) return;
-      await AppIcon.reset({ suppressNotification: false });
-    })
-    .catch(() => { /* иконка не сменилась — тема всё равно применилась */ });
-}
-
 function paint(t: ThemeDef) {
   const root = document.documentElement;
   if (t.id === "dark") {
@@ -80,7 +59,6 @@ function paint(t: ThemeDef) {
   root.style.colorScheme = t.base;
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", t.colors.background);
   syncStatusBar(t);
-  syncAppIcon(t);
 }
 
 /** Вызывается из main.tsx до первой отрисовки: иначе экран моргнёт тёмным. */

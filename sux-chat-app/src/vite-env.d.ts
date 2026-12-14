@@ -35,6 +35,8 @@ interface ElectronAPI {
   appVersion?: () => Promise<string>;
   /** Тип стеклянного окна Electron: native (vibrancy/acrylic), css (transparent fallback) или none. */
   windowGlass?: "native" | "css" | "none";
+  /** Смена иконки окна/Dock в десктопной оболочке (electron/main.cjs). */
+  setAppIcon?: (iconId: string) => void;
 }
 
 declare global {
