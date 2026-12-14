@@ -71,6 +71,11 @@ if [ ! -f "$REPO_DIR/backend/static/admin/css/base.css" ]; then
   docker compose exec -T api python manage.py collectstatic --noinput
 fi
 
+if ! docker exec sux_chat_nginx test -f /app/static/admin/css/base.css; then
+  log "Пересоздание sux_chat_nginx (обновление bind-mount static)"
+  docker compose up -d --force-recreate nginx
+fi
+
 if [ -n "$NGINX_CHANGED" ] || [ "$FORCE" -eq 1 ]; then
   log "Проверка и reload nginx"
   docker exec sux_chat_nginx nginx -t

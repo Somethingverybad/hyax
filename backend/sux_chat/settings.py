@@ -20,7 +20,6 @@ ALLOWED_HOSTS = [
     "localhost",
     "127.0.0.1",
     "api",  # имя сервиса в docker-compose: по нему ходит бот (bots/media-bot)
-    "api_up",  # имя upstream в nginx (wyx.conf /u/ без явного Host header)
     # Или для разработки: ALLOWED_HOSTS = ["*"]
 ]
 _extra_hosts = [h.strip() for h in os.getenv("EXTRA_ALLOWED_HOSTS", "").split(",") if h.strip()]
