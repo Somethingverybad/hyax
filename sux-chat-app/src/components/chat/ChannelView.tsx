@@ -2572,7 +2572,7 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
                 {(mintM || mintDesktop) ? <MintIcon name="attach" size={[19, 18]} /> : <Paperclip className="w-5 h-5" />}
               </Button>
               {attachOpen && (
-                <div className={cn("absolute bottom-full mb-2 w-56 bg-surface-1 border border-border rounded-lg overflow-hidden z-10", mintM ? "right-0" : "left-0")}>
+                <div className={cn("absolute bottom-full mb-2 w-56 bg-surface-1 border border-border rounded-lg overflow-hidden z-10", (mintM || mintDesktop) ? "right-0" : "left-0")}>
                   <button type="button" className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary"
                     onClick={() => { setAttachOpen(false); photoInputRef.current?.click(); }}>
                     <ImageIcon className="w-4 h-4 text-primary" /> {tr("Фото")}
