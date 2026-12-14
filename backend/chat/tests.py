@@ -5531,8 +5531,10 @@ class CollectibleCardTests(TestCase):
         self.assertEqual(client_for(outsider).get('/api/collectibles/').data['cards'], [])
 
 
+@override_settings(ALLOWED_HOSTS=["testserver", "localhost"])
 class LinkPreviewTests(TestCase):
     def test_parses_opengraph_and_jsonld_product(self):
+        from unittest import mock
         from .link_preview import parse_html_metadata
 
         html = """
@@ -5572,7 +5574,10 @@ class LinkPreviewTests(TestCase):
     def test_endpoint_blocks_private_ips(self):
         user = make_user("zz_test_lp_user")
         c = client_for(user)
-        self.assertEqual(c.get("/api/link-preview/", {"url": "http://127.0.0.1/admin"}).status_code, 400)
-        self.assertEqual(c.get("/api/link-preview/", {"url": "http://169.254.169.254/latest/meta-data/"}).status_code, 400)
-        self.assertEqual(c.get("/api/link-preview/", {"url": "ftp://example.com"}).status_code, 400)
+        r1 = c.get("/api/link-preview/", {"url": "http://127.0.0.1/admin"})
+        r2 = c.get("/api/link-preview/", {"url": "http://169.254.169.254/latest/meta-data/"})
+        r3 = c.get("/api/link-preview/", {"url": "ftp://example.com"})
+        self.assertEqual((r1.status_code, r1.data["detail"]), (400, "non-public host"))
+        self.assertEqual((r2.status_code, r2.data["detail"]), (400, "non-public host"))
+        self.assertEqual((r3.status_code, r3.data["detail"]), (400, "invalid url"))
 
