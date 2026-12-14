@@ -101,21 +101,23 @@ if REDIS_URL:
     import sux_chat.channel_serializer  # noqa: F401 — регистрирует формат hyax-json
     CHANNEL_LAYERS = {
         "default": {
-            "BACKEND": "channels_redis.core.RedisChannelLayer",
+            # RedisPubSubChannelLayer вместо RedisChannelLayer: очередь на BZPOPMIN
+            # с общим receive_lock при обрывах/таймаутах Redis зависала и переставала
+            # доставлять сигналы звонка открытым сокетам, а групповые ключи от умерших
+            # сокетов копились. Pub/Sub шлёт события сразу всем активным подписчикам.
+            "BACKEND": "channels_redis.pubsub.RedisPubSubChannelLayer",
             "CONFIG": {
-                # socket_timeout: у redis-py 8 по умолчанию 5 с — ровно столько
-                # же ждёт BZPOPMIN в приёме сообщений канала (brpop_timeout), и
-                # каждое соединение падало с TimeoutError через 5 с простоя —
-                # сокеты рвались и переподключались без конца.
-                "hosts": [{"address": REDIS_URL, "socket_timeout": 30}],
+                "hosts": [{
+                    "address": REDIS_URL,
+                    "socket_timeout": 10,
+                    "socket_connect_timeout": 5,
+                    "socket_keepalive": True,
+                    "health_check_interval": 15,
+                }],
                 "prefix": "hyax",
                 # JSON с UUID и датами (sux_chat/channel_serializer.py): в
                 # событиях для сокетов остались UUID, msgpack на них падал.
                 "serializer_format": "hyax-json",
-                # Очередь на сокет: клиент, который не читает (свёрнутое
-                # приложение), не должен копить сотни событий.
-                "capacity": 500,
-                "expiry": 30,
             },
         },
     }

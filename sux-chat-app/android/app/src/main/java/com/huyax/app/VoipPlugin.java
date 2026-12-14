@@ -207,12 +207,19 @@ public class VoipPlugin extends Plugin {
     }
 
     static void deliverEnded(String callId) {
+        deliverEnded(callId, false);
+    }
+
+    /** Завершение вызова: remote=true — пришёл пуш от сервера (например,
+     *  ответили на другом устройстве), false — человек нажал «Отклонить». */
+    static void deliverEnded(String callId, boolean remote) {
         if (pendingCall != null && callId != null && callId.equals(pendingCall.optString("callId"))) {
             pendingCall = null;
         }
         if (instance != null && instance.getBridge() != null) {
             JSObject data = new JSObject();
             data.put("callId", callId);
+            data.put("remote", remote);
             instance.notifyListeners("callEnded", data, true);
         }
     }

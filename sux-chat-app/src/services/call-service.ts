@@ -224,6 +224,7 @@ export class OneToOneCallService {
   private onMedia?: (media: CallMedia) => void;
 
   private peerConnection: RTCPeerConnection | null = null;
+  private pendingIce: RTCIceCandidateInit[] = [];
   // Видео: канал есть с начала звонка, камера включается заменой дорожки —
   // без пересогласования. Собеседник узнаёт о камере сигналом webrtc_media.
   private videoTransceiver: RTCRtpTransceiver | null = null;
@@ -691,6 +692,9 @@ export class OneToOneCallService {
     // Пока здесь не ответили, медиасигналы звонящего не наши: он шлёт их на
     // все мои устройства, а ответить должно только то, где приняли звонок.
     if (this.state === "incoming" && signalType.startsWith("webrtc_")) return;
+    if (signalType !== "webrtc_ice_candidate" && signalType !== "webrtc_media") {
+      callDiag.sig("in", signalType, callId);
+    }
 
     switch (signalType) {
       case "call_accept":
@@ -933,6 +937,7 @@ export class OneToOneCallService {
     console.log('✅ [CallService.createAndSendOffer] Local description установлен');
 
     console.log('📤 [CallService.createAndSendOffer] Отправка offer через WebSocket');
+    callDiag.sig("out", "webrtc_offer", this.currentCallId);
     this.wsService.send({
       type: "webrtc_offer",
       data: {
@@ -964,6 +969,7 @@ export class OneToOneCallService {
       console.log('📞 [CallService.handleOffer] Устанавливаем remote description');
       await this.peerConnection.setRemoteDescription(new RTCSessionDescription(offer));
       console.log('✅ [CallService.handleOffer] Remote description установлен');
+      await this.flushPendingIce();
       // Видеоканал из предложения: отвечаем «и отправляю, и принимаю», чтобы
       // потом включить камеру без пересогласования. Старые клиенты и
       // приложения шлют предложение без видео — тогда видео не будет.
@@ -1010,6 +1016,7 @@ export class OneToOneCallService {
       console.log('✅ [CallService.handleOffer] Local description установлен');
 
       console.log('📤 [CallService.handleOffer] Отправляем answer через WebSocket');
+      callDiag.sig("out", "webrtc_answer", this.currentCallId);
       this.wsService.send({
         type: "webrtc_answer",
         data: {
@@ -1019,7 +1026,8 @@ export class OneToOneCallService {
           answer,
         },
       });
-    } catch {
+    } catch (e) {
+      callDiag.err("handleOffer", e);
       this.onError?.(t("Не удалось обработать входящий звонок"));
       this.finishCall("failed");
     }
@@ -1036,6 +1044,7 @@ export class OneToOneCallService {
       console.log('📞 [CallService.handleAnswer] Устанавливаем remote description');
       await this.peerConnection.setRemoteDescription(new RTCSessionDescription(answer));
       console.log('✅ [CallService.handleAnswer] Remote description установлен');
+      await this.flushPendingIce();
       this.peerCanVideo = sdpCanVideo(answer.sdp);
       this.peerKnown = true;
       if (!this.peerCanVideo && this.localVideoTrack) {
@@ -1046,6 +1055,7 @@ export class OneToOneCallService {
       this.emitMedia();
     } catch (error) {
       console.error('❌ [CallService.handleAnswer] Ошибка:', error);
+      callDiag.err("handleAnswer", error);
       this.onError?.(t("Не удалось установить ответ звонка"));
       this.finishCall("failed");
     }
@@ -1053,8 +1063,12 @@ export class OneToOneCallService {
 
   private async handleIceCandidate(candidate?: RTCIceCandidateInit): Promise<void> {
     console.log('🧊 [CallService.handleIceCandidate] Получен ICE кандидат');
-    if (!candidate || !this.peerConnection) {
-      console.log('ℹ️ [CallService.handleIceCandidate] Пропускаем (нет candidate или PC)');
+    if (!candidate) {
+      console.log('ℹ️ [CallService.handleIceCandidate] Пропускаем (нет candidate)');
+      return;
+    }
+    if (!this.peerConnection || !this.peerConnection.remoteDescription) {
+      if (this.pendingIce.length < 100) this.pendingIce.push(candidate);
       return;
     }
 
@@ -1065,6 +1079,19 @@ export class OneToOneCallService {
     } catch (error) {
       console.error('❌ [CallService.handleIceCandidate] Ошибка:', error);
       this.onError?.(t("Не удалось добавить ICE-кандидат"));
+    }
+  }
+
+  private async flushPendingIce(): Promise<void> {
+    if (!this.peerConnection || !this.pendingIce.length) return;
+    const queued = this.pendingIce.splice(0, this.pendingIce.length);
+    for (const candidate of queued) {
+      try {
+        callDiag.remote(this.targetUserId || "", candidate.candidate);
+        await this.peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
+      } catch (error) {
+        console.error('❌ [CallService.flushPendingIce] Ошибка:', error);
+      }
     }
   }
 
@@ -1090,6 +1117,7 @@ export class OneToOneCallService {
     };
     this.micMissing = false;
     this.micMissingReason = undefined;
+    this.pendingIce = [];
     this.peerConnection = null;
     this.localStream = null;
     this.remoteStream = null;
@@ -1114,6 +1142,7 @@ export class OneToOneCallService {
   }
 
   private cleanupPeerConnection(): void {
+    this.pendingIce = [];
     if (this.peerConnection) {
       this.peerConnection.ontrack = null;
       this.peerConnection.onicecandidate = null;

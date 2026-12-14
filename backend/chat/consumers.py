@@ -11,6 +11,7 @@ from asgiref.sync import sync_to_async
 def _ps(fn):
     return sync_to_async(fn, thread_sensitive=False)
 from django.contrib.auth.models import AnonymousUser
+from django.db import transaction
 from django.utils import timezone
 from rest_framework_simplejwt.tokens import UntypedToken
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
@@ -488,32 +489,36 @@ class ChatConsumer(AsyncWebsocketConsumer):
         ).exists()
 
     @database_sync_to_async
-    def update_call_status(self, call_id, status, user_id, close_call=False, mark_joined=False, mark_left=False):
-        try:
-            call_session = CallSession.objects.get(id=call_id)
-        except CallSession.DoesNotExist:
-            return
+    def update_call_status(self, call_id, status, user_id, close_call=False, mark_joined=False, mark_left=False, expected_statuses=None):
+        with transaction.atomic():
+            qs = CallSession.objects.select_for_update() if expected_statuses else CallSession.objects
+            call_session = qs.filter(id=call_id).first()
+            if not call_session:
+                return False
+            if expected_statuses and call_session.status not in expected_statuses:
+                return False
 
-        if mark_joined:
-            participant, _ = CallParticipant.objects.get_or_create(call=call_session, user_id=user_id)
-            if participant.joined_at is None:
-                participant.joined_at = timezone.now()
-                participant.save(update_fields=["joined_at"])
+            if mark_joined:
+                participant, _ = CallParticipant.objects.get_or_create(call=call_session, user_id=user_id)
+                if participant.joined_at is None:
+                    participant.joined_at = timezone.now()
+                    participant.save(update_fields=["joined_at"])
 
-        if mark_left:
-            participant = CallParticipant.objects.filter(call=call_session, user_id=user_id).first()
-            if participant and participant.left_at is None:
-                participant.left_at = timezone.now()
-                participant.save(update_fields=["left_at"])
+            if mark_left:
+                participant = CallParticipant.objects.filter(call=call_session, user_id=user_id).first()
+                if participant and participant.left_at is None:
+                    participant.left_at = timezone.now()
+                    participant.save(update_fields=["left_at"])
 
-        if status:
-            call_session.status = status
-        if close_call:
-            call_session.ended_at = timezone.now()
-            call_session.ended_by_id = user_id
-        if status == "active" and call_session.started_at is None:
-            call_session.started_at = timezone.now()
-        call_session.save(update_fields=["status", "ended_at", "ended_by", "started_at"])
+            if status:
+                call_session.status = status
+            if close_call:
+                call_session.ended_at = timezone.now()
+                call_session.ended_by_id = user_id
+            if status == "active" and call_session.started_at is None:
+                call_session.started_at = timezone.now()
+            call_session.save(update_fields=["status", "ended_at", "ended_by", "started_at"])
+            return True
 
 
 def _ws_user(scope):
@@ -1001,7 +1006,15 @@ class UserConsumer(AsyncWebsocketConsumer):
                 return
 
             if signal_type == "call_accept":
-                await self.update_call_status(call_id, "active", profile_id, mark_joined=True)
+                if not await self.update_call_status(
+                    call_id,
+                    "active",
+                    profile_id,
+                    mark_joined=True,
+                    expected_statuses=("ringing", "active"),
+                ):
+                    print(f"⚠️ [call_accept] игнорируем: звонок {call_id} уже завершён")
+                    return
                 await self.set_profile_call_status(profile_id, "in_call")
                 call_session = await database_sync_to_async(CallSession.objects.get)(id=call_id)
                 initiator_id = call_session.initiator_id
@@ -1009,7 +1022,17 @@ class UserConsumer(AsyncWebsocketConsumer):
                 if other_user_id:
                     await self.set_profile_call_status(other_user_id, "in_call")
             elif signal_type == "call_reject":
-                await self.update_call_status(call_id, "rejected", profile_id, close_call=True)
+                # Принятый на другом устройстве (или уже завершённый) звонок
+                # нельзя сбросить поздним call_reject со второго устройства.
+                if not await self.update_call_status(
+                    call_id,
+                    "rejected",
+                    profile_id,
+                    close_call=True,
+                    expected_statuses=("ringing",),
+                ):
+                    print(f"⚠️ [call_reject] игнорируем: звонок {call_id} уже не в ringing")
+                    return
                 await self.set_profile_call_status(profile_id, "idle")
                 call_session = await database_sync_to_async(CallSession.objects.get)(id=call_id)
                 if call_session.initiator_id:
@@ -1588,32 +1611,36 @@ class UserConsumer(AsyncWebsocketConsumer):
         }
     
     @database_sync_to_async
-    def update_call_status(self, call_id, status, user_id, close_call=False, mark_joined=False, mark_left=False):
-        try:
-            call_session = CallSession.objects.get(id=call_id)
-        except CallSession.DoesNotExist:
-            return
+    def update_call_status(self, call_id, status, user_id, close_call=False, mark_joined=False, mark_left=False, expected_statuses=None):
+        with transaction.atomic():
+            qs = CallSession.objects.select_for_update() if expected_statuses else CallSession.objects
+            call_session = qs.filter(id=call_id).first()
+            if not call_session:
+                return False
+            if expected_statuses and call_session.status not in expected_statuses:
+                return False
 
-        if mark_joined:
-            participant, _ = CallParticipant.objects.get_or_create(call=call_session, user_id=user_id)
-            if participant.joined_at is None:
-                participant.joined_at = timezone.now()
-                participant.save(update_fields=["joined_at"])
+            if mark_joined:
+                participant, _ = CallParticipant.objects.get_or_create(call=call_session, user_id=user_id)
+                if participant.joined_at is None:
+                    participant.joined_at = timezone.now()
+                    participant.save(update_fields=["joined_at"])
 
-        if mark_left:
-            participant = CallParticipant.objects.filter(call=call_session, user_id=user_id).first()
-            if participant and participant.left_at is None:
-                participant.left_at = timezone.now()
-                participant.save(update_fields=["left_at"])
+            if mark_left:
+                participant = CallParticipant.objects.filter(call=call_session, user_id=user_id).first()
+                if participant and participant.left_at is None:
+                    participant.left_at = timezone.now()
+                    participant.save(update_fields=["left_at"])
 
-        if status:
-            call_session.status = status
-        if close_call:
-            call_session.ended_at = timezone.now()
-            call_session.ended_by_id = user_id
-        if status == "active" and call_session.started_at is None:
-            call_session.started_at = timezone.now()
-        call_session.save(update_fields=["status", "ended_at", "ended_by", "started_at"])
+            if status:
+                call_session.status = status
+            if close_call:
+                call_session.ended_at = timezone.now()
+                call_session.ended_by_id = user_id
+            if status == "active" and call_session.started_at is None:
+                call_session.started_at = timezone.now()
+            call_session.save(update_fields=["status", "ended_at", "ended_by", "started_at"])
+            return True
     
     @database_sync_to_async
     def is_call_participant(self, call_id, profile_id, chat_id):

@@ -61,7 +61,7 @@ public class CallMessagingService extends FirebaseMessagingService {
         }
         if ("call_ended".equals(type)) {
             CallNotifications.cancel(getApplicationContext());
-            VoipPlugin.deliverEnded(data.get("call_id"));
+            VoipPlugin.deliverEnded(data.get("call_id"), true);
             return;
         }
         // Шифрованный пуш о сообщении: текст в поле e (см. PushCrypto).

@@ -73,6 +73,7 @@ services:
     env_file:
       - .env
     environment:
+      PYTHONUNBUFFERED: "1"
       DEBUG: ${API_DEBUG:-False}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       POSTGRES_HOST: ${POSTGRES_HOST:-pgbouncer}

@@ -5623,3 +5623,106 @@ class MinorPurchaseGateTests(TestCase):
         self.assertEqual(ed_adult["auto"], "premium")
 
 
+class CallSignalRaceTests(TestCase):
+    """Гонка сигналов звонка между несколькими устройствами одного пользователя:
+    поздний call_reject от телефона не должен убивать уже принятый разговор."""
+
+    def setUp(self):
+        from .models import CallParticipant, CallSession
+
+        self.caller = make_user("zz_call_caller")
+        self.callee = make_user("zz_call_callee")
+        self.chat = Chat.objects.create(kind="direct")
+        ChatParticipant.objects.create(chat=self.chat, user=self.caller)
+        ChatParticipant.objects.create(chat=self.chat, user=self.callee)
+        self.session = CallSession.objects.create(
+            chat=self.chat,
+            initiator=self.caller,
+            call_type="audio",
+            status="ringing",
+        )
+        CallParticipant.objects.create(call=self.session, user=self.caller)
+        CallParticipant.objects.create(call=self.session, user=self.callee)
+
+    def _run_signal(self, actor_profile, signal_type, extra=None):
+        from unittest import mock
+        from asgiref.sync import async_to_sync
+        from .consumers import UserConsumer
+
+        sent = []
+
+        class FakeLayer:
+            async def group_send(self, group, event):
+                sent.append((group, event))
+
+        consumer = UserConsumer()
+        consumer.user = User.objects.get(pk=actor_profile.user_id)
+        consumer.channel_name = "specific.test!chan1"
+        consumer.channel_layer = FakeLayer()
+
+        data = {
+            "call_id": str(self.session.id),
+            "chat_id": str(self.chat.id),
+            **(extra or {}),
+        }
+        with mock.patch("chat.fcm.notify_data"), mock.patch("chat.apns_voip.notify_voip"):
+            async_to_sync(consumer.handle_call_signal)(signal_type, {"data": data})
+        return sent
+
+    def test_reject_on_ringing_marks_rejected_and_notifies_peer(self):
+        sent = self._run_signal(
+            self.callee,
+            "call_reject",
+            {"to_user_id": str(self.caller.id), "device_id": "phone-1"},
+        )
+        self.session.refresh_from_db()
+        self.assertEqual(self.session.status, "rejected")
+        peer_signals = [
+            ev.get("signal_type")
+            for grp, ev in sent
+            if grp == f"user_{self.caller.id}" and ev.get("type") == "call_signal_notification"
+        ]
+        self.assertEqual(peer_signals, ["call_reject"])
+
+    def test_late_reject_on_active_call_is_ignored(self):
+        self._run_signal(
+            self.callee,
+            "call_accept",
+            {"to_user_id": str(self.caller.id), "device_id": "pc-1"},
+        )
+        self.session.refresh_from_db()
+        self.assertEqual(self.session.status, "active")
+
+        sent = self._run_signal(
+            self.callee,
+            "call_reject",
+            {"to_user_id": str(self.caller.id), "device_id": "phone-1"},
+        )
+        self.session.refresh_from_db()
+        self.caller.refresh_from_db()
+        self.callee.refresh_from_db()
+        self.assertEqual(self.session.status, "active")
+        self.assertEqual(self.caller.call_status, "in_call")
+        self.assertEqual(self.callee.call_status, "in_call")
+        self.assertEqual(sent, [])
+
+    def test_accept_on_ended_call_is_ignored(self):
+        self._run_signal(
+            self.caller,
+            "call_end",
+            {"to_user_id": str(self.callee.id), "status": "ended"},
+        )
+        self.session.refresh_from_db()
+        self.assertEqual(self.session.status, "ended")
+
+        sent = self._run_signal(
+            self.callee,
+            "call_accept",
+            {"to_user_id": str(self.caller.id), "device_id": "pc-1"},
+        )
+        self.session.refresh_from_db()
+        self.assertEqual(self.session.status, "ended")
+        self.assertEqual(sent, [])
+
+
+

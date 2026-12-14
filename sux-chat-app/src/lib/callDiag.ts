@@ -63,5 +63,13 @@ export const callDiag = {
       applog.info(`call ${short(peer)} путь ${l?.candidateType || "?"}/${l?.protocol || "?"}${l?.relayProtocol ? ` (turn по ${l.relayProtocol})` : ""} ↔ ${r?.candidateType || "?"}`);
     } catch { /* статистики нет — не страшно */ }
   },
+  /** Сигнал звонка для разбора обрывов и залипаний (без SDP/адресов). */
+  sig(dir: "in" | "out", type: string, callId?: string | null) {
+    applog.info(`call sig ${dir} ${type}${callId ? ` ${callId.slice(0, 8)}` : ""}`);
+  },
+  err(where: string, e: unknown) {
+    const msg = e instanceof Error ? `${e.name}: ${e.message}` : String(e || "error");
+    applog.warn(`call err ${where}: ${msg}`);
+  },
   reset(peer: string) { peers.delete(short(peer)); },
 };

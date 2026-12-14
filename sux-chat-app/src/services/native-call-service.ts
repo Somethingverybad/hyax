@@ -54,7 +54,9 @@ abstract class NativeBase {
     this.listeners.push(
       nativeCall.onSdp((d: NativeSdp) => {
         if (!this.peers.has(d.peerId)) return;
-        this.send(d.type === "offer" ? "webrtc_offer" : "webrtc_answer", {
+        const signalType = d.type === "offer" ? "webrtc_offer" : "webrtc_answer";
+        callDiag.sig("out", signalType, this.callId);
+        this.send(signalType, {
           to_user_id: d.peerId,
           [d.type]: { type: d.type, sdp: d.sdp },
         });
@@ -392,7 +394,10 @@ export class NativeCallService extends NativeBase {
       // Приглашение приходит уведомлением, здесь его не ждём.
       return;
     }
-    if (this.callId && data.call_id && data.call_id !== this.callId) return;
+    if (!this.callId || !data.call_id || data.call_id !== this.callId) return;
+    if (signalType !== "webrtc_ice_candidate" && signalType !== "webrtc_media") {
+      callDiag.sig("in", signalType, data.call_id);
+    }
 
     switch (signalType) {
       case "call_accept":
@@ -418,9 +423,9 @@ export class NativeCallService extends NativeBase {
         this.emitMedia();
         break;
       default:
-        // Пока здесь не ответили, медиасигналы звонящего не наши (он шлёт
-        // их на все мои устройства) — отвечает только принявшее звонок.
-        if (this.state === "incoming") return;
+        // Медиасигналы принимаем только когда соединение действительно активно/подключается —
+        // иначе устройство в idle могло бы поднять призрачный PeerConnection.
+        if (this.state !== "connecting" && this.state !== "active") return;
         await this.handleMedia(signalType, from, data);
         break;
     }
@@ -683,10 +688,13 @@ export class NativeGroupCallService extends NativeBase {
 
   async handleSignal(signalType: string, data: SignalData): Promise<void> {
     if (!data) return;
-    if (this.callId && data.call_id && data.call_id !== this.callId) return;
+    if (!this.callId || !data.call_id || data.call_id !== this.callId) return;
     const from = data.from_user_id as string | undefined;
-    // Звоним, но здесь ещё не ответили — медиасигналы для того устройства, где приняли.
-    if (this.state === "incoming" && signalType.startsWith("webrtc_")) return;
+    // Медиасигналы группового звонка принимаем только пока участвуем в звонке.
+    if (signalType.startsWith("webrtc_") && this.state !== "active" && this.state !== "outgoing") return;
+    if (signalType !== "webrtc_ice_candidate" && signalType !== "webrtc_media") {
+      callDiag.sig("in", signalType, data.call_id);
+    }
 
     if (signalType === "call_peers") {
       const ids: string[] = (data.peers || []).filter((id: string) => id !== this.userId);

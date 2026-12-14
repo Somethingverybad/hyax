@@ -56,7 +56,7 @@ interface VoipPlugin {
   ): Promise<PluginListenerHandle>;
   addListener(
     event: "callEnded",
-    cb: (d: { callId: string }) => void
+    cb: (d: { callId: string; remote?: boolean }) => void
   ): Promise<PluginListenerHandle>;
   addListener(
     event: "callMuted",

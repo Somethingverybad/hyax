@@ -256,10 +256,22 @@ const CallHost = () => {
         const svc = await svcReady();
         if (svc && svc.getState() === "idle") svc.notifyIncomingCall(toIncoming(c));
       }),
-      voip.on("callEnded", async ({ callId }: any) => {
-        applog.info(`call end: native voip callEnded callId=${callId || ""}`);
+      voip.on("callEnded", async ({ callId, remote }: any) => {
+        applog.info(`call end: native voip callEnded callId=${callId || ""} remote=${!!remote}`);
         const svc = await svcReady();
         const group = groupCallRef.current;
+        if (remote) {
+          // Серверный пуш call_ended (приняли/отменили на другом устройстве):
+          // только молча снимаем входящий экран, никогда не шлём call_reject.
+          if (group && group.getCallId() === callId) {
+            if (group.getState() === "incoming") group.dismissIncoming();
+            return;
+          }
+          if (svc && svc.getCurrentCallId() === callId && svc.getState() === "incoming") {
+            svc.endCall("ended", false);
+          }
+          return;
+        }
         if (group && group.getCallId() === callId) {
           if (group.getState() === "incoming") group.reject(); else group.leave();
           return;
