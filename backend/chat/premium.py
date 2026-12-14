@@ -201,7 +201,7 @@ def award_premium_gift_vibe(order_id) -> bool:
 
     with transaction.atomic():
         order = (
-            PremiumOrder.objects.select_for_update()
+            PremiumOrder.objects.select_for_update(of=("self",))
             .select_related("profile", "buyer")
             .filter(pk=order_id)
             .first()
