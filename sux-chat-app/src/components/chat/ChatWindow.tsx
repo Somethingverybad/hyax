@@ -2589,10 +2589,31 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     setMessages(prev => {
       const gone = new Set(deleted.filter((id) => hiddenIds.has(id)));
       const byId = new Map(prev.filter(m => !gone.has(m.id) && belongsTo(m, cur)).map(m => [m.id, m]));
+      const samePending = (p: Message, d: Message) => {
+        if (!p.pending || !p.id.startsWith("pending-")) return false;
+        if ((p.sender?.id || p.sender_id) !== userId) return false;
+        const dt = Math.abs((Date.parse(d.created_at) || 0) - (Date.parse(p.created_at) || 0));
+        if (dt > 60_000) return false;
+        if (p.sticker || d.sticker) return !!p.sticker?.id && p.sticker.id === d.sticker?.id;
+        if (p.action || d.action) return p.action?.id != null && p.action.id === d.action?.id;
+        if (p.file_url || d.file_url) {
+          return !!p.file_name && p.file_name === d.file_name && (p.content || "").trim() === (d.content || "").trim();
+        }
+        return (p.content || "").trim() === (d.content || "").trim() && (p.sound?.id || null) === (d.sound?.id || null);
+      };
       for (const d of incoming) {
         if (!belongsTo(d, cur)) continue;
-        const local = byId.get(d.id);
-        byId.set(d.id, local ? { ...local, ...d, pending: false } : d);
+        let local = byId.get(d.id);
+        if (!local && (d.sender?.id || d.sender_id) === userId && !d.pending) {
+          for (const [k, p] of byId) {
+            if (samePending(p, d)) {
+              local = p;
+              byId.delete(k);
+              break;
+            }
+          }
+        }
+        byId.set(d.id, local ? { ...local, ...d, pending: false, _key: local._key || d.id } : d);
       }
       // Сравниваем как даты: сервер и клиент пишут ISO в разных форматах
       // (+00:00 против Z, микросекунды против миллисекунд), строки не годятся.
@@ -2817,7 +2838,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         markReadTimerRef.current = setTimeout(() => { api.markChatAsRead(id).catch(() => {}); }, 400);
       }
       setMessages(prev => {
-        const own = prev.filter((m) => belongsTo(m, id));
+        const own = prev.filter((m) => belongsTo(m, id) && !m.pending);
         void writeMessages(id, own, r.now, hasMoreRef.current);
         return prev;
       });
