@@ -166,24 +166,138 @@ def _local_transcribe(src: str, suffix: str):
                 pass
 
 
+def _openrouter_on() -> bool:
+    if os.environ.get("TRANSCRIBE_PROVIDER", "").strip().lower() == "local":
+        return False
+    from .translate import _openrouter_on as _or_on
+    return _or_on()
+
+
+_OPENROUTER_STT_MODELS = ("mistralai/voxtral-small-24b-2507", "google/gemini-2.5-flash")
+_VOICE_STT_SYSTEM = (
+    'You transcribe a voice or video message. Reply with JSON only: '
+    '{"lang": "<ISO 639-1 code>", "text": "<exact words spoken>"}. '
+    'Do not translate, answer, summarize, or comment. Keep punctuation natural. '
+    'If there is no clear speech (noise, silence, music), reply {"lang": "", "text": ""}.'
+)
+
+
+def _extract_mp3(src: str) -> bytes:
+    """Вырезать/пережать звук в лёгкий моно MP3 (16 кГц, 32 кбит/с) для OpenRouter."""
+    import subprocess
+    p = subprocess.run(
+        ["ffmpeg", "-nostdin", "-loglevel", "error", "-i", src,
+         "-vn", "-ac", "1", "-ar", "16000", "-b:a", "32k", "-f", "mp3", "pipe:1"],
+        capture_output=True, timeout=45,
+    )
+    if p.returncode != 0 or not p.stdout:
+        raise RuntimeError(f"ffmpeg failed ({p.returncode}): {p.stderr.decode('utf-8', 'ignore')[:160]}")
+    return p.stdout
+
+
+def record_stt_usage(provider: str, duration_s: float = 0.0, cost_usd: float = 0.0):
+    """Учёт запросов и стоимости расшифровки по дням в Redis (для Админ → Мониторинг)."""
+    try:
+        from datetime import date
+        from django.core.cache import cache
+        day = date.today().isoformat()
+        key = f"stt:day:{day}"
+        cur = cache.get(key) or {"requests": 0, "openrouter": 0, "seconds": 0.0, "cost_usd": 0.0}
+        cur["requests"] = int(cur.get("requests") or 0) + 1
+        if provider == "openrouter":
+            cur["openrouter"] = int(cur.get("openrouter") or 0) + 1
+        cur["seconds"] = float(cur.get("seconds") or 0.0) + max(0.0, float(duration_s or 0.0))
+        cur["cost_usd"] = float(cur.get("cost_usd") or 0.0) + max(0.0, float(cost_usd or 0.0))
+        cache.set(key, cur, 45 * 86400)
+    except Exception:
+        pass
+
+
+def _openrouter_transcribe(src: str, duration: float = 0):
+    """Распознавание речи через OpenRouter (Voxtral → Gemini 2.5 Flash)."""
+    import base64
+    import json
+    import re
+    import httpx
+    from . import translate as T
+
+    audio = _extract_mp3(src)
+    models = [
+        m.strip()
+        for m in (
+            os.environ.get("TRANSCRIBE_OPENROUTER_MODEL")
+            or os.environ.get("LIVE_STT_OPENROUTER_MODEL")
+            or ",".join(_OPENROUTER_STT_MODELS)
+        ).split(",")
+        if m.strip()
+    ]
+    base = (os.environ.get("OPENROUTER_BASE_URL") or "https://openrouter.ai/api/v1").rstrip("/")
+    headers = {"HTTP-Referer": "https://wyx.su", "X-Title": "WYX"}
+    if T._openrouter_key():
+        headers["Authorization"] = f"Bearer {T._openrouter_key()}"
+    if os.environ.get("OPENROUTER_RELAY_TOKEN"):
+        headers["X-Relay-Token"] = os.environ["OPENROUTER_RELAY_TOKEN"]
+    content = [{"type": "input_audio", "input_audio": {"data": base64.b64encode(audio).decode(), "format": "mp3"}}]
+    last = None
+    for model in models:
+        try:
+            r = httpx.post(
+                f"{base}/chat/completions", headers=headers, timeout=45,
+                verify=T._ssl_for(os.environ.get("OPENROUTER_RELAY_CA") or ""),
+                json={
+                    "model": model, "temperature": 0, "max_tokens": 1500,
+                    "messages": [{"role": "system", "content": _VOICE_STT_SYSTEM}, {"role": "user", "content": content}],
+                },
+            )
+            r.raise_for_status()
+            body = r.json()
+            out = (body["choices"][0]["message"]["content"] or "").strip()
+            usage = body.get("usage") or {}
+            cost = float(usage.get("cost") or 0.0)
+            if cost <= 0 and duration > 0:
+                # Если провайдер не вернул usage.cost — оценка ~$0.0015/мин.
+                cost = (float(duration) / 60.0) * 0.0015
+            record_stt_usage("openrouter", duration, cost)
+        except Exception as e:
+            last = e
+            logger.warning("whisper/openrouter: %s не ответил (%s), пробую следующую", model, type(e).__name__)
+            continue
+        m = re.search(r"\{.*\}", out, re.S)
+        try:
+            obj = json.loads(m.group(0)) if m else None
+        except ValueError:
+            obj = None
+        if obj is None:
+            return out, "", duration
+        return str(obj.get("text") or "").strip(), str(obj.get("lang") or "").strip().lower()[:2], duration
+    raise last or RuntimeError("openrouter stt: нет моделей")
+
+
 def transcribe_message(message_id: str):
     from .models import Message
     msg = Message.objects.filter(id=message_id).first()
-    url = media_of(msg)[0] if msg else None
+    url, dur_hint = media_of(msg) if msg else (None, 0)
     if not msg or not url or too_long(msg):
         return
     suffix = os.path.splitext(url.split("?")[0])[1] or ".ogg"
     try:
         src = _audio_source(url)
-        res, where = None, "сервис"
-        if remote_on():
+        res, where = None, "openrouter"
+        if _openrouter_on():
+            try:
+                res = _openrouter_transcribe(src, duration=dur_hint)
+            except Exception as e:
+                logger.warning("whisper: OpenRouter не ответил (%s: %s) — пробую резерв",
+                               type(e).__name__, str(e)[:120])
+        if res is None and remote_on():
+            where = "сервис"
             try:
                 if src.startswith("http"):
                     body = remote_transcribe(url=src, suffix=suffix)
                 else:
                     with open(src, "rb") as f:
                         body = remote_transcribe(data=f.read(), suffix=suffix)
-                res = ((body.get("text") or "").strip(), body.get("language") or "", body.get("duration") or 0)
+                res = ((body.get("text") or "").strip(), body.get("language") or "", body.get("duration") or dur_hint)
             except Exception as e:
                 logger.warning("whisper: удалённый распознаватель не ответил (%s: %s) — пробую локально",
                                type(e).__name__, str(e)[:120])
@@ -192,6 +306,8 @@ def transcribe_message(message_id: str):
             with _run_lock:
                 res = _local_transcribe(src, suffix)
         text, lang, duration = res
+        if where != "openrouter":
+            record_stt_usage("local", duration or dur_hint, 0.0)
         msg.voice_transcript = text or "(тишина)"
         msg.transcript_status = "done"
         msg.transcript_lang = lang[:8]

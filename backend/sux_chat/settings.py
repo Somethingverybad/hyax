@@ -14,9 +14,13 @@ ALLOWED_HOSTS = [
     # Запасной домен с DNS у Selectel: 2026-11-02 лёг DNS Beget, где живёт e-tree.su.
     "hyax.ru",
     "cdn.hyax.ru",
+    "hyax.win",
+    "wyx.su",
+    "www.wyx.su",
     "localhost",
     "127.0.0.1",
     "api",  # имя сервиса в docker-compose: по нему ходит бот (bots/media-bot)
+    "api_up",  # имя upstream в nginx (wyx.conf /u/ без явного Host header)
     # Или для разработки: ALLOWED_HOSTS = ["*"]
 ]
 _extra_hosts = [h.strip() for h in os.getenv("EXTRA_ALLOWED_HOSTS", "").split(",") if h.strip()]
@@ -130,15 +134,17 @@ else:
         },
     }
 
-# === База данных (PostgreSQL в Docker) ===
+# === База данных (PostgreSQL / PgBouncer) ===
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.postgresql",
         "NAME": os.getenv("POSTGRES_DB"),
         "USER": os.getenv("POSTGRES_USER"),
         "PASSWORD": os.getenv("POSTGRES_PASSWORD"),
-        "HOST": "db",  # имя контейнера PostgreSQL из docker-compose.yml
-        "PORT": "5432",
+        "HOST": os.getenv("POSTGRES_HOST", "db"),
+        "PORT": os.getenv("POSTGRES_PORT", "5432"),
+        # PgBouncer в режиме transaction не поддерживает серверные курсоры.
+        "DISABLE_SERVER_SIDE_CURSORS": True,
         # Пул соединений Django (psycopg 3, OPTIONS pool) пробовали 24.10 и
         # откатили: под ASGI соединение возвращается в пул только через
         # connection.close(), а при обрыве запроса клиентом и в фоновых
@@ -240,6 +246,8 @@ CSRF_TRUSTED_ORIGINS = [
     "http://huyax.e-tree.su",
     "https://hyax.ru",
     "https://cdn.hyax.ru",
+    "https://hyax.win",
+    "https://wyx.su",
     "http://localhost:5143",
     "http://localhost:5173",
     "http://localhost:5174",

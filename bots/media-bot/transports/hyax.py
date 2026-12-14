@@ -24,16 +24,19 @@ import tempfile
 
 import aiohttp
 
-from core.download import Media, fetch, find_url, fmt_duration, safe_name, search
+from core.download import Media, extract_playlist, fetch, find_url, fmt_duration, is_playlist_url, is_soundcloud_url, safe_name, search
 
 log = logging.getLogger("media-bot.hyax")
 
 API = os.getenv("HYAX_API", "http://api:8000/api").rstrip("/")
 WS = os.getenv("HYAX_WS", "ws://api:8000/ws").rstrip("/")
+PUBLIC_ORIGIN = os.getenv("HYAX_PUBLIC_ORIGIN", "https://wyx.su").rstrip("/")
 TOKEN = os.getenv("HYAX_BOT_TOKEN", "").strip()
 DEFAULT_MODE = os.getenv("HYAX_QUALITY", "720").strip()
+PLAYLIST_LIMIT = int(os.getenv("HYAX_PLAYLIST_LIMIT", "0"))
+PLAYLIST_PARALLEL = max(1, int(os.getenv("HYAX_PLAYLIST_PARALLEL", "8")))
 # Сколько ссылок качаем одновременно: yt-dlp и ffmpeg жадны до диска и сети.
-LIMIT = asyncio.Semaphore(int(os.getenv("HYAX_PARALLEL", "2")))
+LIMIT = asyncio.Semaphore(int(os.getenv("HYAX_PARALLEL", "8")))
 COOKIES_DIR = os.getenv("COOKIES_DIR", "").strip()
 # Локальные /media/... (без S3) раздаёт nginx, а не api.
 MEDIA = os.getenv("HYAX_MEDIA", "http://nginx/media").rstrip("/")
@@ -41,11 +44,12 @@ MEDIA = os.getenv("HYAX_MEDIA", "http://nginx/media").rstrip("/")
 OWNER_USERNAME = os.getenv("HYAX_BOT_OWNER", "").strip().lstrip("@")
 
 HELP = (
-    "Пришлите ссылку — предложу, что скачать: mp3 или видео в нужном качестве.\n"
-    "Напишите название — найду на YouTube и покажу, из чего выбрать.\n\n"
-    "YouTube, TikTok, Instagram и всё, что умеет yt-dlp.\n\n"
+    "Пришлите ссылку — предложу, что скачать: mp3, плейлист или видео в нужном качестве.\n"
+    "Напишите название — найду и покажу, из чего выбрать.\n\n"
+    "SoundCloud, YouTube, TikTok, Instagram и всё, что умеет yt-dlp.\n\n"
     "Команды:\n"
     "/audio <ссылка> — сразу mp3, без вопросов\n"
+    "/playlist <ссылка> — скачать плейлист и собрать его в WYX\n"
     "/video <ссылка> — сразу видео\n"
     "/help — это сообщение\n\n"
     "Владельцу: пришлите куки (файлом youtube.txt или просто текстом cookies.txt в сообщении) — применю сразу; /cookies — что загружено."
@@ -64,10 +68,10 @@ CHOICES = (("mp3", "🎵 MP3"), ("1080", "1080p"), ("720", "720p"), ("480", "480
 LINKS: dict[str, str] = {}
 LINKS_MAX = 500
 
-#: Inline: первое слово запроса — формат. «@ytbot mp3 название», «@ytbot 720
+#: Inline: первое слово запроса — формат. «@load mp3 название», «@load 720
 #: название»; без формата — mp3. Дальше — название для поиска или ссылка.
-INLINE_MODES = {"mp3": "mp3", "audio": "mp3", "музыка": "mp3", "1080": "1080", "720": "720", "480": "480", "360": "360", "video": None, "видео": None}
-MODE_LABEL = {"mp3": "MP3", "1080": "1080p", "720": "720p", "480": "480p", "360": "360p"}
+INLINE_MODES = {"mp3": "mp3", "audio": "mp3", "музыка": "mp3", "playlist": "playlist", "плейлист": "playlist", "1080": "1080", "720": "720", "480": "480", "360": "360", "video": None, "видео": None}
+MODE_LABEL = {"mp3": "MP3", "playlist": "Плейлист", "1080": "1080p", "720": "720p", "480": "480p", "360": "360p"}
 
 
 def _headers() -> dict:
@@ -85,11 +89,27 @@ class Hyax:
             self.me = await r.json()
             return self.me
 
-    async def send_text(self, chat_id: str, text: str, buttons: list | None = None) -> None:
+    async def send_text(self, chat_id: str, text: str, buttons: list | None = None) -> str | None:
         payload = {"chat": chat_id, "content": text}
         if buttons:
             payload["buttons"] = buttons
-        await self.s.post(f"{API}/messages/", headers=_headers(), json=payload)
+        async with self.s.post(f"{API}/messages/", headers=_headers(), json=payload) as r:
+            if r.status < 300:
+                data = await r.json()
+                return str(data.get("id") or "") or None
+        return None
+
+    async def edit_text(self, message_id: str, text: str) -> bool:
+        if not message_id:
+            return False
+        try:
+            async with self.s.post(f"{API}/messages/{message_id}/edit/", headers=_headers(), json={"content": text}) as r:
+                if r.status < 300:
+                    return True
+                log.warning("edit_text %s failed: HTTP %s", message_id, r.status)
+        except Exception as e:
+            log.warning("edit_text %s error: %s", message_id, e)
+        return False
 
     def is_owner(self, sender: dict | None) -> bool:
         sender = sender or {}
@@ -139,6 +159,31 @@ class Hyax:
     async def send_media(self, chat_id: str, media: Media) -> None:
         payload = {"chat": chat_id, **(await self.media_payload(media))}
         await self.s.post(f"{API}/messages/", headers=_headers(), json=payload)
+
+    async def create_playlist(self, name: str) -> dict:
+        async with self.s.post(f"{API}/playlists/", headers=_headers(), json={"name": (name or "Плейлист")[:60]}) as r:
+            r.raise_for_status()
+            return await r.json()
+
+    async def upload_playlist_track(self, playlist_id: str, media: Media, fallback_title: str = "", fallback_artist: str = "") -> dict:
+        name = safe_name(media.title or fallback_title or "track", ".mp3")
+        data = aiohttp.FormData()
+        title = (media.title or fallback_title or "").strip()[:120]
+        artist = (media.artist or fallback_artist or "").strip()[:120]
+        if title:
+            data.add_field("title", title)
+        if artist:
+            data.add_field("artist", artist)
+        with open(media.path, "rb") as fh:
+            data.add_field("file", fh, filename=name, content_type="audio/mpeg")
+            async with self.s.post(f"{API}/playlists/{playlist_id}/tracks/upload/", headers=_headers(), data=data) as r:
+                r.raise_for_status()
+                return await r.json()
+
+    async def share_playlist(self, playlist_id: str) -> str:
+        async with self.s.post(f"{API}/playlists/{playlist_id}/share/", headers=_headers()) as r:
+            r.raise_for_status()
+            return (await r.json())["share_token"]
 
     # ---- inline (см. backend/chat/inline.py) ----
     async def answer_inline(self, query_id: str, results: list[dict]) -> None:
@@ -269,11 +314,15 @@ def remember(url: str) -> str:
     return key
 
 
-def choice_rows(key: str) -> list[list[dict]]:
-    """Кнопки выбора: mp3 отдельной строкой, качества — по две в ряд."""
-    rows = [[{"text": CHOICES[0][1], "data": f"dl|mp3|{key}"}]]
-    rest = [{"text": t, "data": f"dl|{m}|{key}"} for m, t in CHOICES[1:]]
-    rows += [rest[i:i + 2] for i in range(0, len(rest), 2)]
+def choice_rows(key: str, playlist: bool = False, audio_only: bool = False) -> list[list[dict]]:
+    """Кнопки выбора: для плейлиста первой строкой «Собрать плейлист», для аудио-площадок без видео."""
+    rows = []
+    if playlist:
+        rows.append([{"text": "🎶 Собрать плейлист", "data": f"dl|playlist|{key}"}])
+    rows.append([{"text": CHOICES[0][1], "data": f"dl|mp3|{key}"}])
+    if not audio_only:
+        rest = [{"text": t, "data": f"dl|{m}|{key}"} for m, t in CHOICES[1:]]
+        rows += [rest[i:i + 2] for i in range(0, len(rest), 2)]
     return rows
 
 
@@ -281,7 +330,11 @@ async def offer(hx: Hyax, chat_id: str, url: str, title: str = "") -> None:
     """Предложить, в каком виде скачать."""
     key = remember(url)
     head = f"«{title}»\n" if title else ""
-    await hx.send_text(chat_id, f"{head}Что скачать?", buttons=choice_rows(key))
+    await hx.send_text(
+        chat_id,
+        f"{head}Что скачать?",
+        buttons=choice_rows(key, playlist=is_playlist_url(url), audio_only=is_soundcloud_url(url)),
+    )
 
 
 async def do_search(hx: Hyax, chat_id: str, query: str) -> None:
@@ -304,7 +357,120 @@ async def do_search(hx: Hyax, chat_id: str, query: str) -> None:
     await hx.send_text(chat_id, f"Нашёл по запросу «{query}»:", buttons=rows)
 
 
+def progress_bar(done: int, total: int, width: int = 12) -> str:
+    ratio = min(1.0, max(0.0, done / total)) if total > 0 else 0.0
+    filled = round(ratio * width)
+    bar = "▓" * filled + "░" * (width - filled)
+    return f"{bar} {done}/{total} ({int(ratio * 100)}%)"
+
+
+def _short_skip_reason(err: Exception) -> str:
+    msg = str(err)
+    low = msg.lower()
+    if "409" in low or "uniq_track" in low or "duplicate" in low:
+        return "дубликат"
+    if "go+" in low or "preview" in low or "paid" in low:
+        return "только SoundCloud Go+"
+    if "geo" in low or "country" in low or "not available in your" in low:
+        return "недоступен в регионе"
+    if "private" in low or "404" in low or "unavailable" in low:
+        return "удалён или приватный"
+    if "429" in low or "too many requests" in low:
+        return "лимит запросов"
+    return msg.splitlines()[-1][:60]
+
+
+async def build_playlist(hx: Hyax, url: str, on_start=None, on_progress=None) -> tuple[str, int, int, list[str]]:
+    """Скачать треки плейлиста пачками параллельно, собрать плейлист WYX и вернуть (ссылка, ок, всего, пропуски)."""
+    pl_title, entries = await asyncio.to_thread(extract_playlist, url, PLAYLIST_LIMIT or None)
+    if not entries:
+        return "", 0, 0, []
+    if on_start:
+        await on_start(pl_title, len(entries))
+    pl = await hx.create_playlist(pl_title)
+    pl_id = str(pl["id"])
+    ok = 0
+    processed = 0
+    skipped: list[str] = []
+
+    async def fetch_one(item: dict) -> tuple[dict, Media | None, str, str]:
+        out_dir = tempfile.mkdtemp(prefix="media-bot-pl-")
+        try:
+            async with LIMIT:
+                media = await asyncio.to_thread(fetch, item["url"], "audio", out_dir)
+            return item, media, out_dir, ""
+        except Exception as e:
+            reason = _short_skip_reason(e)
+            log.warning("плейлист %s: пропуск трека %s (%s)", pl_title, item["url"], str(e)[:120])
+            shutil.rmtree(out_dir, ignore_errors=True)
+            return item, None, "", reason
+
+    for i in range(0, len(entries), PLAYLIST_PARALLEL):
+        batch = entries[i : i + PLAYLIST_PARALLEL]
+        results = await asyncio.gather(*(fetch_one(item) for item in batch))
+        for item, media, out_dir, err_reason in results:
+            processed += 1
+            label = item.get("title") or item["url"]
+            if not media:
+                skipped.append(f"• {label} — {err_reason}")
+                continue
+            try:
+                await hx.upload_playlist_track(pl_id, media, item.get("title", ""), item.get("artist", ""))
+                ok += 1
+            except Exception as e:
+                reason = _short_skip_reason(e)
+                log.warning("плейлист %s: не удалось загрузить трек %s (%s)", pl_title, item["url"], str(e)[:120])
+                skipped.append(f"• {label} — {reason}")
+            finally:
+                if out_dir:
+                    shutil.rmtree(out_dir, ignore_errors=True)
+        if on_progress:
+            await on_progress(pl_title, processed, len(entries))
+
+    if ok == 0:
+        raise RuntimeError("Не удалось скачать ни одного трека из плейлиста.")
+    token = await hx.share_playlist(pl_id)
+    return f"{PUBLIC_ORIGIN}/pl/{token}", ok, len(entries), skipped
+
+
+async def download_playlist_and_send(hx: Hyax, chat_id: str, url: str) -> None:
+    status_id: str | None = None
+    try:
+        async def notify(title: str, total: int) -> None:
+            nonlocal status_id
+            status_id = await hx.send_text(
+                chat_id,
+                f"Собираю плейлист «{title}»\n{progress_bar(0, total)}",
+            )
+
+        async def on_progress(title: str, done: int, total: int) -> None:
+            if status_id:
+                await hx.edit_text(
+                    status_id,
+                    f"Собираю плейлист «{title}»\n{progress_bar(done, total)}",
+                )
+
+        link, ok, total, skipped = await build_playlist(hx, url, on_start=notify, on_progress=on_progress)
+        if not link:
+            await download_and_send(hx, chat_id, url, "mp3")
+            return
+        note = ""
+        if skipped:
+            shown = "\n".join(skipped[:10])
+            more = f"\n…и ещё {len(skipped) - 10}" if len(skipped) > 10 else ""
+            note = f"\nЗагружено {ok} из {total}. Пропущены:\n{shown}{more}"
+        if not (status_id and await hx.edit_text(status_id, f"{link}{note}")):
+            await hx.send_text(chat_id, f"{link}{note}")
+    except Exception as e:
+        log.exception("не вышло собрать плейлист %s", url)
+        if not (status_id and await hx.edit_text(status_id, human_error(e))):
+            await hx.send_text(chat_id, human_error(e))
+
+
 async def download_and_send(hx: Hyax, chat_id: str, url: str, mode: str) -> None:
+    if mode == "playlist":
+        await download_playlist_and_send(hx, chat_id, url)
+        return
     await hx.send_text(chat_id, "Качаю…" if mode != "mp3" else "Достаю звук…")
     out_dir = tempfile.mkdtemp(prefix="media-bot-")
     try:
@@ -336,7 +502,15 @@ async def on_inline_query(hx: Hyax, query_id: str, query: str) -> None:
     results: list[dict] = []
     if url:
         key = remember(url)
-        for m in ([mode] if explicit else [c[0] for c in CHOICES]):
+        if explicit:
+            modes = [mode]
+        elif is_playlist_url(url):
+            modes = ["playlist", "mp3"]
+        elif is_soundcloud_url(url):
+            modes = ["mp3"]
+        else:
+            modes = [c[0] for c in CHOICES]
+        for m in modes:
             results.append({"id": f"{m}|{key}", "title": f"{MODE_LABEL.get(m, m)} по ссылке", "description": url[:120]})
     elif len(rest) >= 2:
         try:
@@ -359,6 +533,18 @@ async def on_inline_chosen(hx: Hyax, message_id: str, result_id: str) -> None:
         await hx.fill_message(message_id, {"content": "Эта находка устарела — поищите заново."})
         return
     mode = parts[0]
+    if mode == "playlist":
+        try:
+            link, ok, total, skipped = await build_playlist(hx, url)
+            if link:
+                note = f"\n(загружено {ok} из {total})" if skipped else ""
+                await hx.fill_message(message_id, {"content": f"{link}{note}"})
+                return
+            mode = "mp3"
+        except Exception as e:
+            log.exception("inline: не вышло собрать плейлист %s", url)
+            await hx.fill_message(message_id, {"content": human_error(e)})
+            return
     out_dir = tempfile.mkdtemp(prefix="media-bot-")
     try:
         async with LIMIT:
@@ -406,6 +592,8 @@ async def handle(hx: Hyax, chat_id: str, text: str, owner: bool = False) -> None
     direct = None
     if body.startswith("/audio"):
         direct, body = "mp3", body[len("/audio"):]
+    elif body.startswith("/playlist"):
+        direct, body = "playlist", body[len("/playlist"):]
     elif body.startswith("/video"):
         direct, body = DEFAULT_MODE, body[len("/video"):]
 

@@ -73,7 +73,10 @@ services:
     env_file:
       - .env
     environment:
-      REDIS_URL: redis://redis:6379/0
+      DEBUG: ${API_DEBUG:-False}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      POSTGRES_HOST: ${POSTGRES_HOST:-pgbouncer}
+      POSTGRES_PORT: ${POSTGRES_PORT:-6432}
       # Картинки с серверов YouTube из Москвы не открываются — chat/linkimage.py
       # качает их через тот же прокси, что и медиа-бот (сервис ytproxy).
       LINK_PROXY: http://ytproxy:8888
@@ -95,6 +98,7 @@ services:
       - "8000"
     depends_on:
       - db
+      - pgbouncer
       - redis
       - coturn
     networks:
@@ -129,9 +133,10 @@ services:
     env_file:
       - .env
     environment:
+      DEBUG: "False"
       # Тот же Redis, что у api: события зеркала доходят до сокетов, а «кто
       # смотрит чат» (пуш не нужен) читается общее, не своя пустая память.
-      REDIS_URL: redis://redis:6379/0
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
     depends_on:
       - db
       - redis
@@ -240,6 +245,24 @@ services:
     networks:
       - sux_chat_network
 
+  # Отдельный VK music bot: слушает сообщения по WebSocket, показывает
+  # результаты inline-кнопками и загружает выбранный MP3 через Hyax API.
+  vk-music-bot:
+    build: ./bots/vk-music-bot
+    container_name: sux_chat_vk_music_bot
+    restart: unless-stopped
+    environment:
+      HYAX_API: http://api:8000/api
+      HYAX_WS: ws://api:8000/ws
+      HYAX_BOT_TOKEN: ${VK_MUSIC_BOT_TOKEN:-}
+      VK_AUDIO_TOKEN: ${VK_AUDIO_TOKEN:-}
+      VK_AUDIO_API_VERSION: ${VK_AUDIO_API_VERSION:-5.131}
+      VK_MUSIC_PARALLEL: ${VK_MUSIC_PARALLEL:-2}
+    depends_on:
+      - api
+    networks:
+      - sux_chat_network
+
   # TURN. В bridge-сети Docker coturn без --external-ip отдаёт relay-адресом
   # свой IP контейнера (172.x) — из интернета недостижимый, ретрансляция не
   # работала, звонки держались только на прямом пути через STUN и рвались на
@@ -270,11 +293,47 @@ services:
   # Общее состояние процессов api: слой каналов (события в сокеты), кэш
   # Django, присутствие (chat/presence.py). Всё с TTL — на диск не пишем,
   # после перезапуска состояние наберётся заново за минуту.
+  # Для подключения реплик с других серверов задайте в .env:
+  #   CLUSTER_BIND_IP=10.10.0.1 (IP WireGuard-интерфейса Core-сервера)
+  #   REDIS_PASSWORD=... и REDIS_URL=redis://:PASS@redis:6379/0
   redis:
     image: redis:7-alpine
     container_name: sux_chat_redis
     restart: unless-stopped
-    command: redis-server --save "" --appendonly no --maxmemory 256mb --maxmemory-policy volatile-lru
+    command: >
+      sh -c 'if [ -n "$$REDIS_PASSWORD" ]; then
+        exec redis-server --save "" --appendonly no --maxmemory 512mb --maxmemory-policy volatile-lru --requirepass "$$REDIS_PASSWORD";
+      else
+        exec redis-server --save "" --appendonly no --maxmemory 512mb --maxmemory-policy volatile-lru;
+      fi'
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    ports:
+      - "${CLUSTER_BIND_IP:-127.0.0.1}:6379:6379"
+    networks:
+      - sux_chat_network
+
+  # Пул соединений перед PostgreSQL: несколько серверов api × воркеров
+  # делят один пул в режиме transaction, не исчерпывая max_connections БД.
+  pgbouncer:
+    image: edoburu/pgbouncer:latest
+    container_name: sux_chat_pgbouncer
+    restart: unless-stopped
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: ${POSTGRES_USER}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      DB_NAME: ${POSTGRES_DB}
+      LISTEN_PORT: 6432
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: 500
+      DEFAULT_POOL_SIZE: 30
+      AUTH_TYPE: scram-sha-256
+    ports:
+      - "${CLUSTER_BIND_IP:-127.0.0.1}:6432:6432"
+    depends_on:
+      - db
     networks:
       - sux_chat_network
 

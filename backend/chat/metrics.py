@@ -234,6 +234,44 @@ def _bucket_counts(sql, params):
         return {int(b): int(n) for b, n in c.fetchall()}
 
 
+def stt_summary(now):
+    """Статистика расшифровки голосовых и видео за 24ч / 7д / 30д + стоимость OpenRouter."""
+    from datetime import date
+    from django.core.cache import cache
+    from django.db.models import Count, Q, Sum
+    from .models import Message
+
+    today = date.today()
+    day_buckets = []
+    for i in range(30):
+        d = (today - timedelta(days=i)).isoformat()
+        day_buckets.append(cache.get(f"stt:day:{d}") or {})
+
+    media_q = (Q(voice_url__isnull=False) & ~Q(voice_url="")) | (Q(video_url__isnull=False) & ~Q(video_url=""))
+    out = {}
+    for key, days in (("d1", 1), ("d7", 7), ("d30", 30)):
+        qs = Message.objects.filter(media_q, created_at__gte=now - timedelta(days=days)).exclude(chat__kind="secret")
+        agg = qs.aggregate(
+            done=Count("id", filter=Q(transcript_status="done")),
+            v_sec=Sum("voice_duration", filter=Q(transcript_status="done")),
+            vid_sec=Sum("video_duration", filter=Q(transcript_status="done")),
+        )
+        db_reqs = int(agg["done"] or 0)
+        db_sec = float((agg["v_sec"] or 0) + (agg["vid_sec"] or 0))
+        b = day_buckets[:days]
+        r_reqs = sum(int(x.get("requests") or 0) for x in b)
+        r_or = sum(int(x.get("openrouter") or 0) for x in b)
+        r_sec = sum(float(x.get("seconds") or 0.0) for x in b)
+        r_cost = sum(float(x.get("cost_usd") or 0.0) for x in b)
+        out[key] = {
+            "requests": max(db_reqs, r_reqs),
+            "openrouter": r_or,
+            "audio_min": round(max(db_sec, r_sec) / 60.0, 1),
+            "cost_usd": round(r_cost, 4),
+        }
+    return out
+
+
 def summary(range_key="24h", tz_offset_min=0):
     from .models import Profile, Message, Chat, MetricSample, CallSession
 
@@ -361,6 +399,7 @@ def summary(range_key="24h", tz_offset_min=0):
         "timeline": timeline,
         "daily": daily,
         "hours": hours,
+        "stt": stt_summary(now),
         # Рейтинг вайбометра: у кого сколько (люди, без ботов), сверху больше.
         "vibe_top": [
             {"id": str(p.id), "username": p.username, "avatar_url": p.avatar_url, "vibe": p.vibe, "role": p.role}

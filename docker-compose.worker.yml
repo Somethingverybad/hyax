@@ -1,0 +1,46 @@
+# Реплика WYX API для дополнительного сервера (например, Linux-сервер в Москве).
+#
+# Запуск на воркер-ноде:
+#   docker compose -f docker-compose.worker.yml up -d --build
+#
+# Обязательные переменные в .env на воркер-ноде (скопируйте секреты из Core .env
+# и добавьте/переопределите блок кластера):
+#   POSTGRES_HOST=10.10.0.1            # WireGuard IP Core-сервера (diwatch)
+#   POSTGRES_PORT=6432                 # PgBouncer на Core-сервере
+#   REDIS_URL=redis://:PASS@10.10.0.1:6379/0
+#   WORKER_BIND_IP=10.10.0.2           # WireGuard IP этой ноды (куда стучится Nginx с Core)
+#   API_WORKERS=2                      # 2 воркера ≈ 400–600 МБ RAM (можно увеличить по памяти)
+#   API_MEM_LIMIT=1500m
+#
+# Миграции и фоновые синглтоны (tg, vpn_probe, боты) здесь НЕ запускаются —
+# они живут в одном экземпляре на Core-сервере.
+
+services:
+  api:
+    build: ./backend
+    container_name: sux_chat_api_worker
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    command: >
+      sh -c "gunicorn sux_chat.asgi:application -k uvicorn_worker.UvicornWorker -w ${API_WORKERS:-2} -b 0.0.0.0:8000 --timeout 120 --graceful-timeout 30 --access-logfile - --access-logformat '%(h)s \"%(r)s\" %(s)s %(b)s %(M)sms'"
+    volumes:
+      - ./backend:/app
+    env_file:
+      - .env
+    environment:
+      DEBUG: "False"
+      POSTGRES_HOST: ${POSTGRES_HOST}
+      POSTGRES_PORT: ${POSTGRES_PORT:-6432}
+      REDIS_URL: ${REDIS_URL}
+      WHISPER_URL: ${WHISPER_URL:-https://194.164.245.54:8745/transcribe}
+      WHISPER_CA: /app/certs/whisper-ca.pem
+    ports:
+      - "${WORKER_BIND_IP:-127.0.0.1}:8000:8000"
+    mem_limit: ${API_MEM_LIMIT:-1500m}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+      - "api.telegram.org:2001:67c:4e8:f004::9"

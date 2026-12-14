@@ -25,3 +25,8 @@ backend/media/pets/
 bugpic/vpn.txt
 # ключи API и вебхуков lava.top — не коммитить
 lava_api.env
+
+# байткод Python и собранная статика collectstatic (генерируются в runtime)
+__pycache__/
+*.py[cod]
+/backend/static/

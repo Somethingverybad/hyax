@@ -2392,6 +2392,12 @@ class MessageViewSet(viewsets.ModelViewSet):
 
         # Сохраняем с данными
         message = serializer.save(**save_kwargs)
+        if (message.voice_url or message.video_url) and message.chat.kind != 'secret':
+            from .transcribe import too_long, transcribe_async
+            if not too_long(message):
+                message.transcript_status = 'pending'
+                message.save(update_fields=['transcript_status'])
+                transcribe_async(message.id)
         if message.content and message.chat.is_group:
             from .mentions import store_mentions
             store_mentions(message)

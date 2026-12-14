@@ -32,6 +32,7 @@ class Media:
     path: str
     title: str
     is_audio: bool
+    artist: str = ""
     duration: float = 0.0
     width: int = 0
     height: int = 0
@@ -50,7 +51,65 @@ def _platform(url: str) -> str:
         return "tiktok"
     if "instagram" in u:
         return "instagram"
+    if "soundcloud" in u:
+        return "soundcloud"
     return "other"
+
+
+def is_soundcloud_url(url: str) -> bool:
+    u = (url or "").lower()
+    return "soundcloud.com" in u or "snd.sc" in u
+
+
+def is_playlist_url(url: str) -> bool:
+    """Похожа ли ссылка на плейлист (SoundCloud sets/likes/shortlink, YouTube playlist)."""
+    u = (url or "").lower()
+    if "on.soundcloud.com" in u or "snd.sc" in u:
+        return True
+    if "soundcloud.com" in u and ("/sets/" in u or u.rstrip("/").endswith(("/likes", "/tracks", "/albums"))):
+        return True
+    if "youtu" in u and ("/playlist?" in u or "list=" in u):
+        return True
+    return False
+
+
+def extract_playlist(url: str, limit: int | None = None) -> tuple[str, list[dict]]:
+    """Разобрать плейлист без скачивания: (название, [{url, title, artist}]).
+
+    Если по ссылке оказался одиночный трек, вернёт ("", []).
+    """
+    opts = {
+        **BASE_OPTS,
+        "quiet": True,
+        "skip_download": True,
+        "extract_flat": "in_playlist",
+        "noplaylist": False,
+    }
+    if limit:
+        opts["playlistend"] = limit
+    cookies = _cookies_for(url)
+    if cookies:
+        opts["cookiefile"] = cookies
+    with YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(url, download=False)
+    if not info or info.get("_type") != "playlist":
+        return "", []
+    title = (info.get("title") or "Плейлист").strip()[:60]
+    entries = []
+    for e in (info.get("entries") or []):
+        if not e:
+            continue
+        item_url = e.get("url") or e.get("webpage_url") or ""
+        if not item_url:
+            continue
+        if not item_url.startswith("http") and e.get("id") and "youtu" in url.lower():
+            item_url = f"https://www.youtube.com/watch?v={e['id']}"
+        entries.append({
+            "url": item_url,
+            "title": (e.get("title") or "").strip(),
+            "artist": (e.get("uploader") or e.get("artist") or e.get("channel") or "").strip(),
+        })
+    return title, entries
 
 
 def _cookies_for(url: str) -> str | None:
@@ -131,7 +190,7 @@ def _fetch(url: str, mode: str, out_dir: str, use_cookies: bool) -> Media:
     if mode == "audio":
         opts = {
             **BASE_OPTS,
-            "format": "bestaudio/best",
+            "format": "bestaudio[ext=mp3]/bestaudio/best",
             "outtmpl": outtmpl,
             "noplaylist": True,
             "quiet": True,
@@ -144,9 +203,10 @@ def _fetch(url: str, mode: str, out_dir: str, use_cookies: bool) -> Media:
         with YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=True)
             title = info.get("title") or "Аудио"
+            artist = info.get("artist") or info.get("uploader") or info.get("channel") or ""
             path = os.path.splitext(ydl.prepare_filename(info))[0] + ".mp3"
         dur, _, _ = probe(path)
-        return Media(path=path, title=title, is_audio=True, duration=dur)
+        return Media(path=path, title=title, is_audio=True, artist=artist, duration=dur)
 
     cap = LONG_CAP.get(int(mode), 720)
     # Раньше здесь стояло ещё и ограничение по ширине с жёстким требованием
