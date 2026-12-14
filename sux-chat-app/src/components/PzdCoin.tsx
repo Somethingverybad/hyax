@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { cn } from "@/lib/utils";
 import "./PzdCoin.css";
@@ -8,14 +8,19 @@ function CoinFaceSvg({
   label,
   uid,
   glow = false,
+  fullBleed = false,
   className,
 }: {
   size: number;
   label: string;
   uid: string;
   glow?: boolean;
+  fullBleed?: boolean;
   className?: string;
 }) {
+  const outerR = fullBleed ? 32 : 30;
+  const bevelR = fullBleed ? 27.2 : 25.5;
+  const dashR = fullBleed ? 23.8 : 22.5;
   return (
     <svg
       width={size}
@@ -26,57 +31,81 @@ function CoinFaceSvg({
       aria-hidden
     >
       <defs>
-        <linearGradient id={`pzd-rim-${uid}`} x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#fef08a" />
-          <stop offset="35%" stopColor="#f59e0b" />
-          <stop offset="75%" stopColor="#d97706" />
-          <stop offset="100%" stopColor="#92400e" />
-        </linearGradient>
-        <radialGradient id={`pzd-face-${uid}`} cx="0.35" cy="0.3" r="0.75">
+        <linearGradient id={`pzd-rim-${uid}`} x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor="#fef9c3" />
-          <stop offset="40%" stopColor="#fbbf24" />
-          <stop offset="85%" stopColor="#d97706" />
-          <stop offset="100%" stopColor="#b45309" />
+          <stop offset="28%" stopColor="#fbbf24" />
+          <stop offset="68%" stopColor="#d97706" />
+          <stop offset="100%" stopColor="#78350f" />
+        </linearGradient>
+        <linearGradient id={`pzd-dish-${uid}`} x1="10" y1="8" x2="54" y2="56" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#92400e" stopOpacity="0.65" />
+          <stop offset="45%" stopColor="#d97706" stopOpacity="0.1" />
+          <stop offset="100%" stopColor="#fef9c3" stopOpacity="0.7" />
+        </linearGradient>
+        <radialGradient id={`pzd-face-${uid}`} cx="0.34" cy="0.28" r="0.76">
+          <stop offset="0%" stopColor="#fef9c3" />
+          <stop offset="36%" stopColor="#fbbf24" />
+          <stop offset="82%" stopColor="#d97706" />
+          <stop offset="100%" stopColor="#92400e" />
         </radialGradient>
-        <linearGradient id={`pzd-sheen-${uid}`} x1="12" y1="10" x2="48" y2="46" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#ffffff" stopOpacity="0.65" />
-          <stop offset="45%" stopColor="#ffffff" stopOpacity="0.08" />
+        <linearGradient id={`pzd-sheen-${uid}`} x1="10" y1="8" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#ffffff" stopOpacity="0.68" />
+          <stop offset="42%" stopColor="#ffffff" stopOpacity="0.1" />
           <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
         </linearGradient>
+        <linearGradient id={`pzd-text-${uid}`} x1="32" y1="22" x2="32" y2="42" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#ffffff" />
+          <stop offset="55%" stopColor="#fef3c7" />
+          <stop offset="100%" stopColor="#fde047" />
+        </linearGradient>
       </defs>
-      {/* Внешний гурт монеты */}
-      <circle cx="32" cy="32" r="30" fill={`url(#pzd-rim-${uid})`} />
-      {/* Внутренний бортик */}
-      <circle cx="32" cy="32" r="25.5" fill={`url(#pzd-face-${uid})`} stroke="#fef08a" strokeOpacity="0.55" strokeWidth="1.2" />
-      <circle cx="32" cy="32" r="22.5" stroke="#92400e" strokeOpacity="0.32" strokeWidth="1" strokeDasharray="3 2.5" />
-      {/* Блик */}
-      <circle cx="32" cy="32" r="25" fill={`url(#pzd-sheen-${uid})`} />
+      {/* Внешний фасковый бортик монеты */}
+      <circle cx="32" cy="32" r={outerR} fill={`url(#pzd-rim-${uid})`} />
+      {/* Углублённое чеканное поле */}
+      <circle cx="32" cy="32" r={bevelR} fill={`url(#pzd-face-${uid})`} stroke={`url(#pzd-dish-${uid})`} strokeWidth="1.8" />
+      <circle cx="32" cy="32" r={dashR} stroke="#92400e" strokeOpacity="0.34" strokeWidth="1.1" strokeDasharray="2.8 2.4" />
+      {/* Световое пятно */}
+      <circle cx="32" cy="32" r={bevelR - 0.8} fill={`url(#pzd-sheen-${uid})`} />
       {/* Звёздочка-блик сверху справа */}
-      <path d="M46 15l1.3 3.2L50.5 19.5l-3.2 1.3L46 24l-1.3-3.2-3.2-1.3 3.2-1.3z" fill="#fffbeb" fillOpacity="0.92" />
-      {/* Монограмма */}
+      <path d="M46.5 14.5l1.3 3.2 3.2 1.3-3.2 1.3-1.3 3.2-1.3-3.2-3.2-1.3 3.2-1.3z" fill="#fffbeb" fillOpacity="0.95" />
+      {/* Тиснёная монограмма: нижняя тень + верхний блик + тело */}
       <text
         x="32"
-        y="37.5"
+        y="37.8"
         textAnchor="middle"
         fill="#78350f"
-        fillOpacity="0.35"
-        fontSize={label.length > 3 ? "14" : "16"}
+        fillOpacity="0.52"
+        fontSize={label.length > 3 ? "14" : "16.5"}
         fontWeight="900"
         fontFamily="system-ui, -apple-system, sans-serif"
-        letterSpacing="0.6"
-        transform="translate(0, 1.2)"
+        letterSpacing="0.7"
+        transform="translate(0.5, 1.5)"
       >
         {label}
       </text>
       <text
         x="32"
-        y="37.5"
+        y="37.8"
         textAnchor="middle"
-        fill="#fffbeb"
-        fontSize={label.length > 3 ? "14" : "16"}
+        fill="#ffffff"
+        fillOpacity="0.55"
+        fontSize={label.length > 3 ? "14" : "16.5"}
         fontWeight="900"
         fontFamily="system-ui, -apple-system, sans-serif"
-        letterSpacing="0.6"
+        letterSpacing="0.7"
+        transform="translate(-0.4, -0.6)"
+      >
+        {label}
+      </text>
+      <text
+        x="32"
+        y="37.8"
+        textAnchor="middle"
+        fill={`url(#pzd-text-${uid})`}
+        fontSize={label.length > 3 ? "14" : "16.5"}
+        fontWeight="900"
+        fontFamily="system-ui, -apple-system, sans-serif"
+        letterSpacing="0.7"
       >
         {label}
       </text>
@@ -98,11 +127,31 @@ export default function PzdCoin({
   return <CoinFaceSvg size={size} label="PZD" uid={uid} glow={glow} className={className} />;
 }
 
-const RIM_SLICES = [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5];
+const RIM_SEGMENTS = 48;
 
-/** Объёмная 3D-монетка PZD с золотым гуртом, реверсом WYX и ускорением по тапу. */
+function lerpHex(a: [number, number, number], b: [number, number, number], t: number): string {
+  const c = Math.max(0, Math.min(1, t));
+  const r = Math.round(a[0] + (b[0] - a[0]) * c);
+  const g = Math.round(a[1] + (b[1] - a[1]) * c);
+  const bl = Math.round(a[2] + (b[2] - a[2]) * c);
+  return `rgb(${r},${g},${bl})`;
+}
+
+function rimFacetGradient(deg: number, idx: number): string {
+  const rad = (deg * Math.PI) / 180;
+  // Плавное верхнее освещение гурта: deg=270 — верх (1), deg=90 — низ (0)
+  const light = (-Math.sin(rad) + 1) * 0.5;
+  // Насечка рифлёного гурта (чередование светлой грани и тёмной канавки)
+  const k = Math.max(0, Math.min(1, light * 0.88 + (idx % 2 === 0 ? 0.14 : -0.1)));
+  const edge = lerpHex([92, 42, 10], [217, 134, 18], k);
+  const mid = lerpHex([168, 86, 12], [253, 212, 72], k);
+  const hi = lerpHex([217, 119, 6], [255, 251, 232], Math.min(1, k * 1.08));
+  return `linear-gradient(90deg, ${edge} 0%, ${mid} 28%, ${hi} 50%, ${mid} 74%, ${edge} 100%)`;
+}
+
+/** Объёмная 3D-монетка PZD с настоящим рифлёным золотым гуртом, реверсом WYX и ускорением по тапу. */
 export function PzdCoin3D({
-  size = 88,
+  size = 92,
   className,
 }: {
   size?: number;
@@ -112,6 +161,23 @@ export function PzdCoin3D({
   const [boostKey, setBoostKey] = useState(0);
   const [boosting, setBoosting] = useState(false);
   const timerRef = useRef(0);
+
+  const geometry = useMemo(() => {
+    const radius = size / 2;
+    const thickness = Math.max(12, Math.round(size * 0.165));
+    const halfT = thickness / 2;
+    const segH = Math.ceil((2 * radius * Math.sin(Math.PI / RIM_SEGMENTS) + 0.9) * 10) / 10;
+    const wallR = +(radius - 0.65).toFixed(2);
+    const facets = Array.from({ length: RIM_SEGMENTS }, (_, i) => {
+      const deg = (i * 360) / RIM_SEGMENTS;
+      return {
+        i,
+        transform: `rotateZ(${deg}deg) translateX(${wallR}px) rotateY(90deg)`,
+        background: rimFacetGradient(deg, i),
+      };
+    });
+    return { thickness, halfT, segH, facets };
+  }, [size]);
 
   const spinBoost = () => {
     try {
@@ -136,36 +202,62 @@ export function PzdCoin3D({
       className={cn("pzd-coin-3d-wrap", className)}
       aria-label="PZD"
     >
+      {/* Свечение позади (вне preserve-3d, чтобы браузер не сплющивал 3D) */}
+      <span
+        aria-hidden
+        className="pzd-coin-3d-aura"
+        style={{ width: Math.round(size * 1.35), height: Math.round(size * 1.35) }}
+      />
+
       <div className="pzd-coin-3d-float" style={{ width: size, height: size }}>
         <div
           key={boosting ? `boost-${boostKey}` : "idle"}
           className={cn("pzd-coin-3d-rotor", boosting && "pzd-coin-3d-rotor--boost")}
         >
-          {/* Слои объёмного золотого гурта */}
-          {RIM_SLICES.map((z, idx) => (
+          {/* Настоящий цилиндрический рифлёный гурт (40 граней по окружности) */}
+          {geometry.facets.map((f) => (
             <span
-              key={z}
+              key={f.i}
               aria-hidden
-              className="pzd-coin-3d-slice"
+              className="pzd-coin-3d-facet"
               style={{
-                transform: `translateZ(${z}px)`,
-                background: idx % 2 === 0
-                  ? "linear-gradient(180deg, #fde047 0%, #d97706 50%, #92400e 100%)"
-                  : "linear-gradient(180deg, #f59e0b 0%, #b45309 50%, #78350f 100%)",
+                width: geometry.thickness,
+                height: geometry.segH,
+                marginLeft: -geometry.halfT,
+                marginTop: -(geometry.segH / 2),
+                transform: f.transform,
+                background: f.background,
               }}
             />
           ))}
+
+          {/* Заглушки под аверсом и реверсом, чтобы не было субпиксельных щелей на стыке с гуртом */}
+          <span
+            aria-hidden
+            className="pzd-coin-3d-cap"
+            style={{ transform: `translateZ(${(geometry.halfT - 0.7).toFixed(2)}px)` }}
+          />
+          <span
+            aria-hidden
+            className="pzd-coin-3d-cap"
+            style={{ transform: `rotateY(180deg) translateZ(${(geometry.halfT - 0.7).toFixed(2)}px)` }}
+          />
+
           {/* Аверс: PZD */}
-          <div className="pzd-coin-3d-face" style={{ transform: "translateZ(5.6px)" }}>
-            <CoinFaceSvg size={size} label="PZD" uid={`${uid}-f`} />
+          <div className="pzd-coin-3d-face" style={{ transform: `translateZ(${geometry.halfT}px)` }}>
+            <CoinFaceSvg size={size} label="PZD" uid={`${uid}-f`} fullBleed />
+            <span aria-hidden className="pzd-coin-3d-glint" />
           </div>
+
           {/* Реверс: WYX */}
-          <div className="pzd-coin-3d-face" style={{ transform: "rotateY(180deg) translateZ(5.6px)" }}>
-            <CoinFaceSvg size={size} label="WYX" uid={`${uid}-b`} />
+          <div className="pzd-coin-3d-face" style={{ transform: `rotateY(180deg) translateZ(${geometry.halfT}px)` }}>
+            <CoinFaceSvg size={size} label="WYX" uid={`${uid}-b`} fullBleed />
+            <span aria-hidden className="pzd-coin-3d-glint" />
           </div>
         </div>
       </div>
-      <span aria-hidden className="pzd-coin-3d-shadow" style={{ width: Math.round(size * 0.72) }} />
+
+      <span aria-hidden className="pzd-coin-3d-shadow" style={{ width: Math.round(size * 0.74) }} />
     </div>
   );
 }

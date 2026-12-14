@@ -188,7 +188,7 @@ export default function ProfilePzd() {
           {/* Баланс + кнопка «Купить PZD» */}
           <div className="rounded-2xl bg-surface-4 p-5 flex flex-col items-center text-center relative overflow-hidden">
             <div className="absolute -top-10 w-44 h-44 rounded-full bg-amber-400/15 blur-3xl pointer-events-none" />
-            <PzdCoin3D size={88} />
+            <PzdCoin3D size={92} />
             <p className="mt-2 text-3xl font-bold tabular-nums">{balance} PZD</p>
             <p className="mt-1 text-small text-subtle">{t("Внутренняя валюта WYX для питомцев, подарков и бонусов")}</p>
             <button
@@ -244,7 +244,7 @@ export default function ProfilePzd() {
               <div className="rounded-xl bg-surface-2 px-3.5 py-2.5 flex items-start gap-2.5 text-caption text-subtle">
                 <MessageSquare className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                 <span>
-                  {t("Общение в чатах: сейчас +1 вайб за каждые {step} сообщений (до +{cap} вайба в день). Чем выше вайб, тем сложнее ступень.", {
+                  {t("Общение в чатах: сейчас +1 вайб за каждые {step} сообщений (до +{cap} вайба в день).", {
                     step: msgStep,
                     cap: msgDailyCap,
                   })}

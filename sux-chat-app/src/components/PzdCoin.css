@@ -4,16 +4,29 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  perspective: 620px;
+  perspective: 520px;
   cursor: pointer;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
+  padding-top: 6px;
+}
+
+/* Мягкое золотое свечение вынесено отдельным слоем, чтобы НЕ применять filter на preserve-3d */
+.pzd-coin-3d-aura {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -56%);
+  border-radius: 999px;
+  background: radial-gradient(circle, rgba(251, 191, 36, 0.34) 0%, rgba(245, 158, 11, 0.12) 44%, transparent 72%);
+  pointer-events: none;
 }
 
 .pzd-coin-3d-float {
   position: relative;
   transform-style: preserve-3d;
-  animation: pzd-float 3.4s ease-in-out infinite;
+  -webkit-transform-style: preserve-3d;
+  animation: pzd-float 3.6s ease-in-out infinite;
 }
 
 .pzd-coin-3d-rotor {
@@ -21,12 +34,35 @@
   width: 100%;
   height: 100%;
   transform-style: preserve-3d;
-  animation: pzd-spin 5.4s linear infinite;
-  filter: drop-shadow(0 0 18px rgba(251, 191, 36, 0.42));
+  -webkit-transform-style: preserve-3d;
+  animation: pzd-spin 5.8s linear infinite;
+  will-change: transform;
 }
 
 .pzd-coin-3d-rotor--boost {
   animation: pzd-spin-boost 1.15s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Грани цилиндрического гурта */
+.pzd-coin-3d-facet {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  box-shadow: inset 0 0.6px 0 rgba(120, 53, 15, 0.45);
+  pointer-events: none;
+}
+
+/* Внутренняя подложка под гранями против субпиксельных щелей */
+.pzd-coin-3d-cap {
+  position: absolute;
+  inset: 0.5px;
+  border-radius: 999px;
+  background: #b45309;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  pointer-events: none;
 }
 
 .pzd-coin-3d-face {
@@ -36,36 +72,35 @@
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgba(254, 249, 195, 0.42);
 }
 
-.pzd-coin-3d-face::after {
-  content: "";
+.pzd-coin-3d-glint {
   position: absolute;
   inset: -25% -60%;
-  background: linear-gradient(110deg, transparent 38%, rgba(255, 251, 235, 0.55) 49%, rgba(255, 255, 255, 0.1) 54%, transparent 62%);
+  background: linear-gradient(
+    112deg,
+    transparent 38%,
+    rgba(255, 251, 235, 0.52) 49%,
+    rgba(255, 255, 255, 0.12) 54%,
+    transparent 62%
+  );
   pointer-events: none;
-  animation: pzd-glint 2.7s linear infinite;
-}
-
-.pzd-coin-3d-slice {
-  position: absolute;
-  inset: 2px;
-  border-radius: 999px;
-  pointer-events: none;
+  animation: pzd-glint 2.9s linear infinite;
 }
 
 .pzd-coin-3d-shadow {
-  margin-top: 10px;
-  height: 10px;
+  margin-top: 12px;
+  height: 11px;
   border-radius: 999px;
-  background: radial-gradient(ellipse at center, rgba(245, 158, 11, 0.42) 0%, rgba(0, 0, 0, 0.25) 55%, transparent 75%);
-  filter: blur(3px);
-  animation: pzd-shadow 5.4s linear infinite;
+  background: radial-gradient(ellipse at center, rgba(245, 158, 11, 0.4) 0%, rgba(0, 0, 0, 0.32) 54%, transparent 76%);
+  filter: blur(3.5px);
+  animation: pzd-shadow 5.8s linear infinite;
 }
 
 @keyframes pzd-float {
-  0%, 100% { transform: translateY(0px) rotateX(9deg); }
-  50% { transform: translateY(-5px) rotateX(13deg); }
+  0%, 100% { transform: translateY(0px) rotateX(11deg) rotateZ(-2deg); }
+  50% { transform: translateY(-5px) rotateX(15deg) rotateZ(2deg); }
 }
 
 @keyframes pzd-spin {
@@ -75,7 +110,7 @@
 
 @keyframes pzd-spin-boost {
   0% { transform: rotateY(0deg) scale(1); }
-  25% { transform: rotateY(360deg) scale(1.08); }
+  28% { transform: rotateY(360deg) scale(1.09); }
   100% { transform: rotateY(1080deg) scale(1); }
 }
 
@@ -85,6 +120,6 @@
 }
 
 @keyframes pzd-shadow {
-  0%, 50%, 100% { transform: scaleX(1); opacity: 0.9; }
-  25%, 75% { transform: scaleX(0.32); opacity: 0.45; }
+  0%, 50%, 100% { transform: scaleX(1); opacity: 0.92; }
+  25%, 75% { transform: scaleX(0.42); opacity: 0.58; }
 }
