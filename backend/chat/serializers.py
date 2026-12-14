@@ -1,3 +1,4 @@
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import serializers, exceptions
 from rest_framework.exceptions import ValidationError
@@ -631,10 +632,50 @@ class NotificationSoundSerializer(serializers.ModelSerializer):
         return obj.pack.name if obj.pack_id else "Разное"
 
 
+def can_contribute_playlist(pl, me, token: str = "") -> bool:
+    """Может ли me добавлять треки в плейлист pl (владелец, коллаборатор или по contribute_policy)."""
+    if not pl or not me or me.is_bot:
+        return False
+    if pl.owner_id == me.id:
+        return True
+    from .models import Block, Chat, PlaylistCollaborator
+    if Block.objects.filter(Q(blocker_id=pl.owner_id, blocked=me) | Q(blocker=me, blocked_id=pl.owner_id)).exists():
+        return False
+    if PlaylistCollaborator.objects.filter(playlist=pl, profile=me).exists():
+        return True
+    pol = getattr(pl, "contribute_policy", "owner") or "owner"
+    if pol == "owner":
+        return False
+    if pol == "link":
+        # Если указан валидный share_token, или плейлист открыт (is_public), можно добавлять.
+        if pl.share_token and token and token == pl.share_token:
+            return True
+        if pl.is_public:
+            return Chat.objects.filter(participants=me).filter(participants=pl.owner).exists()
+        return False
+    if pol == "contacts":
+        return Chat.objects.exclude(kind="channel").filter(
+            participants=me
+        ).filter(participants=pl.owner).exists()
+    return False
+
+
 class PlaylistTrackSerializer(serializers.ModelSerializer):
+    added_by = serializers.SerializerMethodField()
+
+    def get_added_by(self, obj):
+        p = getattr(obj, "added_by", None)
+        if not p:
+            return None
+        return {
+            "id": str(p.id),
+            "username": p.username,
+            "avatar_url": p.avatar_url or "",
+        }
+
     class Meta:
         model = PlaylistTrack
-        fields = ["id", "file_url", "title", "artist", "duration", "position", "added_at", "source"]
+        fields = ["id", "file_url", "title", "artist", "duration", "position", "added_at", "source", "added_by"]
         read_only_fields = fields
 
 
@@ -643,6 +684,44 @@ class PlaylistSerializer(serializers.ModelSerializer):
     likes = serializers.SerializerMethodField()
     liked = serializers.SerializerMethodField()
     resume = serializers.SerializerMethodField()
+    owner = serializers.SerializerMethodField()
+    is_owner = serializers.SerializerMethodField()
+    can_contribute = serializers.SerializerMethodField()
+    collaborators = serializers.SerializerMethodField()
+
+    def get_owner(self, obj):
+        o = getattr(obj, "owner", None)
+        if not o:
+            return None
+        return {
+            "id": str(o.id),
+            "username": o.username,
+            "avatar_url": o.avatar_url or "",
+        }
+
+    def get_is_owner(self, obj):
+        me = self.context.get("me")
+        return bool(me and me.id == obj.owner_id)
+
+    def get_can_contribute(self, obj):
+        me = self.context.get("me")
+        if not me:
+            return False
+        token = self.context.get("token") or ""
+        return can_contribute_playlist(obj, me, token=token)
+
+    def get_collaborators(self, obj):
+        me = self.context.get("me")
+        if not me or me.id != obj.owner_id:
+            return []
+        return [
+            {
+                "id": str(c.profile_id),
+                "username": c.profile.username,
+                "avatar_url": c.profile.avatar_url or "",
+            }
+            for c in obj.collaborators.select_related("profile").all()
+        ]
 
     def get_tracks_count(self, obj):
         return obj.tracks.count()
@@ -666,8 +745,12 @@ class PlaylistSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Playlist
-        fields = ["id", "name", "is_default", "created_at", "tracks_count", "share_token", "is_public", "plays", "likes", "liked", "resume", "cover_url"]
-        read_only_fields = ["id", "is_default", "created_at", "tracks_count", "share_token", "is_public", "plays", "likes", "liked", "resume", "cover_url"]
+        fields = [
+            "id", "name", "is_default", "created_at", "tracks_count", "share_token",
+            "is_public", "contribute_policy", "plays", "likes", "liked", "resume",
+            "cover_url", "owner", "is_owner", "can_contribute", "collaborators",
+        ]
+        read_only_fields = fields
 
 
 class MessageSenderSerializer(serializers.ModelSerializer):

@@ -1856,12 +1856,39 @@ class RoomConsumer(AsyncWebsocketConsumer):
     async def room_state_event(self, event):
         payload = dict(event.get("payload") or {})
         control_ids = set(payload.pop("control_ids", []) or [])
+        owner_ids = set(payload.pop("owner_ids", []) or [])
+        mod_ids = set(payload.pop("moderator_ids", []) or [])
+        dj_ids = set(payload.pop("dj_ids", []) or [])
+        all_suggestions = list(payload.pop("all_suggestions", []) or [])
+
         room_info = dict(payload.get("room") or {})
         owner_id = (room_info.get("owner") or {}).get("id")
+        is_owner = self.profile_id in owner_ids or owner_id == self.profile_id
+        if is_owner:
+            my_role = "owner"
+        elif self.profile_id in mod_ids or self.profile_id in control_ids:
+            my_role = "moderator"
+        elif self.profile_id in dj_ids:
+            my_role = "dj"
+        else:
+            my_role = "listener"
+        can_control = my_role in ("owner", "moderator")
+        guest_policy = room_info.get("guest_policy") or "suggest"
         room_info["mine"] = owner_id == self.profile_id
-        room_info["can_control"] = self.profile_id in control_ids
+        room_info["my_role"] = my_role
+        room_info["can_control"] = can_control
+        room_info["can_direct_add"] = my_role in ("owner", "moderator", "dj") or guest_policy == "add"
+        room_info["can_suggest"] = guest_policy == "suggest"
+        room_info["can_manage_roles"] = is_owner
         room_info["unlocked"] = True
+
+        if can_control:
+            suggestions = all_suggestions
+        else:
+            suggestions = [s for s in all_suggestions if (s.get("submitted_by") or {}).get("id") == self.profile_id]
+        room_info["pending_suggestions_count"] = sum(1 for s in suggestions if s.get("status") == "pending")
         payload["room"] = room_info
+        payload["suggestions"] = suggestions
         await self.send(text_data=json.dumps({"type": "room.state", **payload}))
 
     async def room_chat_event(self, event):

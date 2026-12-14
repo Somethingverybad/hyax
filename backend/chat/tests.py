@@ -5848,5 +5848,152 @@ class MessageOrderingAndDedupTests(TestCase):
         self.assertEqual(Message.objects.filter(chat=self.chat).count(), 2)
 
 
+class RoomsStage1Tests(TestCase):
+    """Роли в комнатах, совместные плейлисты, предложения, режим мемов, «В комнату» и автоочистка видео."""
+
+    def setUp(self):
+        self.owner = make_user("rm_owner")
+        self.mod = make_user("rm_mod")
+        self.dj = make_user("rm_dj")
+        self.guest = make_user("rm_guest")
+        self.stranger = make_user("rm_stranger")
+        for peer in (self.mod, self.dj, self.guest):
+            ch = Chat.objects.create(kind="direct")
+            ChatParticipant.objects.create(chat=ch, user=self.owner)
+            ChatParticipant.objects.create(chat=ch, user=peer)
+        self.c_owner = client_for(self.owner)
+        self.c_mod = client_for(self.mod)
+        self.c_dj = client_for(self.dj)
+        self.c_guest = client_for(self.guest)
+        self.c_stranger = client_for(self.stranger)
+
+    def test_room_roles_and_guest_policies(self):
+        from .models import Playlist, PlaylistTrack, Room
+
+        pl = Playlist.objects.create(owner=self.owner, name="Room Beats")
+        PlaylistTrack.objects.create(playlist=pl, file_url="/media/t1.mp3", title="T1", duration=120, position=1)
+        res = self.c_owner.post(
+            "/api/rooms/",
+            {"name": "Party", "visibility": "contacts", "guest_policy": "suggest", "mode": "music", "playlist_id": str(pl.id)},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 201, res.data)
+        rid = res.data["room"]["id"]
+
+        # Владелец назначает модератора и диджея по username
+        r_mod = self.c_owner.post(f"/api/rooms/{rid}/members/", {"username": f"@{self.mod.username}", "role": "moderator"}, format="json")
+        self.assertEqual(r_mod.status_code, 200, r_mod.data)
+        r_dj = self.c_owner.post(f"/api/rooms/{rid}/members/", {"username": self.dj.username, "role": "dj"}, format="json")
+        self.assertEqual(r_dj.status_code, 200, r_dj.data)
+
+        # Модератор может ставить на паузу, но не может назначать роли
+        self.assertEqual(self.c_mod.post(f"/api/rooms/{rid}/control/", {"action": "pause"}, format="json").status_code, 200)
+        self.assertEqual(self.c_mod.post(f"/api/rooms/{rid}/members/", {"user_id": str(self.guest.id), "role": "dj"}, format="json").status_code, 403)
+
+        # DJ не может управлять плеером, но может напрямую добавить видео и удалить своё
+        self.assertEqual(self.c_dj.post(f"/api/rooms/{rid}/control/", {"action": "resume"}, format="json").status_code, 403)
+        r_add = self.c_dj.post(f"/api/rooms/{rid}/content/", {"kind": "video", "url": "/media/v_dj.mp4", "title": "DJ Clip"}, format="json")
+        self.assertEqual(r_add.status_code, 201, r_add.data)
+        self.assertFalse(r_add.data["suggested"])
+        vid_id = r_add.data["video_queue"][0]["id"]
+        # Другой гость не удалит видео диджея, сам DJ и модератор — могут
+        self.assertEqual(self.c_guest.delete(f"/api/rooms/{rid}/content/", {"kind": "video", "item_id": vid_id}, format="json").status_code, 404)
+        self.assertEqual(self.c_dj.delete(f"/api/rooms/{rid}/content/", {"kind": "video", "item_id": vid_id}, format="json").status_code, 200)
+
+        # Гость при guest_policy='suggest' создаёт предложение, модератор одобряет в очередь
+        r_sugg = self.c_guest.post(f"/api/rooms/{rid}/content/", {"kind": "video", "url": "/media/v_guest.mp4", "title": "Guest Clip"}, format="json")
+        self.assertEqual(r_sugg.status_code, 201, r_sugg.data)
+        self.assertTrue(r_sugg.data["suggested"])
+        sid = r_sugg.data["suggestion"]["id"]
+
+        r_app = self.c_mod.post(f"/api/rooms/{rid}/suggestions/", {"suggestion_id": sid, "action": "approve", "mode": "now"}, format="json")
+        self.assertEqual(r_app.status_code, 200, r_app.data)
+        self.assertEqual(r_app.data["room"]["mode"], "video")
+        self.assertEqual(r_app.data["video"]["url"], "/media/v_guest.mp4")
+
+        # При guest_policy='listen' гость получает 403 на добавление
+        self.assertEqual(self.c_owner.patch(f"/api/rooms/{rid}/", {"guest_policy": "listen"}, format="json").status_code, 200)
+        self.assertEqual(self.c_guest.post(f"/api/rooms/{rid}/content/", {"kind": "meme", "url": "/media/m1.jpg"}, format="json").status_code, 403)
+        self.assertTrue(Room.objects.filter(id=rid, guest_policy="listen").exists())
+
+    def test_collaborative_playlist_permissions_and_listing(self):
+        from .models import Playlist, PlaylistTrack
+
+        pl = Playlist.objects.create(owner=self.owner, name="Shared Mix", contribute_policy="owner")
+        own_t = PlaylistTrack.objects.create(playlist=pl, file_url="/media/own.mp3", title="Own", duration=60, position=1)
+
+        # Пока owner-only, гость добавить не может
+        ch = Chat.objects.create(kind="direct")
+        ChatParticipant.objects.create(chat=ch, user=self.guest)
+        msg = Message.objects.create(chat=ch, sender=self.guest, file_url="/media/g_track.mp3", file_name="guest_song.mp3")
+        self.assertEqual(self.c_guest.post(f"/api/playlists/{pl.id}/tracks/", {"message_id": str(msg.id)}, format="json").status_code, 404)
+
+        # Владелец добавляет соавтора (self.guest)
+        r_col = self.c_owner.post(f"/api/playlists/{pl.id}/collaborators/", {"username": self.guest.username}, format="json")
+        self.assertEqual(r_col.status_code, 200, r_col.data)
+
+        # Совместный плейлист появляется в разделе collab
+        r_list = self.c_guest.get("/api/playlists/")
+        self.assertEqual(r_list.status_code, 200)
+        self.assertEqual([p["id"] for p in r_list.data["collab"]], [str(pl.id)])
+
+        # Соавтор добавляет свой трек и удаляет его, но не может удалить трек владельца
+        r_add = self.c_guest.post(f"/api/playlists/{pl.id}/tracks/", {"message_id": str(msg.id)}, format="json")
+        self.assertEqual(r_add.status_code, 201, r_add.data)
+        added_id = r_add.data["track"]["id"]
+        self.assertEqual(r_add.data["track"]["added_by"]["id"], str(self.guest.id))
+        self.assertEqual(self.c_guest.delete(f"/api/playlists/{pl.id}/tracks/{own_t.id}/").status_code, 404)
+        self.assertEqual(self.c_guest.delete(f"/api/playlists/{pl.id}/tracks/{added_id}/").status_code, 204)
+
+    def test_memes_mode_and_chat_to_room(self):
+        res = self.c_owner.post("/api/rooms/", {"name": "Memes", "mode": "memes"}, format="json")
+        self.assertEqual(res.status_code, 201, res.data)
+        rid = res.data["room"]["id"]
+
+        ch = Chat.objects.create(kind="direct")
+        ChatParticipant.objects.create(chat=ch, user=self.owner)
+        img1 = Message.objects.create(chat=ch, sender=self.owner, file_url="/media/m1.png", file_name="m1.png", content="Первый мем")
+        img2 = Message.objects.create(chat=ch, sender=self.owner, file_url="/media/m2.gif", file_name="m2.gif", content="Второй мем")
+
+        # Чужой не может взять сообщение из чужого чата
+        self.assertIn(self.c_stranger.post(f"/api/rooms/{rid}/content/", {"kind": "meme", "message_id": str(img1.id)}, format="json").status_code, (403, 404))
+
+        self.assertEqual(self.c_owner.post(f"/api/rooms/{rid}/content/", {"kind": "meme", "message_id": str(img1.id)}, format="json").status_code, 201)
+        self.assertEqual(self.c_owner.post(f"/api/rooms/{rid}/content/", {"kind": "meme", "message_id": str(img2.id)}, format="json").status_code, 201)
+
+        r_next = self.c_owner.post(f"/api/rooms/{rid}/control/", {"action": "meme_next"}, format="json")
+        self.assertEqual(r_next.status_code, 200)
+        self.assertEqual(r_next.data["memes"]["index"], 1)
+        self.assertEqual(r_next.data["memes"]["count"], 2)
+
+        r_iv = self.c_owner.post(f"/api/rooms/{rid}/control/", {"action": "meme_interval", "interval": 15}, format="json")
+        self.assertEqual(r_iv.status_code, 200)
+        self.assertEqual(r_iv.data["memes"]["interval"], 15)
+
+    def test_unused_room_video_cleanup_respects_references(self):
+        from unittest.mock import patch
+        from .models import Room, RoomVideoItem
+        from .rooms import cleanup_unused_room_videos
+
+        room = Room.objects.create(owner=self.owner, name="CleanupRoom", mode="video")
+        old = timezone.now() - timedelta(days=8)
+
+        # Это видео есть в сообщении — удалять из S3 нельзя!
+        ch = Chat.objects.create(kind="direct")
+        ChatParticipant.objects.create(chat=ch, user=self.owner)
+        Message.objects.create(chat=ch, sender=self.owner, video_url="s3://rooms_videos/keep.mp4")
+
+        RoomVideoItem.objects.create(room=room, url="s3://rooms_videos/keep.mp4", title="Keep", last_played_at=old)
+        RoomVideoItem.objects.create(room=room, url="s3://rooms_videos/drop.mp4", title="Drop", last_played_at=old)
+
+        deleted_keys = []
+        with patch("chat.s3.s3_enabled", return_value=True), patch("chat.s3.delete_file", side_effect=lambda k: deleted_keys.append(k) or True):
+            removed = cleanup_unused_room_videos(days=7)
+
+        self.assertEqual(removed, 1)
+        self.assertEqual(deleted_keys, ["rooms_videos/drop.mp4"])
+        self.assertEqual(RoomVideoItem.objects.filter(room=room).count(), 0)
+
+
 
 

@@ -33,6 +33,8 @@ start_sampler()
 # захватывает один.
 from chat.scheduled import start_scheduler  # noqa: E402
 start_scheduler()
+from chat.rooms import start_room_cleanup  # noqa: E402
+start_room_cleanup()
 
 application = ProtocolTypeRouter({
     "http": django_asgi_app,

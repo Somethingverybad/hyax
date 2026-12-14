@@ -313,6 +313,10 @@ function applyState(d: RoomState, partial = false) {
         ...d,
         messages: d.messages ?? state.data.messages,
         bans: d.bans ?? state.data.bans,
+        video_queue: d.video_queue ?? state.data.video_queue,
+        memes: d.memes !== undefined ? d.memes : state.data.memes,
+        suggestions: d.suggestions ?? state.data.suggestions,
+        members: d.members ?? state.data.members,
       }
     : d;
 
@@ -779,4 +783,15 @@ export function getExpectedVideoPosition(): number {
 export function applyStateFromControl(d: RoomState) {
   recordClock(d.server_now, Date.now() - 30, Date.now());
   applyState(d);
+}
+
+export function computeCurrentMemeIndex(memes: RoomState["memes"]): number {
+  if (!memes || !memes.items.length) return 0;
+  const count = memes.items.length;
+  const base = ((memes.index % count) + count) % count;
+  if (!memes.playing || !memes.updated_at) return base;
+  const iv = Math.max(2, memes.interval || 8);
+  const elapsedSec = Math.max(0, (serverNow() - memes.updated_at) / 1000);
+  const steps = Math.floor(elapsedSec / iv);
+  return (base + steps) % count;
 }

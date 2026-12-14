@@ -1,8 +1,8 @@
 import { t as tr, tn } from "@/lib/i18n";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
-import { ArrowLeft, Download, Music2, Pause, Play } from "lucide-react";
+import { ArrowLeft, Download, Loader2, Music2, Pause, Play, Upload } from "lucide-react";
 import { useSwipeBack } from "@/hooks/use-swipe-back";
 import PlaylistCover from "@/components/music/PlaylistCover";
 import { SettingsCard, SettingsRow } from "@/components/settings";
@@ -33,6 +33,8 @@ const SharedPlaylist = () => {
   const [data, setData] = useState<{ playlist: Playlist; owner: string; tracks: PlaylistTrack[] } | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "missing">("loading");
   const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
   const player = usePlayer();
   const playing = currentTrack();
   // Свой плейлист по своей же ссылке: лайкнуть нельзя, прослушивание не в счёт.
@@ -86,14 +88,50 @@ const SharedPlaylist = () => {
               {" · "}{tn(data.tracks.length, "{n} трек", "{n} трека", "{n} треков")}
             </p>
             <PlaylistStatsBar id={data.playlist.id} token={token} own={own} plays={data.playlist.plays} likes={data.playlist.likes} liked={data.playlist.liked} className="px-1" />
-            <button
-              type="button"
-              onClick={() => void save()}
-              disabled={saving}
-              className="w-full h-11 rounded-md bg-primary text-primary-foreground font-medium flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50"
-            >
-              <Download className="w-4 h-4" /> {saving ? tr("Сохраняю…") : tr("Сохранить себе")}
-            </button>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => void save()}
+                disabled={saving}
+                className="flex-1 h-11 rounded-md bg-primary text-primary-foreground font-medium flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50"
+              >
+                <Download className="w-4 h-4" /> {saving ? tr("Сохраняю…") : tr("Сохранить себе")}
+              </button>
+              {data.playlist.can_contribute && (
+                <>
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    onClick={() => fileRef.current?.click()}
+                    className="h-11 px-3 rounded-md bg-surface-3 border border-border font-medium text-small flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+                    {tr("Добавить трек")}
+                  </button>
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.opus"
+                    hidden
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = "";
+                      if (!f) return;
+                      setUploading(true);
+                      try {
+                        const r = await api.uploadTrack(f, data.playlist.id, { token });
+                        if (!r.repeat) setData((prev) => (prev ? { ...prev, tracks: [...prev.tracks, r.track] } : prev));
+                        toast.success(r.repeat ? tr("Трек уже в плейлисте") : tr("Трек добавлен"));
+                      } catch (err: any) {
+                        toast.error(err?.message || tr("Не удалось добавить трек"));
+                      } finally {
+                        setUploading(false);
+                      }
+                    }}
+                  />
+                </>
+              )}
+            </div>
 
             {(() => {
               const at = resumeTrack(data.tracks, data.playlist.id, data.playlist.resume);
@@ -119,7 +157,7 @@ const SharedPlaylist = () => {
                       }
                       icon={undefined}
                       label={t.title}
-                      hint={t.artist || undefined}
+                      hint={[t.artist, t.added_by ? `@${t.added_by.username}` : ""].filter(Boolean).join(" · ") || undefined}
                       value={isNow && player.duration ? fmtTime(player.time) : undefined}
                       onClick={() => { void playQueue(data.tracks.map((x) => ({ ...toQueue(x), source: "track", token })), i, { source: { playlistId: data.playlist.id, token } }); if (!own) reportPlaylistPlay(data.playlist.id, token); }}
                     />

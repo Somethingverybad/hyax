@@ -57,6 +57,7 @@ import { lastSeenText } from "@/lib/lastSeen";
 import { ReactionBar, ReactionPicker, applyReaction, sendReaction } from "@/components/chat/Reactions";
 const GraffitiSheet = lazy(() => import("@/components/chat/Graffiti").then((m) => ({ default: m.GraffitiSheet })));
 import PlaylistPicker, { fileTitle, type PickTrack } from "@/components/chat/PlaylistPicker";
+import SendToRoomModal from "@/components/music/SendToRoomModal";
 import type { Playlist } from "@/api/client";
 import { playSfx } from "@/lib/sfx";
 import { Linkify, extractExternalUrl, packLinkKind, profileLinkName, channelLinkRef, playlistLinkToken, stationLinkId, roomLinkId } from "@/lib/linkify";
@@ -910,6 +911,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   }, [chatId, peer?.id, active]);
   // Музыка из сообщения (или всего альбома), для которой выбирают плейлист.
   const [playlistFor, setPlaylistFor] = useState<PickTrack[] | null>(null);
+  const [sendToRoomFor, setSendToRoomFor] = useState<{ id: string; kind: "video" | "meme" | "track"; label?: string } | null>(null);
   const [playlists, setPlaylists] = useState<Playlist[] | null>(null);
   // Дублируем флаг отмены ссылкой: отпускание может прийти раньше, чем React
   // перерисует состояние, и запись ушла бы собеседнику вопреки жесту.
@@ -4825,6 +4827,26 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         { label: tr("Редактировать"), icon: <Pencil className="w-5 h-5" />, show: menuMessage.sender?.id === userId && !!menuMessage.content?.trim(), onClick: () => startEdit(menuMessage) },
         { label: tr("В избранное"), icon: <Bookmark className="w-5 h-5" />, show: !saved && !menuMessage.pending, onClick: () => toSaved(albumOf(menuMessage).filter((x) => !x.pending)) },
         { label: tr("В плейлист"), icon: <ListMusic className="w-5 h-5" />, show: !menuMessage.pending && menuAudio.length > 0, onClick: () => { const list = menuAudio; closeMenu(); setPlaylistFor(list); } },
+        {
+          label: tr("В комнату"),
+          icon: <Radio className="w-5 h-5" />,
+          show:
+            !menuMessage.pending &&
+            !isSecret &&
+            (!!menuMessage.video_url ||
+              (!!menuMessage.file_url &&
+                (isVideoFile(menuMessage.file_name, menuMessage.file_url) ||
+                  isAudioFile(menuMessage.file_name, menuMessage.file_url) ||
+                  (!menuMessage.download_only && isImageFile(menuMessage.file_name, menuMessage.file_url))))),
+          onClick: () => {
+            const m = menuMessage;
+            closeMenu();
+            const isVid = !!m.video_url || (!!m.file_url && isVideoFile(m.file_name, m.file_url));
+            const isAud = !!m.file_url && isAudioFile(m.file_name, m.file_url);
+            const kind: "video" | "track" | "meme" = isVid ? "video" : isAud ? "track" : "meme";
+            setSendToRoomFor({ id: m.id, kind, label: m.file_name || m.content?.slice(0, 60) || undefined });
+          },
+        },
         { label: tr("Просмотры и реакции"), icon: <Eye className="w-5 h-5" />, show: !menuMessage.pending, onClick: () => { const m = menuMessage; closeMenu(); setViewersFor(m.id); } },
         { label: tr("Пожаловаться"), icon: <Flag className="w-5 h-5" />, show: menuMessage.sender?.id !== userId && !menuMessage.pending, onClick: () => { setReportFor(menuMessage); closeMenu(); } },
         { label: tr("Удалить у себя"), icon: <Trash2 className="w-5 h-5" />, show: true, onClick: () => startDelete([menuMessage], "me") },
@@ -6938,6 +6960,14 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       <PlaylistPicker
         tracks={playlistFor}
         onClose={() => setPlaylistFor(null)}
+      />
+
+      <SendToRoomModal
+        open={!!sendToRoomFor}
+        messageId={sendToRoomFor?.id || ""}
+        kind={sendToRoomFor?.kind || "meme"}
+        previewLabel={sendToRoomFor?.label}
+        onClose={() => setSendToRoomFor(null)}
       />
 
       {graffiti && (

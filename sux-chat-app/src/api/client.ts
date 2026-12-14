@@ -716,6 +716,8 @@ export interface Playlist {
   share_token?: string;
   /** Общедоступный: виден собеседникам во вкладке «Музыка». */
   is_public?: boolean;
+  /** Кто может добавлять треки: owner / contacts / link. */
+  contribute_policy?: "owner" | "contacts" | "link";
   created_at?: string;
   tracks_count?: number;
   /** Сколько раз его слушали другие (свои запуски и повторы в полчаса не в счёт). */
@@ -727,6 +729,10 @@ export interface Playlist {
   resume?: { track_id: string; position: number } | null;
   /** Обложка владельца (/media/playlists/…); пусто — плитка со значком. */
   cover_url?: string | null;
+  owner?: RoomBriefUser | null;
+  is_owner?: boolean;
+  can_contribute?: boolean;
+  collaborators?: RoomBriefUser[];
 }
 
 /** Прослушивания и лайки плейлиста (ответ play/like). */
@@ -764,7 +770,9 @@ export interface StationState {
 }
 
 export type RoomVisibility = "public" | "contacts" | "link";
-export type RoomMode = "idle" | "music" | "video";
+export type RoomMode = "idle" | "music" | "video" | "memes";
+export type RoomRole = "owner" | "moderator" | "dj" | "listener";
+export type RoomGuestPolicy = "listen" | "suggest" | "add";
 
 export interface RoomBriefUser {
   id: string;
@@ -777,6 +785,7 @@ export interface RoomInfo {
   name: string;
   cover_url?: string | null;
   visibility: RoomVisibility;
+  guest_policy?: RoomGuestPolicy;
   has_password: boolean;
   password_version?: number;
   mode: RoomMode;
@@ -788,7 +797,11 @@ export interface RoomInfo {
   legacy_station_id?: string | null;
   created_at?: number;
   mine: boolean;
+  my_role?: RoomRole;
   can_control: boolean;
+  can_direct_add?: boolean;
+  can_suggest?: boolean;
+  can_manage_roles?: boolean;
   unlocked: boolean;
   participants_count: number;
   participants_preview: RoomBriefUser[];
@@ -797,6 +810,9 @@ export interface RoomInfo {
   tracks_count: number;
   video_name: string;
   video_playing: boolean;
+  memes_count?: number;
+  video_queue_count?: number;
+  pending_suggestions_count?: number;
 }
 
 export interface RoomMusicState {
@@ -829,6 +845,7 @@ export interface RoomParticipantInfo {
   video_file_name: string;
   video_file_size: number;
   is_owner: boolean;
+  role?: RoomRole;
 }
 
 export interface RoomMessageInfo {
@@ -838,11 +855,64 @@ export interface RoomMessageInfo {
   created_at: number;
 }
 
+export interface RoomVideoItem {
+  id: string;
+  url: string;
+  signed_url?: string;
+  title: string;
+  duration: number;
+  position: number;
+  added_by?: RoomBriefUser | null;
+  created_at: number;
+}
+
+export interface RoomMemeItem {
+  id: string;
+  url: string;
+  signed_url?: string;
+  caption: string;
+  position: number;
+  added_by?: RoomBriefUser | null;
+  created_at: number;
+}
+
+export interface RoomMemesState {
+  index: number;
+  interval: number;
+  playing: boolean;
+  updated_at: number;
+  count: number;
+  items: RoomMemeItem[];
+}
+
+export interface RoomSuggestion {
+  id: string;
+  kind: "track" | "video" | "meme";
+  url: string;
+  signed_url?: string;
+  title: string;
+  artist?: string;
+  duration: number;
+  caption?: string;
+  status: "pending" | "approved" | "rejected";
+  submitted_by: RoomBriefUser;
+  reviewed_by?: RoomBriefUser | null;
+  created_at: number;
+}
+
+export interface RoomMember extends RoomBriefUser {
+  role: "moderator" | "dj";
+}
+
 export interface RoomState {
   room: RoomInfo;
   server_now: number;
   music: RoomMusicState | null;
   video: RoomVideoState | null;
+  video_queue?: RoomVideoItem[];
+  memes?: RoomMemesState | null;
+  suggestions?: RoomSuggestion[];
+  members?: RoomMember[];
   participants: RoomParticipantInfo[];
   messages: RoomMessageInfo[];
   bans: RoomBriefUser[];
@@ -882,6 +952,7 @@ export interface PlaylistTrack {
   /** Исходное сообщение; null — его удалили, трек остался. */
   source?: string | null;
   added_at?: string;
+  added_by?: RoomBriefUser | null;
   /** Из какого плейлиста (в общем списке listAllTracks). */
   playlist_name?: string;
 }
@@ -2279,9 +2350,10 @@ export const api = {
   },
 
   /** Загрузить свой трек прямо в плейлист (без playlistId — в «Мою музыку»). */
-  uploadTrack: async (file: File, playlistId?: string, opts?: { clientId?: string; onProgress?: (percent: number) => void }): Promise<{ track: PlaylistTrack; playlist: Playlist; repeat?: boolean }> => {
+  uploadTrack: async (file: File, playlistId?: string, opts?: { clientId?: string; token?: string; onProgress?: (percent: number) => void }): Promise<{ track: PlaylistTrack; playlist: Playlist; repeat?: boolean }> => {
     const fd = new FormData();
     fd.append("file", file);
+    if (opts?.token) fd.append("token", opts.token);
     // Метка загрузки: повтор после оборванного ответа сервер узнает и не
     // заведёт второй такой же трек (очередь lib/trackUploads.ts).
     if (opts?.clientId) fd.append("client_id", opts.clientId);
@@ -2370,6 +2442,7 @@ export const api = {
   createRoom: async (body: {
     name: string;
     visibility?: RoomVisibility;
+    guest_policy?: RoomGuestPolicy;
     password?: string;
     mode?: RoomMode;
     playlist_id?: string;
@@ -2398,7 +2471,7 @@ export const api = {
     return data;
   },
 
-  updateRoom: async (id: string, body: { name?: string; visibility?: RoomVisibility; password?: string | null; cover_url?: string }): Promise<RoomState> => {
+  updateRoom: async (id: string, body: { name?: string; visibility?: RoomVisibility; guest_policy?: RoomGuestPolicy; password?: string | null; cover_url?: string }): Promise<RoomState> => {
     const res = await fetchWithAuth(`${API_URL}/rooms/${id}/`, {
       method: "PATCH",
       headers: authHeaders(),
@@ -2464,7 +2537,7 @@ export const api = {
 
   controlRoom: async (
     id: string,
-    action: "skip" | "prev" | "play" | "pause" | "resume" | "seek" | "shuffle" | "playlist" | "video_set" | "video_clear" | "video_play" | "video_pause" | "video_seek" | "video_stop",
+    action: "skip" | "prev" | "play" | "pause" | "resume" | "seek" | "shuffle" | "playlist" | "video_set" | "video_clear" | "video_play" | "video_pause" | "video_seek" | "video_stop" | "video_play_item" | "meme_play" | "meme_pause" | "meme_next" | "meme_prev" | "meme_goto" | "meme_interval",
     extra?: Record<string, unknown>,
   ): Promise<RoomState> => {
     const res = await fetchWithAuth(`${API_URL}/rooms/${id}/control/`, {
@@ -2525,6 +2598,98 @@ export const api = {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new LError(data?.error || "Не удалось выгнать");
+    return data;
+  },
+
+  setRoomMemberRole: async (id: string, body: { user_id?: string; username?: string; role: RoomRole }): Promise<RoomState> => {
+    const res = await fetchWithAuth(`${API_URL}/rooms/${id}/members/`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(data?.error || "Не удалось назначить роль");
+    return data;
+  },
+
+  addRoomContent: async (
+    id: string,
+    body: {
+      kind: "track" | "video" | "meme";
+      file?: File;
+      message_id?: string;
+      track_id?: string;
+      url?: string;
+      title?: string;
+      artist?: string;
+      caption?: string;
+      duration?: number;
+      play_now?: boolean;
+      next?: boolean;
+      suggest?: boolean;
+    },
+  ): Promise<RoomState & { suggested?: boolean; suggestion?: RoomSuggestion }> => {
+    if (body.file) {
+      const fd = new FormData();
+      fd.append("kind", body.kind);
+      fd.append("file", body.file);
+      if (body.title) fd.append("title", body.title);
+      if (body.artist) fd.append("artist", body.artist);
+      if (body.caption) fd.append("caption", body.caption);
+      if (body.duration) fd.append("duration", String(body.duration));
+      if (body.play_now) fd.append("play_now", "1");
+      if (body.next) fd.append("next", "1");
+      if (body.suggest) fd.append("suggest", "1");
+      const res = await fetchWithAuthMultipart(`${API_URL}/rooms/${id}/content/`, { method: "POST", body: fd });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new LError(data?.error || "Не удалось загрузить в комнату");
+      return data;
+    }
+    const res = await fetchWithAuth(`${API_URL}/rooms/${id}/content/`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(data?.error || "Не удалось добавить в комнату");
+    return data;
+  },
+
+  removeRoomContent: async (id: string, kind: "track" | "video" | "meme", itemId: string): Promise<RoomState> => {
+    const res = await fetchWithAuth(`${API_URL}/rooms/${id}/content/`, {
+      method: "DELETE",
+      headers: authHeaders(),
+      body: JSON.stringify({ kind, item_id: itemId }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(data?.error || "Не удалось удалить");
+    return data;
+  },
+
+  reviewRoomSuggestion: async (
+    id: string,
+    suggestionId: string,
+    action: "approve" | "reject",
+    mode?: "next" | "playlist" | "now" | "queue",
+  ): Promise<RoomState> => {
+    const res = await fetchWithAuth(`${API_URL}/rooms/${id}/suggestions/`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ suggestion_id: suggestionId, action, mode }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(data?.error || "Не удалось обработать предложение");
+    return data;
+  },
+
+  deleteRoomSuggestion: async (id: string, suggestionId: string): Promise<RoomState> => {
+    const res = await fetchWithAuth(`${API_URL}/rooms/${id}/suggestions/`, {
+      method: "DELETE",
+      headers: authHeaders(),
+      body: JSON.stringify({ suggestion_id: suggestionId }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(data?.error || "Не удалось удалить предложение");
     return data;
   },
 
@@ -3946,7 +4111,14 @@ export const api = {
     return (await res.json()).tracks || [];
   },
 
-  /** Плейлисты: свои, с числом треков. «Моя музыка» заводится сама. */
+  /** Плейлисты: свои и совместные, с числом треков. */
+  listPlaylistsWithCollab: async (): Promise<{ playlists: Playlist[]; collab: Playlist[] }> => {
+    const res = await fetchWithAuth(`${API_URL}/playlists/`, { method: "GET", headers: authHeaders() });
+    if (!res.ok) throw new LError("Не удалось загрузить плейлисты");
+    const d = await res.json();
+    return { playlists: d.playlists || [], collab: d.collab || [] };
+  },
+
   listPlaylists: async (): Promise<Playlist[]> => {
     const res = await fetchWithAuth(`${API_URL}/playlists/`, { method: "GET", headers: authHeaders() });
     if (!res.ok) throw new LError("Не удалось загрузить плейлисты");
@@ -3977,6 +4149,42 @@ export const api = {
     return data;
   },
 
+  updatePlaylist: async (
+    id: string,
+    body: { name?: string; is_public?: boolean; contribute_policy?: "owner" | "contacts" | "link" },
+  ): Promise<Playlist> => {
+    const res = await fetchWithAuth(`${API_URL}/playlists/${id}/`, {
+      method: "PATCH", headers: authHeaders(), body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(data?.error || "Не удалось обновить плейлист");
+    return data;
+  },
+
+  addPlaylistCollaborator: async (
+    playlistId: string,
+    body: { username?: string; user_id?: string },
+  ): Promise<{ collaborators: RoomBriefUser[]; playlist: Playlist }> => {
+    const res = await fetchWithAuth(`${API_URL}/playlists/${playlistId}/collaborators/`, {
+      method: "POST", headers: authHeaders(), body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(data?.error || "Не удалось добавить соавтора");
+    return data;
+  },
+
+  removePlaylistCollaborator: async (
+    playlistId: string,
+    userId: string,
+  ): Promise<{ collaborators: RoomBriefUser[]; playlist: Playlist }> => {
+    const res = await fetchWithAuth(`${API_URL}/playlists/${playlistId}/collaborators/`, {
+      method: "DELETE", headers: authHeaders(), body: JSON.stringify({ user_id: userId }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(data?.error || "Не удалось убрать соавтора");
+    return data;
+  },
+
   deletePlaylist: async (id: string): Promise<void> => {
     const res = await fetchWithAuth(`${API_URL}/playlists/${id}/`, { method: "DELETE", headers: authHeaders() });
     if (!res.ok && res.status !== 204) {
@@ -3985,10 +4193,10 @@ export const api = {
   },
 
   /** Добавить музыку из сообщения. Без playlistId — в «Мою музыку». */
-  addTrackFromMessage: async (messageId: string, playlistId?: string): Promise<{ track: PlaylistTrack; playlist: Playlist; already: boolean }> => {
+  addTrackFromMessage: async (messageId: string, playlistId?: string, token?: string): Promise<{ track: PlaylistTrack; playlist: Playlist; already: boolean }> => {
     const url = playlistId ? `${API_URL}/playlists/${playlistId}/tracks/` : `${API_URL}/playlists/tracks/`;
     const res = await fetchWithAuth(url, {
-      method: "POST", headers: authHeaders(), body: JSON.stringify({ message_id: messageId }),
+      method: "POST", headers: authHeaders(), body: JSON.stringify({ message_id: messageId, token: token || undefined }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new LError(data?.error || "Не удалось добавить");

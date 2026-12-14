@@ -1052,6 +1052,12 @@ class Playlist(models.Model):
     plays = models.PositiveIntegerField(default=0, db_default=0)
     # Обложка — картинка владельца (/media/playlists/…, PlaylistCoverView);
     # пусто — клиент рисует плитку сам.
+    CONTRIBUTE_CHOICES = [
+        ("owner", "Только владелец"),
+        ("contacts", "Контакты"),
+        ("link", "Все по ссылке"),
+    ]
+    contribute_policy = models.CharField(max_length=16, choices=CONTRIBUTE_CHOICES, default="owner")
     cover_url = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
@@ -1081,6 +1087,7 @@ class PlaylistTrack(models.Model):
     # Метка загрузки с устройства (очередь src/lib/trackUploads.ts): повтор
     # после оборванного ответа не создаёт второй такой же трек.
     client_id = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    added_by = models.ForeignKey("Profile", null=True, blank=True, on_delete=models.SET_NULL, related_name="added_playlist_tracks")
     position = models.IntegerField(default=0)
     added_at = models.DateTimeField(default=timezone.now)
 
@@ -2067,6 +2074,12 @@ class Room(models.Model):
         ("idle", "Ожидание"),
         ("music", "Музыка"),
         ("video", "Видео"),
+        ("memes", "Мемы"),
+    ]
+    GUEST_POLICY_CHOICES = [
+        ("listen", "Только слушать"),
+        ("suggest", "Предлагать"),
+        ("add", "Добавлять сразу"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -2075,6 +2088,7 @@ class Room(models.Model):
     name = models.CharField(max_length=120)
     cover_url = models.CharField(max_length=500, blank=True, default="")
     visibility = models.CharField(max_length=16, choices=VISIBILITY_CHOICES, default="contacts")
+    guest_policy = models.CharField(max_length=16, choices=GUEST_POLICY_CHOICES, default="suggest")
     password_hash = models.CharField(max_length=255, blank=True, default="")
     password_version = models.PositiveIntegerField(default=1)
 
@@ -2095,6 +2109,12 @@ class Room(models.Model):
     video_position = models.FloatField(default=0.0)
     video_playing = models.BooleanField(default=False)
     video_updated_at = models.DateTimeField(default=timezone.now)
+    video_last_played_at = models.DateTimeField(null=True, blank=True)
+
+    meme_index = models.PositiveIntegerField(default=0)
+    meme_interval = models.PositiveSmallIntegerField(default=8)
+    meme_playing = models.BooleanField(default=True)
+    meme_updated_at = models.DateTimeField(default=timezone.now)
 
     legacy_station_id = models.UUIDField(null=True, blank=True, db_index=True)
 
@@ -2185,3 +2205,90 @@ class PzdOrder(models.Model):
 
     def __str__(self):
         return f"PZD {self.profile.username} · +{self.pzd_amount} · {self.status}"
+
+
+class PlaylistCollaborator(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    playlist = models.ForeignKey(Playlist, on_delete=models.CASCADE, related_name="collaborators")
+    profile = models.ForeignKey("Profile", on_delete=models.CASCADE, related_name="collab_playlists")
+    added_by = models.ForeignKey("Profile", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        unique_together = [("playlist", "profile")]
+        ordering = ["created_at"]
+
+
+class RoomMember(models.Model):
+    ROLE_CHOICES = [
+        ("moderator", "Модератор"),
+        ("dj", "DJ"),
+    ]
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    room = models.ForeignKey(Room, on_delete=models.CASCADE, related_name="members")
+    profile = models.ForeignKey("Profile", on_delete=models.CASCADE, related_name="room_memberships")
+    role = models.CharField(max_length=16, choices=ROLE_CHOICES, default="dj")
+    assigned_by = models.ForeignKey("Profile", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        unique_together = [("room", "profile")]
+        ordering = ["created_at"]
+
+
+class RoomVideoItem(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    room = models.ForeignKey(Room, on_delete=models.CASCADE, related_name="video_queue")
+    url = models.TextField()
+    title = models.CharField(max_length=240, blank=True, default="")
+    duration = models.IntegerField(default=0)
+    position = models.IntegerField(default=0)
+    added_by = models.ForeignKey("Profile", null=True, blank=True, on_delete=models.SET_NULL, related_name="room_video_items")
+    created_at = models.DateTimeField(default=timezone.now)
+    last_played_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["position", "created_at"]
+
+
+class RoomMemeItem(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    room = models.ForeignKey(Room, on_delete=models.CASCADE, related_name="memes")
+    url = models.TextField()
+    caption = models.CharField(max_length=300, blank=True, default="")
+    position = models.IntegerField(default=0)
+    added_by = models.ForeignKey("Profile", null=True, blank=True, on_delete=models.SET_NULL, related_name="room_meme_items")
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["position", "created_at"]
+
+
+class RoomSuggestion(models.Model):
+    KIND_CHOICES = [
+        ("track", "Трек"),
+        ("video", "Видео"),
+        ("meme", "Мем"),
+    ]
+    STATUS_CHOICES = [
+        ("pending", "На рассмотрении"),
+        ("approved", "Принято"),
+        ("rejected", "Отклонено"),
+    ]
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    room = models.ForeignKey(Room, on_delete=models.CASCADE, related_name="suggestions")
+    kind = models.CharField(max_length=16, choices=KIND_CHOICES)
+    url = models.TextField()
+    title = models.CharField(max_length=240, blank=True, default="")
+    artist = models.CharField(max_length=160, blank=True, default="")
+    duration = models.IntegerField(default=0)
+    caption = models.CharField(max_length=300, blank=True, default="")
+    source_message_id = models.UUIDField(null=True, blank=True)
+    submitted_by = models.ForeignKey("Profile", on_delete=models.CASCADE, related_name="room_suggestions")
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="pending", db_index=True)
+    reviewed_by = models.ForeignKey("Profile", null=True, blank=True, on_delete=models.SET_NULL, related_name="reviewed_room_suggestions")
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-created_at"]

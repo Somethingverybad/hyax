@@ -107,3 +107,21 @@ def presigned_get_cached(key: str) -> str:
     url = presigned_get(key, SIGNED_TTL)
     cache.set(ck, url, _SIGN_CACHE_TTL)
     return url
+
+
+def delete_file(key: str) -> bool:
+    key = (key or "").lstrip("/")
+    if not key or not s3_enabled():
+        return False
+    c = _cfg()
+    try:
+        cl = _client(c)
+        cl.delete_object(Bucket=c["bucket"], Key=key)
+        try:
+            from django.core.cache import cache
+            cache.delete(f"s3sign:{key}")
+        except Exception:
+            pass
+        return True
+    except Exception:
+        return False

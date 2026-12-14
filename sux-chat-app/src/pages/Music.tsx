@@ -3,7 +3,7 @@ import { confirmDialog } from "@/lib/confirm";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ListMusic, ListPlus, Music2, Pause, Play, Plus, Trash2, ChevronLeft, Pencil, Share2, Send, Globe, Radio, Headphones, Upload, Link2, Link2Off,
-         Shuffle, Repeat, Repeat1, SkipBack, SkipForward, X, Volume1, Volume2, VolumeX, Check, Loader2, FolderUp, Film, Lock, Sparkles, Users } from "lucide-react";
+         Shuffle, Repeat, Repeat1, SkipBack, SkipForward, X, Volume1, Volume2, VolumeX, Check, Loader2, FolderUp, Film, Images, Lock, Sparkles, Users } from "lucide-react";
 import BottomNav from "@/components/BottomNav";
 import { SettingsCard, SettingsRow } from "@/components/settings";
 import { api, type Playlist, type PlaylistTrack, type PublicPlaylist, type RoomInfo, type RoomMode, type StationInfo } from "@/api/client";
@@ -172,12 +172,14 @@ const Music = () => {
   // Из кеша — сразу, сеть только обновляет: иначе вкладка каждый раз
   // открывалась с «Загрузка…», хотя список не меняется от захода к заходу.
   const [lists, setLists] = useState<Playlist[] | null>(() => readCache<Playlist[]>("playlists"));
+  const [collabLists, setCollabLists] = useState<Playlist[]>([]);
+  const myProfileId = readCache<{ id?: string }>("user")?.id || "";
   // Комнаты (единая замена эфирам и публичным плейлистам).
   const [rooms, setRooms] = useState<RoomInfo[] | null>(() => readCache<RoomInfo[]>("rooms"));
   const [roomChannels, setRoomChannels] = useState<{ id: string; name: string; avatar_url?: string | null }[]>([]);
   const [openRoomId, setOpenRoomId] = useState<string | null>(null);
   const [openRoomInfo, setOpenRoomInfo] = useState<RoomInfo | null>(null);
-  const [roomFilter, setRoomFilter] = useState<"all" | "mine" | "music" | "video">("all");
+  const [roomFilter, setRoomFilter] = useState<"all" | "mine" | "music" | "video" | "memes">("all");
   const [createRoomOpen, setCreateRoomOpen] = useState(false);
   const [createRoomDefaults, setCreateRoomDefaults] = useState<{ playlistId?: string | null; mode?: RoomMode }>({});
   const roomSync = useRoomSync();
@@ -247,8 +249,8 @@ const Music = () => {
   const [busy, setBusy] = useState(false);
 
   const load = () =>
-    api.listPlaylists()
-      .then((rows) => { setLists(rows); writeCache("playlists", rows); })
+    api.listPlaylistsWithCollab()
+      .then((d) => { setLists(d.playlists); setCollabLists(d.collab); writeCache("playlists", d.playlists); })
       .catch(() => setLists((l) => l ?? []));
   const loadRooms = () =>
     api.listRooms()
@@ -494,7 +496,7 @@ const Music = () => {
         <RoomView
           roomId={openRoomId}
           initialRoom={openRoomInfo || undefined}
-          playlists={lists || []}
+          playlists={[...(lists || []), ...collabLists]}
           onBack={() => { setOpenRoomId(null); loadRooms(); }}
           onListChanged={loadRooms}
         />
@@ -538,29 +540,33 @@ const Music = () => {
             <ChevronLeft className="w-5 h-5" />
           </button>
           <span className="text-h2 flex-1 truncate">{playlistName(open)}</span>
-          <button
-            type="button"
-            onClick={() => void togglePublic(open)}
-            aria-pressed={!!open.is_public}
-            className={cn("ui-icon-btn p-2", open.is_public ? ICON_ON : "text-muted-foreground")}
-            aria-label={open.is_public ? tr("Сделать плейлист личным") : tr("Открыть плейлист собеседникам")}
-          >
-            <Globe className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setShareSheet(true)}
-            aria-pressed={!!open.share_token}
-            className={cn("ui-icon-btn p-2", open.share_token ? ICON_ON : "text-muted-foreground")}
-            aria-label={tr("Поделиться плейлистом")}
-          >
-            <Share2 className="w-4 h-4" />
-          </button>
+          {open.is_owner !== false && (
+            <>
+              <button
+                type="button"
+                onClick={() => void togglePublic(open)}
+                aria-pressed={!!open.is_public}
+                className={cn("ui-icon-btn p-2", open.is_public ? ICON_ON : "text-muted-foreground")}
+                aria-label={open.is_public ? tr("Сделать плейлист личным") : tr("Открыть плейлист собеседникам")}
+              >
+                <Globe className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShareSheet(true)}
+                aria-pressed={!!open.share_token}
+                className={cn("ui-icon-btn p-2", open.share_token ? ICON_ON : "text-muted-foreground")}
+                aria-label={tr("Поделиться плейлистом")}
+              >
+                <Share2 className="w-4 h-4" />
+              </button>
+            </>
+          )}
           <button type="button" onClick={() => setEditing(true)} disabled={tracks === null}
             className="ui-icon-btn p-2 text-muted-foreground" aria-label={tr("Изменить плейлист")}>
             <Pencil className="w-4 h-4" />
           </button>
-          {!open.is_default && (
+          {open.is_owner !== false && !open.is_default && (
             <button type="button" onClick={() => remove(open)} className="ui-icon-btn p-2 text-destructive" aria-label={tr("Удалить плейлист")}>
               <Trash2 className="w-4 h-4" />
             </button>
@@ -623,7 +629,7 @@ const Music = () => {
                       </span>
                     }
                     label={t.title}
-                    hint={t.artist || (!t.source && fromChat(t) ? tr("Сообщение удалено, музыка осталась") : undefined)}
+                    hint={[t.artist, t.added_by ? `@${t.added_by.username}` : (!t.source && fromChat(t) ? tr("Сообщение удалено, музыка осталась") : "")].filter(Boolean).join(" · ") || undefined}
                     value={isNow && player.duration ? fmtTime(player.time) : undefined}
                     onClick={() => void playQueue(tracks.map(trackToQueue), i, { source: { playlistId: open.id } })}
                     trailing={
@@ -636,14 +642,16 @@ const Music = () => {
                         >
                           <Send className="w-4 h-4" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={(e) => { e.stopPropagation(); void removeTrack(t); }}
-                          className="p-2 text-subtle active:text-destructive"
-                          aria-label={tr("Убрать из плейлиста")}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {(open.is_owner !== false || (!!myProfileId && t.added_by?.id === myProfileId)) && (
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); void removeTrack(t); }}
+                            className="p-2 text-subtle active:text-destructive"
+                            aria-label={tr("Убрать из плейлиста")}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </span>
                     }
                   />
@@ -884,6 +892,7 @@ const Music = () => {
             ["mine", tr("Мои")],
             ["music", tr("Музыка")],
             ["video", tr("Видео")],
+            ["memes", tr("Мемы")],
           ] as const).map(([f, label]) => (
             <button
               key={f}
@@ -904,6 +913,7 @@ const Music = () => {
             if (roomFilter === "mine") return r.mine;
             if (roomFilter === "music") return r.mode === "music";
             if (roomFilter === "video") return r.mode === "video";
+            if (roomFilter === "memes") return r.mode === "memes";
             return true;
           });
           if (rooms === null) {
@@ -923,13 +933,15 @@ const Music = () => {
                   ? { id: rm.channel.id, avatar: rm.channel.avatar_url, name: rm.channel.name }
                   : { id: rm.owner.id, avatar: rm.owner.avatar_url, name: rm.mine ? tr("Ваша комната") : rm.owner.username };
                 const active = roomSync.roomId === rm.id;
-                const ModeIcon = rm.mode === "video" ? Film : rm.mode === "music" ? Music2 : Sparkles;
+                const ModeIcon = rm.mode === "video" ? Film : rm.mode === "music" ? Music2 : rm.mode === "memes" ? Images : Sparkles;
                 const hint = !rm.unlocked
                   ? `${src.name} · ${tr("По паролю")}`
                   : rm.mode === "video"
                   ? `${src.name}${rm.video_name ? ` · ${rm.video_playing ? "▶" : tr("пауза")} ${rm.video_name}` : ` · ${tr("Видео")}`}`
                   : rm.mode === "music"
                   ? `${src.name}${rm.now_title ? ` · ${rm.paused ? tr("пауза") : "▶"} ${rm.now_title}` : ` · ${tr("Музыка")}`}`
+                  : rm.mode === "memes"
+                  ? `${src.name} · ${tr("Мемы")}${rm.memes_count ? ` (${rm.memes_count})` : ""}`
                   : `${src.name} · ${tr("Ожидание")}`;
                 return (
                   <SettingsRow
@@ -1009,13 +1021,31 @@ const Music = () => {
           </SettingsCard>
         )}
 
+        {collabLists.length > 0 && (
+          <>
+            <p className="px-1 pt-2 text-small font-semibold text-subtle">{tr("Совместные плейлисты")}</p>
+            <SettingsCard>
+              {collabLists.map((pl) => (
+                <SettingsRow
+                  key={pl.id}
+                  leading={<PlaylistCover url={pl.cover_url} isDefault={pl.is_default} className="w-9 h-9 rounded-md" />}
+                  label={playlistName(pl)}
+                  hint={pl.owner?.username ? `@${pl.owner.username}` : undefined}
+                  value={pluralTracks(pl.tracks_count || 0)}
+                  onClick={() => void openList(pl)}
+                />
+              ))}
+            </SettingsCard>
+          </>
+        )}
+
         <p className="px-1 text-caption text-subtle">
           {tr("Музыка берётся из переписки: нажмите «+» у аудиофайла в чате, на Стене или в канале.")}
         </p>
       </div>
       <RoomCreateModal
         open={createRoomOpen}
-        playlists={lists || []}
+        playlists={[...(lists || []), ...collabLists]}
         channels={roomChannels}
         defaultPlaylistId={createRoomDefaults.playlistId}
         defaultMode={createRoomDefaults.mode}

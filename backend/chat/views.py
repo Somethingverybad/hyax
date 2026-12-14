@@ -4157,21 +4157,26 @@ class MediaSignView(APIView):
         # Музыка из своих плейлистов открывается всегда: трек остаётся,
         # даже если исходное сообщение удалили (см. PlaylistTrack).
         in_my_playlist = PlaylistTrack.objects.filter(
-            file_url=marker, playlist__owner=profile).exists()
+            Q(playlist__owner=profile) | Q(playlist__collaborators__profile=profile),
+            file_url=marker,
+        ).exists()
         # Плейлист, открытый по ссылке, слушают все, кому её дали: иначе
         # поделиться можно было бы только названиями треков.
         if not in_my_playlist:
             in_my_playlist = PlaylistTrack.objects.filter(file_url=marker).exclude(
                 playlist__share_token="").exists()
-        # Открытый плейлист — только собеседникам его владельца (_music_contacts).
+        # Открытый плейлист или плейлист с вкладом от контактов — собеседникам владельца.
         if not in_my_playlist:
             public_owners = set(PlaylistTrack.objects.filter(
-                file_url=marker, playlist__is_public=True).values_list('playlist__owner_id', flat=True))
+                Q(playlist__is_public=True) | Q(playlist__contribute_policy="contacts"),
+                file_url=marker,
+            ).values_list('playlist__owner_id', flat=True))
             in_my_playlist = bool(public_owners and public_owners & _music_contacts(profile))
-        # Трек из эфира, который мне виден (chat/radio.py).
+        # Трек из эфира или комнаты, который мне виден.
         if not in_my_playlist:
             from .radio import track_on_air_for
-            in_my_playlist = track_on_air_for(profile, file_url=marker)
+            from .rooms import track_in_room_for
+            in_my_playlist = track_on_air_for(profile, file_url=marker) or track_in_room_for(profile, file_url=marker)
         # Видео из комнаты, в которую есть доступ.
         from .rooms import video_in_room_for
         is_room_video = video_in_room_for(profile, marker)
@@ -6396,7 +6401,18 @@ class PlaylistsView(APIView):
             return Response({"error": "Нет профиля"}, status=403)
         _default_playlist(me)
         rows = Playlist.objects.filter(owner=me).prefetch_related("tracks")
-        return Response({"playlists": PlaylistSerializer(rows, many=True).data})
+        collab_rows = (
+            Playlist.objects.filter(collaborators__profile=me)
+            .exclude(owner=me)
+            .select_related("owner")
+            .prefetch_related("tracks")
+            .order_by("-updated_at")
+            .distinct()
+        )
+        return Response({
+            "playlists": PlaylistSerializer(rows, many=True, context={"me": me}).data,
+            "collab": PlaylistSerializer(collab_rows, many=True, context={"me": me}).data,
+        })
 
     def post(self, request):
         me = _prof(request)
@@ -6413,28 +6429,29 @@ class PlaylistsView(APIView):
         if Playlist.objects.filter(owner=me).count() >= (5000 if me.is_bot else 50):
             return Response({"error": "Слишком много плейлистов"}, status=409)
         pl = Playlist.objects.create(owner=me, name=name)
-        return Response(PlaylistSerializer(pl).data, status=201)
+        return Response(PlaylistSerializer(pl, context={"me": me}).data, status=201)
 
 
 class PlaylistView(APIView):
-    """GET — треки. PATCH {name} — переименовать. DELETE — удалить
-    (кроме «Моей музыки»: она одна и всегда есть)."""
+    """GET — треки (владельцу и соавторам). PATCH {name?, is_public?, contribute_policy?} — обновить. DELETE — удалить."""
     permission_classes = [permissions.IsAuthenticated]
 
     def _mine(self, request, pk):
         return Playlist.objects.filter(id=pk, owner=_prof(request)).first()
 
     def get(self, request, pk):
-        pl = self._mine(request, pk)
-        if not pl:
+        from .serializers import can_contribute_playlist
+        me = _prof(request)
+        pl = Playlist.objects.filter(id=pk).select_related("owner").first()
+        if not pl or not me or (pl.owner_id != me.id and not can_contribute_playlist(pl, me)):
             return Response({"error": "Плейлист не найден"}, status=404)
         return Response({
-            "playlist": PlaylistSerializer(pl, context={"me": pl.owner}).data,
-            "tracks": PlaylistTrackSerializer(pl.tracks.all(), many=True).data,
+            "playlist": PlaylistSerializer(pl, context={"me": me}).data,
+            "tracks": PlaylistTrackSerializer(pl.tracks.select_related("added_by").all(), many=True).data,
         })
 
     def patch(self, request, pk):
-        """{name?, is_public?} — переименовать и/или открыть собеседникам."""
+        """{name?, is_public?, contribute_policy?} — переименовать, открыть или сменить права добавления."""
         pl = self._mine(request, pk)
         if not pl:
             return Response({"error": "Плейлист не найден"}, status=404)
@@ -6448,10 +6465,16 @@ class PlaylistView(APIView):
         if "is_public" in request.data:
             pl.is_public = request.data.get("is_public") in (True, "true", "1", 1)
             fields.append("is_public")
+        if "contribute_policy" in request.data:
+            pol = str(request.data.get("contribute_policy") or "").strip()
+            if pol not in ("owner", "contacts", "link"):
+                return Response({"error": "Неверная политика доступа"}, status=400)
+            pl.contribute_policy = pol
+            fields.append("contribute_policy")
         if not fields:
             return Response({"error": "Нечего менять"}, status=400)
         pl.save(update_fields=fields + ["updated_at"])
-        return Response(PlaylistSerializer(pl).data)
+        return Response(PlaylistSerializer(pl, context={"me": pl.owner}).data)
 
     def delete(self, request, pk):
         pl = self._mine(request, pk)
@@ -6610,9 +6633,9 @@ class SharedPlaylistView(APIView):
         if not pl:
             return Response({"error": "Плейлист не найден или ссылка отозвана"}, status=404)
         return Response({
-            "playlist": PlaylistSerializer(pl, context={"me": _prof(request)}).data,
+            "playlist": PlaylistSerializer(pl, context={"me": _prof(request), "token": token}).data,
             "owner": pl.owner.username,
-            "tracks": PlaylistTrackSerializer(pl.tracks.all(), many=True).data,
+            "tracks": PlaylistTrackSerializer(pl.tracks.select_related("added_by").all(), many=True).data,
         })
 
     def post(self, request, token):
@@ -6727,7 +6750,7 @@ class PublicPlaylistView(APIView):
             "playlist": PlaylistSerializer(pl, context={"me": me}).data,
             "owner": pl.owner.username,
             "owner_info": _owner_brief(pl.owner),
-            "tracks": PlaylistTrackSerializer(pl.tracks.all(), many=True).data,
+            "tracks": PlaylistTrackSerializer(pl.tracks.select_related("added_by").all(), many=True).data,
         })
 
     def post(self, request, pk):
@@ -6739,7 +6762,7 @@ class PublicPlaylistView(APIView):
 
 
 def _listenable_playlist(me, pk, token=""):
-    """Плейлист, который я могу слушать: свой, открытый собеседника или по
+    """Плейлист, который я могу слушать: свой, совместный, открытый собеседника или по
     ссылке (token — ключ из неё: страница /pl/<token> и карточка в чате)."""
     import secrets
     pl = Playlist.objects.filter(id=pk).select_related("owner").first()
@@ -6747,9 +6770,78 @@ def _listenable_playlist(me, pk, token=""):
         return None
     if pl.owner_id == me.id:
         return pl
+    if PlaylistCollaborator.objects.filter(playlist=pl, profile=me).exists():
+        return pl
     if token and pl.share_token and secrets.compare_digest(str(token), pl.share_token):
         return pl
     return _public_playlist(me, pk)
+
+
+class PlaylistCollaboratorsView(APIView):
+    """GET — список соавторов, POST {username?, user_id?} — добавить, DELETE {user_id?} — убрать."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def _serialize_collabs(self, pl):
+        return [
+            {
+                "id": str(c.profile_id),
+                "username": c.profile.username,
+                "avatar_url": c.profile.avatar_url or "",
+            }
+            for c in pl.collaborators.select_related("profile").all()
+        ]
+
+    def get(self, request, pk):
+        me = _prof(request)
+        pl = Playlist.objects.filter(id=pk).first()
+        if not pl or not me or (pl.owner_id != me.id and not PlaylistCollaborator.objects.filter(playlist=pl, profile=me).exists()):
+            return Response({"error": "Плейлист не найден"}, status=404)
+        return Response({"collaborators": self._serialize_collabs(pl)})
+
+    def post(self, request, pk):
+        me = _prof(request)
+        pl = Playlist.objects.filter(id=pk, owner=me).first()
+        if not pl:
+            return Response({"error": "Плейлист не найден"}, status=404)
+        uid = str(request.data.get("user_id") or "").strip()
+        uname = str(request.data.get("username") or "").strip().lstrip("@")
+        target = None
+        if uid:
+            try:
+                target = Profile.objects.filter(id=uuid.UUID(uid)).first()
+            except ValueError:
+                target = None
+        elif uname:
+            target = Profile.objects.filter(username__iexact=uname).first()
+        if not target:
+            return Response({"error": "Пользователь не найден"}, status=404)
+        if target.id == me.id:
+            return Response({"error": "Вы уже владелец"}, status=400)
+        if target.is_bot:
+            return Response({"error": "Бота нельзя добавить соавтором"}, status=400)
+        if Block.objects.filter(Q(blocker=me, blocked=target) | Q(blocker=target, blocked=me)).exists():
+            return Response({"error": "Пользователь в чёрном списке"}, status=403)
+        PlaylistCollaborator.objects.get_or_create(playlist=pl, profile=target, defaults={"added_by": me})
+        return Response({
+            "collaborators": self._serialize_collabs(pl),
+            "playlist": PlaylistSerializer(pl, context={"me": me}).data,
+        })
+
+    def delete(self, request, pk):
+        me = _prof(request)
+        pl = Playlist.objects.filter(id=pk, owner=me).first()
+        if not pl:
+            return Response({"error": "Плейлист не найден"}, status=404)
+        uid = str(request.data.get("user_id") or request.query_params.get("user_id") or "").strip()
+        uname = str(request.data.get("username") or request.query_params.get("username") or "").strip().lstrip("@")
+        if uid:
+            PlaylistCollaborator.objects.filter(playlist=pl, profile_id=uid).delete()
+        elif uname:
+            PlaylistCollaborator.objects.filter(playlist=pl, profile__username__iexact=uname).delete()
+        return Response({
+            "collaborators": self._serialize_collabs(pl),
+            "playlist": PlaylistSerializer(pl, context={"me": me}).data,
+        })
 
 
 class PlaylistPlayView(APIView):
@@ -6845,26 +6937,31 @@ class PlaylistTracksView(APIView):
         me = _prof(request)
         if not me:
             return Response({"error": "Нет профиля"}, status=403)
-        pl = (Playlist.objects.filter(id=pk, owner=me).first() if pk else _default_playlist(me))
-        if not pl:
-            return Response({"error": "Плейлист не найден"}, status=404)
-        # Плейлист может быть в эфире: играющий трек закрепляем до правки,
-        # чтобы у слушателей ничего не перескочило (chat/radio.py).
+        from .serializers import can_contribute_playlist
+        token = str(request.data.get("token") or "").strip()
+        if pk:
+            pl = Playlist.objects.filter(id=pk).select_related("owner").first()
+            if not pl or not can_contribute_playlist(pl, me, token=token):
+                return Response({"error": "Плейлист не найден или нет прав"}, status=404)
+        else:
+            pl = _default_playlist(me)
+        # Плейлист может быть в эфире или в комнате: играющий трек закрепляем до правки.
         from .radio import before_playlist_change, fill_track_duration, track_on_air_for, next_position
+        from .rooms import rooms_before_playlist_change, track_in_room_for, broadcast_playlist_rooms
         before_playlist_change(pl.id)
-        on_air = pl.stations.exists()
+        rooms_before_playlist_change(pl.id)
+        on_air = pl.stations.exists() or pl.rooms.filter(mode="music").exists()
         # {next: true} — поставить сразу за тем, что сейчас в эфире (диджей).
         play_next = request.data.get("next") in (True, "true", "1", 1)
-        # {track_id} — трек из своего плейлиста (большой плеер: «в другой
-        # плейлист»), из открытого плейлиста собеседника или из эфира, который
-        # мне виден: берём его файл и подписи, как при копировании.
+        # {track_id} — трек из своего/доступного плейлиста или эфира/комнаты.
         if request.data.get("track_id"):
-            src = PlaylistTrack.objects.filter(id=request.data.get("track_id")).select_related("playlist").first()
-            token = (request.data.get("token") or "").strip()
+            src = PlaylistTrack.objects.filter(id=request.data.get("track_id")).select_related("playlist", "playlist__owner").first()
             if not src or not (
                 src.playlist.owner_id == me.id
+                or can_contribute_playlist(src.playlist, me, token=token)
                 or (src.playlist.is_public and _public_playlist(me, src.playlist_id))
                 or track_on_air_for(me, track_id=src.id)
+                or track_in_room_for(me, track_id=src.id)
                 # Плейлист по ссылке (карточка в сообщении): ключ ссылки — и есть доступ.
                 or (token and src.playlist.share_token and src.playlist.share_token == token)
             ):
@@ -6875,12 +6972,15 @@ class PlaylistTracksView(APIView):
             track, created = PlaylistTrack.objects.get_or_create(
                 playlist=pl, file_url=src.file_url,
                 defaults={"source": src.source, "title": src.title, "artist": src.artist,
-                          "duration": src.duration, "position": pos},
+                          "duration": src.duration, "position": pos, "added_by": me},
             )
             if created and on_air and not track.duration:
                 fill_track_duration(track)
+            if created:
+                pl.save(update_fields=["updated_at"])
+                broadcast_playlist_rooms(pl.id)
             return Response(
-                {"track": PlaylistTrackSerializer(track).data, "playlist": PlaylistSerializer(pl).data,
+                {"track": PlaylistTrackSerializer(track).data, "playlist": PlaylistSerializer(pl, context={"me": me}).data,
                  "already": not created},
                 status=201 if created else 200,
             )
@@ -6898,21 +6998,24 @@ class PlaylistTracksView(APIView):
             (pl.tracks.order_by("-position").values_list("position", flat=True).first() or 0) + 1)
         track, created = PlaylistTrack.objects.get_or_create(
             playlist=pl, file_url=msg.file_url,
-            defaults={"source": msg, "title": title[:200], "position": pos},
+            defaults={"source": msg, "title": title[:200], "position": pos, "added_by": me},
         )
         if created and on_air and not track.duration:
             fill_track_duration(track)
+        if created:
+            pl.save(update_fields=["updated_at"])
+            broadcast_playlist_rooms(pl.id)
         return Response(
-            {"track": PlaylistTrackSerializer(track).data, "playlist": PlaylistSerializer(pl).data,
+            {"track": PlaylistTrackSerializer(track).data, "playlist": PlaylistSerializer(pl, context={"me": me}).data,
              "already": not created},
             status=201 if created else 200,
         )
 
     def patch(self, request, pk=None, track=None):
-        """{title?, artist?} — поправить подпись трека (только в своём плейлисте)."""
+        """{title?, artist?} — поправить подпись трека (владелец или автор добавления)."""
         me = _prof(request)
-        row = PlaylistTrack.objects.filter(id=track, playlist_id=pk, playlist__owner=me).first()
-        if not row:
+        row = PlaylistTrack.objects.filter(id=track, playlist_id=pk).select_related("playlist").first()
+        if not row or not me or (row.playlist.owner_id != me.id and row.added_by_id != me.id):
             return Response({"error": "Трек не найден"}, status=404)
         fields = []
         if "title" in request.data:
@@ -6927,16 +7030,22 @@ class PlaylistTracksView(APIView):
         if not fields:
             return Response({"error": "Нечего менять"}, status=400)
         row.save(update_fields=fields)
+        from .rooms import broadcast_playlist_rooms
+        broadcast_playlist_rooms(row.playlist_id)
         return Response(PlaylistTrackSerializer(row).data)
 
     def delete(self, request, pk=None, track=None):
         me = _prof(request)
-        row = PlaylistTrack.objects.filter(id=track, playlist_id=pk, playlist__owner=me).first()
-        if not row:
+        row = PlaylistTrack.objects.filter(id=track, playlist_id=pk).select_related("playlist").first()
+        if not row or not me or (row.playlist.owner_id != me.id and row.added_by_id != me.id):
             return Response({"error": "Трек не найден"}, status=404)
         from .radio import before_track_removed
+        from .rooms import rooms_before_track_removed, broadcast_playlist_rooms
+        pl_id = row.playlist_id
         before_track_removed(row)
+        rooms_before_track_removed(row)
         row.delete()
+        broadcast_playlist_rooms(pl_id)
         return Response(status=204)
 
 
@@ -6967,25 +7076,29 @@ class PlaylistTrackUploadView(APIView):
 
     def post(self, request, pk=None):
         from .radio import before_playlist_change, next_position
+        from .rooms import rooms_before_playlist_change, broadcast_playlist_rooms
+        from .serializers import can_contribute_playlist
         me = _prof(request)
         if not me:
             return Response({"error": "Нет профиля"}, status=403)
-        pl = (Playlist.objects.filter(id=pk, owner=me).first() if pk else _default_playlist(me))
-        if not pl:
-            return Response({"error": "Плейлист не найден"}, status=404)
+        token = str(request.data.get("token") or "").strip()
+        if pk:
+            pl = Playlist.objects.filter(id=pk).select_related("owner").first()
+            if not pl or not can_contribute_playlist(pl, me, token=token):
+                return Response({"error": "Плейлист не найден или нет прав"}, status=404)
+        else:
+            pl = _default_playlist(me)
         f = request.FILES.get("file")
         if not f:
             return Response({"error": "Нет файла"}, status=400)
         ext = os.path.splitext(f.name or "")[1].lower()
         if not AUDIO_RE.search(ext):
             return Response({"error": "Это не музыка"}, status=400)
-        # Повтор загрузки (ответ в прошлый раз не дошёл — экран заблокировали,
-        # сеть моргнула): трек уже есть — отдаём его, второй не заводим.
         client_id = str(request.data.get("client_id") or "")[:64]
         if client_id:
-            done = PlaylistTrack.objects.filter(playlist__owner=me, client_id=client_id).select_related("playlist").first()
+            done = PlaylistTrack.objects.filter(playlist=pl, client_id=client_id).select_related("playlist").first()
             if done:
-                return Response({"track": PlaylistTrackSerializer(done).data, "playlist": PlaylistSerializer(done.playlist).data, "repeat": True})
+                return Response({"track": PlaylistTrackSerializer(done).data, "playlist": PlaylistSerializer(done.playlist, context={"me": me}).data, "repeat": True})
         rel = os.path.join("music", f"{uuid.uuid4()}{ext}")
         full = os.path.join(settings.MEDIA_ROOT, rel)
         os.makedirs(os.path.dirname(full), exist_ok=True)
@@ -7025,12 +7138,15 @@ class PlaylistTrackUploadView(APIView):
         if same:
             return Response({"track": PlaylistTrackSerializer(same).data, "playlist": PlaylistSerializer(pl).data, "repeat": True})
         before_playlist_change(pl.id)
+        rooms_before_playlist_change(pl.id)
         play_next = request.data.get("next") in (True, "true", "1", 1)
         pos = next_position(pl) if play_next else (
             (pl.tracks.order_by("-position").values_list("position", flat=True).first() or 0) + 1)
         track = PlaylistTrack.objects.create(playlist=pl, file_url=url, title=title, artist=artist,
-                                             duration=round(duration, 2), position=pos, client_id=client_id)
-        return Response({"track": PlaylistTrackSerializer(track).data, "playlist": PlaylistSerializer(pl).data}, status=201)
+                                             duration=round(duration, 2), position=pos, client_id=client_id, added_by=me)
+        pl.save(update_fields=["updated_at"])
+        broadcast_playlist_rooms(pl.id)
+        return Response({"track": PlaylistTrackSerializer(track).data, "playlist": PlaylistSerializer(pl, context={"me": me}).data}, status=201)
 
 
 class SavedViewersView(APIView):

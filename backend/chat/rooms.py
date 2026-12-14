@@ -24,7 +24,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework import permissions
-from rest_framework.parsers import FormParser, MultiPartParser
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -32,13 +32,20 @@ from .models import (
     Block,
     Chat,
     ChatParticipant,
+    Message,
     Playlist,
+    PlaylistCollaborator,
     PlaylistTrack,
+    Profile,
     Room,
     RoomAccess,
     RoomBan,
+    RoomMember,
+    RoomMemeItem,
     RoomMessage,
     RoomParticipant,
+    RoomSuggestion,
+    RoomVideoItem,
 )
 from .radio import (
     LISTENER_TTL,
@@ -65,10 +72,14 @@ def _me(request):
 
 
 def _brief(p):
-    return {"id": str(p.id), "username": p.username, "avatar_url": p.avatar_url}
+    return {
+        "id": str(p.id),
+        "username": p.username,
+        "avatar_url": p.avatar_url or "",
+    }
 
 
-def _can_control(room: Room, me) -> bool:
+def _is_owner_role(room: Room, me) -> bool:
     if not me:
         return False
     if room.channel_id:
@@ -78,7 +89,37 @@ def _can_control(room: Room, me) -> bool:
     return room.owner_id == me.id
 
 
-def _controller_ids(room: Room) -> set[str]:
+def _role_of(room: Room, me) -> str:
+    if not me:
+        return "listener"
+    if _is_owner_role(room, me):
+        return "owner"
+    m = RoomMember.objects.filter(room=room, profile=me).first()
+    if m and m.role in ("moderator", "dj"):
+        return m.role
+    return "listener"
+
+
+def _can_control(room: Room, me) -> bool:
+    return _role_of(room, me) in ("owner", "moderator")
+
+
+def _can_direct_add(room: Room, me) -> bool:
+    if not me or me.is_bot:
+        return False
+    role = _role_of(room, me)
+    if role in ("owner", "moderator", "dj"):
+        return True
+    return (room.guest_policy or "suggest") == "add"
+
+
+def _can_suggest(room: Room, me) -> bool:
+    if not me or me.is_bot:
+        return False
+    return (room.guest_policy or "suggest") == "suggest"
+
+
+def _owner_ids(room: Room) -> set[str]:
     if room.channel_id:
         return {
             str(uid)
@@ -87,6 +128,28 @@ def _controller_ids(room: Room) -> set[str]:
             ).values_list("user_id", flat=True)
         }
     return {str(room.owner_id)}
+
+
+def _moderator_ids(room: Room) -> set[str]:
+    return {
+        str(uid)
+        for uid in RoomMember.objects.filter(room=room, role="moderator").values_list(
+            "profile_id", flat=True
+        )
+    }
+
+
+def _dj_ids(room: Room) -> set[str]:
+    return {
+        str(uid)
+        for uid in RoomMember.objects.filter(room=room, role="dj").values_list(
+            "profile_id", flat=True
+        )
+    }
+
+
+def _controller_ids(room: Room) -> set[str]:
+    return _owner_ids(room) | _moderator_ids(room)
 
 
 def _is_banned(room: Room, me) -> bool:
@@ -182,16 +245,31 @@ def _active_participants(room: Room, now):
         .select_related("profile")
         .order_by("-seen_at")
     )
-    rows.sort(key=lambda r: (r.profile_id != room.owner_id,))
+    owners = _owner_ids(room)
+    mods = _moderator_ids(room)
+    djs = _dj_ids(room)
+
+    def _p_role(pid: str) -> str:
+        if pid in owners:
+            return "owner"
+        if pid in mods:
+            return "moderator"
+        if pid in djs:
+            return "dj"
+        return "listener"
+
+    rank = {"owner": 0, "moderator": 1, "dj": 2, "listener": 3}
+    rows.sort(key=lambda r: rank.get(_p_role(str(r.profile_id)), 3))
     return [
         {
             "id": str(r.profile_id),
             "username": r.profile.username,
-            "avatar_url": r.profile.avatar_url,
+            "avatar_url": r.profile.avatar_url or "",
             "video_ready": bool(r.video_ready),
             "video_file_name": r.video_file_name or "",
             "video_file_size": int(r.video_file_size or 0),
-            "is_owner": r.profile_id == room.owner_id,
+            "is_owner": str(r.profile_id) in owners,
+            "role": _p_role(str(r.profile_id)),
         }
         for r in rows
     ]
@@ -280,6 +358,94 @@ def _video_payload(room: Room):
     }
 
 
+def _video_queue_payload(room: Room) -> list[dict]:
+    items = room.video_queue.select_related("added_by").all()[:100]
+    return [
+        {
+            "id": str(v.id),
+            "url": v.url,
+            "signed_url": _signed_video_url(v.url),
+            "title": v.title or "Видео",
+            "duration": int(v.duration or 0),
+            "position": int(v.position or 0),
+            "added_by": _brief(v.added_by) if v.added_by else None,
+            "created_at": _ms(v.created_at),
+        }
+        for v in items
+    ]
+
+
+def _memes_payload(room: Room, now=None) -> dict:
+    now = now or timezone.now()
+    items = list(room.memes.select_related("added_by").all()[:200])
+    count = len(items)
+    interval = max(2, min(60, int(room.meme_interval or 8)))
+    idx = 0
+    if count > 0:
+        base_idx = int(room.meme_index or 0) % count
+        if room.meme_playing and room.meme_updated_at:
+            elapsed = max(0.0, (now - room.meme_updated_at).total_seconds())
+            steps = int(elapsed // interval)
+            idx = (base_idx + steps) % count
+        else:
+            idx = base_idx
+    return {
+        "index": idx,
+        "interval": interval,
+        "playing": bool(room.meme_playing),
+        "updated_at": _ms(room.meme_updated_at),
+        "count": count,
+        "items": [
+            {
+                "id": str(m.id),
+                "url": m.url,
+                "signed_url": _signed_video_url(m.url),
+                "caption": m.caption or "",
+                "position": int(m.position or 0),
+                "added_by": _brief(m.added_by) if m.added_by else None,
+                "created_at": _ms(m.created_at),
+            }
+            for m in items
+        ],
+    }
+
+
+def _members_payload(room: Room) -> list[dict]:
+    rows = room.members.select_related("profile").all()
+    return [
+        {**_brief(m.profile), "role": m.role}
+        for m in rows
+    ]
+
+
+def _serialize_suggestion(s: RoomSuggestion) -> dict:
+    return {
+        "id": str(s.id),
+        "kind": s.kind,
+        "url": s.url,
+        "signed_url": _signed_video_url(s.url),
+        "title": s.title or "",
+        "artist": s.artist or "",
+        "duration": int(s.duration or 0),
+        "caption": s.caption or "",
+        "status": s.status,
+        "submitted_by": _brief(s.submitted_by),
+        "reviewed_by": _brief(s.reviewed_by) if s.reviewed_by else None,
+        "created_at": _ms(s.created_at),
+    }
+
+
+def _suggestions_payload(room: Room, me=None, can_control: bool = False) -> list[dict]:
+    qs = room.suggestions.select_related("submitted_by", "reviewed_by")
+    if not can_control:
+        if not me:
+            return []
+        qs = qs.filter(submitted_by=me)
+    pending = list(qs.filter(status="pending").order_by("created_at")[:80])
+    recent = list(qs.exclude(status="pending").order_by("-reviewed_at", "-created_at")[:20])
+    return [_serialize_suggestion(s) for s in pending + recent]
+
+
 def _messages_payload(room: Room):
     rows = list(
         RoomMessage.objects.filter(room=room)
@@ -304,6 +470,7 @@ def _base_room_dict(room: Room, now):
         "name": room.name,
         "cover_url": _room_cover(room),
         "visibility": room.visibility,
+        "guest_policy": room.guest_policy or "suggest",
         "has_password": room.has_password,
         "password_version": room.password_version,
         "mode": room.mode,
@@ -330,8 +497,13 @@ def room_summary(room: Room, me, now=None) -> dict:
     unlocked = _has_unlocked(room, me)
     participants = _active_participants(room, now)
     info = _base_room_dict(room, now)
+    role = _role_of(room, me)
     info["mine"] = room.owner_id == me.id
-    info["can_control"] = _can_control(room, me)
+    info["my_role"] = role
+    info["can_control"] = role in ("owner", "moderator")
+    info["can_direct_add"] = _can_direct_add(room, me)
+    info["can_suggest"] = _can_suggest(room, me)
+    info["can_manage_roles"] = role == "owner"
     info["unlocked"] = unlocked
     info["participants_count"] = len(participants)
     info["participants_preview"] = [
@@ -346,6 +518,8 @@ def room_summary(room: Room, me, now=None) -> dict:
                 "tracks_count": 0,
                 "video_name": "",
                 "video_playing": False,
+                "memes_count": 0,
+                "video_queue_count": 0,
             }
         )
         return info
@@ -358,6 +532,8 @@ def room_summary(room: Room, me, now=None) -> dict:
             "tracks_count": tracks_count,
             "video_name": room.video_name if room.mode == "video" else "",
             "video_playing": bool(room.video_playing) if room.mode == "video" else False,
+            "memes_count": room.memes.count(),
+            "video_queue_count": room.video_queue.count(),
         }
     )
     return info
@@ -366,11 +542,16 @@ def room_summary(room: Room, me, now=None) -> dict:
 def room_state(room: Room, me) -> dict:
     now = timezone.now()
     unlocked = _has_unlocked(room, me)
-    can_control = _can_control(room, me)
+    role = _role_of(room, me)
+    can_control = role in ("owner", "moderator")
     participants = _active_participants(room, now)
     info = _base_room_dict(room, now)
     info["mine"] = room.owner_id == me.id
+    info["my_role"] = role
     info["can_control"] = can_control
+    info["can_direct_add"] = _can_direct_add(room, me)
+    info["can_suggest"] = _can_suggest(room, me)
+    info["can_manage_roles"] = role == "owner"
     info["unlocked"] = unlocked
     info["participants_count"] = len(participants)
     info["participants_preview"] = [
@@ -384,17 +565,27 @@ def room_state(room: Room, me) -> dict:
             "server_now": _ms(now),
             "music": None,
             "video": None,
+            "video_queue": [],
+            "memes": None,
+            "suggestions": [],
+            "members": [],
             "participants": [],
             "messages": [],
             "bans": [],
         }
 
     music, now_title, now_artist, tracks_count = _music_payload(room, now, full=True)
+    video_queue = _video_queue_payload(room)
+    memes = _memes_payload(room, now)
+    suggestions = _suggestions_payload(room, me, can_control=can_control)
     info["now_title"] = now_title
     info["now_artist"] = now_artist
     info["tracks_count"] = tracks_count
     info["video_name"] = room.video_name if room.mode == "video" else ""
     info["video_playing"] = bool(room.video_playing) if room.mode == "video" else False
+    info["memes_count"] = memes["count"]
+    info["video_queue_count"] = len(video_queue)
+    info["pending_suggestions_count"] = sum(1 for s in suggestions if s["status"] == "pending")
 
     bans = []
     if can_control:
@@ -406,6 +597,10 @@ def room_state(room: Room, me) -> dict:
         "server_now": _ms(now),
         "music": music,
         "video": _video_payload(room),
+        "video_queue": video_queue,
+        "memes": memes,
+        "suggestions": suggestions,
+        "members": _members_payload(room),
         "participants": participants,
         "messages": _messages_payload(room),
         "bans": bans,
@@ -416,6 +611,9 @@ def _neutral_room_state(room: Room) -> dict:
     now = timezone.now()
     participants = _active_participants(room, now)
     music, now_title, now_artist, tracks_count = _music_payload(room, now, full=True)
+    video_queue = _video_queue_payload(room)
+    memes = _memes_payload(room, now)
+    all_suggestions = _suggestions_payload(room, me=None, can_control=True)
     info = _base_room_dict(room, now)
     info["participants_count"] = len(participants)
     info["participants_preview"] = [
@@ -427,13 +625,22 @@ def _neutral_room_state(room: Room) -> dict:
     info["tracks_count"] = tracks_count
     info["video_name"] = room.video_name if room.mode == "video" else ""
     info["video_playing"] = bool(room.video_playing) if room.mode == "video" else False
+    info["memes_count"] = memes["count"]
+    info["video_queue_count"] = len(video_queue)
 
     return {
         "room": info,
         "server_now": _ms(now),
         "music": music,
         "video": _video_payload(room),
+        "video_queue": video_queue,
+        "memes": memes,
+        "all_suggestions": all_suggestions,
+        "members": _members_payload(room),
         "participants": participants,
+        "owner_ids": list(_owner_ids(room)),
+        "moderator_ids": list(_moderator_ids(room)),
+        "dj_ids": list(_dj_ids(room)),
         "control_ids": list(_controller_ids(room)),
     }
 
@@ -464,6 +671,15 @@ def _broadcast_event(room_id, event_type: str, data: dict) -> None:
         )
     except Exception:
         logger.exception("rooms: не удалось отправить событие %s в %s", event_type, room_id)
+
+
+def _accessible_playlist(me, playlist_id):
+    pl = Playlist.objects.filter(id=playlist_id).select_related("owner").first()
+    if not pl or not me:
+        return None
+    if pl.owner_id == me.id or PlaylistCollaborator.objects.filter(playlist=pl, profile=me).exists():
+        return pl
+    return None
 
 
 def _init_music_on_room(room: Room, pl: Playlist, shuffle: bool = False) -> None:
@@ -568,8 +784,11 @@ class RoomsView(APIView):
             return Response({"error": "Неверная видимость"}, status=400)
 
         mode = request.data.get("mode") or ("music" if request.data.get("playlist_id") else "idle")
-        if mode not in ("idle", "music", "video"):
+        if mode not in ("idle", "music", "video", "memes"):
             return Response({"error": "Неверный режим"}, status=400)
+        guest_policy = request.data.get("guest_policy") or "suggest"
+        if guest_policy not in ("listen", "suggest", "add"):
+            return Response({"error": "Неверные права гостей"}, status=400)
 
         channel = None
         if request.data.get("channel_id"):
@@ -585,9 +804,7 @@ class RoomsView(APIView):
 
         playlist = None
         if request.data.get("playlist_id"):
-            playlist = Playlist.objects.filter(
-                id=request.data.get("playlist_id"), owner=me
-            ).first()
+            playlist = _accessible_playlist(me, request.data.get("playlist_id"))
             if not playlist:
                 return Response({"error": "Плейлист не найден"}, status=404)
         elif mode == "music":
@@ -602,6 +819,7 @@ class RoomsView(APIView):
             channel=channel,
             name=name,
             visibility=visibility,
+            guest_policy=guest_policy,
             password_hash=pw_hash,
             mode=mode,
         )
@@ -650,6 +868,13 @@ class RoomDetailView(APIView):
                 return Response({"error": "Неверная видимость"}, status=400)
             room.visibility = vis
             update_fields.append("visibility")
+
+        if "guest_policy" in request.data:
+            gp = request.data.get("guest_policy")
+            if gp not in ("listen", "suggest", "add"):
+                return Response({"error": "Неверные права гостей"}, status=400)
+            room.guest_policy = gp
+            update_fields.append("guest_policy")
 
         password_changed = False
         if "password" in request.data:
@@ -704,8 +929,10 @@ class RoomCoverView(APIView):
     def post(self, request, pk):
         me = _me(request)
         room = _resolve_room(pk)
-        if not room or not _can_control(room, me):
+        if not room:
             return Response({"error": "Комната не найдена"}, status=404)
+        if not _can_control(room, me):
+            return Response({"error": "Нет прав на управление"}, status=403)
         f = request.FILES.get("file")
         if not f:
             return Response({"error": "Файл не передан"}, status=400)
@@ -776,18 +1003,20 @@ class RoomModeView(APIView):
     def post(self, request, pk):
         me = _me(request)
         room = _resolve_room(pk)
-        if not room or not _can_control(room, me):
+        if not room:
             return Response({"error": "Комната не найдена"}, status=404)
+        if not _can_control(room, me):
+            return Response({"error": "Нет прав на управление"}, status=403)
 
         mode = request.data.get("mode")
-        if mode not in ("idle", "music", "video"):
+        if mode not in ("idle", "music", "video", "memes"):
             return Response({"error": "Неверный режим"}, status=400)
 
         now = timezone.now()
         if mode == "music":
             playlist_id = request.data.get("playlist_id")
             if playlist_id:
-                pl = Playlist.objects.filter(id=playlist_id, owner=me).first()
+                pl = _accessible_playlist(me, playlist_id)
                 if not pl:
                     return Response({"error": "Плейлист не найден"}, status=404)
                 shuffle = (
@@ -807,6 +1036,7 @@ class RoomModeView(APIView):
                 return Response({"error": "Выберите плейлист для режима музыки"}, status=400)
             room.mode = "music"
             room.video_playing = False
+            room.video_updated_at = now
         elif mode == "video":
             if room.mode == "music" and not room.paused_at:
                 room.paused_at = now
@@ -816,6 +1046,7 @@ class RoomModeView(APIView):
                 if clean_url is None:
                     return Response({"error": "Некорректная ссылка на видео"}, status=400)
                 room.video_url = clean_url
+                room.video_last_played_at = now
             if "video_name" in request.data:
                 room.video_name = str(request.data.get("video_name") or "")[:255]
                 room.video_size = max(0, int(request.data.get("video_size") or 0))
@@ -823,6 +1054,13 @@ class RoomModeView(APIView):
                 room.video_position = 0.0
                 room.video_playing = False
                 room.video_updated_at = now
+        elif mode == "memes":
+            if room.mode == "music" and not room.paused_at:
+                room.paused_at = now
+            room.mode = "memes"
+            room.video_playing = False
+            room.video_updated_at = now
+            room.meme_updated_at = now
         else:
             if room.mode == "music" and not room.paused_at:
                 room.paused_at = now
@@ -842,17 +1080,42 @@ class RoomControlView(APIView):
     def post(self, request, pk):
         me = _me(request)
         room = _resolve_room(pk)
-        if not room or not _can_control(room, me):
+        if not room:
             return Response({"error": "Комната не найдена"}, status=404)
+        if not _can_control(room, me):
+            return Response({"error": "Нет прав на управление"}, status=403)
 
         action = request.data.get("action")
         now = timezone.now()
 
         # ---- Управление видео ----
-        if action in ("video_set", "video_play", "video_pause", "video_seek", "video_stop", "video_clear"):
-            if room.mode != "video" and action != "video_set":
+        if action in (
+            "video_set",
+            "video_play",
+            "video_pause",
+            "video_seek",
+            "video_stop",
+            "video_clear",
+            "video_play_item",
+        ):
+            if room.mode != "video" and action not in ("video_set", "video_play_item"):
                 return Response({"error": "Комната не в режиме видео"}, status=400)
-            if action == "video_set":
+            if action == "video_play_item":
+                item = RoomVideoItem.objects.filter(room=room, id=request.data.get("item_id")).first()
+                if not item:
+                    return Response({"error": "Видео в очереди не найдено"}, status=404)
+                room.mode = "video"
+                room.video_url = item.url
+                room.video_name = item.title or "Видео"
+                room.video_size = 0
+                room.video_duration = float(item.duration or 0.0)
+                room.video_position = 0.0
+                room.video_playing = True
+                room.video_updated_at = now
+                room.video_last_played_at = now
+                item.last_played_at = now
+                item.save(update_fields=["last_played_at"])
+            elif action == "video_set":
                 if "url" in request.data:
                     clean_url = _clean_room_video_url(request.data.get("url"))
                     if clean_url is None:
@@ -865,6 +1128,7 @@ class RoomControlView(APIView):
                 room.video_position = 0.0
                 room.video_playing = False
                 room.video_updated_at = now
+                room.video_last_played_at = now
             elif action == "video_clear":
                 room.video_url = ""
                 room.video_name = ""
@@ -885,6 +1149,9 @@ class RoomControlView(APIView):
                 room.video_position = round(pos, 3)
                 room.video_playing = True
                 room.video_updated_at = now
+                room.video_last_played_at = now
+                if room.video_url:
+                    RoomVideoItem.objects.filter(room=room, url=room.video_url).update(last_played_at=now)
             elif action == "video_pause":
                 if "position" in request.data and request.data.get("position") is not None:
                     pos = max(0.0, float(request.data.get("position") or 0.0))
@@ -912,9 +1179,55 @@ class RoomControlView(APIView):
             broadcast_room(room)
             return Response(room_state(room, me))
 
+        # ---- Управление мемами ----
+        if action in ("meme_play", "meme_pause", "meme_next", "meme_prev", "meme_goto", "meme_interval"):
+            items = list(room.memes.all()[:200])
+            count = len(items)
+            cur_state = _memes_payload(room, now)
+            cur_idx = cur_state["index"] if count else 0
+            if action == "meme_play":
+                room.mode = "memes"
+                room.meme_index = cur_idx
+                room.meme_playing = True
+                room.meme_updated_at = now
+            elif action == "meme_pause":
+                room.meme_index = cur_idx
+                room.meme_playing = False
+                room.meme_updated_at = now
+            elif action == "meme_next":
+                room.meme_index = (cur_idx + 1) % count if count else 0
+                room.meme_updated_at = now
+            elif action == "meme_prev":
+                room.meme_index = (cur_idx - 1) % count if count else 0
+                room.meme_updated_at = now
+            elif action == "meme_goto":
+                target_id = str(request.data.get("item_id") or "")
+                idx_param = request.data.get("index")
+                if target_id:
+                    found = next((k for k, m in enumerate(items) if str(m.id) == target_id), None)
+                    if found is None:
+                        return Response({"error": "Мем не найден"}, status=404)
+                    room.meme_index = found
+                elif idx_param is not None:
+                    room.meme_index = (int(idx_param) % count) if count else 0
+                room.mode = "memes"
+                room.meme_updated_at = now
+            elif action == "meme_interval":
+                try:
+                    iv = int(request.data.get("interval") or 8)
+                except (TypeError, ValueError):
+                    return Response({"error": "Неверный интервал"}, status=400)
+                iv = max(3, min(30, iv))
+                room.meme_index = cur_idx
+                room.meme_interval = iv
+                room.meme_updated_at = now
+            room.save(update_fields=["mode", "meme_index", "meme_interval", "meme_playing", "meme_updated_at", "updated_at"])
+            broadcast_room(room)
+            return Response(room_state(room, me))
+
         # ---- Управление музыкой ----
         if action == "playlist":
-            pl = Playlist.objects.filter(id=request.data.get("playlist_id"), owner=me).first()
+            pl = _accessible_playlist(me, request.data.get("playlist_id"))
             if not pl:
                 return Response({"error": "Плейлист не найден"}, status=404)
             room.mode = "music"
@@ -1123,14 +1436,19 @@ class RoomKickView(APIView):
     def post(self, request, pk):
         me = _me(request)
         room = _resolve_room(pk)
-        if not room or not _can_control(room, me):
+        if not room:
             return Response({"error": "Комната не найдена"}, status=404)
+        if not _can_control(room, me):
+            return Response({"error": "Нет прав на управление"}, status=403)
         target_id = request.data.get("user_id")
-        if not target_id or str(target_id) == str(room.owner_id):
+        if not target_id or str(target_id) in _owner_ids(room):
             return Response({"error": "Нельзя выгнать владельца"}, status=400)
+        if not _is_owner_role(room, me) and str(target_id) in _moderator_ids(room):
+            return Response({"error": "Модератора может выгнать только владелец"}, status=403)
         ban = bool(request.data.get("ban"))
 
         RoomParticipant.objects.filter(room=room, profile_id=target_id).delete()
+        RoomMember.objects.filter(room=room, profile_id=target_id).delete()
         if ban:
             from .models import Profile
             target = Profile.objects.filter(id=target_id).first()
@@ -1155,8 +1473,10 @@ class RoomUnbanView(APIView):
     def post(self, request, pk):
         me = _me(request)
         room = _resolve_room(pk)
-        if not room or not _can_control(room, me):
+        if not room:
             return Response({"error": "Комната не найдена"}, status=404)
+        if not _can_control(room, me):
+            return Response({"error": "Нет прав на управление"}, status=403)
         target_id = request.data.get("user_id")
         if target_id:
             RoomBan.objects.filter(room=room, profile_id=target_id).delete()
@@ -1206,19 +1526,604 @@ def room_next_position(playlist) -> int | None:
 
 
 def track_in_room_for(me, *, file_url=None, track_id=None) -> bool:
-    rooms_qs = visible_rooms(me).filter(mode="music")
-    qs = PlaylistTrack.objects.filter(playlist__rooms__in=rooms_qs)
+    if not me:
+        return False
+    rooms_qs = visible_rooms(me)
+    music_rooms = rooms_qs.filter(mode="music")
+    qs = PlaylistTrack.objects.filter(playlist__rooms__in=music_rooms)
     if file_url is not None:
-        qs = qs.filter(file_url=file_url)
+        if qs.filter(file_url=file_url).exists():
+            return True
+        for r in rooms_qs:
+            if not _has_unlocked(r, me):
+                continue
+            if r.suggestions.filter(kind="track", url=file_url).filter(
+                Q(submitted_by=me) | Q(status="pending")
+            ).exists():
+                return True
+        return False
     if track_id is not None:
-        qs = qs.filter(id=track_id)
-    return qs.exists()
+        return qs.filter(id=track_id).exists()
+    return False
 
 
 def video_in_room_for(me, file_url: str) -> bool:
     if not me or not file_url:
         return False
-    for r in visible_rooms(me).filter(video_url=file_url):
-        if _has_unlocked(r, me):
+    for r in visible_rooms(me):
+        if not _has_unlocked(r, me):
+            continue
+        if r.video_url == file_url:
+            return True
+        if r.video_queue.filter(url=file_url).exists():
+            return True
+        if r.memes.filter(url=file_url).exists():
+            return True
+        if r.suggestions.filter(url=file_url).exists() and (
+            _can_control(r, me) or r.suggestions.filter(url=file_url, submitted_by=me).exists()
+        ):
             return True
     return False
+
+
+def broadcast_playlist_rooms(playlist_id) -> None:
+    if not playlist_id:
+        return
+    for room in Room.objects.filter(mode="music", playlist_id=playlist_id).select_related("owner", "channel", "playlist"):
+        broadcast_room(room)
+
+
+_ROOM_VIDEO_EXTS = (".mp4", ".webm", ".mov", ".mkv", ".m4v")
+_ROOM_MEME_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+_ROOM_AUDIO_EXTS = (".mp3", ".m4a", ".aac", ".flac", ".wav", ".ogg", ".opus", ".weba", ".webm")
+_MAX_ROOM_VIDEO_BYTES = 5 * 1024 * 1024 * 1024
+_MAX_ROOM_MEME_BYTES = 20 * 1024 * 1024
+
+
+def _ensure_room_playlist(room: Room) -> Playlist:
+    if room.playlist_id:
+        return room.playlist
+    pl = Playlist.objects.create(owner=room.owner, name=f"{room.name[:44]} · треки")
+    room.playlist = pl
+    room.save(update_fields=["playlist", "updated_at"])
+    return pl
+
+
+def _add_track_to_room(room: Room, url: str, title: str, artist: str, duration: float, added_by, source_msg=None, play_next: bool = False):
+    pl = _ensure_room_playlist(room)
+    rooms_before_playlist_change(pl.id)
+    exists = pl.tracks.filter(file_url=url).exists()
+    pos = room_next_position(pl) if play_next and not exists else None
+    if pos is None:
+        pos = (pl.tracks.order_by("-position").values_list("position", flat=True).first() or 0) + 1
+    track, created = PlaylistTrack.objects.get_or_create(
+        playlist=pl,
+        file_url=url,
+        defaults={
+            "source": source_msg,
+            "title": (title or "Без названия")[:200],
+            "artist": (artist or "")[:200],
+            "duration": float(duration or 0.0),
+            "position": pos,
+            "added_by": added_by,
+        },
+    )
+    if created and not track.duration:
+        try:
+            from .radio import fill_track_duration
+            fill_track_duration(track)
+        except Exception:
+            pass
+    if room.mode == "music" and not room.anchor_track_id:
+        _init_music_on_room(room, pl, shuffle=room.shuffle)
+        room.save(update_fields=["playlist", "anchor_track", "anchor_position", "anchor_at", "updated_at"])
+    return track
+
+
+class RoomMembersView(APIView):
+    """GET — роли участников, POST {user_id?, username?, role} — назначить moderator/dj/listener,
+    DELETE {user_id?} — сбросить роль (только владелец комнаты/админ канала)."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, pk):
+        me = _me(request)
+        room = _resolve_room(pk)
+        if not room or not _has_unlocked(room, me):
+            return Response({"error": "Комната не найдена"}, status=404)
+        return Response({"members": _members_payload(room)})
+
+    def post(self, request, pk):
+        me = _me(request)
+        room = _resolve_room(pk)
+        if not room or not _is_owner_role(room, me):
+            return Response({"error": "Управлять ролями может только владелец"}, status=403)
+        role = str(request.data.get("role") or "").strip()
+        if role not in ("moderator", "dj", "listener"):
+            return Response({"error": "Неверная роль"}, status=400)
+
+        uid = str(request.data.get("user_id") or "").strip()
+        uname = str(request.data.get("username") or "").strip().lstrip("@")
+        target = None
+        if uid:
+            try:
+                target = Profile.objects.filter(id=uuid.UUID(uid)).first()
+            except ValueError:
+                target = None
+        elif uname:
+            target = Profile.objects.filter(username__iexact=uname).first()
+        if not target:
+            return Response({"error": "Пользователь не найден"}, status=404)
+        if str(target.id) in _owner_ids(room):
+            return Response({"error": "Роль владельца изменить нельзя"}, status=400)
+        if target.is_bot:
+            return Response({"error": "Боту нельзя выдать роль"}, status=400)
+        if Block.objects.filter(Q(blocker=me, blocked=target) | Q(blocker=target, blocked=me)).exists():
+            return Response({"error": "Пользователь в чёрном списке"}, status=403)
+
+        if role == "listener":
+            RoomMember.objects.filter(room=room, profile=target).delete()
+        else:
+            RoomMember.objects.update_or_create(
+                room=room,
+                profile=target,
+                defaults={"role": role, "assigned_by": me},
+            )
+        broadcast_room(room)
+        return Response(room_state(room, me))
+
+    def delete(self, request, pk):
+        me = _me(request)
+        room = _resolve_room(pk)
+        if not room or not _is_owner_role(room, me):
+            return Response({"error": "Управлять ролями может только владелец"}, status=403)
+        uid = str(request.data.get("user_id") or request.query_params.get("user_id") or "").strip()
+        if uid:
+            RoomMember.objects.filter(room=room, profile_id=uid).delete()
+        broadcast_room(room)
+        return Response(room_state(room, me))
+
+
+class RoomContentView(APIView):
+    """POST — добавить или предложить трек / видео / мем (multipart файл, message_id, track_id или url).
+    DELETE — удалить свой элемент (или любой, если контроллер)."""
+    permission_classes = [permissions.IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def post(self, request, pk):
+        from .views import _can_see_chat, _probe_audio
+        from .s3 import s3_enabled, upload_file as s3_upload
+        me = _me(request)
+        if not me or me.is_bot:
+            return Response({"error": "Нет доступа"}, status=403)
+        room = _resolve_room(pk)
+        if not room:
+            return Response({"error": "Комната не найдена"}, status=404)
+        if _is_banned(room, me) and not _can_control(room, me):
+            return Response({"error": "Вы заблокированы в этой комнате"}, status=403)
+        if not _has_unlocked(room, me):
+            return Response({"error": "Нужен пароль комнаты"}, status=403)
+
+        can_ctrl = _can_control(room, me)
+        direct = _can_direct_add(room, me)
+        can_sugg = _can_suggest(room, me)
+        if not direct and not can_sugg:
+            return Response({"error": "Владелец запретил добавлять контент"}, status=403)
+
+        kind = str(request.data.get("kind") or "").strip()
+        if kind not in ("track", "video", "meme"):
+            return Response({"error": "Укажите kind: track | video | meme"}, status=400)
+
+        force_suggest = request.data.get("suggest") in (True, "true", "1", 1)
+        is_direct = direct and not force_suggest
+        play_now = can_ctrl and (request.data.get("play_now") in (True, "true", "1", 1))
+        play_next = request.data.get("next") in (True, "true", "1", 1)
+        now = timezone.now()
+
+        url = ""
+        title = str(request.data.get("title") or "").strip()[:240]
+        artist = str(request.data.get("artist") or "").strip()[:160]
+        caption = str(request.data.get("caption") or "").strip()[:300]
+        duration = 0.0
+        try:
+            duration = max(0.0, float(request.data.get("duration") or 0.0))
+        except (TypeError, ValueError):
+            duration = 0.0
+        src_msg = None
+        f = request.FILES.get("file")
+
+        if f:
+            ext = os.path.splitext(f.name or "")[1].lower()
+            if kind == "video":
+                if f.size > _MAX_ROOM_VIDEO_BYTES:
+                    return Response({"error": "Видео больше 5 ГБ"}, status=400)
+                if ext not in _ROOM_VIDEO_EXTS:
+                    return Response({"error": "Неподдерживаемый формат видео"}, status=400)
+                subdir = "rooms_videos"
+            elif kind == "meme":
+                if f.size > _MAX_ROOM_MEME_BYTES:
+                    return Response({"error": "Картинка больше 20 МБ"}, status=400)
+                if ext not in _ROOM_MEME_EXTS:
+                    return Response({"error": "Только картинки и GIF"}, status=400)
+                subdir = "rooms_memes"
+            else:
+                if ext not in _ROOM_AUDIO_EXTS:
+                    return Response({"error": "Неподдерживаемый формат аудио"}, status=400)
+                subdir = "music"
+
+            rel = os.path.join(subdir, f"{uuid.uuid4()}{ext}")
+            full = os.path.join(settings.MEDIA_ROOT, rel)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "wb+") as dst:
+                for chunk in f.chunks():
+                    dst.write(chunk)
+            if kind == "track":
+                d, tag_t, tag_a = _probe_audio(full)
+                if not d:
+                    os.remove(full)
+                    return Response({"error": "Не удалось прочитать аудиофайл"}, status=400)
+                duration = round(d, 2)
+                if not title:
+                    title = tag_t or os.path.splitext(f.name or "")[0] or "Трек"
+                if not artist:
+                    artist = tag_a
+            elif not title:
+                title = os.path.splitext(f.name or "")[0] or ("Видео" if kind == "video" else "Мем")
+            url = f"/media/{rel}"
+            if s3_enabled():
+                try:
+                    url = s3_upload(full, rel)
+                    os.remove(full)
+                except Exception:
+                    logger.exception("rooms: S3 upload failed for %s", rel)
+        elif request.data.get("message_id"):
+            try:
+                mid = uuid.UUID(str(request.data.get("message_id")))
+            except ValueError:
+                return Response({"error": "Неверный ID сообщения"}, status=400)
+            src_msg = Message.objects.filter(id=mid).select_related("chat").first()
+            if not src_msg or src_msg.deleted_for_all or not _can_see_chat(src_msg.chat, me):
+                return Response({"error": "Сообщение не найдено"}, status=404)
+            raw_url = (
+                (src_msg.video_url or src_msg.file_url or "")
+                if kind == "video"
+                else (src_msg.file_url or src_msg.video_url or "")
+            ).strip()
+            if not raw_url:
+                return Response({"error": "В сообщении нет медиафайла"}, status=400)
+            url = raw_url
+            if not title:
+                title = (src_msg.file_name or "").strip()[:240] or ("Видео" if kind == "video" else "Трек")
+            if kind == "meme" and not caption:
+                caption = (src_msg.content or "").strip()[:300]
+        elif request.data.get("track_id"):
+            try:
+                tid = uuid.UUID(str(request.data.get("track_id")))
+            except ValueError:
+                return Response({"error": "Неверный ID трека"}, status=400)
+            src_tr = PlaylistTrack.objects.filter(id=tid).select_related("playlist", "playlist__owner").first()
+            if not src_tr:
+                return Response({"error": "Трек не найден"}, status=404)
+            from .views import _public_playlist
+            if not (
+                src_tr.playlist.owner_id == me.id
+                or PlaylistCollaborator.objects.filter(playlist=src_tr.playlist, profile=me).exists()
+                or (src_tr.playlist.is_public and _public_playlist(me, src_tr.playlist_id))
+                or track_in_room_for(me, track_id=src_tr.id)
+            ):
+                return Response({"error": "Трек не найден"}, status=404)
+            url = src_tr.file_url
+            title = title or src_tr.title
+            artist = artist or src_tr.artist
+            duration = duration or src_tr.duration
+            src_msg = src_tr.source
+        elif request.data.get("url"):
+            clean = _clean_room_video_url(request.data.get("url"))
+            if not clean:
+                return Response({"error": "Некорректная ссылка"}, status=400)
+            url = clean
+        else:
+            return Response({"error": "Не передан файл или ссылка"}, status=400)
+
+        if not is_direct:
+            sugg = RoomSuggestion.objects.create(
+                room=room,
+                kind=kind,
+                url=url,
+                title=title[:240],
+                artist=artist[:160],
+                duration=int(round(duration)),
+                caption=caption[:300],
+                source_message_id=src_msg.id if src_msg else None,
+                submitted_by=me,
+            )
+            broadcast_room(room)
+            return Response({"suggested": True, "suggestion": _serialize_suggestion(sugg), **room_state(room, me)}, status=201)
+
+        if kind == "track":
+            _add_track_to_room(room, url, title, artist, duration, me, source_msg=src_msg, play_next=play_next)
+            if play_now:
+                room.mode = "music"
+                room.video_playing = False
+                room.save(update_fields=["mode", "video_playing", "updated_at"])
+        elif kind == "video":
+            last_pos = room.video_queue.order_by("-position").values_list("position", flat=True).first() or 0
+            item = RoomVideoItem.objects.create(
+                room=room,
+                url=url,
+                title=(title or "Видео")[:240],
+                duration=int(round(duration)),
+                position=last_pos + 1,
+                added_by=me,
+                last_played_at=now,
+            )
+            if play_now or (can_ctrl and room.mode == "video" and not room.video_url):
+                room.mode = "video"
+                room.video_url = item.url
+                room.video_name = item.title
+                room.video_size = 0
+                room.video_duration = float(item.duration or 0.0)
+                room.video_position = 0.0
+                room.video_playing = bool(play_now)
+                room.video_updated_at = now
+                room.video_last_played_at = now
+                room.save(update_fields=["mode", "video_url", "video_name", "video_size", "video_duration", "video_position", "video_playing", "video_updated_at", "video_last_played_at", "updated_at"])
+        else:
+            last_pos = room.memes.order_by("-position").values_list("position", flat=True).first() or 0
+            item = RoomMemeItem.objects.create(
+                room=room,
+                url=url,
+                caption=(caption or title)[:300],
+                position=last_pos + 1,
+                added_by=me,
+            )
+            if play_now:
+                idx = max(0, room.memes.count() - 1)
+                room.mode = "memes"
+                room.meme_index = idx
+                room.meme_playing = True
+                room.meme_updated_at = now
+                room.save(update_fields=["mode", "meme_index", "meme_playing", "meme_updated_at", "updated_at"])
+
+        broadcast_room(room)
+        return Response({"suggested": False, **room_state(room, me)}, status=201)
+
+    def delete(self, request, pk):
+        me = _me(request)
+        room = _resolve_room(pk)
+        if not room or not _has_unlocked(room, me):
+            return Response({"error": "Комната не найдена"}, status=404)
+        kind = str(request.data.get("kind") or request.query_params.get("kind") or "").strip()
+        item_id = str(request.data.get("item_id") or request.query_params.get("item_id") or "").strip()
+        can_ctrl = _can_control(room, me)
+        if kind == "video":
+            row = RoomVideoItem.objects.filter(room=room, id=item_id).first()
+            if not row or (not can_ctrl and row.added_by_id != me.id):
+                return Response({"error": "Видео не найдено"}, status=404)
+            row.delete()
+        elif kind == "meme":
+            row = RoomMemeItem.objects.filter(room=room, id=item_id).first()
+            if not row or (not can_ctrl and row.added_by_id != me.id):
+                return Response({"error": "Мем не найден"}, status=404)
+            row.delete()
+            total = room.memes.count()
+            if room.meme_index >= total:
+                room.meme_index = max(0, total - 1)
+                room.meme_updated_at = timezone.now()
+                room.save(update_fields=["meme_index", "meme_updated_at", "updated_at"])
+        elif kind == "track" and room.playlist_id:
+            row = PlaylistTrack.objects.filter(playlist_id=room.playlist_id, id=item_id).first()
+            if not row or (not can_ctrl and row.added_by_id != me.id):
+                return Response({"error": "Трек не найден"}, status=404)
+            from .radio import before_track_removed
+            before_track_removed(row)
+            rooms_before_track_removed(row)
+            row.delete()
+        else:
+            return Response({"error": "Неверные параметры"}, status=400)
+        broadcast_room(room)
+        return Response(room_state(room, me))
+
+
+class RoomSuggestionsView(APIView):
+    """GET — предложения комнаты; POST {suggestion_id, action: 'approve'|'reject', mode?} — рассмотреть;
+    DELETE {suggestion_id} — отозвать своё или удалить."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, pk):
+        me = _me(request)
+        room = _resolve_room(pk)
+        if not room or not _has_unlocked(room, me):
+            return Response({"error": "Комната не найдена"}, status=404)
+        return Response({"suggestions": _suggestions_payload(room, me, can_control=_can_control(room, me))})
+
+    def post(self, request, pk):
+        me = _me(request)
+        room = _resolve_room(pk)
+        if not room or not _can_control(room, me):
+            return Response({"error": "Нет прав"}, status=403)
+        sid = request.data.get("suggestion_id")
+        action = str(request.data.get("action") or "").strip()
+        mode = str(request.data.get("mode") or "").strip()
+        s = RoomSuggestion.objects.filter(room=room, id=sid).first()
+        if not s:
+            return Response({"error": "Предложение не найдено"}, status=404)
+        if s.status != "pending":
+            return Response({"error": "Предложение уже рассмотрено"}, status=400)
+        now = timezone.now()
+        if action == "reject":
+            s.status = "rejected"
+            s.reviewed_by = me
+            s.reviewed_at = now
+            s.save(update_fields=["status", "reviewed_by", "reviewed_at"])
+            broadcast_room(room)
+            return Response(room_state(room, me))
+        if action != "approve":
+            return Response({"error": "Неверное действие"}, status=400)
+
+        src_msg = Message.objects.filter(id=s.source_message_id).first() if s.source_message_id else None
+        if s.kind == "track":
+            _add_track_to_room(room, s.url, s.title, s.artist, float(s.duration or 0), s.submitted_by, source_msg=src_msg, play_next=(mode == "next"))
+        elif s.kind == "video":
+            last_pos = room.video_queue.order_by("-position").values_list("position", flat=True).first() or 0
+            item = RoomVideoItem.objects.create(
+                room=room,
+                url=s.url,
+                title=s.title or "Видео",
+                duration=s.duration,
+                position=last_pos + 1,
+                added_by=s.submitted_by,
+                last_played_at=now,
+            )
+            if mode == "now" or (room.mode == "video" and not room.video_url):
+                room.mode = "video"
+                room.video_url = item.url
+                room.video_name = item.title
+                room.video_size = 0
+                room.video_duration = float(item.duration or 0.0)
+                room.video_position = 0.0
+                room.video_playing = mode == "now"
+                room.video_updated_at = now
+                room.video_last_played_at = now
+                room.save(update_fields=["mode", "video_url", "video_name", "video_size", "video_duration", "video_position", "video_playing", "video_updated_at", "video_last_played_at", "updated_at"])
+        elif s.kind == "meme":
+            last_pos = room.memes.order_by("-position").values_list("position", flat=True).first() or 0
+            RoomMemeItem.objects.create(
+                room=room,
+                url=s.url,
+                caption=s.caption or s.title,
+                position=last_pos + 1,
+                added_by=s.submitted_by,
+            )
+            if mode == "now":
+                room.mode = "memes"
+                room.meme_index = max(0, room.memes.count() - 1)
+                room.meme_playing = True
+                room.meme_updated_at = now
+                room.save(update_fields=["mode", "meme_index", "meme_playing", "meme_updated_at", "updated_at"])
+
+        s.status = "approved"
+        s.reviewed_by = me
+        s.reviewed_at = now
+        s.save(update_fields=["status", "reviewed_by", "reviewed_at"])
+        broadcast_room(room)
+        return Response(room_state(room, me))
+
+    def delete(self, request, pk):
+        me = _me(request)
+        room = _resolve_room(pk)
+        if not room or not _has_unlocked(room, me):
+            return Response({"error": "Комната не найдена"}, status=404)
+        sid = request.data.get("suggestion_id") or request.query_params.get("suggestion_id")
+        s = RoomSuggestion.objects.filter(room=room, id=sid).first()
+        if not s:
+            return Response({"error": "Предложение не найдено"}, status=404)
+        if not _can_control(room, me) and not (s.submitted_by_id == me.id and s.status == "pending"):
+            return Response({"error": "Нет прав"}, status=403)
+        s.delete()
+        broadcast_room(room)
+        return Response(room_state(room, me))
+
+
+def _url_still_referenced(url: str) -> bool:
+    if not url:
+        return True
+    if Message.objects.filter(Q(file_url=url) | Q(video_url=url) | Q(poster_url=url)).exists():
+        return True
+    if PlaylistTrack.objects.filter(file_url=url).exists():
+        return True
+    if Room.objects.filter(video_url=url).exists():
+        return True
+    if RoomVideoItem.objects.filter(url=url).exists():
+        return True
+    if RoomSuggestion.objects.filter(url=url, status="pending").exists():
+        return True
+    return False
+
+
+def _delete_stored_media(url: str) -> None:
+    if url.startswith("s3://"):
+        from .s3 import delete_file as s3_delete, s3_enabled
+        if s3_enabled():
+            s3_delete(url[len("s3://"):])
+        return
+    if url.startswith("/media/rooms_videos/") or url.startswith("/media/rooms_memes/"):
+        path = os.path.join(settings.MEDIA_ROOT, url[len("/media/"):])
+        try:
+            if os.path.isfile(path):
+                os.remove(path)
+        except OSError:
+            logger.warning("rooms cleanup: не удалось удалить %s", path)
+
+
+def cleanup_unused_room_videos(days: int = 7) -> int:
+    """Удаляет видео комнат, не запускавшиеся > 7 дней, если файл больше нигде не используется."""
+    cutoff = timezone.now() - timedelta(days=days)
+    candidates = set()
+    stale_items = RoomVideoItem.objects.filter(
+        Q(last_played_at__lt=cutoff) | Q(last_played_at__isnull=True, created_at__lt=cutoff)
+    )
+    for item in stale_items:
+        if item.url:
+            candidates.add(item.url)
+    stale_items.delete()
+
+    stale_rooms = Room.objects.exclude(video_url="").filter(
+        video_playing=False
+    ).filter(
+        Q(video_last_played_at__lt=cutoff) | Q(video_last_played_at__isnull=True, video_updated_at__lt=cutoff)
+    )
+    for room in stale_rooms:
+        candidates.add(room.video_url)
+        room.video_url = ""
+        room.video_name = ""
+        room.video_size = 0
+        room.video_duration = 0.0
+        room.video_position = 0.0
+        room.video_playing = False
+        room.video_updated_at = timezone.now()
+        room.save(update_fields=["video_url", "video_name", "video_size", "video_duration", "video_position", "video_playing", "video_updated_at", "updated_at"])
+        broadcast_room(room)
+
+    removed = 0
+    for url in candidates:
+        if not (url.startswith("s3://rooms_videos/") or url.startswith("/media/rooms_videos/")):
+            continue
+        if not _url_still_referenced(url):
+            _delete_stored_media(url)
+            removed += 1
+    return removed
+
+
+_cleanup_started = False
+_cleanup_lock = None
+
+
+def _cleanup_loop():
+    import time
+    from django.db import close_old_connections
+    interval = 6 * 3600
+    while True:
+        time.sleep(interval)
+        try:
+            close_old_connections()
+            n = cleanup_unused_room_videos()
+            if n:
+                logger.info("rooms cleanup: удалено старых видео: %s", n)
+        except Exception:
+            logger.exception("rooms cleanup loop")
+        finally:
+            close_old_connections()
+
+
+def start_room_cleanup():
+    global _cleanup_started, _cleanup_lock
+    import threading
+    if os.environ.get("HYAX_SCHEDULER_OFF"):
+        return
+    if _cleanup_lock is None:
+        _cleanup_lock = threading.Lock()
+    with _cleanup_lock:
+        if _cleanup_started:
+            return
+        _cleanup_started = True
+    threading.Thread(target=_cleanup_loop, name="rooms-video-cleanup", daemon=True).start()

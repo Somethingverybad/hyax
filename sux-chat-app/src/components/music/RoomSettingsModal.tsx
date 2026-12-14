@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Globe, ImagePlus, Link2, Lock, Trash2, Unlock, UserCheck, Users, X } from "lucide-react";
-import { api, mediaUrl, type RoomState, type RoomVisibility } from "@/api/client";
+import { Globe, ImagePlus, Link2, Lock, Shield, Trash2, Unlock, UserCheck, UserPlus, Users, X } from "lucide-react";
+import { api, mediaUrl, type RoomGuestPolicy, type RoomRole, type RoomState, type RoomVisibility } from "@/api/client";
 import Identicon from "@/components/Identicon";
 import { confirmDialog } from "@/lib/confirm";
 import { useCachedImage } from "@/lib/imageCache";
@@ -20,7 +20,10 @@ const RoomSettingsModal = ({ open, state, onClose, onUpdated, onDeleted }: Props
   const rm = state.room;
   const [name, setName] = useState(rm.name);
   const [visibility, setVisibility] = useState<RoomVisibility>(rm.visibility);
+  const [guestPolicy, setGuestPolicy] = useState<RoomGuestPolicy>(rm.guest_policy || "suggest");
   const [newPassword, setNewPassword] = useState("");
+  const [roleUsername, setRoleUsername] = useState("");
+  const [roleValue, setRoleValue] = useState<"moderator" | "dj">("moderator");
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const coverSrc = useCachedImage(rm.cover_url ? mediaUrl(rm.cover_url) : null);
@@ -29,7 +32,9 @@ const RoomSettingsModal = ({ open, state, onClose, onUpdated, onDeleted }: Props
     if (!open) return;
     setName(rm.name);
     setVisibility(rm.visibility);
+    setGuestPolicy(rm.guest_policy || "suggest");
     setNewPassword("");
+    setRoleUsername("");
   }, [open, rm.id]);
 
   if (!open) return null;
@@ -42,9 +47,10 @@ const RoomSettingsModal = ({ open, state, onClose, onUpdated, onDeleted }: Props
     }
     setBusy(true);
     try {
-      const body: { name?: string; visibility?: RoomVisibility; password?: string } = {
+      const body: { name?: string; visibility?: RoomVisibility; guest_policy?: RoomGuestPolicy; password?: string } = {
         name: trimmed,
         visibility,
+        guest_policy: guestPolicy,
       };
       if (newPassword.trim()) body.password = newPassword.trim();
       const next = await api.updateRoom(rm.id, body);
@@ -212,6 +218,31 @@ const RoomSettingsModal = ({ open, state, onClose, onUpdated, onDeleted }: Props
           </div>
         </div>
 
+        <div>
+          <p className="text-caption text-subtle mb-1.5">{tr("Права участников")}</p>
+          <div className="grid grid-cols-3 gap-1.5">
+            {([
+              ["listen", tr("Только смотреть")],
+              ["suggest", tr("Предлагать")],
+              ["add", tr("Добавлять сразу")],
+            ] as const).map(([gp, label]) => (
+              <button
+                key={gp}
+                type="button"
+                onClick={() => setGuestPolicy(gp)}
+                className={cn(
+                  "h-9 px-2 rounded-md border text-[12px] font-medium truncate",
+                  guestPolicy === gp
+                    ? "bg-primary/15 border-primary text-primary"
+                    : "bg-surface-4 border-transparent text-foreground/80",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
             <label className="text-caption text-subtle flex items-center gap-1">
@@ -237,6 +268,81 @@ const RoomSettingsModal = ({ open, state, onClose, onUpdated, onDeleted }: Props
             className="w-full h-10 px-3 rounded-md bg-surface-4 outline-none text-body"
           />
         </div>
+
+        {rm.can_manage_roles && (
+          <div className="space-y-2 p-2.5 rounded-lg bg-surface-3/60 border border-border">
+            <p className="text-caption text-subtle flex items-center gap-1">
+              <Shield className="w-3.5 h-3.5" /> {tr("Роли участников")}
+            </p>
+            <div className="flex gap-1.5">
+              <input
+                value={roleUsername}
+                onChange={(e) => setRoleUsername(e.target.value)}
+                placeholder="@username"
+                className="flex-1 h-9 px-2.5 rounded-md bg-surface-4 outline-none text-small min-w-0"
+              />
+              <select
+                value={roleValue}
+                onChange={(e) => setRoleValue(e.target.value as "moderator" | "dj")}
+                className="h-9 px-2 rounded-md bg-surface-4 outline-none text-caption"
+              >
+                <option value="moderator">{tr("Модератор")}</option>
+                <option value="dj">DJ</option>
+              </select>
+              <button
+                type="button"
+                disabled={busy || !roleUsername.trim()}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    const next = await api.setRoomMemberRole(rm.id, { username: roleUsername.trim(), role: roleValue });
+                    onUpdated(next);
+                    setRoleUsername("");
+                    toast.success(tr("Роль назначена"));
+                  } catch (e: any) {
+                    toast.error(e?.message || tr("Не удалось назначить роль"));
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="h-9 px-2.5 rounded-md bg-primary text-primary-foreground text-caption font-medium disabled:opacity-50 flex items-center gap-1 shrink-0"
+              >
+                <UserPlus className="w-3.5 h-3.5" /> {tr("Добавить")}
+              </button>
+            </div>
+            {(state.members || []).length > 0 && (
+              <div className="rounded-md bg-surface-2 border border-border divide-y divide-border">
+                {(state.members || []).map((m) => (
+                  <div key={m.id} className="px-2.5 py-1.5 flex items-center gap-2">
+                    <Identicon id={m.id} avatarUrl={m.avatar_url} className="w-6 h-6 rounded-full shrink-0" />
+                    <span className="flex-1 text-small truncate">@{m.username}</span>
+                    <select
+                      value={m.role}
+                      disabled={busy}
+                      onChange={async (e) => {
+                        const role = e.target.value as RoomRole;
+                        setBusy(true);
+                        try {
+                          const next = await api.setRoomMemberRole(rm.id, { user_id: m.id, role });
+                          onUpdated(next);
+                        } catch (err: any) {
+                          toast.error(err?.message || tr("Ошибка"));
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="h-7 px-1.5 rounded bg-surface-4 text-caption outline-none"
+                    >
+                      <option value="moderator">{tr("Модератор")}</option>
+                      <option value="dj">DJ</option>
+                      <option value="listener">{tr("Снять роль")}</option>
+                    </select>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {state.bans.length > 0 && (
           <div className="space-y-1.5">

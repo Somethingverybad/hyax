@@ -16,6 +16,9 @@ from .rooms import (
     RoomReactionView,
     RoomKickView,
     RoomUnbanView,
+    RoomMembersView,
+    RoomContentView,
+    RoomSuggestionsView,
 )
 from .push_reply import PushReplyView
 from .webapp import WebAppInitView, WebAppDataView, WebAppCatalogView, wyx_user_page, wyx_link_page
@@ -173,6 +176,7 @@ urlpatterns = [
     path('playlists/tracks/', PlaylistTracksView.as_view(), name='playlist-tracks-default'),
     path('playlists/all-tracks/', MyTracksView.as_view(), name='playlist-all-tracks'),
     path('playlists/<uuid:pk>/share/', PlaylistShareView.as_view(), name='playlist-share'),
+    path('playlists/<uuid:pk>/collaborators/', PlaylistCollaboratorsView.as_view(), name='playlist-collaborators'),
     path('playlists/<uuid:pk>/play/', PlaylistPlayView.as_view(), name='playlist-play'),
     path('playlists/<uuid:pk>/like/', PlaylistLikeView.as_view(), name='playlist-like'),
     path('playlists/<uuid:pk>/progress/', PlaylistProgressView.as_view(), name='playlist-progress'),
@@ -195,6 +199,9 @@ urlpatterns = [
     path('rooms/<uuid:pk>/reaction/', RoomReactionView.as_view(), name='room-reaction'),
     path('rooms/<uuid:pk>/kick/', RoomKickView.as_view(), name='room-kick'),
     path('rooms/<uuid:pk>/unban/', RoomUnbanView.as_view(), name='room-unban'),
+    path('rooms/<uuid:pk>/members/', RoomMembersView.as_view(), name='room-members'),
+    path('rooms/<uuid:pk>/content/', RoomContentView.as_view(), name='room-content'),
+    path('rooms/<uuid:pk>/suggestions/', RoomSuggestionsView.as_view(), name='room-suggestions'),
     path('playlists/tracks/upload/', PlaylistTrackUploadView.as_view(), name='playlist-upload-default'),
     path('playlists/<uuid:pk>/tracks/upload/', PlaylistTrackUploadView.as_view(), name='playlist-upload'),
     path('scheduled/', ScheduledListView.as_view(), name='scheduled'),

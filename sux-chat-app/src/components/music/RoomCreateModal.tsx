@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Check, Film, Globe, ImagePlus, Link2, Lock, Music2, Sparkles, Users, X } from "lucide-react";
-import { api, type Playlist, type RoomMode, type RoomState, type RoomVisibility } from "@/api/client";
+import { Check, Film, Globe, ImagePlus, Images, Link2, Lock, Music2, Sparkles, Users, X } from "lucide-react";
+import { api, type Playlist, type RoomGuestPolicy, type RoomMode, type RoomState, type RoomVisibility } from "@/api/client";
 import Identicon from "@/components/Identicon";
 import { t as tr } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -27,6 +27,7 @@ const RoomCreateModal = ({
 }: Props) => {
   const [name, setName] = useState("");
   const [visibility, setVisibility] = useState<RoomVisibility>("contacts");
+  const [guestPolicy, setGuestPolicy] = useState<RoomGuestPolicy>("suggest");
   const [password, setPassword] = useState("");
   const [channelId, setChannelId] = useState<string>("");
   const [mode, setMode] = useState<RoomMode>(defaultMode || (defaultPlaylistId ? "music" : "idle"));
@@ -42,6 +43,7 @@ const RoomCreateModal = ({
     const defPl = playlists.find((p) => p.id === defaultPlaylistId) || playlists[0];
     setName(defPl && defaultMode === "music" ? (defPl.is_default ? tr(defPl.name) : defPl.name) : "");
     setVisibility("contacts");
+    setGuestPolicy("suggest");
     setPassword("");
     setChannelId("");
     setMode(defaultMode || (defaultPlaylistId ? "music" : "idle"));
@@ -75,6 +77,7 @@ const RoomCreateModal = ({
       let created = await api.createRoom({
         name: trimmed,
         visibility,
+        guest_policy: guestPolicy,
         password: password || undefined,
         channel_id: channelId || undefined,
         mode,
@@ -178,6 +181,31 @@ const RoomCreateModal = ({
         </div>
 
         <div>
+          <p className="text-caption text-subtle mb-1.5">{tr("Права участников")}</p>
+          <div className="grid grid-cols-3 gap-1.5">
+            {([
+              ["listen", tr("Только смотреть")],
+              ["suggest", tr("Предлагать")],
+              ["add", tr("Добавлять сразу")],
+            ] as const).map(([gp, label]) => (
+              <button
+                key={gp}
+                type="button"
+                onClick={() => setGuestPolicy(gp)}
+                className={cn(
+                  "h-9 px-2 rounded-md border text-[12px] font-medium truncate",
+                  guestPolicy === gp
+                    ? "bg-primary/15 border-primary text-primary"
+                    : "bg-surface-4 border-transparent text-foreground/80",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div>
           <label className="block text-caption text-subtle mb-1 flex items-center gap-1">
             <Lock className="w-3.5 h-3.5" /> {tr("Пароль (необязательно)")}
           </label>
@@ -224,11 +252,12 @@ const RoomCreateModal = ({
 
         <div>
           <p className="text-caption text-subtle mb-1.5">{tr("Стартовый режим")}</p>
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
             {([
               ["idle", tr("Ожидание"), Sparkles],
               ["music", tr("Музыка"), Music2],
               ["video", tr("Видео"), Film],
+              ["memes", tr("Мемы"), Images],
             ] as const).map(([m, label, Icon]) => (
               <button
                 key={m}

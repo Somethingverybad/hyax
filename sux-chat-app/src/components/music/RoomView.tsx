@@ -5,9 +5,11 @@ import {
   Captions,
   Check,
   ChevronLeft,
+  Clock,
   Film,
   FolderOpen,
   Heart,
+  Images,
   Lock,
   LogOut,
   Maximize2,
@@ -21,10 +23,12 @@ import {
   Send,
   Settings,
   Share2,
+  Shield,
   Shuffle,
   SkipBack,
   SkipForward,
   Sparkles,
+  Trash2,
   Upload,
   UserX,
   Users,
@@ -33,7 +37,7 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { api, mediaUrl, type Playlist, type RoomInfo, type RoomMode, type RoomState } from "@/api/client";
+import { api, mediaUrl, type Playlist, type RoomInfo, type RoomMode, type RoomRole, type RoomState } from "@/api/client";
 import Identicon from "@/components/Identicon";
 import ShareToChat from "@/components/ShareToChat";
 import RoomSettingsModal from "@/components/music/RoomSettingsModal";
@@ -44,6 +48,7 @@ import {
   applyStateFromControl,
   cancelRoomVideoUpload,
   clearLocalSubtitle,
+  computeCurrentMemeIndex,
   getActiveVideoSrc,
   getExpectedVideoPosition,
   joinRoom,
@@ -97,11 +102,16 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
   const [subVisible, setSubVisible] = useState(true);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [videoRetried, setVideoRetried] = useState(false);
+  const [contentBusy, setContentBusy] = useState(false);
+  const [, setMemeTick] = useState(0);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const videoContainerRef = useRef<HTMLDivElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
   const subInputRef = useRef<HTMLInputElement | null>(null);
+  const memeInputRef = useRef<HTMLInputElement | null>(null);
+  const trackAddInputRef = useRef<HTMLInputElement | null>(null);
+  const videoQueueInputRef = useRef<HTMLInputElement | null>(null);
   const chatListRef = useRef<HTMLDivElement | null>(null);
 
   const meId = readCache<{ id?: string }>("user")?.id;
@@ -182,6 +192,12 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
     }
   }, [activeState?.messages?.length]);
 
+  useEffect(() => {
+    if (rm?.mode !== "memes" || !activeState?.memes?.playing) return;
+    const t = window.setInterval(() => setMemeTick((n) => (n + 1) % 10000), 500);
+    return () => clearInterval(t);
+  }, [rm?.mode, activeState?.memes?.playing]);
+
   const coverUrl = rm?.cover_url ? mediaUrl(rm.cover_url) : null;
   const coverImg = useCachedImage(coverUrl);
 
@@ -221,7 +237,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
   };
 
   const runControl = async (
-    action: "skip" | "prev" | "play" | "pause" | "resume" | "seek" | "shuffle" | "playlist" | "video_set" | "video_clear" | "video_play" | "video_pause" | "video_seek",
+    action: "skip" | "prev" | "play" | "pause" | "resume" | "seek" | "shuffle" | "playlist" | "video_set" | "video_clear" | "video_play" | "video_pause" | "video_seek" | "video_play_item" | "meme_play" | "meme_pause" | "meme_next" | "meme_prev" | "meme_goto" | "meme_interval",
     extra?: Record<string, unknown>,
   ) => {
     setBusy(true);
@@ -230,6 +246,43 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
       applyStateFromControl(next);
     } catch (e: any) {
       toast.error(e?.message || tr("Не получилось"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const uploadRoomContentFile = async (kind: "track" | "video" | "meme", file: File) => {
+    setContentBusy(true);
+    try {
+      const r = await api.addRoomContent(canonicalId, { kind, file });
+      applyStateFromControl(r);
+      toast.success(r.suggested ? tr("Отправлено в предложку") : tr("Добавлено в комнату"));
+    } catch (e: any) {
+      toast.error(e?.message || tr("Не удалось добавить файл"));
+    } finally {
+      setContentBusy(false);
+    }
+  };
+
+  const removeRoomItem = async (kind: "track" | "video" | "meme", itemId: string) => {
+    setBusy(true);
+    try {
+      const next = await api.removeRoomContent(canonicalId, kind, itemId);
+      applyStateFromControl(next);
+    } catch (e: any) {
+      toast.error(e?.message || tr("Не удалось удалить"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReviewSuggestion = async (sid: string, action: "approve" | "reject", mode?: "next" | "playlist" | "now" | "queue") => {
+    setBusy(true);
+    try {
+      const next = await api.reviewRoomSuggestion(canonicalId, sid, action, mode);
+      applyStateFromControl(next);
+    } catch (e: any) {
+      toast.error(e?.message || tr("Ошибка"));
     } finally {
       setBusy(false);
     }
@@ -352,6 +405,11 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <p className="text-body font-semibold truncate">{rm?.name || tr("Комната")}</p>
+            {rm?.my_role && rm.my_role !== "listener" && (
+              <span className="px-1.5 py-0.5 rounded bg-primary/15 text-primary text-[10px] font-semibold shrink-0">
+                {rm.my_role === "owner" ? tr("Ведущий") : rm.my_role === "moderator" ? tr("Модер") : "DJ"}
+              </span>
+            )}
             {rm?.has_password && <Lock className="w-3.5 h-3.5 text-subtle shrink-0" />}
           </div>
           {rm && (
@@ -437,13 +495,14 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
           </div>
         ) : (
           <>
-            {/* Переключатель режима (только владелец/админ) */}
+            {/* Переключатель режима (только владелец/модератор) */}
             {activeState.room.can_control && (
               <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex rounded-lg bg-surface-3 p-1 border border-border">
+                <div className="inline-flex flex-wrap rounded-lg bg-surface-3 p-1 border border-border">
                   {([
                     ["music", tr("Музыка"), Music2],
                     ["video", tr("Видео"), Film],
+                    ["memes", tr("Мемы"), Images],
                     ["idle", tr("Ожидание"), Sparkles],
                   ] as const).map(([m, label, Icon]) => (
                     <button
@@ -655,14 +714,41 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                 </div>
 
                 {/* Очередь треков плейлиста */}
-                {!!mState?.tracks?.length && (
-                  <div className="ui-card rounded-xl bg-surface-2 border border-border p-3 space-y-1">
-                    <p className="text-caption font-semibold text-subtle px-1 pb-1">
-                      {tr("Треки плейлиста")} ({mState.tracks_count})
+                <div className="ui-card rounded-xl bg-surface-2 border border-border p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2 px-1">
+                    <p className="text-caption font-semibold text-subtle">
+                      {tr("Треки плейлиста")} ({mState?.tracks_count || 0})
                     </p>
+                    {(activeState.room.can_direct_add || activeState.room.can_suggest) && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={contentBusy}
+                          onClick={() => trackAddInputRef.current?.click()}
+                          className="h-7 px-2.5 rounded-md bg-primary/15 text-primary text-caption font-medium flex items-center gap-1 disabled:opacity-50"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          {activeState.room.can_direct_add ? tr("Добавить трек") : tr("Предложить трек")}
+                        </button>
+                        <input
+                          ref={trackAddInputRef}
+                          type="file"
+                          accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.opus"
+                          hidden
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = "";
+                            if (f) void uploadRoomContentFile("track", f);
+                          }}
+                        />
+                      </>
+                    )}
+                  </div>
+                  {!!mState?.tracks?.length && (
                     <div className="max-h-56 overflow-y-auto divide-y divide-border/60">
                       {mState.tracks.map((t) => {
                         const isCur = curTrack?.id === t.id;
+                        const canDelTrack = activeState.room.can_control || (!!meId && t.added_by?.id === meId);
                         return (
                           <div
                             key={t.id}
@@ -678,7 +764,11 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                             </span>
                             <div className="min-w-0 flex-1">
                               <p className="text-small font-medium truncate">{t.title}</p>
-                              {t.artist && <p className="text-caption text-subtle truncate">{t.artist}</p>}
+                              {(t.artist || t.added_by) && (
+                                <p className="text-caption text-subtle truncate">
+                                  {[t.artist, t.added_by ? `@${t.added_by.username}` : ""].filter(Boolean).join(" · ")}
+                                </p>
+                              )}
                             </div>
                             <button
                               type="button"
@@ -688,12 +778,22 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                             >
                               {taken.has(t.id) ? <Check className="w-4 h-4 text-primary" /> : <Plus className="w-4 h-4" />}
                             </button>
+                            {canDelTrack && (
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); void removeRoomItem("track", t.id); }}
+                                className="p-1.5 text-subtle hover:text-destructive"
+                                aria-label={tr("Убрать трек")}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
                         );
                       })}
                     </div>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
             )}
 
@@ -1052,8 +1152,249 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                     </div>
                   </div>
                 </div>
+
+                {/* Очередь видео */}
+                {((activeState.video_queue || []).length > 0 || activeState.room.can_direct_add || activeState.room.can_suggest) && (
+                  <div className="ui-card rounded-xl bg-surface-2 border border-border p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-caption font-semibold text-subtle">
+                        {tr("Очередь видео")} ({(activeState.video_queue || []).length})
+                      </p>
+                      {(activeState.room.can_direct_add || activeState.room.can_suggest) && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={contentBusy}
+                            onClick={() => videoQueueInputRef.current?.click()}
+                            className="h-7 px-2.5 rounded-md bg-primary/15 text-primary text-caption font-medium flex items-center gap-1 disabled:opacity-50"
+                          >
+                            <Upload className="w-3.5 h-3.5" />
+                            {activeState.room.can_direct_add ? tr("Добавить в очередь") : tr("Предложить видео")}
+                          </button>
+                          <input
+                            ref={videoQueueInputRef}
+                            type="file"
+                            accept="video/*,.mp4,.webm,.mov,.mkv,.m4v"
+                            hidden
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              e.target.value = "";
+                              if (f) void uploadRoomContentFile("video", f);
+                            }}
+                          />
+                        </>
+                      )}
+                    </div>
+                    {(activeState.video_queue || []).length > 0 && (
+                      <div className="space-y-1 max-h-44 overflow-y-auto">
+                        {(activeState.video_queue || []).map((vq) => {
+                          const isPlayingItem = vState?.url === vq.url;
+                          const canDelVid = activeState.room.can_control || (!!meId && vq.added_by?.id === meId);
+                          return (
+                            <div
+                              key={vq.id}
+                              onClick={() => activeState.room.can_control && void runControl("video_play_item", { item_id: vq.id })}
+                              className={cn(
+                                "px-2.5 py-2 rounded-md flex items-center gap-2",
+                                activeState.room.can_control && "cursor-pointer hover:bg-surface-4/60",
+                                isPlayingItem ? "bg-primary/10 text-primary" : "bg-surface-3/40",
+                              )}
+                            >
+                              <Film className="w-4 h-4 shrink-0 text-primary" />
+                              <div className="min-w-0 flex-1">
+                                <p className="text-small font-medium truncate">{vq.title}</p>
+                                {vq.added_by && <p className="text-caption text-subtle truncate">@{vq.added_by.username}</p>}
+                              </div>
+                              {canDelVid && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); void removeRoomItem("video", vq.id); }}
+                                  className="p-1.5 text-subtle hover:text-destructive"
+                                  aria-label={tr("Убрать видео")}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
+
+            {/* Режим Мемы (слайдшоу картинок) */}
+            {activeState.room.mode === "memes" && (() => {
+              const memes = activeState.memes;
+              const items = memes?.items || [];
+              const idx = memes ? computeCurrentMemeIndex(memes) : 0;
+              const curMeme = items[idx] || null;
+              const curSrc = curMeme ? (curMeme.signed_url || mediaUrl(curMeme.url)) : "";
+              return (
+                <div className="space-y-3">
+                  <div className="relative rounded-xl overflow-hidden bg-black/85 border border-border min-h-[260px] max-h-[58vh] flex items-center justify-center">
+                    {curMeme ? (
+                      <>
+                        <img
+                          key={curMeme.id}
+                          src={curSrc}
+                          alt={curMeme.caption || "meme"}
+                          className="max-h-[55vh] w-full object-contain select-none"
+                        />
+                        <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-black/80 via-black/40 to-transparent flex items-end justify-between gap-2 text-white">
+                          <div className="min-w-0">
+                            {curMeme.caption && <p className="text-small font-medium">{curMeme.caption}</p>}
+                            {curMeme.added_by && <p className="text-caption text-white/75">@{curMeme.added_by.username}</p>}
+                          </div>
+                          <span className="px-2 py-0.5 rounded-full bg-black/50 text-caption tabular-nums shrink-0">
+                            {idx + 1} / {items.length}
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="p-6 text-center space-y-2 text-white/80">
+                        <Images className="w-8 h-8 mx-auto opacity-75" />
+                        <p className="text-small">
+                          {activeState.room.can_direct_add || activeState.room.can_suggest
+                            ? tr("Пока нет картинок — загрузите первый мем или отправьте фото из чата!")
+                            : tr("Ведущий скоро добавит мемы для просмотра.")}
+                        </p>
+                      </div>
+                    )}
+                    <div className="pointer-events-none absolute inset-0 overflow-hidden">
+                      {roomSync.reactions.map((r, i) => (
+                        <span
+                          key={r.id}
+                          className="absolute bottom-14 text-3xl animate-bounce drop-shadow"
+                          style={{ left: `${10 + ((i * 17) % 80)}%` }}
+                        >
+                          {r.emoji}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Управление мемами + загрузка */}
+                  <div className="ui-card rounded-xl bg-surface-2 border border-border p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      {activeState.room.can_control ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={!items.length}
+                            onClick={() => void runControl("meme_prev")}
+                            className="h-9 px-2.5 rounded-md bg-surface-4 disabled:opacity-40"
+                            aria-label={tr("Предыдущий")}
+                          >
+                            <SkipBack className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!items.length}
+                            onClick={() => void runControl(memes?.playing ? "meme_pause" : "meme_play")}
+                            className="h-9 px-3.5 rounded-md bg-primary text-primary-foreground text-small font-semibold flex items-center gap-1.5 disabled:opacity-40"
+                          >
+                            {memes?.playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                            {memes?.playing ? tr("Пауза") : tr("Автолистание")}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!items.length}
+                            onClick={() => void runControl("meme_next")}
+                            className="h-9 px-2.5 rounded-md bg-surface-4 disabled:opacity-40"
+                            aria-label={tr("Следующий")}
+                          >
+                            <SkipForward className="w-4 h-4" />
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="text-caption text-subtle flex items-center gap-1.5">
+                          <Clock className="w-3.5 h-3.5" />
+                          {memes?.playing ? tr("Автолистание каждые {n} с", { n: memes.interval }) : tr("Пауза")}
+                        </span>
+                      )}
+
+                      {(activeState.room.can_direct_add || activeState.room.can_suggest) && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={contentBusy}
+                            onClick={() => memeInputRef.current?.click()}
+                            className="h-9 px-3 rounded-md bg-primary/15 text-primary text-caption font-medium flex items-center gap-1.5 disabled:opacity-50"
+                          >
+                            <Upload className="w-3.5 h-3.5" />
+                            {activeState.room.can_direct_add ? tr("Добавить мем") : tr("Предложить мем")}
+                          </button>
+                          <input
+                            ref={memeInputRef}
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/gif"
+                            hidden
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              e.target.value = "";
+                              if (f) void uploadRoomContentFile("meme", f);
+                            }}
+                          />
+                        </>
+                      )}
+                    </div>
+
+                    {activeState.room.can_control && (
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-caption text-subtle mr-1">{tr("Интервал:")}</span>
+                        {[3, 5, 8, 15, 30].map((sec) => (
+                          <button
+                            key={sec}
+                            type="button"
+                            onClick={() => void runControl("meme_interval", { interval: sec })}
+                            className={cn(
+                              "h-7 px-2.5 rounded-full text-caption font-medium",
+                              memes?.interval === sec ? "bg-primary text-primary-foreground" : "bg-surface-4 text-subtle hover:text-foreground",
+                            )}
+                          >
+                            {sec}с
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {items.length > 0 && (
+                      <div className="flex gap-2 overflow-x-auto pt-1 pb-0.5">
+                        {items.map((m, k) => {
+                          const canDelMeme = activeState.room.can_control || (!!meId && m.added_by?.id === meId);
+                          return (
+                            <div
+                              key={m.id}
+                              onClick={() => activeState.room.can_control && void runControl("meme_goto", { item_id: m.id })}
+                              className={cn(
+                                "relative w-16 h-16 rounded-lg overflow-hidden shrink-0 border-2 bg-surface-4",
+                                k === idx ? "border-primary" : "border-transparent",
+                                activeState.room.can_control && "cursor-pointer",
+                              )}
+                            >
+                              <img src={m.signed_url || mediaUrl(m.url)} alt="" className="w-full h-full object-cover" />
+                              {canDelMeme && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); void removeRoomItem("meme", m.id); }}
+                                  className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-black/70 text-white flex items-center justify-center hover:bg-destructive"
+                                  aria-label={tr("Удалить мем")}
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Быстрые реакции */}
             <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
@@ -1077,7 +1418,77 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
               </button>
             </div>
 
-            {/* Участники онлайн (и готовность видео + кик/бан для владельца) */}
+            {/* Предложка */}
+            {(activeState.suggestions || []).length > 0 && (
+              <div className="ui-card rounded-xl bg-surface-2 border border-border p-3 space-y-2">
+                <p className="text-caption font-semibold text-subtle">
+                  {tr("Предложка")} ({(activeState.suggestions || []).filter((s) => s.status === "pending").length})
+                </p>
+                <div className="space-y-1.5 max-h-52 overflow-y-auto">
+                  {(activeState.suggestions || []).map((s) => (
+                    <div key={s.id} className="p-2 rounded-lg bg-surface-3/50 border border-border flex items-center gap-2">
+                      <div className="w-9 h-9 rounded-md bg-surface-4 overflow-hidden flex items-center justify-center shrink-0">
+                        {s.kind === "meme" ? (
+                          <img src={s.signed_url || mediaUrl(s.url)} alt="" className="w-full h-full object-cover" />
+                        ) : s.kind === "video" ? (
+                          <Film className="w-4 h-4 text-primary" />
+                        ) : (
+                          <Music2 className="w-4 h-4 text-primary" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-small font-medium truncate">
+                          {s.title || s.caption || (s.kind === "meme" ? tr("Мем") : s.kind === "video" ? tr("Видео") : tr("Трек"))}
+                        </p>
+                        <p className="text-caption text-subtle truncate">
+                          @{s.submitted_by.username} · {s.status === "pending" ? tr("на рассмотрении") : s.status === "approved" ? tr("принято") : tr("отклонено")}
+                        </p>
+                      </div>
+                      {activeState.room.can_control && s.status === "pending" ? (
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleReviewSuggestion(s.id, "approve", s.kind === "track" ? "next" : "now")}
+                            className="h-7 px-2 rounded bg-primary text-primary-foreground text-[11px] font-medium"
+                          >
+                            {s.kind === "track" ? tr("След.") : tr("Сейчас")}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleReviewSuggestion(s.id, "approve", s.kind === "track" ? "playlist" : "queue")}
+                            className="h-7 px-2 rounded bg-surface-4 text-[11px] font-medium"
+                          >
+                            {tr("В очередь")}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleReviewSuggestion(s.id, "reject")}
+                            className="h-7 px-2 rounded bg-destructive/15 text-destructive text-[11px]"
+                            aria-label={tr("Отклонить")}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : s.status === "pending" && s.submitted_by.id === meId ? (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void api.deleteRoomSuggestion(canonicalId, s.id).then(applyStateFromControl).catch(() => {})}
+                          className="h-7 px-2 rounded bg-surface-4 text-caption text-subtle hover:text-destructive shrink-0"
+                        >
+                          {tr("Отозвать")}
+                        </button>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Участники онлайн (и готовность видео + роли/кик/бан для владельца) */}
             {(participantsOpen || activeState.room.mode === "video") && (
               <div className="ui-card rounded-xl bg-surface-2 border border-border p-3 space-y-2">
                 <p className="text-caption font-semibold text-subtle">
@@ -1091,9 +1502,19 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                       <div key={p.id} className="flex items-center gap-2 py-1">
                         <Identicon id={p.id} avatarUrl={p.avatar_url} className="w-7 h-7 rounded-full shrink-0" />
                         <div className="min-w-0 flex-1">
-                          <p className="text-small font-medium truncate">
-                            {p.username}
-                            {p.is_owner ? ` · ${tr("ведущий")}` : ""}
+                          <p className="text-small font-medium truncate flex items-center gap-1">
+                            <span className="truncate">{p.username}</span>
+                            {p.is_owner ? (
+                              <span className="text-caption text-primary">· {tr("ведущий")}</span>
+                            ) : p.role === "moderator" ? (
+                              <span className="px-1.5 py-0.2 rounded bg-primary/15 text-primary text-[10px] font-medium flex items-center gap-0.5 shrink-0">
+                                <Shield className="w-2.5 h-2.5" /> {tr("Модер")}
+                              </span>
+                            ) : p.role === "dj" ? (
+                              <span className="px-1.5 py-0.2 rounded bg-surface-4 text-subtle text-[10px] font-medium shrink-0">
+                                DJ
+                              </span>
+                            ) : null}
                           </p>
                           {activeState.room.mode === "video" && (
                             <p className={cn("text-caption truncate", p.video_ready ? "text-emerald-400" : "text-amber-400")}>
@@ -1105,6 +1526,29 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                             </p>
                           )}
                         </div>
+                        {activeState.room.can_manage_roles && !p.is_owner && p.id !== meId && (
+                          <select
+                            value={p.role || "listener"}
+                            disabled={busy}
+                            onChange={async (e) => {
+                              const role = e.target.value as RoomRole;
+                              setBusy(true);
+                              try {
+                                const next = await api.setRoomMemberRole(canonicalId, { user_id: p.id, role });
+                                applyStateFromControl(next);
+                              } catch (err: any) {
+                                toast.error(err?.message || tr("Не удалось сменить роль"));
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                            className="h-7 px-1.5 rounded bg-surface-4 text-caption outline-none"
+                          >
+                            <option value="listener">{tr("Гость")}</option>
+                            <option value="dj">DJ</option>
+                            <option value="moderator">{tr("Модератор")}</option>
+                          </select>
+                        )}
                         {activeState.room.can_control && !p.is_owner && p.id !== meId && (
                           <div className="flex items-center gap-1">
                             <button
