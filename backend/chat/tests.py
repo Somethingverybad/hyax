@@ -5795,7 +5795,7 @@ class MessageOrderingAndDedupTests(TestCase):
         self.assertLess(m1.created_at, m2.created_at)
 
         # Приращение sync(since=...) по updated_at не теряет задержанное сообщение.
-        s2 = self.c_peer.get(f"/api/messages/sync/?chat={self.chat.id}&since={since_cursor}")
+        s2 = self.c_peer.get("/api/messages/sync/", {"chat": str(self.chat.id), "since": since_cursor})
         self.assertEqual(s2.status_code, 200)
         self.assertEqual([m["id"] for m in s2.data["messages"]], [str(m1.id)])
 
