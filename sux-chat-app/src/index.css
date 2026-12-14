@@ -2053,16 +2053,16 @@ html.native-video .call-layer {
 .attach-menu-glass {
   background:
     linear-gradient(145deg, hsl(var(--accent) / 0.16), hsl(var(--primary) / 0.08) 55%, transparent),
-    hsl(var(--surface-1) / 0.68);
+    hsl(var(--surface-1) / 0.72);
   border: 1px solid hsl(var(--accent) / 0.28);
-  -webkit-backdrop-filter: blur(var(--wyx-glass-blur, 18px)) saturate(165%);
-  backdrop-filter: blur(var(--wyx-glass-blur, 18px)) saturate(165%);
-  box-shadow: 0 12px 32px -8px rgb(0 0 0 / 0.38), inset 0 1px 0 hsl(var(--foreground) / 0.08);
+  -webkit-backdrop-filter: blur(24px) saturate(175%);
+  backdrop-filter: blur(24px) saturate(175%);
+  box-shadow: 0 12px 32px -8px rgb(0 0 0 / 0.42), inset 0 1px 0 hsl(var(--foreground) / 0.08);
 }
 [data-base="light"] .attach-menu-glass {
   background:
     linear-gradient(145deg, hsl(var(--primary) / 0.13), hsl(var(--accent) / 0.1) 55%, transparent),
-    hsl(var(--surface-1) / 0.76);
+    hsl(var(--surface-1) / 0.80);
   border-color: hsl(var(--primary) / 0.22);
   box-shadow: 0 12px 28px -10px rgb(0 0 0 / 0.18), inset 0 1px 0 rgb(255 255 255 / 0.55);
 }

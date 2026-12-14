@@ -23,6 +23,7 @@ import { LocationSheet, GeoCard } from "./LocationSheet";
 import type { GeoFix } from "@/lib/geo";
 import ViewersSheet from "./ViewersSheet";
 import MessageContextMenu from "./MessageContextMenu";
+import AnchoredMenu from "@/components/AnchoredMenu";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { Gift } from "lucide-react";
@@ -1742,6 +1743,8 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   const photoInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
   const audioInputRef = useRef<HTMLInputElement>(null);
+  const attachWrapRef = useRef<HTMLDivElement>(null);
+  const attachMenuRef = useRef<HTMLDivElement>(null);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   // Прогресс загрузки живёт в самом временном сообщении, а не отдельной
   // полоской над полем ввода: раньше пузырь для видео/файла/голосового
@@ -1896,7 +1899,9 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   useEffect(() => {
     if (!attachMenuOpen) return;
     const onDown = (e: PointerEvent) => {
-      if (composeRef.current && !composeRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (attachMenuRef.current && attachMenuRef.current.contains(target)) return;
+      if (composeRef.current && !composeRef.current.contains(target)) {
         setAttachMenuOpen(false);
       }
     };
@@ -6587,7 +6592,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
             <input ref={fileInputRef} type="file" multiple className="hidden" onChange={(e) => handlePick(e, "file")} />
 
             {/* В «Мяте» скрепка живёт внутри поля ввода — прячется вместе с ним. */}
-            <div className={cn("mint-attach-wrap relative shrink-0", recExpanded && !hasDraft && mintM && "hidden")}>
+            <div ref={attachWrapRef} className={cn("mint-attach-wrap relative shrink-0", recExpanded && !hasDraft && mintM && "hidden")}>
               <Button
                 variant="outline"
                 size="icon"
@@ -6599,7 +6604,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                 {(mintM || mintDesktop) ? <MintIcon name="attach" size={[19, 18]} /> : <Paperclip className="w-5 h-5" />}
               </Button>
               {attachMenuOpen && (
-                <div className={cn("absolute bottom-full mb-2 w-56 attach-menu-glass rounded-2xl p-1 overflow-hidden z-30", (mintM || mintDesktop) ? "right-0" : "left-0")}>
+                <AnchoredMenu ref={attachMenuRef} anchor={attachWrapRef} align={(mintM || mintDesktop) ? "right" : "left"} className="w-56">
                   {peer && !peer.is_bot && !saved && showPurchases && (
                     <button type="button" className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary"
                       onClick={() => { setAttachMenuOpen(false); setGiftsOpen(true); }}>
@@ -6639,7 +6644,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                     <MapPin className="w-4 h-4 text-primary" /> {tr("Геопозиция")}
                   </button>
                   )}
-                </div>
+                </AnchoredMenu>
               )}
             </div>
 

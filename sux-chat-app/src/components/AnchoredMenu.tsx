@@ -17,8 +17,8 @@ import { cn } from "@/lib/utils";
  * Меню вне кнопки по DOM: закрытие по касанию снаружи должно проверять и его
  * (ref), иначе пункт пропадёт раньше, чем сработает нажатие.
  */
-const AnchoredMenu = forwardRef<HTMLDivElement, { anchor: RefObject<HTMLElement>; className?: string; children: ReactNode }>(
-  function AnchoredMenu({ anchor, className, children }, ref) {
+const AnchoredMenu = forwardRef<HTMLDivElement, { anchor: RefObject<HTMLElement>; align?: "left" | "right"; className?: string; children: ReactNode }>(
+  function AnchoredMenu({ anchor, align = "left", className, children }, ref) {
     const box = useRef<HTMLDivElement>(null);
     useImperativeHandle(ref, () => box.current as HTMLDivElement);
     const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
@@ -32,19 +32,20 @@ const AnchoredMenu = forwardRef<HTMLDivElement, { anchor: RefObject<HTMLElement>
         let top = r.top - h - 8;
         if (top < 8 && r.bottom + 8 + h <= window.innerHeight - 8) top = r.bottom + 8;
         top = Math.max(8, top);
-        const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
+        const rawLeft = align === "right" ? r.right - w : r.left;
+        const left = Math.max(8, Math.min(rawLeft, window.innerWidth - w - 8));
         setPos((p) => (p && p.top === top && p.left === left ? p : { top, left }));
       };
       let raf = 0;
       const follow = () => { place(); raf = requestAnimationFrame(follow); };
       follow();
       return () => cancelAnimationFrame(raf);
-    }, [anchor]);
+    }, [anchor, align]);
 
     return createPortal(
       <div ref={box}
         style={{ position: "fixed", top: pos?.top ?? 0, left: pos?.left ?? 0, visibility: pos ? "visible" : "hidden" }}
-        className={cn("z-[95] bg-surface-1 border border-border rounded-lg overflow-hidden shadow-lg", className)}>
+        className={cn("z-[95] attach-menu-glass rounded-2xl p-1 overflow-hidden", className)}>
         {children}
       </div>,
       document.body,
