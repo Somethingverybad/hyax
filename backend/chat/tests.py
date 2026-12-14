@@ -5623,7 +5623,7 @@ class MinorPurchaseGateTests(TestCase):
         self.assertEqual(ed_adult["auto"], "premium")
 
 
-class CallSignalRaceTests(TestCase):
+class CallSignalRaceTests(TransactionTestCase):
     """Гонка сигналов звонка между несколькими устройствами одного пользователя:
     поздний call_reject от телефона не должен убивать уже принятый разговор."""
 
