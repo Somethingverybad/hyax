@@ -14,7 +14,7 @@ import { LiquidIsland, LiquidText } from "@/components/LiquidIsland";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { getLang, t as tr, tn, LANG_NAMES, type Lang } from "@/lib/i18n";
-import { actionName, actionPhrase } from "@/api/client";
+import { actionName, actionPhrase, nextClientSendMeta } from "@/api/client";
 import { actionTemplate, type ActionView } from "@/lib/actionText";
 import ActionEffect, { type ActionPlay } from "@/components/chat/ActionEffect";
 import type { ChatTranslate } from "@/api/client";
@@ -214,6 +214,8 @@ interface Message {
   sender_id: string;
   sender?: Profile;
   created_at: string;
+  client_id?: string | null;
+  client_sent_at?: string | null;
   /** Сообщение отредактировано. */
   is_edited?: boolean;
   /** Секретный чат: base64(iv ‖ шифротекст); content приходит пустым и
@@ -245,7 +247,7 @@ interface Message {
   _cancelled?: boolean;
   /** Отправлено «без звука»: у получателя не звенит (и приложенный звук тоже). */
   silent?: boolean;
-  _rec?: VoiceRecording & { mirror: boolean; shape?: VideoNoteShape; replyToId?: string; replyQuote?: string };
+  _rec?: VoiceRecording & { mirror: boolean; shape?: VideoNoteShape; replyToId?: string; replyQuote?: string; clientId?: string; clientSentAt?: string };
   /** Вложение, которое не доехало, — для кнопки «Повторить». */
   _att?: Attach;
   /** Ответ на выделенный кусок («Выделить текст» → «Цитировать»): цитата —
@@ -1662,10 +1664,12 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     setDraft(""); setReplyTo(null);
     const ext = (t.file_url.split("?")[0].match(/\.[a-z0-9]{2,5}$/i) || [".mp3"])[0];
     const fileName = `${t.artist ? `${t.artist} — ` : ""}${t.title}${ext}`;
+    const meta = nextClientSendMeta();
     const tempId = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const optimistic: Message = {
       id: tempId, content: text || null, file_url: t.file_url, file_name: fileName,
-      sender_id: userId, sender: { id: userId } as Profile, created_at: new Date().toISOString(),
+      sender_id: userId, sender: { id: userId } as Profile,
+      created_at: meta.client_sent_at, client_id: meta.client_id, client_sent_at: meta.client_sent_at,
       reply_to: optimisticReply(reply),
       pending: true, _key: tempId,
     };
@@ -1673,9 +1677,11 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     setTimeout(() => scrollToBottom(true), 50);
     void playSfx("/sounds/send.mp3", { volume: 0.3 });
     try {
-      const sent = await api.sendMessageWithFile(forChat, { file_url: t.file_url, file_name: fileName, file_size: 0, playlist_track_id: t.id }, text || undefined, undefined, reply?.id);
-      if (sent?.error) throw new Error(tr(String(sent.error)));
-      setMessages((prev) => prev.some((m) => m.id === sent.id) ? prev.filter((m) => m.id !== tempId) : prev.map((m) => (m.id === tempId ? { ...m, ...sent, pending: false, _key: tempId } : m)));
+      await enqueueSend(forChat, async () => {
+        const sent = await api.sendMessageWithFile(forChat, { file_url: t.file_url, file_name: fileName, file_size: 0, playlist_track_id: t.id }, text || undefined, undefined, reply?.id, undefined, meta);
+        if (sent?.error) throw new Error(tr(String(sent.error)));
+        setMessages((prev) => confirmSent(prev, tempId, sent));
+      });
     } catch (e: any) {
       setMessages((prev) => prev.filter((m) => m.id !== tempId));
       toast.error(e?.message || tr("Не удалось отправить трек"));
@@ -2574,6 +2580,21 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
    *  теряем; неподтверждённые пузыри и сообщения, о которых сервер в этом
    *  ответе не говорил, остаются как есть — поэтому старой гонки «опрос
    *  ушёл до отправки и стёр подтверждённое» больше нет. */
+  const sortByTime = (list: Message[]) => [...list].sort((a, b) => (Date.parse(a.created_at) || 0) - (Date.parse(b.created_at) || 0));
+  const confirmSent = (prev: Message[], tempId: string, sent: Message, patch?: Partial<Message>) =>
+    sortByTime(
+      prev.some((m) => m.id === sent.id)
+        ? prev.filter((m) => m.id !== tempId)
+        : prev.map((m) => (m.id === tempId ? { ...m, ...sent, ...(patch || {}), pending: false, _key: tempId } : m)),
+    );
+  const sendQueueRef = useRef<Map<string, Promise<void>>>(new Map());
+  const enqueueSend = (forChat: string, fn: () => Promise<void>): Promise<void> => {
+    const prev = sendQueueRef.current.get(forChat) ?? Promise.resolve();
+    const run = prev.then(fn);
+    sendQueueRef.current.set(forChat, run.catch(() => {}));
+    return run;
+  };
+
   const applyBatch = (
     incoming: Message[],
     deleted: string[],
@@ -2592,6 +2613,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       const samePending = (p: Message, d: Message) => {
         if (!p.pending || !p.id.startsWith("pending-")) return false;
         if ((p.sender?.id || p.sender_id) !== userId) return false;
+        if (p.client_id && d.client_id) return p.client_id === d.client_id;
         const dt = Math.abs((Date.parse(d.created_at) || 0) - (Date.parse(p.created_at) || 0));
         if (dt > 60_000) return false;
         if (p.sticker || d.sticker) return !!p.sticker?.id && p.sticker.id === d.sticker?.id;
@@ -3528,13 +3550,16 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   const sendLocation = async (fix: GeoFix) => {
     setGeoOpen(false);
     if (!chatId) return;
+    const forChat = chatId;
     const reply = replyTo;
     setReplyTo(null);
+    const meta = nextClientSendMeta();
     const tempId = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const optimistic: Message = {
       id: tempId, content: null, file_url: null, file_name: null,
       sender_id: userId, sender: { id: userId } as Profile,
-      created_at: new Date().toISOString(), geo_lat: fix.lat, geo_lng: fix.lng,
+      created_at: meta.client_sent_at, client_id: meta.client_id, client_sent_at: meta.client_sent_at,
+      geo_lat: fix.lat, geo_lng: fix.lng,
       pending: true, _key: tempId,
     };
     setMessages((prev) => [...prev, optimistic]);
@@ -3542,12 +3567,10 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     setTimeout(() => scrollToBottom(true), 50);
     void playSfx("/sounds/send.mp3", { volume: 0.3 });
     try {
-      const sent = await api.sendLocation(chatId, fix.lat, fix.lng, reply?.id);
-      setMessages((prev) =>
-        prev.some((m) => m.id === sent.id)
-          ? prev.filter((m) => m.id !== tempId)
-          : prev.map((m) => (m.id === tempId ? { ...m, ...sent, pending: false, _key: tempId } : m))
-      );
+      await enqueueSend(forChat, async () => {
+        const sent = await api.sendLocation(forChat, fix.lat, fix.lng, reply?.id, meta);
+        setMessages((prev) => confirmSent(prev, tempId, sent));
+      });
     } catch (e: any) {
       setMessages((prev) => prev.filter((m) => m.id !== tempId));
       toast.error(e?.message || tr("Не удалось отправить геопозицию"));
@@ -3556,12 +3579,15 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
 
   const sendAction = async (action: ChatActionInfo, targetId?: string) => {
     if (!chatId) return;
+    const forChat = chatId;
     // «Про себя» (solo) — адресата нет и в личке.
     const target = action.solo ? null : targetId ? (group?.participants || []).find((p) => p.id === targetId) || (peer && peer.id === targetId ? peer : null) : peer;
+    const meta = nextClientSendMeta();
     const tempId = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const optimistic: Message = {
       id: tempId, content: `${action.emoji} ${action.verb}${target ? ` ${target.username}` : ""}`, file_url: null, file_name: null,
-      sender_id: userId, sender: { id: userId } as Profile, created_at: new Date().toISOString(),
+      sender_id: userId, sender: { id: userId } as Profile,
+      created_at: meta.client_sent_at, client_id: meta.client_id, client_sent_at: meta.client_sent_at,
       action, action_target: target ? { id: target.id, username: target.username } : null, pending: true, _key: tempId,
     };
     setMessages((prev) => [...prev, optimistic]);
@@ -3569,8 +3595,10 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     setTimeout(() => scrollToBottom(true), 50);
     void playSfx("/sounds/send.mp3", { volume: 0.3 });
     try {
-      const sent = await api.sendAction(chatId, action.id, targetId);
-      setMessages((prev) => prev.some((m) => m.id === sent.id) ? prev.filter((m) => m.id !== tempId) : prev.map((m) => (m.id === tempId ? { ...m, ...sent, pending: false, _key: tempId } : m)));
+      await enqueueSend(forChat, async () => {
+        const sent = await api.sendAction(forChat, action.id, targetId, meta);
+        setMessages((prev) => confirmSent(prev, tempId, sent));
+      });
     } catch (e: any) {
       setMessages((prev) => prev.filter((m) => m.id !== tempId));
       toast.error(e?.message || tr("Не удалось отправить"));
@@ -3587,10 +3615,12 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     noteStickerUsed(sticker.id); // частые — первыми в подсказках
     if (effect) setBurst({ kind: effect, sticker: sticker.file_url, key: Date.now() }); // отправитель видит эффект у себя тоже
     if (!chatId) return;
+    const forChat = chatId;
     // Ответ стикером: панель ответа уходит вместе с ним (раньше стикер улетал
     // обычным сообщением, а панель ответа оставалась висеть).
     const reply = replyTo;
     setReplyTo(null);
+    const meta = nextClientSendMeta();
     const tempId = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const optimistic: Message = {
       id: tempId,
@@ -3599,7 +3629,9 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       file_name: null,
       sender_id: userId,
       sender: { id: userId } as Profile,
-      created_at: new Date().toISOString(),
+      created_at: meta.client_sent_at,
+      client_id: meta.client_id,
+      client_sent_at: meta.client_sent_at,
       sticker: { id: sticker.id, file_url: sticker.file_url, emoji: sticker.emoji },
       reply_to: optimisticReply(reply, true),
       pending: true,
@@ -3610,13 +3642,11 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     setTimeout(() => scrollToBottom(true), 50);
     void playSfx("/sounds/send.mp3", { volume: 0.3 });
     try {
-      const sent = await api.sendMessageWithSticker(chatId, sticker.id, undefined, reply?.id, effect, reply?._quote);
-      if (effect) applog.info(`sticker send effect=${effect} → сервер ${sent?.effect || "без эффекта"}`);
-      setMessages((prev) =>
-        prev.some((m) => m.id === sent.id)
-          ? prev.filter((m) => m.id !== tempId)
-          : prev.map((m) => (m.id === tempId ? { ...m, ...sent, pending: false, _key: tempId } : m))
-      );
+      await enqueueSend(forChat, async () => {
+        const sent = await api.sendMessageWithSticker(forChat, sticker.id, undefined, reply?.id, effect, reply?._quote, meta);
+        if (effect) applog.info(`sticker send effect=${effect} → сервер ${sent?.effect || "без эффекта"}`);
+        setMessages((prev) => confirmSent(prev, tempId, sent));
+      });
     } catch {
       setMessages((prev) => prev.filter((m) => m.id !== tempId));
       toast.error(tr("Не удалось отправить стикер"));
@@ -3637,14 +3667,14 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   const SECRET_MAX = 50 * 1024 * 1024;
   const sendSecretFile = async (
     file: Blob, meta: Omit<SecretMedia, "key" | "iv" | "size">, caption: { t: string; e: TextEntity[]; q?: string } | null,
-    replyId: string | undefined, onProgress: (p: number) => void,
+    replyId: string | undefined, onProgress: (p: number) => void, clientMeta?: { client_id: string; client_sent_at: string },
   ): Promise<Message> => {
     if (!skey || !chatId) throw new Error(tr("Нет ключа"));
     if (file.size > SECRET_MAX) throw new Error(tr("В секретный чат — файлы до 50 МБ"));
     const enc = await encryptFile(file);
     const up = await api.uploadFile(new File([enc.blob], "secret.bin", { type: "application/octet-stream" }), undefined, onProgress);
     const payload: SecretPayload = { t: caption?.t || "", e: caption?.e || [], m: { ...meta, key: enc.key, iv: enc.iv, size: file.size }, ...(caption?.q ? { q: caption.q } : {}) };
-    return api.sendSecretMessage(chatId, await encryptPayload(skey.key, payload), replyId, { file_url: up.file_url, file_size: up.file_size });
+    return api.sendSecretMessage(chatId, await encryptPayload(skey.key, payload), replyId, { file_url: up.file_url, file_size: up.file_size }, clientMeta);
   };
   const secretKindOf = (att: Attach): SecretMedia["k"] =>
     att.mode === "photo" && att.file.type.startsWith("image/") ? "image"
@@ -3655,6 +3685,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     // знает, что внутри, и склеивать нечего.
     const jobs = list.map((att, i) => {
       const kind = secretKindOf(att);
+      const meta = nextClientSendMeta();
       const tempId = `pending-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 7)}`;
       const name = att.file.name || (kind === "image" ? "photo.jpg" : kind === "video" ? "video.mp4" : "file");
       const local: Partial<Message> =
@@ -3665,11 +3696,11 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       const optimistic: Message = {
         id: tempId, content: first ? (text || null) : null, entities: first ? entities : null,
         file_url: null, file_name: null, sender_id: userId, sender: { id: userId } as Profile,
-        created_at: new Date(Date.now() + i).toISOString(),
+        created_at: meta.client_sent_at, client_id: meta.client_id, client_sent_at: meta.client_sent_at,
         reply_to: first ? optimisticReply(reply, true) : null,
         pending: true, _key: tempId, _progress: 0, _ready: true, _dims: att.dims ?? null, ...local,
       } as Message;
-      return { att, kind, tempId, local, name, first, optimistic };
+      return { att, kind, tempId, local, name, first, optimistic, meta };
     });
     setMessages((prev) => [...prev, ...jobs.map((j) => j.optimistic)]);
     setTimeout(() => scrollToBottom(true), 50);
@@ -3680,11 +3711,9 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
           k: j.kind, mime: j.att.file.type || "application/octet-stream", name: j.name,
           w: th?.w ?? j.att.dims?.w ?? null, h: th?.h ?? j.att.dims?.h ?? null, th: th?.th ?? null,
         }, j.first ? { t: text, e: entities, q: reply?._quote } : null, j.first ? reply?.id : undefined,
-        (p) => setMessages((prev) => prev.map((m) => (m.id === j.tempId ? { ...m, _progress: p } : m))));
+        (p) => setMessages((prev) => prev.map((m) => (m.id === j.tempId ? { ...m, _progress: p } : m))), j.meta);
         blobRef.current.set(sent.id, j.local);
-        setMessages((prev) => prev.some((m) => m.id === sent.id)
-          ? prev.filter((m) => m.id !== j.tempId)
-          : prev.map((m) => (m.id === j.tempId ? { ...m, ...sent, ...j.local, content: m.content ?? "", entities: m.entities, reply_to: m.reply_to, pending: false, _progress: null, _ready: true, _key: j.tempId } : m)));
+        setMessages((prev) => confirmSent(prev, j.tempId, sent, { ...j.local, _progress: null, _ready: true }));
       } catch (e) {
         toast.error((e as Error).message || tr("Не удалось отправить файл"));
         setMessages((prev) => prev.filter((m) => m.id !== j.tempId));
@@ -3873,6 +3902,8 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
 
     // Без вложений — обычное текстовое сообщение (или один звук).
     if (!list.length) {
+      const forChat = chatId;
+      const meta = nextClientSendMeta();
       const tempId = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const optimistic: Message = {
         id: tempId,
@@ -3882,7 +3913,9 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         file_name: null,
         sender_id: userId,
         sender: { id: userId } as Profile,
-        created_at: new Date().toISOString(),
+        created_at: meta.client_sent_at,
+        client_id: meta.client_id,
+        client_sent_at: meta.client_sent_at,
         sound,
         reply_to: optimisticReply(reply, true),
         pending: true,
@@ -3894,19 +3927,17 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       const play = effect ? textEffect(effect, text, entities) : null;
       if (play) setBurst({ ...play, key: Date.now() });
       try {
-        // Секретный чат: на сервер уходит только шифротекст; у себя оставляем
-        // открытый текст оптимистичного сообщения.
-        const secretText: SecretPayload = { t: text, e: entities, ...(reply?._quote ? { q: reply._quote } : {}) };
-        const sent = isSecret
-          ? await api.sendSecretMessage(chatId, await encryptPayload(skey!.key, secretText), reply?.id)
-          : await api.sendMessage(chatId, text || null, sound?.id, reply?.id, entities,
-              (reply?._quote || effect || silent) ? { ...(reply?._quote ? { reply_quote: reply._quote } : {}), ...(effect ? { effect } : {}), ...(silent ? { silent: true } : {}) } : undefined);
-        if (isSecret) plainRef.current.set(sent.id, { cipher: sent.cipher, p: secretText });
-        setMessages(prev =>
-          prev.some(m => m.id === sent.id)
-            ? prev.filter(m => m.id !== tempId)
-            : prev.map(m => (m.id === tempId ? { ...m, ...sent, ...(isSecret ? { content: text, entities, reply_to: m.reply_to } : {}), pending: false, _key: tempId } : m))
-        );
+        await enqueueSend(forChat, async () => {
+          // Секретный чат: на сервер уходит только шифротекст; у себя оставляем
+          // открытый текст оптимистичного сообщения.
+          const secretText: SecretPayload = { t: text, e: entities, ...(reply?._quote ? { q: reply._quote } : {}) };
+          const sent = isSecret
+            ? await api.sendSecretMessage(forChat, await encryptPayload(skey!.key, secretText), reply?.id, undefined, meta)
+            : await api.sendMessage(forChat, text || null, sound?.id, reply?.id, entities,
+                { ...meta, ...(reply?._quote ? { reply_quote: reply._quote } : {}), ...(effect ? { effect } : {}), ...(silent ? { silent: true } : {}) });
+          if (isSecret) plainRef.current.set(sent.id, { cipher: sent.cipher, p: secretText });
+          setMessages(prev => confirmSent(prev, tempId, sent, isSecret ? { content: text, entities, reply_to: optimistic.reply_to } : undefined));
+        });
       } catch (error: any) {
         console.error("Error sending message:", error);
         toast.error(tr("Ошибка отправки: {error}", { error: error?.message || tr("Неизвестная ошибка") }));
@@ -3932,6 +3963,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       return chunk.map((att, k) => {
       const i = ci * ALBUM_MAX + k;
       const first = i === 0;
+      const meta = nextClientSendMeta();
       const tempId = `pending-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 7)}`;
       const optimistic: Message = {
         id: tempId,
@@ -3941,7 +3973,9 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         file_name: att.file.name,
         sender_id: userId,
         sender: { id: userId } as Profile,
-        created_at: new Date(Date.now() + i).toISOString(),
+        created_at: meta.client_sent_at,
+        client_id: meta.client_id,
+        client_sent_at: meta.client_sent_at,
         sound: first ? sound : null,
         download_only: att.mode === "file",
         album_id: albumId,
@@ -3956,7 +3990,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         // Для «Повторить»: отправка без звука остаётся без звука.
         silent: silent || undefined,
       };
-      return { tempId, att, optimistic, content: first ? text : "", entities: first ? entities : undefined, soundId: first ? sound?.id : undefined, replyId: first ? reply?.id : undefined, replyQuote: first ? reply?._quote : undefined, albumId };
+      return { tempId, att, optimistic, meta, content: first ? text : "", entities: first ? entities : undefined, soundId: first ? sound?.id : undefined, replyId: first ? reply?.id : undefined, replyQuote: first ? reply?._quote : undefined, albumId };
       });
     });
 
@@ -3968,7 +4002,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     setTimeout(() => scrollToBottom(true), 50);
 
     for (const j of jobs) {
-      await sendAttachment(j.tempId, j.att, { content: j.content, entities: j.entities, soundId: j.soundId, replyId: j.replyId, replyQuote: j.replyQuote, albumId: j.albumId, silent });
+      await sendAttachment(j.tempId, j.att, { content: j.content, entities: j.entities, soundId: j.soundId, replyId: j.replyId, replyQuote: j.replyQuote, albumId: j.albumId, silent, clientId: j.meta.client_id, clientSentAt: j.meta.client_sent_at });
     }
   };
 
@@ -3976,7 +4010,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   const sendAttachment = async (
     tempId: string,
     att: Attach,
-    opts: { content?: string; entities?: TextEntity[]; soundId?: string; replyId?: string; replyQuote?: string; albumId?: string | null; silent?: boolean } = {},
+    opts: { content?: string; entities?: TextEntity[]; soundId?: string; replyId?: string; replyQuote?: string; albumId?: string | null; silent?: boolean; clientId?: string; clientSentAt?: string } = {},
   ) => {
     if (!chatId) return;
     // Чат запоминаем на старте: пока идёт загрузка, человек мог перейти в
@@ -4000,6 +4034,9 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       // Свою картинку рисуем из локального файла и после подтверждения —
       // сервер нужен только собеседнику.
       if (att.url && uploadResult.file_url) localImagesRef.current.set(uploadResult.file_url, att.url);
+      const clientMeta = opts.clientId && opts.clientSentAt
+        ? { client_id: opts.clientId, client_sent_at: opts.clientSentAt }
+        : nextClientSendMeta();
       const sent = await api.sendMessageWithFile(forChat, {
         file_url: uploadResult.file_url,
         file_name: uploadResult.file_name,
@@ -4011,17 +4048,13 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         album_id: opts.albumId ?? null,
         entities: opts.entities,
       }, opts.content || undefined, opts.soundId, opts.replyId, att.mode === "file",
-        (opts.replyQuote || opts.silent) ? { ...(opts.replyQuote ? { reply_quote: opts.replyQuote } : {}), ...(opts.silent ? { silent: true } : {}) } : undefined);
+        { ...clientMeta, ...(opts.replyQuote ? { reply_quote: opts.replyQuote } : {}), ...(opts.silent ? { silent: true } : {}) });
       // Подменяем временное сообщение настоящим, сохранив ключ рендера и
       // размеры — DOM не перемонтируется, картинка не мигает. Если
       // синхронизация уже принесла это сообщение по сокету/опросу — просто
       // убираем временный пузырь, чтобы не было дубля.
       outbox.drop(forChat, tempId);
-      setMessages(prev =>
-        prev.some(m => m.id === sent.id)
-          ? prev.filter(m => m.id !== tempId)
-          : prev.map(m => (m.id === tempId ? { ...m, ...sent, pending: false, _key: tempId, _dims: att.dims ?? null, _progress: null, _att: undefined } : m))
-      );
+      setMessages(prev => confirmSent(prev, tempId, sent, { _dims: att.dims ?? null, _progress: null, _att: undefined }));
     } catch (error: any) {
       const stopped = isUploadCancelled(error);
       if (stopped) applog.info(`attach upload отменена ${att.mode}`);
@@ -4246,6 +4279,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     // Пузырь с записью появляется сразу, из локального blob, с прогрессом
     // загрузки — как у текста и файлов. Раньше до ответа сервера в ленте
     // ничего не было, и голосовое выглядело неотправленным.
+    const meta = nextClientSendMeta();
     const tempId = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const localUrl = URL.createObjectURL(result.file);
     const mirror = result.mirror ?? facing === "user";
@@ -4254,6 +4288,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     // записью — раньше она просто терялась, и запись улетала обычным сообщением.
     const reply = replyTo;
     setReplyTo(null);
+    const recPayload = { ...result, mirror, shape, replyToId: reply?.id, replyQuote: reply?._quote, clientId: meta.client_id, clientSentAt: meta.client_sent_at };
     const optimistic: Message = {
       id: tempId,
       content: null,
@@ -4261,7 +4296,9 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       file_name: null,
       sender_id: userId,
       sender: { id: userId } as Profile,
-      created_at: new Date().toISOString(),
+      created_at: meta.client_sent_at,
+      client_id: meta.client_id,
+      client_sent_at: meta.client_sent_at,
       ...(result.kind === "video"
         ? { video_url: localUrl, video_duration: result.seconds, video_mirror: mirror, video_flip: shape === "down", video_parallelogram: shape === "parallelogram" }
         : { voice_url: localUrl, voice_duration: result.seconds }),
@@ -4269,7 +4306,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       pending: true,
       _key: tempId,
       _progress: 0,
-      _rec: { ...result, mirror, shape, replyToId: reply?.id, replyQuote: reply?._quote },
+      _rec: recPayload,
     };
     setMessages(prev => [...prev, optimistic]);
     lastSendTimeRef.current = Date.now();
@@ -4277,15 +4314,19 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     void playSfx("/sounds/send.mp3", { volume: 0.3 });
     // Ответ — и в первую отправку (раньше только в повтор после ошибки: в ленте
     // запись была ответом, а с сервера приходила обычной).
-    await sendRecording(tempId, { ...result, mirror, shape, replyToId: reply?.id, replyQuote: reply?._quote });
+    await sendRecording(tempId, recPayload);
   };
 
   /** Отправка записи из пузыря tempId; повтор после ошибки — та же функция. */
-  const sendRecording = async (tempId: string, result: VoiceRecording & { mirror: boolean; shape?: VideoNoteShape; replyToId?: string; replyQuote?: string }) => {
+  const sendRecording = async (tempId: string, result: VoiceRecording & { mirror: boolean; shape?: VideoNoteShape; replyToId?: string; replyQuote?: string; clientId?: string; clientSentAt?: string }) => {
     if (!chatId) return;
+    const forChat = chatId;
     setUploading(true);
     const isVideo = result.kind === "video";
     const mirror = result.mirror;
+    const clientMeta = result.clientId && result.clientSentAt
+      ? { client_id: result.clientId, client_sent_at: result.clientSentAt }
+      : nextClientSendMeta();
     setMessages(prev => prev.map(m => (m.id === tempId ? { ...m, _failed: false, _progress: 0 } : m)));
     try {
       let sent: Message;
@@ -4295,16 +4336,14 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         sent = await sendSecretFile(result.file, {
           k: isVideo ? "round" : "voice", mime: result.file.type || (isVideo ? "video/mp4" : "audio/webm"),
           name: isVideo ? "round.mp4" : "voice", dur: result.seconds, mi: mirror, fl: result.shape === "down", pg: result.shape === "parallelogram", th: th || undefined,
-        }, result.replyQuote ? { t: "", e: [], q: result.replyQuote } : null, result.replyToId, (p) => setProgressFor(tempId, p));
+        }, result.replyQuote ? { t: "", e: [], q: result.replyQuote } : null, result.replyToId, (p) => setProgressFor(tempId, p), clientMeta);
         setMessages(prev => {
           const local = prev.find((m) => m.id === tempId);
           const keep: Partial<Message> = isVideo
             ? { video_url: local?.video_url, video_duration: local?.video_duration, video_mirror: local?.video_mirror, video_flip: local?.video_flip, video_parallelogram: local?.video_parallelogram, file_url: null }
             : { voice_url: local?.voice_url, voice_duration: local?.voice_duration, file_url: null };
           blobRef.current.set(sent.id, keep);
-          return prev.some(m => m.id === sent.id)
-            ? prev.filter(m => m.id !== tempId)
-            : prev.map(m => (m.id === tempId ? { ...m, ...sent, ...keep, content: "", pending: false, _key: tempId, _progress: null, _ready: true } : m));
+          return confirmSent(prev, tempId, sent, { ...keep, content: "", _progress: null, _ready: true });
         });
         return;
       }
@@ -4315,18 +4354,14 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         setProgressFor(tempId, 100);
         // Фронтальная камера снимается в зеркальном (селфи) виде — помечаем,
         // чтобы воспроизведение в чате отразилось так же. Сам файл не меняем.
-        sent = await api.sendMessageWithVideo(chatId, uploaded.file_url, result.seconds, mirror, result.replyToId, result.shape ?? "up",
-          result.replyToId && result.replyQuote ? { reply_quote: result.replyQuote } : undefined);
+        sent = await api.sendMessageWithVideo(forChat, uploaded.file_url, result.seconds, mirror, result.replyToId, result.shape ?? "up",
+          { ...clientMeta, ...(result.replyToId && result.replyQuote ? { reply_quote: result.replyQuote } : {}) });
       } else {
         const uploaded = await api.uploadVoice(result.file, (p) => setProgressFor(tempId, p));
         setProgressFor(tempId, 100);
-        sent = await api.sendMessageWithVoice(chatId, uploaded.file_url, result.seconds, result.replyToId, result.replyQuote);
+        sent = await api.sendMessageWithVoice(forChat, uploaded.file_url, result.seconds, result.replyToId, result.replyQuote, clientMeta);
       }
-      setMessages(prev =>
-        prev.some(m => m.id === sent.id)
-          ? prev.filter(m => m.id !== tempId)
-          : prev.map(m => (m.id === tempId ? { ...m, ...sent, pending: false, _key: tempId, _progress: null } : m))
-      );
+      setMessages(prev => confirmSent(prev, tempId, sent, { _progress: null }));
     } catch {
       // Пузырь и запись остаются — можно повторить, когда сеть вернётся.
       toast.error(tr("Не удалось отправить — нажми «Повторить»"));
@@ -6043,7 +6078,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                           {failedGroup.some((m) => m._att) && (
                             <button type="button" onClick={(e) => {
                               e.stopPropagation();
-                              void (async () => { for (const m of failedGroup) if (m._att) await sendAttachment(m.id, m._att, { content: m.content || undefined, entities: m.entities || undefined, albumId: m.album_id, silent: !!m.silent }); })();
+                              void (async () => { for (const m of failedGroup) if (m._att) await sendAttachment(m.id, m._att, { content: m.content || undefined, entities: m.entities || undefined, albumId: m.album_id, silent: !!m.silent, clientId: m.client_id || undefined, clientSentAt: m.client_sent_at || undefined }); })();
                             }} className="underline">{tr("Повторить")}</button>
                           )}
                           <button type="button" onClick={(e) => { e.stopPropagation(); failedGroup.forEach(discardFailed); }} className="underline opacity-80">{tr("Удалить")}</button>

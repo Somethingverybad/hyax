@@ -545,6 +545,11 @@ class Message(models.Model):
     # id поста в Telegram для зеркал каналов: по нему не дублируем при
     # повторной выборке и находим пост при правке или удалении там.
     tg_id = models.BigIntegerField(null=True, blank=True)
+    # Идемпотентность и точный порядок при параллельной отправке с клиента:
+    # client_id не даёт повторам сети создать дубль, client_sent_at фиксирует
+    # момент нажатия «Отправить», чтобы медленный запрос не оказался ниже быстрого.
+    client_id = models.CharField(max_length=64, blank=True, null=True)
+    client_sent_at = models.DateTimeField(blank=True, null=True)
 
     class Meta:
         # Лента читается всегда одинаково: сообщения одного чата по времени.
@@ -553,6 +558,13 @@ class Message(models.Model):
         indexes = [
             models.Index(fields=["chat", "-created_at"], name="msg_chat_created_idx"),
             models.Index(fields=["chat", "tg_id"], name="msg_chat_tg_idx"),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["chat", "sender", "client_id"],
+                condition=models.Q(client_id__isnull=False),
+                name="msg_chat_sender_client_id_uniq",
+            ),
         ]
 
     

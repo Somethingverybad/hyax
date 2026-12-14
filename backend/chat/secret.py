@@ -18,7 +18,7 @@ secret_chat в личный сокет и перечитывают чат.
 import base64
 import re
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -147,7 +147,7 @@ def create_secret_message(request, profile, chat):
     """Сообщение в секретный чат: только шифротекст (и ответ на сообщение
     этого же чата). Всё остальное — отказ, даже если клиент прислал."""
     from .serializers import MessageSerializer
-    from .views import _notify_new_message
+    from .views import _notify_new_message, _parse_client_meta
     s = getattr(chat, "secret", None) or SecretChat.objects.filter(chat=chat).first()
     if not s or not chat.participants.filter(id=profile.id).exists():
         return Response({"error": "Чат не найден"}, status=404)
@@ -171,14 +171,33 @@ def create_secret_message(request, profile, chat):
     cipher = str(request.data.get("cipher") or "")
     if not cipher or len(cipher) > MAX_CIPHER or not re.fullmatch(r"[A-Za-z0-9+/=]+", cipher):
         return Response({"error": "Нет шифротекста"}, status=400)
+    client_id, client_sent_at, effective_created_at = _parse_client_meta(request)
+    if client_id:
+        existing = Message.objects.filter(chat=chat, sender=profile, client_id=client_id).first()
+        if existing:
+            return Response(MessageSerializer(existing, context={"request": request}).data, status=status.HTTP_200_OK)
     reply = None
     if request.data.get("reply_to_id"):
         reply = Message.objects.filter(id=request.data.get("reply_to_id"), chat=chat).first()
-    msg = Message.objects.create(
+    create_kwargs = dict(
         chat=chat, sender=profile, content=None, cipher=cipher, reply_to=reply,
         file_url=file_url or None, file_size=file_size or None, file_name=None,
         download_only=bool(file_url),
     )
+    if client_id:
+        create_kwargs["client_id"] = client_id
+    if client_sent_at:
+        create_kwargs["client_sent_at"] = client_sent_at
+    if effective_created_at:
+        create_kwargs["created_at"] = effective_created_at
+    try:
+        msg = Message.objects.create(**create_kwargs)
+    except IntegrityError:
+        if client_id:
+            existing = Message.objects.filter(chat=chat, sender=profile, client_id=client_id).first()
+            if existing:
+                return Response(MessageSerializer(existing, context={"request": request}).data, status=status.HTTP_200_OK)
+        raise
     Chat.objects.filter(id=chat.id).update(updated_at=timezone.now())
     _notify_new_message(msg, profile, request)
     return Response(MessageSerializer(msg, context={"request": request}).data, status=status.HTTP_201_CREATED)

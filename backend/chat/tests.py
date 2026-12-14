@@ -5725,4 +5725,128 @@ class CallSignalRaceTests(TransactionTestCase):
         self.assertEqual(sent, [])
 
 
+class MessageOrderingAndDedupTests(TestCase):
+    """Идемпотентная отправка по client_id и порядок по client_sent_at."""
+
+    def setUp(self):
+        self.sender = make_user("ord_sender")
+        self.peer = make_user("ord_peer")
+        self.chat = Chat.objects.create(kind="direct")
+        ChatParticipant.objects.create(chat=self.chat, user=self.sender)
+        ChatParticipant.objects.create(chat=self.chat, user=self.peer)
+        self.c_sender = client_for(self.sender)
+        self.c_peer = client_for(self.peer)
+
+    def test_duplicate_client_id_returns_existing_message(self):
+        now = timezone.now()
+        payload = {
+            "chat": str(self.chat.id),
+            "content": "привет",
+            "client_id": "cid-dup-1",
+            "client_sent_at": now.isoformat(),
+        }
+        r1 = self.c_sender.post("/api/messages/", payload, format="json")
+        self.assertEqual(r1.status_code, 201, r1.data)
+
+        r2 = self.c_sender.post("/api/messages/", payload, format="json")
+        self.assertEqual(r2.status_code, 200, r2.data)
+        self.assertEqual(r1.data["id"], r2.data["id"])
+        self.assertEqual(Message.objects.filter(chat=self.chat).count(), 1)
+
+    def test_delayed_earlier_message_keeps_order_and_sync_does_not_skip(self):
+        base = timezone.now()
+        t_first = (base - timedelta(seconds=6)).isoformat()
+        t_second = (base - timedelta(seconds=1)).isoformat()
+
+        # Второе сообщение ушло и долетело первым.
+        r2 = self.c_sender.post(
+            "/api/messages/",
+            {
+                "chat": str(self.chat.id),
+                "content": "второе",
+                "client_id": "cid-2",
+                "client_sent_at": t_second,
+            },
+            format="json",
+        )
+        self.assertEqual(r2.status_code, 201, r2.data)
+
+        # Собеседник синхронизировался сразу после второго.
+        s1 = self.c_peer.get(f"/api/messages/sync/?chat={self.chat.id}")
+        self.assertEqual(s1.status_code, 200)
+        since_cursor = s1.data["now"]
+        self.assertEqual([m["content"] for m in s1.data["messages"]], ["второе"])
+
+        # Первое сообщение задержалось и доехало позже, но со своим client_sent_at.
+        r1 = self.c_sender.post(
+            "/api/messages/",
+            {
+                "chat": str(self.chat.id),
+                "content": "первое",
+                "client_id": "cid-1",
+                "client_sent_at": t_first,
+            },
+            format="json",
+        )
+        self.assertEqual(r1.status_code, 201, r1.data)
+
+        m1 = Message.objects.get(id=r1.data["id"])
+        m2 = Message.objects.get(id=r2.data["id"])
+        self.assertLess(m1.created_at, m2.created_at)
+
+        # Приращение sync(since=...) по updated_at не теряет задержанное сообщение.
+        s2 = self.c_peer.get(f"/api/messages/sync/?chat={self.chat.id}&since={since_cursor}")
+        self.assertEqual(s2.status_code, 200)
+        self.assertEqual([m["id"] for m in s2.data["messages"]], [str(m1.id)])
+
+        # Полная выборка отдаёт строгий порядок: сначала «первое», потом «второе».
+        full = self.c_peer.get(f"/api/messages/sync/?chat={self.chat.id}")
+        self.assertEqual(full.status_code, 200)
+        self.assertEqual([m["content"] for m in full.data["messages"]], ["первое", "второе"])
+
+    def test_client_sent_at_clamping_future_and_extreme_skew(self):
+        before = timezone.now()
+        future_iso = (before + timedelta(seconds=2)).isoformat()
+        r_fut = self.c_sender.post(
+            "/api/messages/",
+            {
+                "chat": str(self.chat.id),
+                "content": "будущее",
+                "client_id": "cid-fut",
+                "client_sent_at": future_iso,
+            },
+            format="json",
+        )
+        self.assertEqual(r_fut.status_code, 201, r_fut.data)
+        after = timezone.now()
+        m_fut = Message.objects.get(id=r_fut.data["id"])
+        self.assertLessEqual(m_fut.created_at, after)
+        self.assertIsNotNone(m_fut.client_sent_at)
+
+        stale = timezone.now() - timedelta(minutes=10)
+        r_old = self.c_sender.post(
+            "/api/messages/",
+            {
+                "chat": str(self.chat.id),
+                "content": "сильный рассинхрон",
+                "client_id": "cid-old",
+                "client_sent_at": stale.isoformat(),
+            },
+            format="json",
+        )
+        self.assertEqual(r_old.status_code, 201, r_old.data)
+        m_old = Message.objects.get(id=r_old.data["id"])
+        self.assertEqual(m_old.client_sent_at, stale)
+        self.assertGreater(m_old.created_at, timezone.now() - timedelta(seconds=10))
+
+    def test_legacy_requests_without_client_meta_do_not_conflict(self):
+        r1 = self.c_sender.post("/api/messages/", {"chat": str(self.chat.id), "content": "без id 1"}, format="json")
+        r2 = self.c_sender.post("/api/messages/", {"chat": str(self.chat.id), "content": "без id 2"}, format="json")
+        self.assertEqual(r1.status_code, 201)
+        self.assertEqual(r2.status_code, 201)
+        self.assertNotEqual(r1.data["id"], r2.data["id"])
+        self.assertEqual(Message.objects.filter(chat=self.chat).count(), 2)
+
+
+
 

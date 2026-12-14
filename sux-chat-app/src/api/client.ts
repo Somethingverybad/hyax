@@ -53,6 +53,28 @@ let API_URL = `${apiOrigin}/api`;
 
 export const getApiOrigin = () => apiOrigin;
 
+let serverClockOffsetMs = 0;
+let lastClientSentMs = 0;
+
+/** Калибрует сдвиг локальных часов относительно времени сервера из ответа API. */
+export function noteServerTime(iso?: string | null, halfRttMs = 0): void {
+  if (!iso) return;
+  const serverMs = Date.parse(iso);
+  if (!Number.isFinite(serverMs)) return;
+  serverClockOffsetMs = serverMs - (Date.now() - Math.max(0, halfRttMs));
+}
+
+/** Выдаёт уникальный client_id и монотонно растущий client_sent_at для отправки сообщения. */
+export function nextClientSendMeta(): { client_id: string; client_sent_at: string } {
+  const ms = Math.max(Math.round(Date.now() + serverClockOffsetMs), lastClientSentMs + 1);
+  lastClientSentMs = ms;
+  const client_id =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${Math.random().toString(36).slice(2, 6)}`;
+  return { client_id, client_sent_at: new Date(ms).toISOString() };
+}
+
 /**
  * Отправка файлов идёт туда же, куда и всё остальное (через CDN): он нужен,
  * чтобы обходить блокировки. Но приём больших файлов CDN обрывает по таймауту
@@ -2581,10 +2603,10 @@ export const api = {
     return body;
   },
   /** Отправить действие: в личке адресат — собеседник, в группе — target. */
-  sendAction: async (chatId: string, actionId: number, targetId?: string): Promise<any> => {
+  sendAction: async (chatId: string, actionId: number, targetId?: string, extra?: Record<string, unknown>): Promise<any> => {
     const res = await fetchWithAuth(`${API_URL}/messages/`, {
       method: "POST", headers: authHeaders(),
-      body: JSON.stringify({ chat: chatId, content: "", action_id: actionId, target_id: targetId || undefined }),
+      body: JSON.stringify({ ...(extra || {}), chat: chatId, content: "", action_id: actionId, target_id: targetId || undefined }),
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new LError(body?.error || "Не удалось отправить");
@@ -2955,9 +2977,12 @@ export const api = {
     // around — окно вокруг сообщения: переход к закреплённому одним запросом.
     if (opts.around) q.set("around", opts.around);
     if (opts.limit) q.set("limit", String(opts.limit));
+    const t0 = Date.now();
     const res = await fetchWithAuth(`${API_URL}/messages/sync/?${q.toString()}`, { headers: authHeaders() });
     if (!res.ok) throw new LError(`sync failed: ${res.status}`);
-    return res.json();
+    const data = await res.json();
+    noteServerTime(data?.now, (Date.now() - t0) / 2);
+    return data;
   },
 
   /** «Медиа и файлы» чата: раздел, новые первыми; counts — в первой странице. */
@@ -3058,8 +3083,8 @@ export const api = {
     await fetchWithAuth(`${API_URL}/secret-chats/${chatId}/decline/`, { method: "POST", headers: authHeaders() });
   },
   /** Сообщение в секретный чат — только шифротекст (lib/secret.ts). */
-  sendSecretMessage: async (chatId: string, cipher: string, replyToId?: string, file?: { file_url: string; file_size: number }): Promise<any> => {
-    const res = await fetchWithAuth(`${API_URL}/messages/`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ chat: chatId, cipher, reply_to_id: replyToId || undefined, ...(file || {}) }) });
+  sendSecretMessage: async (chatId: string, cipher: string, replyToId?: string, file?: { file_url: string; file_size: number }, extra?: Record<string, unknown>): Promise<any> => {
+    const res = await fetchWithAuth(`${API_URL}/messages/`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ ...(extra || {}), chat: chatId, cipher, reply_to_id: replyToId || undefined, ...(file || {}) }) });
     const d = await res.json().catch(() => ({}));
     if (!res.ok) throw new LError(d.error || "Не удалось отправить");
     return d;
@@ -3295,11 +3320,11 @@ export const api = {
     return res.json();
   },
 
-  sendMessageWithVoice: async (chatId: string, voiceUrl: string, duration: number, replyToId?: string, replyQuote?: string): Promise<any> => {
+  sendMessageWithVoice: async (chatId: string, voiceUrl: string, duration: number, replyToId?: string, replyQuote?: string, extra?: Record<string, unknown>): Promise<any> => {
     const res = await fetchWithAuth(`${API_URL}/messages/`, {
       method: "POST",
       headers: authHeaders(),
-      body: JSON.stringify({ chat: chatId, voice_url: voiceUrl, voice_duration: duration, reply_to_id: replyToId || undefined, reply_quote: (replyToId && replyQuote) || undefined }),
+      body: JSON.stringify({ ...(extra || {}), chat: chatId, voice_url: voiceUrl, voice_duration: duration, reply_to_id: replyToId || undefined, reply_quote: (replyToId && replyQuote) || undefined }),
     });
     if (!res.ok) throw new LError("Не удалось отправить голосовое");
     return res.json();
@@ -3442,11 +3467,11 @@ export const api = {
   },
 
   /** Геопозиция: текст и ссылку на карту сервер подставит сам. */
-  sendLocation: async (chatId: string, lat: number, lng: number, replyToId?: string): Promise<any> => {
+  sendLocation: async (chatId: string, lat: number, lng: number, replyToId?: string, extra?: Record<string, unknown>): Promise<any> => {
     const res = await fetchWithAuth(`${API_URL}/messages/`, {
       method: "POST",
       headers: authHeaders(),
-      body: JSON.stringify({ chat: chatId, geo_lat: lat, geo_lng: lng, reply_to_id: replyToId || undefined }),
+      body: JSON.stringify({ ...(extra || {}), chat: chatId, geo_lat: lat, geo_lng: lng, reply_to_id: replyToId || undefined }),
     });
     if (!res.ok) throw new LError((await res.json().catch(() => ({})))?.error || "Не удалось отправить");
     return res.json();
@@ -3462,11 +3487,12 @@ export const api = {
     if (!res.ok) throw new LError("Failed to mark effects");
   },
 
-  sendMessageWithSticker: async (chatId: string, stickerId: string, content?: string, replyToId?: string, effect?: string, replyQuote?: string): Promise<any> => {
+  sendMessageWithSticker: async (chatId: string, stickerId: string, content?: string, replyToId?: string, effect?: string, replyQuote?: string, extra?: Record<string, unknown>): Promise<any> => {
     const res = await fetchWithAuth(`${API_URL}/messages/`, {
       method: "POST",
       headers: authHeaders(),
       body: JSON.stringify({
+        ...(extra || {}),
         chat: chatId,
         content: content || null,
         sticker_id: stickerId,

@@ -5,7 +5,8 @@ import shutil
 import uuid
 import logging
 from datetime import timedelta
-from django.db import models
+from django.db import IntegrityError, models
+from django.utils.dateparse import parse_datetime
 
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -1100,6 +1101,36 @@ def _push_sound_silent(message, profile):
 def _push_sound_or_none(message, profile):
     slug = _message_push_sound(message, profile)
     return None if slug == SILENT_SLUG else slug
+
+
+def _parse_client_meta(request):
+    """Разбирает client_id и client_sent_at из запроса отправки сообщения.
+
+    client_id — идемпотентный ключ (до 64 допустимых символов), чтобы повторы
+    сети не плодили дубли. client_sent_at — время нажатия «Отправить» на
+    клиенте: если оно в пределах [-60s, +5s] от серверного now, created_at
+    ставим по min(client_sent_at, now), чтобы медленный POST не обогнал
+    быстрый последующий. Возвращает (client_id, client_sent_at, effective_created_at).
+    """
+    raw_cid = request.data.get("client_id")
+    client_id = None
+    if isinstance(raw_cid, str):
+        cid = raw_cid.strip()
+        if re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", cid):
+            client_id = cid
+
+    client_sent_at = None
+    effective_created_at = None
+    raw_sent = request.data.get("client_sent_at")
+    if isinstance(raw_sent, str) and raw_sent.strip():
+        dt = parse_datetime(raw_sent.strip())
+        if dt is not None and timezone.is_aware(dt):
+            client_sent_at = dt
+            now = timezone.now()
+            delta = (dt - now).total_seconds()
+            if -60.0 <= delta <= 5.0:
+                effective_created_at = min(dt, now)
+    return client_id, client_sent_at, effective_created_at
 
 
 def _notify_new_message(message, profile, request):
@@ -2233,6 +2264,12 @@ class MessageViewSet(viewsets.ModelViewSet):
                 if _ban:
                     return Response({"error": "Вам запрещено писать на Стену", "wall_ban": ban_payload(_ban)}, status=403)
 
+        client_id, client_sent_at, effective_created_at = _parse_client_meta(request)
+        if client_id and _chat_id:
+            existing = Message.objects.filter(chat_id=_chat_id, sender=profile, client_id=client_id).first()
+            if existing:
+                return Response(MessageSerializer(existing, context={'request': request}).data, status=200)
+
         # Действие («подмигнуть»): адресат — указанный участник, в личке —
         # собеседник. Текст сообщения — для превью и поиска; клиент рисует
         # жест по центру ленты.
@@ -2290,6 +2327,12 @@ class MessageViewSet(viewsets.ModelViewSet):
         
         # Подготавливаем данные для сохранения
         save_kwargs = {'sender': profile}
+        if client_id:
+            save_kwargs['client_id'] = client_id
+        if client_sent_at:
+            save_kwargs['client_sent_at'] = client_sent_at
+        if effective_created_at:
+            save_kwargs['created_at'] = effective_created_at
         if action_obj:
             _ch_you = " вас" if (_chat_for_action.kind == 'channel' and not action_obj.solo and not action_target) else ""
             save_kwargs.update({'action': action_obj, 'action_target': action_target,
@@ -2391,7 +2434,14 @@ class MessageViewSet(viewsets.ModelViewSet):
             save_kwargs['silent'] = True
 
         # Сохраняем с данными
-        message = serializer.save(**save_kwargs)
+        try:
+            message = serializer.save(**save_kwargs)
+        except IntegrityError:
+            if client_id and _chat_id:
+                existing = Message.objects.filter(chat_id=_chat_id, sender=profile, client_id=client_id).first()
+                if existing:
+                    return Response(MessageSerializer(existing, context={'request': request}).data, status=200)
+            raise
         if (message.voice_url or message.video_url) and message.chat.kind != 'secret':
             from .transcribe import too_long, transcribe_async
             if not too_long(message):
