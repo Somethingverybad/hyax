@@ -400,12 +400,94 @@ def summary(range_key="24h", tz_offset_min=0):
         "daily": daily,
         "hours": hours,
         "stt": stt_summary(now),
+        "gift_stats": gift_stats_summary(),
         # Рейтинг вайбометра: у кого сколько (люди, без ботов), сверху больше.
         "vibe_top": [
-            {"id": str(p.id), "username": p.username, "avatar_url": p.avatar_url, "vibe": p.vibe, "role": p.role}
+            {
+                "id": str(p.id), "username": p.username, "avatar_url": p.avatar_url,
+                "vibe": p.vibe, "role": p.role,
+                "vibe_title": p.vibe_title or "", "vibe_badge_style": p.vibe_badge_style or "",
+            }
             for p in humans.filter(vibe__gt=0).order_by("-vibe", "username")[:100]
         ],
     }
+
+
+def gift_stats_summary():
+    """Статистика подарков по типам и пользователям (для страницы мониторинга)."""
+    from django.db.models import Count, F
+    from .models import AuraGift, CollectibleCard, PetUnlock, PremiumOrder, Profile
+
+    per_user = {}
+
+    def _slot(uid):
+        k = str(uid)
+        row = per_user.get(k)
+        if row is None:
+            row = {
+                "sent": {"premium": 0, "pet": 0, "aura": 0, "card": 0, "total": 0},
+                "received": {"premium": 0, "pet": 0, "aura": 0, "card": 0, "total": 0},
+            }
+            per_user[k] = row
+        return row
+
+    def _add(qs, field, bucket, kind):
+        for row in qs.values(field).annotate(cnt=Count("id")):
+            uid = row.get(field)
+            if not uid:
+                continue
+            c = int(row["cnt"] or 0)
+            if c <= 0:
+                continue
+            s = _slot(uid)[bucket]
+            s[kind] += c
+            s["total"] += c
+
+    prem_gifts = PremiumOrder.objects.filter(
+        status=PremiumOrder.PAID, buyer_id__isnull=False
+    ).exclude(buyer_id=F("profile_id"))
+    _add(prem_gifts, "buyer_id", "sent", "premium")
+    _add(prem_gifts, "profile_id", "received", "premium")
+
+    pet_sent = PetUnlock.objects.filter(gifted_by_id__isnull=False).exclude(gifted_by_id=F("owner_id"))
+    _add(pet_sent, "gifted_by_id", "sent", "pet")
+    _add(PetUnlock.objects.filter(source__in=("gift", "grant")), "owner_id", "received", "pet")
+
+    aura_sent = AuraGift.objects.filter(gifted_by_id__isnull=False).exclude(gifted_by_id=F("owner_id"))
+    _add(aura_sent, "gifted_by_id", "sent", "aura")
+    _add(AuraGift.objects.all(), "owner_id", "received", "aura")
+
+    card_sent = CollectibleCard.objects.filter(gifted_by_id__isnull=False).exclude(gifted_by_id=F("owner_id"))
+    _add(card_sent, "gifted_by_id", "sent", "card")
+    _add(CollectibleCard.objects.all(), "owner_id", "received", "card")
+
+    totals = {
+        "premium_sent": 0, "pet_sent": 0, "aura_sent": 0, "card_sent": 0,
+        "premium_received": 0, "pet_received": 0, "aura_received": 0, "card_received": 0,
+    }
+    users = []
+    if per_user:
+        profiles = Profile.objects.filter(pk__in=list(per_user.keys()), is_bot=False)
+        for p in profiles:
+            st = per_user.get(str(p.id))
+            if not st:
+                continue
+            if st["sent"]["total"] == 0 and st["received"]["total"] == 0:
+                continue
+            for kind in ("premium", "pet", "aura", "card"):
+                totals[f"{kind}_sent"] += st["sent"][kind]
+                totals[f"{kind}_received"] += st["received"][kind]
+            users.append({
+                "id": str(p.id),
+                "username": p.username,
+                "avatar_url": p.avatar_url,
+                "role": p.role,
+                "sent": st["sent"],
+                "received": st["received"],
+            })
+        users.sort(key=lambda u: (-u["sent"]["total"], -u["received"]["total"], u["username"]))
+
+    return {"totals": totals, "users": users}
 
 
 def registrations(date_from, date_to, tz_offset_min=0):

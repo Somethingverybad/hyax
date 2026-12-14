@@ -30,7 +30,7 @@ import urllib.request
 
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 from rest_framework import permissions
 from rest_framework.response import Response
@@ -47,6 +47,7 @@ ONE_TIME_PRODUCT_ID = "87d1503b-598f-431b-842d-c64a11ab9665"
 ONE_TIME_OFFER_ID = "6cc415b1-bc64-4010-803a-3a2dea57417d"
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 CURRENCIES = ("RUB", "USD", "EUR")
+PREMIUM_GIFT_VIBE = 1000
 
 # Небольшой запас в 1–2 дня, чтобы при автопродлении не возникало «дыр».
 PERIOD_DAYS: dict[str, int] = {
@@ -193,6 +194,60 @@ def _create_lava_invoice(*, email: str, offer_id: str, currency: str, periodicit
         raise RuntimeError("Не удалось связаться с платёжным шлюзом") from exc
 
 
+def award_premium_gift_vibe(order_id) -> bool:
+    """Начислить дарителю +1000 вайба за подаренный WYX Premium (идемпотентно)."""
+    from .models import VibeAdjustment
+    from .views import _user_event, sync_vibe_pzd
+
+    with transaction.atomic():
+        order = (
+            PremiumOrder.objects.select_for_update()
+            .select_related("profile", "buyer")
+            .filter(pk=order_id)
+            .first()
+        )
+        if (
+            not order
+            or order.status != PremiumOrder.PAID
+            or not order.buyer_id
+            or order.buyer_id == order.profile_id
+            or order.gift_vibe_awarded
+        ):
+            return False
+
+        order.gift_vibe_awarded = True
+        order.save(update_fields=["gift_vibe_awarded", "updated_at"])
+
+        Profile.objects.filter(pk=order.buyer_id).update(vibe=F("vibe") + PREMIUM_GIFT_VIBE)
+        VibeAdjustment.objects.create(
+            admin=None,
+            target_id=order.buyer_id,
+            points=PREMIUM_GIFT_VIBE,
+            reason=f"Подарок WYX Premium для @{order.profile.username}"[:160],
+        )
+        buyer = Profile.objects.get(pk=order.buyer_id)
+        buyer_id = buyer.id
+        new_vibe = buyer.vibe
+        recipient_username = order.profile.username
+
+        def _after_commit():
+            try:
+                b = Profile.objects.filter(pk=buyer_id).first()
+                if b:
+                    sync_vibe_pzd(b)
+                    _user_event([b.id], {"type": "vibe", "vibe": b.vibe})
+            except Exception:
+                logger.exception("premium gift vibe post-commit failed for buyer=%s", buyer_id)
+
+        transaction.on_commit(_after_commit)
+
+    logger.info(
+        "premium gift vibe: +%d → %s (vibe=%s, for %s, order=%s)",
+        PREMIUM_GIFT_VIBE, buyer.username, new_vibe, recipient_username, order_id,
+    )
+    return True
+
+
 def _notify_premium_change(profile: Profile) -> None:
     """Сообщаем открытым устройствам пользователя, что статус Premium обновился."""
     try:
@@ -278,10 +333,11 @@ class PremiumCheckoutView(APIView):
 
         lang = str(d.get("lang") or "ru").strip().lower()[:2]
 
-        # Если запрос авторизован JWT — можно не передавать username; иначе ищем по нику/логину.
-        profile = None
+        # Если запрос авторизован JWT — запоминаем дарителя (buyer); получателя берём из username или самого дарителя.
+        buyer_profile = None
         if getattr(request, "user", None) and request.user.is_authenticated:
-            profile = getattr(request.user, "profile", None)
+            buyer_profile = getattr(request.user, "profile", None)
+        profile = buyer_profile
         if not profile or d.get("username"):
             profile = _find_profile_by_handle(str(d.get("username") or ""))
         if not profile:
@@ -313,6 +369,7 @@ class PremiumCheckoutView(APIView):
 
         order = PremiumOrder.objects.create(
             profile=profile,
+            buyer=buyer_profile,
             provider="lava",
             contract_id=contract_id,
             offer_id=offer_id,
@@ -470,6 +527,9 @@ class LavaWebhookView(APIView):
                 order.last_event = event_type[:64]
                 order.raw_webhook = data
                 order.save()
+
+                if order.buyer_id and order.buyer_id != order.profile_id and not order.gift_vibe_awarded:
+                    award_premium_gift_vibe(order.pk)
 
                 transaction.on_commit(lambda p=profile: _notify_premium_change(p))
                 transaction.on_commit(lambda oid=order.pk: deliver_purchase_notification(oid))

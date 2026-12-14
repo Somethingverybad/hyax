@@ -5,9 +5,10 @@ import Identicon from "@/components/Identicon";
 import {
   Area, Bar, BarChart, CartesianGrid, ComposedChart, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
-import { Activity, Cpu, Database, HardDrive, MemoryStick, MessageSquare, Phone, RefreshCw, Users, UserPlus, Radio } from "lucide-react";
+import { Activity, Cpu, Database, Gift, HardDrive, MemoryStick, MessageSquare, Phone, RefreshCw, Users, UserPlus, Radio } from "lucide-react";
 import ScreenHeader from "@/components/ScreenHeader";
 import { api, type AdminMetrics } from "@/api/client";
+import { normUniqueStyle, VibeUniquePill } from "@/components/Vibometer";
 import { useVibeLevels, vibeState } from "@/lib/vibeLevels";
 import { useSearchParams } from "react-router-dom";
 import AdminGraph from "./AdminGraph";
@@ -240,6 +241,8 @@ function VibeTop({ users }: { users: NonNullable<AdminMetrics["vibe_top"]> }) {
       <ul className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-4">
         {shown.map((u, i) => {
           const st = vibeState(u.vibe, cfg);
+          const hasUnique = !!u.vibe_title;
+          const uniqueStyle = hasUnique ? normUniqueStyle(u.vibe_badge_style) : null;
           return (
             <li key={u.id}>
               <button type="button" onClick={() => navigate(`/u/${encodeURIComponent(u.username)}`)}
@@ -251,11 +254,14 @@ function VibeTop({ users }: { users: NonNullable<AdminMetrics["vibe_top"]> }) {
                     <span className="text-body text-foreground truncate">{u.username}</span>
                     {u.role === "admin" && <span className="shrink-0 text-[10px] uppercase tracking-wide rounded px-1 py-px bg-surface-3 text-subtle">{tr("админ")}</span>}
                   </span>
-                  {st.level && (
+                  {hasUnique ? (
+                    <span className="mt-0.5 block"><VibeUniquePill title={u.vibe_title!} style={uniqueStyle} compact /></span>
+                  ) : st.level && (
                     <span className="block text-caption leading-snug" style={{ color: st.level.color }}>{tr(st.level.name)}</span>
                   )}
                 </span>
-                <span className="shrink-0 text-body font-semibold tabular-nums" style={st.level ? { color: st.level.color } : undefined}>{u.vibe}</span>
+                <span className={`shrink-0 text-body font-semibold tabular-nums ${uniqueStyle ? `vibe-unique-num vibe-unique-${uniqueStyle}` : ""}`}
+                  style={!uniqueStyle && st.level ? { color: st.level.color } : undefined}>{u.vibe}</span>
               </button>
             </li>
           );
@@ -267,6 +273,91 @@ function VibeTop({ users }: { users: NonNullable<AdminMetrics["vibe_top"]> }) {
         </button>
       )}
     </>
+  );
+}
+
+/** Статистика подарков по типам и пользователям (Премиум, Питомцы, Ауры, Карточки). */
+function GiftStatsCard({ stats }: { stats: NonNullable<AdminMetrics["gift_stats"]> }) {
+  const navigate = useNavigate();
+  const [tab, setTab] = useState<"sent" | "received">("sent");
+  const [all, setAll] = useState(false);
+  const LIMIT = 15;
+  const rows = [...stats.users]
+    .filter((u) => u[tab].total > 0)
+    .sort((a, b) => b[tab].total - a[tab].total || a.username.localeCompare(b.username));
+  const shown = all ? rows : rows.slice(0, LIMIT);
+  const tot = stats.totals;
+
+  const chips: { key: "premium" | "pet" | "aura" | "card"; icon: string; label: string; count: number }[] = [
+    { key: "premium", icon: "👑", label: tr("Премиум"), count: tab === "sent" ? tot.premium_sent : tot.premium_received },
+    { key: "pet", icon: "🐾", label: tr("Питомцы"), count: tab === "sent" ? tot.pet_sent : tot.pet_received },
+    { key: "aura", icon: "✨", label: tr("Ауры"), count: tab === "sent" ? tot.aura_sent : tot.aura_received },
+    { key: "card", icon: "🃏", label: tr("Карточки"), count: tab === "sent" ? tot.card_sent : tot.card_received },
+  ];
+
+  return (
+    <Card title={tr("Подарки по типам")} sub={tr("Счётчики подаренных и полученных подарков по пользователям")}>
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        <div className="inline-flex rounded-md border border-border bg-surface-3 p-0.5">
+          {(["sent", "received"] as const).map((k) => (
+            <button key={k} type="button" onClick={() => setTab(k)}
+              className={`px-3 h-7 rounded text-caption font-medium transition-colors ${tab === k ? "bg-primary text-primary-foreground" : "text-foreground hover:bg-surface-2"}`}>
+              {k === "sent" ? tr("Подарили") : tr("Получили")}
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {chips.map((c) => (
+            <span key={c.key} className="inline-flex items-center gap-1 px-2.5 h-7 rounded-full bg-surface-3 border border-border text-caption tabular-nums">
+              <span>{c.icon}</span>
+              <span className="text-subtle">{c.label}:</span>
+              <strong className="text-foreground">{fmt(c.count)}</strong>
+            </span>
+          ))}
+        </div>
+      </div>
+
+      {!rows.length ? (
+        <p className="text-small text-subtle">{tr("Записей пока нет.")}</p>
+      ) : (
+        <>
+          <ul className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-4">
+            {shown.map((u, i) => {
+              const c = u[tab];
+              return (
+                <li key={u.id}>
+                  <button type="button" onClick={() => navigate(`/u/${encodeURIComponent(u.username)}`)}
+                    className="w-full flex items-center gap-3 py-2 text-left rounded-md active:bg-surface-3 hover:bg-surface-3/60 -mx-1 px-1">
+                    <span className="w-6 shrink-0 text-small text-subtle tabular-nums text-right">{i + 1}</span>
+                    <Identicon id={u.id} avatarUrl={u.avatar_url} className="w-9 h-9 shrink-0" />
+                    <span className="flex-1 min-w-0">
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-body text-foreground truncate">{u.username}</span>
+                        {u.role === "admin" && <span className="shrink-0 text-[10px] uppercase tracking-wide rounded px-1 py-px bg-surface-3 text-subtle">{tr("админ")}</span>}
+                      </span>
+                      <span className="flex flex-wrap items-center gap-2 text-caption text-subtle leading-snug tabular-nums">
+                        {c.premium > 0 && <span>👑 {c.premium}</span>}
+                        {c.pet > 0 && <span>🐾 {c.pet}</span>}
+                        {c.aura > 0 && <span>✨ {c.aura}</span>}
+                        {c.card > 0 && <span>🃏 {c.card}</span>}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-body font-semibold tabular-nums text-primary inline-flex items-center gap-1">
+                      <Gift className="w-3.5 h-3.5" />{c.total}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {rows.length > LIMIT && (
+            <button type="button" onClick={() => setAll((v) => !v)} className="mt-2 text-small text-primary active:opacity-60">
+              {all ? tr("Свернуть") : tr("Показать всех ({n})", { n: rows.length })}
+            </button>
+          )}
+        </>
+      )}
+    </Card>
   );
 }
 
@@ -468,6 +559,7 @@ export default function AdminMetrics() {
               <Card title={tr("Рейтинг вайбометра")} sub={tr("У кого сколько баллов; уровни — из настроек вайбометра")}>
                 <VibeTop users={data.vibe_top || []} />
               </Card>
+              {data.gift_stats && <GiftStatsCard stats={data.gift_stats} />}
 
               {/* ---- сервер ---- */}
               <Card title={tr("Сервер")} sub={tr("{cores} ядер · нагрузка {load} (1 / 5 / 15 мин)", { cores: live.cores ?? "?", load: live.load ? live.load.map((x) => x.toFixed(2)).join(" / ") : "—" })}>

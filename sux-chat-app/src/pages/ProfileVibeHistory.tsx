@@ -4,7 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { Flag, Image as ImageIcon, Lightbulb, PawPrint, ShieldCheck, Sparkles, UserRound } from "lucide-react";
 import ScreenHeader from "@/components/ScreenHeader";
 import Identicon from "@/components/Identicon";
-import { VibeBar } from "@/components/Vibometer";
+import { normUniqueStyle, VibeBar, VibeUniquePill } from "@/components/Vibometer";
 import { api, mediaUrl, type VibeEvent, type VibeHistory } from "@/api/client";
 import { getLang, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -75,9 +75,12 @@ const ProfileVibeHistory = () => {
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-primary shrink-0" />
               <span className="text-h2 flex-1">{t("Вайбометр")}</span>
-              <span className="text-[22px] leading-none font-semibold tabular-nums">{data.vibe}</span>
+              {data.vibe_title && <VibeUniquePill title={data.vibe_title} style={data.vibe_badge_style} />}
+              <span className={cn("text-[22px] leading-none font-semibold tabular-nums", data.vibe_title && `vibe-unique-num vibe-unique-${normUniqueStyle(data.vibe_badge_style)}`)}>
+                {data.vibe}
+              </span>
             </div>
-            <VibeBar vibe={data.vibe} />
+            <VibeBar vibe={data.vibe} uniqueStyle={data.vibe_title ? (data.vibe_badge_style || "gold") : null} />
             {data.silent && <p className="mt-2 text-caption text-subtle">{t("Пока выключен звук входящих, другим вайбометр показывает минус. Здесь — настоящий.")}</p>}
           </div>
         )}

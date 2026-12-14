@@ -399,7 +399,10 @@ class IssueCardView(APIView):
                 return Response({'error': 'Тираж закончился'}, status=409)
             if series.issue_until and timezone.now() > series.issue_until:
                 return Response({'error': 'Выпуск завершён'}, status=409)
-            card = CollectibleCard.objects.create(series=series, owner=recipient, serial=series.issued_count + 1, note=note)
+            card = CollectibleCard.objects.create(
+                series=series, owner=recipient, gifted_by=request.user.profile,
+                serial=series.issued_count + 1, note=note,
+            )
             series.issued_count += 1
             series.save(update_fields=['issued_count'])
         from .gift_notify import notify_card_gift

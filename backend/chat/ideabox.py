@@ -523,6 +523,8 @@ class VibeView(APIView):
         from .models import VibeVote
         voted = VibeVote.objects.filter(voter=me, target=target).exists()
         return {"vibe": target.vibe, "voted": voted,
+                "vibe_title": target.vibe_title or "",
+                "vibe_badge_style": target.vibe_badge_style or "",
                 "can_vote": not voted and target.id != me.id and not target.is_bot,
                 # Админ может начислить или снять баллы с причиной (VibeAdjustView).
                 "can_adjust": _is_admin(me) and not target.is_bot}
@@ -719,6 +721,8 @@ class VibeHistoryView(APIView):
         silent = me.vibe_saved is not None
         vibe = (me.vibe_saved + (me.vibe - VIBE_SILENT)) if silent else me.vibe
         return Response({"vibe": vibe, "silent": silent,
+                         "vibe_title": me.vibe_title or "",
+                         "vibe_badge_style": me.vibe_badge_style or "",
                          "items": [{**item, "at": at.isoformat()} for at, item in rows[:n]]})
 
 

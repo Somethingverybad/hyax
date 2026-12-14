@@ -45,13 +45,14 @@ def owned_styles(profile: Profile) -> set[str]:
     return set(AuraGift.objects.filter(owner=profile).values_list("style", flat=True))
 
 
-def give(profile: Profile, style: str, source: str = "grant", note: str = "", notify: bool = True) -> AuraGift:
+def give(profile: Profile, style: str, source: str = "grant", note: str = "", notify: bool = True, gifted_by: Profile | None = None) -> AuraGift:
     """Выдать стиль (уже есть — вернуть имеющийся подарок)."""
     have = AuraGift.objects.filter(owner=profile, style=style).first()
     if have:
         return have
     try:
-        gift = AuraGift.objects.create(owner=profile, style=style, source=source if source in SOURCES else "grant",
+        gift = AuraGift.objects.create(owner=profile, style=style, gifted_by=gifted_by,
+                                       source=source if source in SOURCES else "grant",
                                        note=(note or "")[:NOTE_MAX])
     except IntegrityError:  # гонка двух запросов одного человека
         return AuraGift.objects.get(owner=profile, style=style)
@@ -135,4 +136,4 @@ class AuraGiftGrantView(APIView):
         style = request.data.get("style")
         if not target or target.is_bot or style not in GIFT_STYLES:
             return Response({"error": "Нет такого человека или ауры"}, status=400)
-        return Response({"gift": gift_json(give(target, style, source="grant", note=str(request.data.get("note") or "")))})
+        return Response({"gift": gift_json(give(target, style, source="grant", note=str(request.data.get("note") or ""), gifted_by=me))})

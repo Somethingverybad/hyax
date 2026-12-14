@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Sparkles, Check, ChevronRight, ShieldCheck } from "lucide-react";
+import { Sparkles, Check, ChevronRight, ShieldCheck, Crown } from "lucide-react";
 import VibeAdjustSheet from "@/components/VibeAdjustSheet";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
@@ -7,11 +7,37 @@ import { api } from "@/api/client";
 import { useVibeLevels, vibeState } from "@/lib/vibeLevels";
 import { t } from "@/lib/i18n";
 
+export type VibeUniqueStyle = "gold" | "prism" | "mint" | "ember";
+
+export function normUniqueStyle(raw?: string | null): VibeUniqueStyle {
+  return raw === "prism" || raw === "mint" || raw === "ember" ? raw : "gold";
+}
+
+/** Стилизованный бейдж уникального титула вайбометра (например, «Первенец»). */
+export function VibeUniquePill({ title, style, compact }: { title: string; style?: string | null; compact?: boolean }) {
+  const s = normUniqueStyle(style);
+  return (
+    <span className={`vibe-unique-badge vibe-unique-${s} rounded-full font-semibold inline-flex items-center gap-1 tracking-wide shrink-0 ${compact ? "px-2 h-5 text-[11px]" : "px-2.5 h-6 text-caption"}`}>
+      <Crown className={compact ? "w-2.5 h-2.5 shrink-0" : "w-3 h-3 shrink-0"} />
+      <span>{t(title)}</span>
+    </span>
+  );
+}
+
 /** Шкала и цвет — по уровням, которые настраивает админ (lib/vibeLevels.ts).
- *  Счётчик без предела. */
-export function VibeBar({ vibe }: { vibe: number | null }) {
+ *  Счётчик без предела. При уникальном стиле (uniqueStyle) — фирменный градиент. */
+export function VibeBar({ vibe, uniqueStyle }: { vibe: number | null; uniqueStyle?: string | null }) {
   const cfg = useVibeLevels();
   const st = vibeState(vibe ?? 0, cfg);
+  if (uniqueStyle) {
+    const s = normUniqueStyle(uniqueStyle);
+    return (
+      <div className="mt-3 h-2 rounded-full bg-surface-2 overflow-hidden" aria-hidden>
+        <div className={`h-full rounded-full transition-[width] duration-500 vibe-unique-bar vibe-unique-${s}`}
+          style={{ width: vibe === null ? "0%" : "100%" }} />
+      </div>
+    );
+  }
   const color = st.level?.color;
   return (
     <div className="mt-3 h-2 rounded-full bg-surface-2" aria-hidden>
@@ -31,6 +57,8 @@ export default function Vibometer({ profileId, username, own, initial }: { profi
   const [vibe, setVibe] = useState<number | null>(initial ?? null);
   const [voted, setVoted] = useState(false);
   const [canVote, setCanVote] = useState(false);
+  const [vibeTitle, setVibeTitle] = useState("");
+  const [vibeBadgeStyle, setVibeBadgeStyle] = useState("");
   // Админ: начислить или снять баллы с причиной (VibeAdjustSheet).
   const [canAdjust, setCanAdjust] = useState(false);
   const [adjustOpen, setAdjustOpen] = useState(false);
@@ -39,7 +67,12 @@ export default function Vibometer({ profileId, username, own, initial }: { profi
   const [anon, setAnon] = useState(false);
   useEffect(() => {
     let off = false;
-    api.getVibe(profileId).then((s) => { if (!off) { setVibe(s.vibe); setVoted(s.voted); setCanVote(s.can_vote); setCanAdjust(!!s.can_adjust); } }).catch(() => {});
+    api.getVibe(profileId).then((s) => {
+      if (!off) {
+        setVibe(s.vibe); setVoted(s.voted); setCanVote(s.can_vote); setCanAdjust(!!s.can_adjust);
+        setVibeTitle(s.vibe_title || ""); setVibeBadgeStyle(s.vibe_badge_style || "");
+      }
+    }).catch(() => {});
     return () => { off = true; };
   }, [profileId]);
   const raise = async () => {
@@ -59,20 +92,25 @@ export default function Vibometer({ profileId, username, own, initial }: { profi
   const navigate = useNavigate();
   const v = vibe ?? 0;
   const st = vibeState(v, useVibeLevels());
+  const hasUnique = !!vibeTitle;
+  const uniqueStyle = hasUnique ? normUniqueStyle(vibeBadgeStyle) : null;
   return (
     <div className="rounded-lg bg-surface-4 p-4">
       <div className="flex items-center gap-2">
         <Sparkles className="w-4 h-4 text-primary shrink-0" />
         <span className="text-h2 flex-1">{t("Вайбометр")}</span>
-        {st.level && (
+        {hasUnique ? (
+          <VibeUniquePill title={vibeTitle} style={uniqueStyle} />
+        ) : st.level && (
           <span className="px-2 h-6 rounded-full text-caption font-semibold flex items-center"
             style={{ color: st.level.color, background: `color-mix(in srgb, ${st.level.color} 16%, transparent)` }}>
             {t(st.level.name)}
           </span>
         )}
-        <span className="text-[22px] leading-none font-semibold tabular-nums" style={st.level ? { color: st.level.color } : undefined}>{vibe === null ? "…" : v}</span>
+        <span className={`text-[22px] leading-none font-semibold tabular-nums ${uniqueStyle ? `vibe-unique-num vibe-unique-${uniqueStyle}` : ""}`}
+          style={!uniqueStyle && st.level ? { color: st.level.color } : undefined}>{vibe === null ? "…" : v}</span>
       </div>
-      <VibeBar vibe={vibe} />
+      <VibeBar vibe={vibe} uniqueStyle={uniqueStyle} />
       {own ? (
         <button type="button" onClick={() => navigate("/profile/vibe")}
           className="mt-3 w-full h-10 rounded-md bg-surface-2 text-small text-foreground flex items-center justify-center gap-1 active:opacity-80">

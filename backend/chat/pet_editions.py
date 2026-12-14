@@ -51,7 +51,7 @@ def owned_species(profile: Profile) -> set[str]:
     return set(PetUnlock.objects.filter(owner=profile).values_list("edition__species", flat=True))
 
 
-def issue(edition: PetEdition, profile: Profile, source: str = "grant", note: str = "", notify: bool = True) -> PetUnlock:
+def issue(edition: PetEdition, profile: Profile, source: str = "grant", note: str = "", notify: bool = True, gifted_by: Profile | None = None) -> PetUnlock:
     """Выдать экземпляр: номер — следующий в тираже. Уже есть — вернуть его.
     Тираж кончился — SoldOut. Номер и счётчик меняются под блокировкой вида."""
     with transaction.atomic():
@@ -64,6 +64,7 @@ def issue(edition: PetEdition, profile: Profile, source: str = "grant", note: st
         try:
             with transaction.atomic():
                 unlock = PetUnlock.objects.create(edition=ed, owner=profile, serial=ed.issued_count + 1,
+                                                  gifted_by=gifted_by,
                                                   source=source if source in SOURCES else "grant", note=(note or "")[:NOTE_MAX])
         except IntegrityError:  # гонка двух запросов одного человека
             return PetUnlock.objects.get(edition=ed, owner=profile)
@@ -194,7 +195,7 @@ class PetGiftGrantView(APIView):
         if not target or target.is_bot or not ed:
             return Response({"error": "Нет такого человека или питомца"}, status=400)
         try:
-            u = issue(ed, target, source="grant", note=str(request.data.get("note") or ""))
+            u = issue(ed, target, source="grant", note=str(request.data.get("note") or ""), gifted_by=me)
         except SoldOut:
             return Response({"error": "Тираж закончился"}, status=409)
         return Response({"gift": unlock_json(u)})
@@ -329,6 +330,7 @@ class PetEditionBuyView(APIView):
             unlock = PetUnlock.objects.create(
                 edition=ed,
                 owner=target,
+                gifted_by=buyer if is_gift else None,
                 serial=serial,
                 source="gift" if is_gift else "buy",
                 note=unlock_note[:NOTE_MAX],

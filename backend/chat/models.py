@@ -54,6 +54,9 @@ class Profile(models.Model):
     # Вайбометр: +1 от каждого, кто «поднял вайб» в профиле (раз на человека),
     # +5 за голос за идею, +10 автору за каждый лайк его идеи (chat/ideabox.py).
     vibe = models.IntegerField(default=0)
+    # Уникальный стилизованный титул вайба (например, «Первенец») и вариант стиля.
+    vibe_title = models.CharField(max_length=40, blank=True, default="")
+    vibe_badge_style = models.CharField(max_length=16, blank=True, default="")
     # Внутриприложенческая валюта PZD (аналог звёзд в Telegram).
     pzd_balance = models.IntegerField(default=0)
     pzd_vibe_claimed = models.IntegerField(default=0)
@@ -1868,6 +1871,8 @@ class PremiumOrder(models.Model):
     PENDING, PAID, FAILED, CANCELLED, REFUNDED = "pending", "paid", "failed", "cancelled", "refunded"
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="premium_orders")
+    buyer = models.ForeignKey(Profile, on_delete=models.SET_NULL, null=True, blank=True, related_name="premium_orders_bought")
+    gift_vibe_awarded = models.BooleanField(default=False)
     provider = models.CharField(max_length=16, default="lava")
     contract_id = models.CharField(max_length=128, unique=True, db_index=True)
     parent_contract_id = models.CharField(max_length=128, blank=True, default="", db_index=True)
@@ -1927,6 +1932,7 @@ class CollectibleCard(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     series = models.ForeignKey(CollectibleSeries, on_delete=models.PROTECT, related_name="copies")
     owner = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="collectible_cards")
+    gifted_by = models.ForeignKey(Profile, on_delete=models.SET_NULL, null=True, blank=True, related_name="card_gifts_sent")
     serial = models.PositiveIntegerField()
     note = models.CharField(max_length=500, blank=True, default="")
     reveal_revision = models.PositiveIntegerField(default=0)
@@ -1962,6 +1968,7 @@ class PetUnlock(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     edition = models.ForeignKey(PetEdition, on_delete=models.PROTECT, related_name="copies")
     owner = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="pet_unlocks")
+    gifted_by = models.ForeignKey(Profile, on_delete=models.SET_NULL, null=True, blank=True, related_name="pet_gifts_sent")
     serial = models.PositiveIntegerField()
     source = models.CharField(max_length=16, default="grant")
     note = models.CharField(max_length=300, blank=True, default="")
@@ -1982,6 +1989,7 @@ class AuraGift(models.Model):
     Не лимитка — без тиража и номеров. seen_at — окно подарка показано."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     owner = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="aura_gifts")
+    gifted_by = models.ForeignKey(Profile, on_delete=models.SET_NULL, null=True, blank=True, related_name="aura_gifts_sent")
     style = models.CharField(max_length=16)
     source = models.CharField(max_length=16, default="grant")
     note = models.CharField(max_length=300, blank=True, default="")

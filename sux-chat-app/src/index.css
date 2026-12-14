@@ -1672,6 +1672,97 @@ html.theme-switch, html.theme-switch * {
 }
 @media (prefers-reduced-motion: reduce) {
   .vibe-glow-bar::after { animation: none; opacity: 0.5; }
+  .vibe-unique-badge,
+  .vibe-unique-bar,
+  .vibe-unique-badge::after { animation: none !important; }
+}
+
+/* Уникальный стилизованный титул вайбометра (например, «Первенец»). */
+@keyframes wyxVibeShimmer {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+@keyframes wyxVibeSweep {
+  0% { transform: translateX(-140%) skewX(-18deg); }
+  55%, 100% { transform: translateX(240%) skewX(-18deg); }
+}
+.vibe-unique-badge {
+  position: relative;
+  overflow: hidden;
+}
+.vibe-unique-badge::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.34), transparent);
+  animation: wyxVibeSweep 3.2s ease-in-out infinite;
+  pointer-events: none;
+}
+.vibe-unique-gold.vibe-unique-badge {
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.22), rgba(245, 158, 11, 0.14), rgba(254, 240, 138, 0.24));
+  background-size: 200% 200%;
+  animation: wyxVibeShimmer 4s ease infinite;
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  color: #fde68a;
+  box-shadow: 0 0 14px rgba(245, 158, 11, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+.vibe-unique-gold.vibe-unique-num { color: #fcd34d; text-shadow: 0 0 12px rgba(251, 191, 36, 0.35); }
+.vibe-unique-gold.vibe-unique-bar {
+  background: linear-gradient(90deg, #d97706, #fbbf24, #fef08a, #f59e0b);
+  background-size: 200% 100%;
+  animation: wyxVibeShimmer 3s linear infinite;
+  box-shadow: 0 0 12px rgba(251, 191, 36, 0.52);
+}
+
+.vibe-unique-prism.vibe-unique-badge {
+  background: linear-gradient(120deg, rgba(167, 139, 250, 0.24), rgba(56, 189, 248, 0.24), rgba(244, 114, 182, 0.24), rgba(185, 242, 87, 0.22));
+  background-size: 260% 260%;
+  animation: wyxVibeShimmer 5s ease infinite;
+  border: 1px solid rgba(196, 181, 253, 0.55);
+  color: #f3e8ff;
+  box-shadow: 0 0 16px rgba(139, 92, 246, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+.vibe-unique-prism.vibe-unique-num {
+  background: linear-gradient(90deg, #c4b5fd, #7dd3fc, #f9a8d4);
+  -webkit-background-clip: text;
+  color: transparent;
+}
+.vibe-unique-prism.vibe-unique-bar {
+  background: linear-gradient(90deg, #a78bfa, #38bdf8, #f472b6, #b9f257);
+  background-size: 220% 100%;
+  animation: wyxVibeShimmer 4s ease infinite;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.45);
+}
+
+.vibe-unique-mint.vibe-unique-badge {
+  background: linear-gradient(135deg, rgba(185, 242, 87, 0.22), rgba(16, 185, 129, 0.18), rgba(185, 242, 87, 0.26));
+  background-size: 200% 200%;
+  animation: wyxVibeShimmer 3.8s ease infinite;
+  border: 1px solid rgba(185, 242, 87, 0.55);
+  color: #d9f99d;
+  box-shadow: 0 0 14px rgba(185, 242, 87, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+.vibe-unique-mint.vibe-unique-num { color: #b9f257; text-shadow: 0 0 12px rgba(185, 242, 87, 0.35); }
+.vibe-unique-mint.vibe-unique-bar {
+  background: linear-gradient(90deg, #10b981, #84cc16, #b9f257);
+  background-size: 200% 100%;
+  animation: wyxVibeShimmer 3.2s ease infinite;
+  box-shadow: 0 0 12px rgba(185, 242, 87, 0.5);
+}
+
+.vibe-unique-ember.vibe-unique-badge {
+  background: linear-gradient(135deg, #171412, #291d14);
+  border: 1px solid rgba(251, 146, 60, 0.65);
+  color: #fed7aa;
+  box-shadow: 0 0 14px rgba(249, 115, 22, 0.32), inset 0 0 10px rgba(251, 146, 60, 0.16);
+}
+.vibe-unique-ember.vibe-unique-num { color: #fb923c; text-shadow: 0 0 12px rgba(249, 115, 22, 0.38); }
+.vibe-unique-ember.vibe-unique-bar {
+  background: linear-gradient(90deg, #ea580c, #f97316, #fbbf24);
+  background-size: 200% 100%;
+  animation: wyxVibeShimmer 2.8s ease infinite;
+  box-shadow: 0 0 12px rgba(249, 115, 22, 0.52);
 }
 
 /* Удаление сообщения: эффект (укусы, трещина, шредер, огонь…) рисует lib/deleteAnim.ts прямо на
