@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
-import { Check, Loader2, MessageSquare, Sparkles } from "lucide-react";
+import { Check, Loader2, MessageSquare, Sparkles, X } from "lucide-react";
 import ScreenHeader from "@/components/ScreenHeader";
 import PzdCoin from "@/components/PzdCoin";
 import { api, type PzdPack } from "@/api/client";
@@ -10,7 +11,6 @@ import { getLang, t } from "@/lib/i18n";
 import { openExternal } from "@/lib/linkify";
 import { useSwipeBack } from "@/hooks/use-swipe-back";
 import { readCache, writeCache } from "@/lib/session-cache";
-import { canSeePurchases } from "@/lib/device";
 import { cn } from "@/lib/utils";
 
 type Tx = { id: string; amount: number; kind: string; meta: Record<string, unknown>; created_at: string };
@@ -48,8 +48,7 @@ export default function ProfilePzd() {
   const goBack = useCallback(() => navigate(-1), [navigate]);
   useSwipeBack(goBack);
 
-  const cached = readCache<{ pzd_balance?: number; vibe?: number; email?: string; allow_adult?: boolean }>("user");
-  const allowed = canSeePurchases(cached);
+  const cached = readCache<{ pzd_balance?: number; vibe?: number; email?: string }>("user");
   const [balance, setBalance] = useState(cached?.pzd_balance ?? 0);
   const [vibe, setVibe] = useState(cached?.vibe ?? 0);
   const [rate, setRate] = useState(100);
@@ -63,6 +62,7 @@ export default function ProfilePzd() {
   const [anyEnabled, setAnyEnabled] = useState(false);
   const [msgStep, setMsgStep] = useState<number | null>(null);
   const [msgDailyCap, setMsgDailyCap] = useState<number>(10);
+  const [buyOpen, setBuyOpen] = useState(false);
   const [selectedPack, setSelectedPack] = useState<string>("pzd_10");
   const [email, setEmail] = useState(cached?.email || "");
   const [buying, setBuying] = useState(false);
@@ -91,16 +91,9 @@ export default function ProfilePzd() {
     }).catch(() => {});
   }, []);
 
-  useEffect(() => {
-    if (!allowed) {
-      navigate("/profile", { replace: true });
-      return;
-    }
-    load();
-  }, [allowed, load, navigate]);
+  useEffect(() => { load(); }, [load]);
 
   useEffect(() => {
-    if (!allowed) return;
     return onUserMessage((msg) => {
       const payload = (msg?.data && typeof msg.data === "object" ? msg.data : msg) as Record<string, unknown> | undefined;
       if (!payload) return;
@@ -124,6 +117,7 @@ export default function ProfilePzd() {
         setOrderId("");
         sessionStorage.removeItem(ORDER_KEY);
         setBalance(o.balance);
+        setBuyOpen(false);
         toast.success(t("Зачислено +{n} PZD!", { n: o.pzd_amount }));
         load();
       } else if (o.status === "failed" || o.status === "cancelled") {
@@ -186,115 +180,37 @@ export default function ProfilePzd() {
   const progress = nextIn !== null ? Math.min(100, Math.max(0, Math.round(((rate - nextIn) / rate) * 100))) : (vibe % rate);
   const remaining = nextIn !== null ? nextIn : (rate - (vibe % rate));
 
-  if (!allowed) return null;
-
   return (
-    <div className="h-screen flex flex-col bg-background pzd-page select-none">
+    <div className="h-screen flex flex-col bg-background nav-rail-pad select-none">
       <ScreenHeader title="PZD" />
       <div className="flex-1 min-h-0 overflow-y-auto px-4 pt-4 pb-10">
         <div className="mx-auto max-w-md space-y-4">
-          {/* Баланс */}
+          {/* Баланс + кнопка «Купить PZD» */}
           <div className="rounded-2xl bg-surface-4 p-5 flex flex-col items-center text-center relative overflow-hidden">
             <div className="absolute -top-10 w-44 h-44 rounded-full bg-amber-400/15 blur-3xl pointer-events-none" />
             <PzdCoin size={76} glow />
             <p className="mt-3 text-3xl font-bold tabular-nums">{balance} PZD</p>
             <p className="mt-1 text-small text-subtle">{t("Внутренняя валюта WYX для питомцев, подарков и бонусов")}</p>
+            <button
+              type="button"
+              onClick={() => setBuyOpen(true)}
+              className="mt-4 w-full h-11 rounded-xl bg-amber-400 text-[#231a08] text-body font-semibold inline-flex items-center justify-center gap-2 active:opacity-90"
+            >
+              <PzdCoin size={18} />
+              {t("Купить PZD")}
+            </button>
+            {orderId && (
+              <button
+                type="button"
+                disabled={checking}
+                onClick={() => void checkOrder(orderId)}
+                className="mt-2 w-full h-9 rounded-lg bg-surface-2 text-caption text-subtle font-medium inline-flex items-center justify-center gap-1.5"
+              >
+                {checking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                {t("Проверить статус оплаты")}
+              </button>
+            )}
           </div>
-
-          {/* Пополнение PZD через Lava.top */}
-          {packs.length > 0 && (
-            <div className="rounded-2xl bg-surface-4 p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-body font-semibold">{t("Пополнить PZD")}</span>
-                <div className="flex rounded-lg bg-surface-2 p-0.5">
-                  {currencies.map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      onClick={() => setCurrency(c)}
-                      className={cn(
-                        "h-6 px-2 rounded-md text-[11px] font-semibold transition-colors",
-                        currency === c ? "bg-amber-400 text-[#231a08]" : "text-subtle",
-                      )}
-                    >
-                      {c === "RUB" ? "₽" : c === "USD" ? "$" : "€"}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                {packs.map((p) => {
-                  const chosen = p.id === activePack?.id;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => setSelectedPack(p.id)}
-                      className={cn(
-                        "relative rounded-xl bg-surface-2 p-3 text-left transition-all border",
-                        chosen ? "border-amber-400 ring-1 ring-amber-400/50 bg-surface-3/60" : "border-transparent",
-                        !p.enabled && "opacity-65",
-                      )}
-                    >
-                      {p.badge && (
-                        <span className="absolute top-2 right-2 px-1.5 h-4 rounded-full bg-amber-400/20 text-amber-400 text-[10px] font-bold leading-4">
-                          {p.badge}
-                        </span>
-                      )}
-                      <div className="flex items-center gap-1.5">
-                        <PzdCoin size={18} />
-                        <span className="text-body font-bold tabular-nums">{p.pzd} PZD</span>
-                      </div>
-                      <p className="mt-1 text-small font-semibold text-subtle tabular-nums">
-                        {p.enabled ? formatPrice(p) : t("{price} · скоро", { price: formatPrice(p) })}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {anyEnabled && activePack?.enabled ? (
-                <div className="space-y-2.5 pt-1">
-                  <input
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder={t("Email для чека")}
-                    className="w-full h-11 px-3.5 rounded-xl bg-surface-2 text-body text-foreground placeholder:text-subtle outline-none focus:ring-2 focus:ring-amber-400/50"
-                  />
-                  <button
-                    type="button"
-                    disabled={buying}
-                    onClick={() => void checkout()}
-                    className="w-full h-11 rounded-xl bg-amber-400 text-[#231a08] font-semibold flex items-center justify-center gap-2 disabled:opacity-60 active:opacity-90"
-                  >
-                    {buying ? <Loader2 className="w-4 h-4 animate-spin" /> : <PzdCoin size={18} />}
-                    {buying ? t("Переходим к оплате…") : t("Купить {n} PZD за {price}", { n: activePack.pzd, price: formatPrice(activePack) })}
-                  </button>
-                  {orderId && (
-                    <button
-                      type="button"
-                      disabled={checking}
-                      onClick={() => void checkOrder(orderId)}
-                      className="w-full h-9 rounded-lg bg-surface-2 text-caption text-subtle font-medium inline-flex items-center justify-center gap-1.5"
-                    >
-                      {checking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-                      {t("Проверить статус оплаты")}
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  disabled
-                  className="w-full h-11 rounded-xl bg-surface-2 text-subtle text-small font-medium opacity-75 cursor-not-allowed"
-                >
-                  {t("Оплата картой — скоро")}
-                </button>
-              )}
-            </div>
-          )}
 
           {/* Награда за вайб */}
           <div className="rounded-2xl bg-surface-4 p-4 space-y-3">
@@ -364,6 +280,128 @@ export default function ProfilePzd() {
           )}
         </div>
       </div>
+
+      {/* Портал выбора пакета PZD */}
+      {buyOpen && createPortal(
+        <div
+          className="fixed inset-0 z-[130] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setBuyOpen(false)}
+        >
+          <div
+            className="w-full sm:max-w-sm rounded-t-[24px] sm:rounded-[24px] bg-surface-4 p-4 pb-[calc(var(--sab,0px)+16px)] sm:pb-4 space-y-3.5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-h2">{t("Купить PZD")}</span>
+              <div className="flex items-center gap-2">
+                <div className="flex rounded-lg bg-surface-2 p-0.5">
+                  {currencies.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setCurrency(c)}
+                      className={cn(
+                        "h-6 px-2 rounded-md text-[11px] font-semibold transition-colors",
+                        currency === c ? "bg-amber-400 text-[#231a08]" : "text-subtle",
+                      )}
+                    >
+                      {c === "RUB" ? "₽" : c === "USD" ? "$" : "€"}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBuyOpen(false)}
+                  className="w-8 h-8 rounded-full grid place-items-center text-subtle"
+                  aria-label={t("Закрыть")}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {packs.length === 0 ? (
+              <div className="rounded-xl bg-surface-2 p-6 flex items-center justify-center text-subtle">
+                <Loader2 className="w-5 h-5 animate-spin" />
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 gap-2">
+                  {packs.map((p) => {
+                    const chosen = p.id === activePack?.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => setSelectedPack(p.id)}
+                        className={cn(
+                          "relative rounded-xl bg-surface-2 p-3 text-left transition-all border",
+                          chosen ? "border-amber-400 ring-1 ring-amber-400/50 bg-surface-3/60" : "border-transparent",
+                          !p.enabled && "opacity-65",
+                        )}
+                      >
+                        {p.badge && (
+                          <span className="absolute top-2 right-2 px-1.5 h-4 rounded-full bg-amber-400/20 text-amber-400 text-[10px] font-bold leading-4">
+                            {p.badge}
+                          </span>
+                        )}
+                        <div className="flex items-center gap-1.5">
+                          <PzdCoin size={18} />
+                          <span className="text-body font-bold tabular-nums">{p.pzd} PZD</span>
+                        </div>
+                        <p className="mt-1 text-small font-semibold text-subtle tabular-nums">
+                          {p.enabled ? formatPrice(p) : t("{price} · скоро", { price: formatPrice(p) })}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {anyEnabled && activePack?.enabled ? (
+                  <div className="space-y-2.5 pt-0.5">
+                    <input
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder={t("Email для чека")}
+                      className="w-full h-11 px-3.5 rounded-xl bg-surface-2 text-body text-foreground placeholder:text-subtle outline-none focus:ring-2 focus:ring-amber-400/50"
+                    />
+                    <button
+                      type="button"
+                      disabled={buying}
+                      onClick={() => void checkout()}
+                      className="w-full h-12 rounded-xl bg-amber-400 text-[#231a08] font-semibold flex items-center justify-center gap-2 disabled:opacity-60 active:opacity-90"
+                    >
+                      {buying ? <Loader2 className="w-4 h-4 animate-spin" /> : <PzdCoin size={18} />}
+                      {buying ? t("Переходим к оплате…") : t("Купить {n} PZD за {price}", { n: activePack.pzd, price: formatPrice(activePack) })}
+                    </button>
+                    {orderId && (
+                      <button
+                        type="button"
+                        disabled={checking}
+                        onClick={() => void checkOrder(orderId)}
+                        className="w-full h-9 rounded-lg bg-surface-2 text-caption text-subtle font-medium inline-flex items-center justify-center gap-1.5"
+                      >
+                        {checking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                        {t("Проверить статус оплаты")}
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled
+                    className="w-full h-11 rounded-xl bg-surface-2 text-subtle text-small font-medium opacity-75 cursor-not-allowed"
+                  >
+                    {t("Оплата картой — скоро")}
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        </div>,
+        document.body,
+      )}
     </div>
   );
 }

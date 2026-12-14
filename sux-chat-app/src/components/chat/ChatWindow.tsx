@@ -27,6 +27,7 @@ import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { Gift } from "lucide-react";
 import GiftSheet from "@/components/GiftSheet";
+import PetGiftBubble, { parsePetGiftMessage } from "@/components/chat/PetGiftBubble";
 import ReportSheet from "@/components/ReportSheet";
 import { useSwipeBack, EDGE_PX as SWIPE_BACK_EDGE } from "@/hooks/use-swipe-back";
 import { navAnim, FEED_READY_EVENT } from "@/lib/navAnim";
@@ -5423,7 +5424,9 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
               && !isAlbum && message.geo_lat == null ? emojiOnly(message.content) : null;
             // Свои эмодзи среди крупных — картинкой (адрес из entities).
             const bigCustom = bigEmoji && message.entities?.length ? customEmojiAt(message.content!, bigEmoji, message.entities) : null;
-            const bareBubble = imageOnly || videoOnly || stickerOnly || !!bigEmoji;
+            const petGift = !message.reply_to && !message.file_url && !message.sticker?.file_url && !message.sound && !message.video_url
+              && !isAlbum && message.geo_lat == null ? parsePetGiftMessage(message.content) : null;
+            const bareBubble = imageOnly || videoOnly || stickerOnly || !!bigEmoji || !!petGift;
             const previousMessage = index > 0 ? shownRows[index - 1] : null;
             const showDate = shouldShowDate(message, previousMessage);
             const username = message.sender?.username || tr("Неизвестный");
@@ -5891,8 +5894,9 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                             : <NotoEmoji key={i} emoji={e} size={BIG_EMOJI_PX[bigEmoji.length - 1]} autoPlay delay={i * 150} tapToPlay />)}
                         </div>
                       )}
+                      {petGift && <PetGiftBubble gift={petGift} own={isOwn} />}
                       {/* Текст сообщения */}
-                      {message.content && !bigEmoji && !albumText.length && message.geo_lat == null && (!isShopCard || !!shownText) && (
+                      {message.content && !bigEmoji && !petGift && !albumText.length && message.geo_lat == null && (!isShopCard || !!shownText) && (
                         <p className="text-body break-words whitespace-pre-wrap">
                           {/* Карточка вырезала ссылку из текста — диапазоны оформления к нему
                               уже не подходят, такой текст рисуем без них. */}
