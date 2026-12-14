@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowLeft, ArrowRight, Check, Loader2, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Loader2, Sparkles, X } from "lucide-react";
 import { api, type PremiumAccount, type PremiumPlan, type PremiumPlans } from "@/api/client";
 import { useSwipeBack } from "@/hooks/use-swipe-back";
-import { readCache } from "@/lib/session-cache";
-import { getLang } from "@/lib/i18n";
+import { hasPremiumProfile } from "@/lib/accounts";
+import { readCache, writeCache } from "@/lib/session-cache";
+import { getLang, tn } from "@/lib/i18n";
 import { openExternal } from "@/lib/linkify";
 import "./ProfilePremium.css";
 
@@ -12,21 +13,48 @@ const ORDER_KEY = "wyx-premium-pending-order";
 const emailPattern = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const periodName = (months: number) => months === 12 ? "1 год" : `${months} ${months === 1 ? "месяц" : months < 5 ? "месяца" : "месяцев"}`;
 
+type CachedUser = {
+  username?: string;
+  email?: string;
+  is_premium?: boolean;
+  premium_until?: string | null;
+};
+
+function parseFutureDate(iso?: string | null): Date | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime()) || d.getTime() <= Date.now()) return null;
+  return d;
+}
+
+function formatPremiumDate(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString(getLang(), { day: "numeric", month: "long", year: "numeric" });
+}
+
+function remainingDaysLabel(d: Date): string {
+  const days = Math.max(1, Math.ceil((d.getTime() - Date.now()) / 86400000));
+  return tn(days, "Остался {n} день", "Осталось {n} дня", "Осталось {n} дней");
+}
+
 export default function ProfilePremium() {
   const navigate = useNavigate();
   const goBack = useCallback(() => navigate(-1), [navigate]);
   useSwipeBack(goBack);
   const [searchParams] = useSearchParams();
   const toUser = searchParams.get("to") || "";
-  const cached = readCache<{ username?: string; email?: string }>("user");
+  const initialUser = readCache<CachedUser>("user");
+  const [me, setMe] = useState<CachedUser | null>(initialUser);
   const [plans, setPlans] = useState<PremiumPlans | null>(null);
   const [selected, setSelected] = useState("MONTHLY");
   const [currency, setCurrency] = useState(() => (getLang() === "ru" ? "RUB" : "USD"));
-  const [username, setUsername] = useState(toUser || cached?.username || "");
+  const [username, setUsername] = useState(toUser || initialUser?.username || "");
   useEffect(() => {
     if (toUser) setUsername(toUser);
   }, [toUser]);
-  const [email, setEmail] = useState(cached?.email || "");
+  const [email, setEmail] = useState(initialUser?.email || "");
   const [account, setAccount] = useState<PremiumAccount | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -34,10 +62,25 @@ export default function ProfilePremium() {
   const [error, setError] = useState("");
   const [orderId, setOrderId] = useState(() => sessionStorage.getItem(ORDER_KEY) || "");
   const [paid, setPaid] = useState(false);
+  const [paidUntil, setPaidUntil] = useState<string | null>(null);
 
   useEffect(() => {
     api.getPremiumPlans().then(setPlans).catch((e) => setError(e.message || "Не удалось загрузить тарифы"))
       .finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => {
+    if (!localStorage.getItem("access_token")) return;
+    let live = true;
+    api.getCurrentUser()
+      .then((p) => {
+        if (!live) return;
+        setMe(p);
+        const cur = readCache<Record<string, unknown>>("user") || {};
+        writeCache("user", { ...cur, ...p });
+      })
+      .catch(() => { /* используем кэш, если сети нет */ });
+    return () => { live = false; };
   }, []);
 
   useEffect(() => {
@@ -58,6 +101,12 @@ export default function ProfilePremium() {
       const order = await api.getPremiumOrder(id);
       if (order.status === "paid") {
         setPaid(true);
+        setPaidUntil(order.premium_until || null);
+        if (me?.username && order.username.toLowerCase() === me.username.toLowerCase()) {
+          const next = { ...me, is_premium: order.is_premium, premium_until: order.premium_until };
+          setMe(next);
+          writeCache("user", { ...(readCache<Record<string, unknown>>("user") || {}), ...next });
+        }
         setOrderId("");
         sessionStorage.removeItem(ORDER_KEY);
         setError("");
@@ -102,6 +151,10 @@ export default function ProfilePremium() {
     finally { setBusy(false); }
   };
 
+  const meUntilDate = parseFutureDate(me?.premium_until);
+  const accountUntilDate = parseFutureDate(account?.premium_until);
+  const paidUntilDate = parseFutureDate(paidUntil);
+
   return <main className="premium-page">
     <div className="premium-topbar">
       <button type="button" onClick={() => navigate(-1)} aria-label="Назад"><ArrowLeft size={21} /></button>
@@ -111,12 +164,21 @@ export default function ProfilePremium() {
     <section className="premium-panel">
       <div className="premium-ripples" aria-hidden="true" />
       <div className="premium-content">
-        {paid ? <div className="premium-success"><div className="premium-success-icon"><Check size={36} /></div><h1>Premium активирован</h1><p>Подписка доступна аккаунту, указанному при оплате.</p><button type="button" onClick={() => navigate("/profile")}>В профиль <ArrowRight size={19} /></button></div> : <>
+        {paid ? <div className="premium-success"><div className="premium-success-icon"><Check size={36} /></div><h1>Premium активирован</h1><p>{paidUntilDate ? `Подписка активна до ${formatPremiumDate(paidUntil)}` : "Подписка доступна аккаунту, указанному при оплате."}</p><button type="button" onClick={() => navigate("/profile")}>В профиль <ArrowRight size={19} /></button></div> : <>
           <header className="premium-heading"><div><span className="premium-eyebrow">WYX PREMIUM</span><h1>Подписка Premium</h1><p>Выберите период и аккаунт для активации</p></div><div className="premium-currency" aria-label="Валюта оплаты">{(plans?.currencies || ["RUB", "USD", "EUR"]).map((item) => <button key={item} type="button" aria-pressed={currency === item} onClick={() => setCurrency(item)}>{item === "RUB" ? "₽" : item === "USD" ? "$" : "€"} <span>{item}</span></button>)}</div></header>
+          {hasPremiumProfile(me) && (
+            <div className="premium-status">
+              <span className="premium-status-icon" aria-hidden="true"><Sparkles size={18} /></span>
+              <div className="premium-status-copy">
+                <strong>{meUntilDate ? `Premium активен до ${formatPremiumDate(me?.premium_until)}` : "Premium активен"}</strong>
+                <small>{meUntilDate ? `${remainingDaysLabel(meUntilDate)} · при оплате срок продлится` : "Бессрочный доступ"}</small>
+              </div>
+            </div>
+          )}
           <div className="premium-label">Выберите период</div>
           {loading ? <div className="premium-loading"><Loader2 className="animate-spin" /> Загружаем тарифы…</div> : <div className="premium-plans">{plans?.plans.map((plan: PremiumPlan) => <button key={plan.periodicity} type="button" className="premium-plan" aria-pressed={selected === plan.periodicity} onClick={() => setSelected(plan.periodicity)}><span className="premium-plan-months">{periodName(plan.months)}{plan.periodicity === "ONE_TIME" ? " · разово" : ""}</span>{plan.badge && <span className="premium-badge">{plan.badge}{plan.months === 12 ? " · выгодно" : ""}</span>}<strong>{plan.rub} ₽</strong><small>{plan.periodicity === "ONE_TIME" ? "Один платёж" : `${Math.round(plan.rub / plan.months)} ₽ в месяц`}</small></button>)}</div>}
           {currency !== "RUB" && <p className="premium-note">Цены указаны в рублях. Итоговую сумму в {currency} покажет платёжный сервис.</p>}
-          <label className="premium-field"><span>Ваш ник или логин в WYX</span><input autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Например, knopech" /><small>{account ? <>Аккаунт найден: <b>{account.username}</b>{account.is_premium ? " · Premium продлится после оплаты" : ""}</> : "Подписка активируется именно на этот аккаунт после оплаты"}</small></label>
+          <label className="premium-field"><span>Ваш ник или логин в WYX</span><input autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Например, knopech" /><small>{account ? <>Аккаунт найден: <b>{account.username}</b>{account.is_premium ? (accountUntilDate ? ` · Premium до ${formatPremiumDate(account.premium_until)}, продлится после оплаты` : " · Premium продлится после оплаты") : ""}</> : "Подписка активируется именно на этот аккаунт после оплаты"}</small></label>
           <label className="premium-field"><span>Email для чека{selected === "ONE_TIME" ? "" : " и управления подпиской"}</span><input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" /><small>{selected === "ONE_TIME" ? "На эту почту lava.top пришлёт чек. За 3 дня до окончания срока WYX_premium напомнит о продлении." : "На эту почту lava.top пришлёт чек и ссылку для отмены автопродления."}</small></label>
           {error && <p className="premium-error" role="alert">{error}</p>}
           {orderId && <div className="premium-pending"><span>Счёт открыт в платёжном сервисе. После оплаты проверьте статус.</span><button type="button" disabled={checking} onClick={() => void checkOrder()}>{checking ? "Проверяем…" : "Проверить оплату"}</button></div>}

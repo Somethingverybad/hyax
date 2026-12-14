@@ -545,7 +545,14 @@ const ProfilePage = () => {
           <button type="button" className="premium-teaser shrink-0" onClick={() => navigate("/profile/premium")}
             aria-label={t("WYX Premium — тарифы и оформление подписки")}>
             <span className="premium-teaser-icon"><Sparkles size={21} strokeWidth={1.8} /></span>
-            <span className="premium-teaser-copy"><strong>WYX Premium</strong><small>{hasPremiumProfile(profile) ? t("Подписка активна — можно продлить") : t("Откройте больше возможностей")}</small></span>
+            <span className="premium-teaser-copy"><strong>WYX Premium</strong><small>{(() => {
+              if (!hasPremiumProfile(profile)) return t("Откройте больше возможностей");
+              const until = profile?.premium_until ? new Date(profile.premium_until) : null;
+              if (until && !Number.isNaN(until.getTime()) && until.getTime() > Date.now()) {
+                return t("Активна до {date}", { date: until.toLocaleDateString(getLang(), { day: "numeric", month: "long", year: "numeric" }) });
+              }
+              return t("Подписка активна — можно продлить");
+            })()}</small></span>
             <span className="premium-teaser-arrow" aria-hidden="true">›</span>
           </button>
 

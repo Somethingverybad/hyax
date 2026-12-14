@@ -447,6 +447,8 @@ export interface Profile {
   is_admin?: boolean;
   /** Только в своём профиле: доступ к функциям Premium (мультиаккаунт и др.). */
   is_premium?: boolean;
+  /** Дата окончания оплаченной подписки Premium (ISO), только в своём профиле. */
+  premium_until?: string | null;
 }
 
 export interface CollectibleLayerPos {
