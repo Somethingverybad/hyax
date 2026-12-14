@@ -47,7 +47,8 @@ final class ShareViewController: UIViewController {
         // Старое, что не забрали (приложение так и не открылось), выкидываем.
         (try? FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil))?.forEach { try? FileManager.default.removeItem(at: $0) }
 
-        let providers = (extensionContext?.inputItems as? [NSExtensionItem])?.flatMap { $0.attachments ?? [] } ?? []
+        let extensionItems = (extensionContext?.inputItems as? [NSExtensionItem]) ?? []
+        let providers = extensionItems.flatMap { $0.attachments ?? [] }
         var items: [Item] = []
         var texts: [String] = []
         let group = DispatchGroup()
@@ -70,8 +71,66 @@ final class ShareViewController: UIViewController {
             }
         }
         func addText(_ s: String) { lock.lock(); texts.append(s); lock.unlock() }
+        func addAttributed(_ attr: NSAttributedString) {
+            let raw = attr.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !raw.isEmpty { addText(raw) }
+            attr.enumerateAttribute(.link, in: NSRange(location: 0, length: attr.length), options: []) { val, _, _ in
+                if let u = val as? URL, !u.isFileURL { addText(u.absoluteString) }
+                else if let s = val as? String, s.hasPrefix("http://") || s.hasPrefix("https://") { addText(s) }
+            }
+        }
+
+        for ext in extensionItems {
+            if let attr = ext.attributedContentText { addAttributed(attr) }
+        }
 
         for p in providers {
+            // Ссылка (public.url, но не локальный файл) — раньше картинок и медиа:
+            // Safari и приложения магазинов кладут рядом со ссылкой её превью-картинку,
+            // и старый порядок забирал только картинку, теряя сам URL.
+            let isFile = p.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+            if !isFile, p.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
+                group.enter()
+                p.loadItem(forTypeIdentifier: UTType.url.identifier) { obj, _ in
+                    var extracted = false
+                    if let u = obj as? URL {
+                        if u.isFileURL { store(u) } else { addText(u.absoluteString) }
+                        extracted = true
+                    } else if let s = obj as? String, s.hasPrefix("http://") || s.hasPrefix("https://") {
+                        addText(s)
+                        extracted = true
+                    } else if let d = obj as? Data {
+                        if let u = URL(dataRepresentation: d, relativeTo: nil), !u.isFileURL, u.scheme?.hasPrefix("http") == true {
+                            addText(u.absoluteString)
+                            extracted = true
+                        } else if let s = String(data: d, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                                  s.hasPrefix("http://") || s.hasPrefix("https://") {
+                            addText(s)
+                            extracted = true
+                        }
+                    }
+                    if !extracted, p.canLoadObject(ofClass: URL.self) {
+                        _ = p.loadObject(ofClass: URL.self) { u, _ in
+                            defer { group.leave() }
+                            if let u = u {
+                                if u.isFileURL { store(u) } else { addText(u.absoluteString) }
+                            }
+                        }
+                        return
+                    }
+                    group.leave()
+                }
+                if p.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
+                    group.enter()
+                    p.loadItem(forTypeIdentifier: UTType.plainText.identifier) { obj, _ in
+                        defer { group.leave() }
+                        if let s = obj as? String { addText(s) }
+                        else if let attr = obj as? NSAttributedString { addAttributed(attr) }
+                        else if let d = obj as? Data, let s = String(data: d, encoding: .utf8) { addText(s) }
+                    }
+                }
+                continue
+            }
             // Фото, видео, аудио, PDF — файлом. Тип берём по идентификатору,
             // чтобы Фото отдали HEIC/JPEG как файл, а не как UIImage.
             let media = [UTType.movie, .image, .audio, .pdf].map(\.identifier)
@@ -79,24 +138,12 @@ final class ShareViewController: UIViewController {
                 copyFile(p, t)
                 continue
             }
-            // Ссылка и текст — раньше «любого файла»: в iOS они тоже public.data,
-            // и ссылка из Озона и других приложений приходила текстовым файлом.
-            // Документ из «Файлов» (public.file-url) остаётся файлом.
-            let isFile = p.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
-            if !isFile, p.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
-                group.enter()
-                p.loadItem(forTypeIdentifier: UTType.url.identifier) { obj, _ in
-                    defer { group.leave() }
-                    if let u = obj as? URL { if u.isFileURL { store(u) } else { addText(u.absoluteString) } }
-                    else if let d = obj as? Data, let u = URL(dataRepresentation: d, relativeTo: nil) { addText(u.absoluteString) }
-                }
-                continue
-            }
             if !isFile, p.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
                 group.enter()
                 p.loadItem(forTypeIdentifier: UTType.plainText.identifier) { obj, _ in
                     defer { group.leave() }
                     if let s = obj as? String { addText(s) }
+                    else if let attr = obj as? NSAttributedString { addAttributed(attr) }
                     else if let d = obj as? Data, let s = String(data: d, encoding: .utf8) { addText(s) }
                     // Текстовый документ отдают ссылкой на файл — это файл.
                     else if let u = obj as? URL, u.isFileURL { store(u) }

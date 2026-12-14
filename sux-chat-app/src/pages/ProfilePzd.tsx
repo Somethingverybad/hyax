@@ -178,7 +178,7 @@ export default function ProfilePzd() {
   const remaining = nextIn !== null ? nextIn : (rate - (vibe % rate));
 
   return (
-    <div className="h-screen flex flex-col bg-background nav-rail-pad select-none">
+    <div className="h-screen flex flex-col bg-background pzd-page select-none">
       <ScreenHeader title="PZD" />
       <div className="flex-1 min-h-0 overflow-y-auto px-4 pt-4 pb-10">
         <div className="mx-auto max-w-md space-y-4">

@@ -35,6 +35,7 @@ import { Button } from "@/components/ui/button";
 import { LoadingSkeleton } from "@/components/LoadingSkeleton";
 import { Flag, X, Send, Radio, Users, Eye, MessageCircle, Music2, Check, Settings, Trash2, ChevronLeft, UserPlus, Paperclip, Image as ImageIcon, Video, FileText, SwitchCamera, Lock, LockOpen, ChevronUp, Bookmark, Download, Share2, ChevronRight, Bell, BellOff, Pencil, Newspaper, MoreHorizontal, EyeOff, Ban, ShieldCheck, Plus, SlidersHorizontal, Languages, ArrowDown, ListChecks, Brush, Play, Pause, Loader2, Copy, Smile, Clapperboard, LayoutList, Mic, RotateCw } from "lucide-react";
 import { writeClipboard } from "@/lib/clipboard";
+import { extractRichLinkText } from "@/lib/richPaste";
 import { playSfx } from "@/lib/sfx";
 import { shareChannel, sharePost, channelLink } from "@/lib/share";
 import ShareToChat from "@/components/ShareToChat";
@@ -1114,9 +1115,26 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
   };
   const onPasteFile = (e: React.ClipboardEvent) => {
     const list = Array.from(e.clipboardData?.files || []);
-    if (!list.length) return;
+    if (list.length) {
+      e.preventDefault();
+      void acceptFiles(list);
+      return;
+    }
+    const rich = extractRichLinkText(e.clipboardData);
+    if (!rich) return;
     e.preventDefault();
-    void acceptFiles(list);
+    const el = e.target instanceof HTMLTextAreaElement ? e.target : composerRef.current;
+    if (el) {
+      const start = el.selectionStart ?? el.value.length;
+      const end = el.selectionEnd ?? el.value.length;
+      setText(el.value.slice(0, start) + rich + el.value.slice(end));
+      const caret = start + rich.length;
+      requestAnimationFrame(() => {
+        try { el.setSelectionRange(caret, caret); } catch { /* ignore */ }
+      });
+    } else {
+      setText((cur) => (cur ? `${cur}\n${rich}` : rich));
+    }
   };
 
   const isAdmin = channel?.my_role === "owner" || channel?.my_role === "admin";

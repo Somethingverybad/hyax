@@ -62,11 +62,15 @@
   }
   html[data-window-glass] .wyx-desktop,
   html[data-window-glass] .nav-rail-pad.bg-background,
+  html[data-window-glass] .pzd-page.bg-background,
   html[data-window-glass] .wyx-desktop-chat:not(.chat-has-wallpaper),
   html[data-window-glass] .wyx-desktop-chat:not(.chat-has-wallpaper) .chat-scroll,
   html[data-window-glass] .wyx-desktop-empty {
     background: transparent !important;
     background-image: none !important;
+  }
+  html[data-window-glass] .mint-glass:has(+ .overflow-y-auto)::before {
+    background: linear-gradient(to bottom, hsl(var(--background) / 0.35) 0%, hsl(var(--background) / 0) 100%);
   }
   html[data-window-glass] .nav-rail-wrap.wyx-desktop-dock {
     background: hsl(var(--surface-1) / var(--wyx-glass-opacity, .18));

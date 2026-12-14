@@ -1,4 +1,5 @@
 import type { Config } from "tailwindcss";
+import colors from "tailwindcss/colors";
 
 export default {
   darkMode: ["class"],
@@ -37,7 +38,10 @@ export default {
           4: "hsl(var(--surface-4))",
         },
         online: "hsl(var(--online))",
-        amber: "hsl(var(--amber))",
+        amber: {
+          ...colors.amber,
+          DEFAULT: "hsl(var(--amber))",
+        },
         subtle: "hsl(var(--subtle-foreground))",
         secondary: {
           DEFAULT: "hsl(var(--secondary))",

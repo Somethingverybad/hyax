@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useState, useRef, useMemo, useCallback, type ReactNode, memo, lazy, Suspense } from "react";
 import { writeClipboard } from "@/lib/clipboard";
 import { formatMessagesForCopy } from "@/lib/copyMessages";
+import { extractRichLinkText } from "@/lib/richPaste";
 import { getDraftText, saveDraftText } from "@/lib/drafts";
 import CachedImg from "@/components/CachedImg";
 import { Capacitor } from "@capacitor/core";
@@ -1700,9 +1701,28 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   };
   const onPasteFile = (e: React.ClipboardEvent) => {
     const list = Array.from(e.clipboardData?.files || []);
-    if (!list.length) return; // обычный текст — вставляется как есть
+    if (list.length) {
+      e.preventDefault();
+      void acceptFiles(list);
+      return;
+    }
+    const rich = extractRichLinkText(e.clipboardData);
+    if (!rich) return;
     e.preventDefault();
-    void acceptFiles(list);
+    const el = textareaRef.current;
+    if (el) {
+      const start = el.selectionStart ?? el.value.length;
+      const end = el.selectionEnd ?? el.value.length;
+      const next = el.value.slice(0, start) + rich + el.value.slice(end);
+      setDraft(next);
+      const caret = start + rich.length;
+      requestAnimationFrame(() => {
+        try { el.setSelectionRange(caret, caret); } catch { /* ignore */ }
+      });
+    } else {
+      const cur = draftRef.current;
+      setDraft(cur ? `${cur}\n${rich}` : rich);
+    }
   };
   const [uploading, setUploading] = useState(false);
   const [imageLoadErrors, setImageLoadErrors] = useState<Set<string>>(new Set());
