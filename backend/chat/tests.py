@@ -5593,7 +5593,10 @@ class MinorPurchaseGateTests(TestCase):
         adult = make_user("zz_test_adult18")
         Profile.objects.filter(id=adult.id).update(allow_adult=True)
 
-        PetEdition.objects.create(species="tree", edition_size=100, price_pzd=25, auto="premium", active=True)
+        PetEdition.objects.update_or_create(
+            species="tree",
+            defaults={"edition_size": 100, "price_pzd": 25, "auto": "premium", "active": True},
+        )
 
         cm = client_for(minor)
         self.assertEqual(cm.get("/api/pzd/wallet/").status_code, 403)
@@ -5604,7 +5607,7 @@ class MinorPurchaseGateTests(TestCase):
 
         gifts_minor = cm.get("/api/pets/gifts/")
         self.assertEqual(gifts_minor.status_code, 200)
-        ed = gifts_minor.data["editions"][0]
+        ed = next(e for e in gifts_minor.data["editions"] if e["species"] == "tree")
         self.assertEqual(ed["price_pzd"], 0)
         self.assertEqual(ed["auto"], "manual")
 
@@ -5615,7 +5618,8 @@ class MinorPurchaseGateTests(TestCase):
         self.assertEqual(ca.get("/api/pzd/packs/").status_code, 200)
         gifts_adult = ca.get("/api/pets/gifts/")
         self.assertEqual(gifts_adult.status_code, 200)
-        self.assertEqual(gifts_adult.data["editions"][0]["price_pzd"], 25)
-        self.assertEqual(gifts_adult.data["editions"][0]["auto"], "premium")
+        ed_adult = next(e for e in gifts_adult.data["editions"] if e["species"] == "tree")
+        self.assertEqual(ed_adult["price_pzd"], 25)
+        self.assertEqual(ed_adult["auto"], "premium")
 
 
