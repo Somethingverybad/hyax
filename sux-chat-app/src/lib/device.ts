@@ -1,6 +1,7 @@
 import { Capacitor } from "@capacitor/core";
 import { APP_BUILD, APP_VERSION } from "@/lib/appVersion";
 import { deviceId } from "@/lib/secret";
+import { readCache } from "@/lib/session-cache";
 
 /**
  * Паспорт этого устройства для списка «Устройства» в конфиденциальности:
@@ -88,3 +89,14 @@ export async function reportDeviceBuild(force = false): Promise<void> {
  * сайте или в десктопе настройку на iPhone можно только выключить.
  */
 export const canEnableAdult = () => Capacitor.getPlatform() !== "ios";
+
+/** Покупки, WYX Premium, PZD и платные подарки скрыты в режиме 4+ (без подтверждения 18+). */
+export function canSeePurchases(user?: { allow_adult?: boolean } | null): boolean {
+  if (user && typeof user.allow_adult === "boolean") return user.allow_adult;
+  try {
+    const cached = readCache<{ allow_adult?: boolean }>("user");
+    return Boolean(cached?.allow_adult);
+  } catch {
+    return false;
+  }
+}

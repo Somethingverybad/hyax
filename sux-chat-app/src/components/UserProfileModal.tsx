@@ -6,6 +6,7 @@ import { useNavigate } from "react-router-dom";
 import ProfileCollectionStrip from "./ProfileCollectionStrip";
 import { X, Phone, Share2, Copy, ChevronRight, Flag, Ban, MessageSquare, LayoutGrid, Bell, BellOff, Gift } from "lucide-react";
 import GiftSheet from "@/components/GiftSheet";
+import { canSeePurchases } from "@/lib/device";
 import MuteSheet from "@/components/MuteSheet";
 import { applyMute, isMutedNow, CHAT_MUTED_EVENT, type ChatMutedDetail, type MuteState } from "@/lib/chatMute";
 import { readCache } from "@/lib/session-cache";
@@ -118,6 +119,7 @@ const UserProfileModal = ({
   // Профиль собеседника можно переслать прямо в хуяксе, не уходя наружу.
   const [shareOpen, setShareOpen] = useState(false);
   const [giftsOpen, setGiftsOpen] = useState(false);
+  const showPurchases = canSeePurchases();
   const me = readCache<{ id?: string }>("user");
   const [reportOpen, setReportOpen] = useState(false);
   // Заблокирован ли этот человек мной — кнопка переключается между
@@ -194,7 +196,7 @@ const UserProfileModal = ({
         <ChatMediaSheet chatId={chatId} title={profile.username} initialTab={mediaTab}
           onClose={() => setMediaTab(null)} onJump={(id) => { setMediaTab(null); onClose(); onJump?.(id); }} />
       )}
-      {giftsOpen && profile && (
+      {showPurchases && giftsOpen && profile && (
         <GiftSheet peer={{ id: profile.id, username: profile.username }} chatId={chatId} onClose={() => setGiftsOpen(false)} />
       )}
     </div>
@@ -272,7 +274,7 @@ const UserProfileModal = ({
               ))}
               {moreOpen && (
                 <div className="absolute z-20 right-[18px] top-[calc(100%+8px)] mint-card mint-rows min-w-[220px] overflow-hidden" onClick={() => setMoreOpen(false)}>
-                  {!isBot && profile && me?.id !== profile.id && (
+                  {!isBot && profile && me?.id !== profile.id && showPurchases && (
                     <button type="button" onClick={() => setGiftsOpen(true)}
                       className="w-full h-[48px] px-[19px] text-left text-[14.3px] active:bg-black/5 flex items-center gap-2" style={{ color: "var(--mint-title)" }}>
                       <Gift className="w-4 h-4 text-amber-400" />
@@ -423,7 +425,7 @@ const UserProfileModal = ({
                   icon: <LayoutGrid className="w-5 h-5 md:w-4 md:h-4" />, label: (profile as { webapp_title?: string }).webapp_title || t("Приложение") }] : []),
                 ...(onCall ? [{ key: "call", onClick: () => { onCall(); onClose(); }, primary: true, icon: <Phone className="w-5 h-5 md:w-4 md:h-4" />, label: t("Позвонить") }] : []),
                 ...(chatId ? [{ key: "mute", onClick: () => setMuteOpen(true), primary: false, icon: muted ? <BellOff className="w-5 h-5 md:w-4 md:h-4" /> : <Bell className="w-5 h-5 md:w-4 md:h-4" />, label: muted ? t("Без звука") : t("Уведомления") }] : []),
-                ...(!isBot && profile && me?.id !== profile.id ? [{ key: "gift", onClick: () => setGiftsOpen(true), primary: false, icon: <Gift className="w-5 h-5 md:w-4 md:h-4 text-amber-400" />, label: t("Подарки") }] : []),
+                ...(!isBot && profile && me?.id !== profile.id && showPurchases ? [{ key: "gift", onClick: () => setGiftsOpen(true), primary: false, icon: <Gift className="w-5 h-5 md:w-4 md:h-4 text-amber-400" />, label: t("Подарки") }] : []),
                 { key: "share", onClick: () => setShareOpen(true), primary: false, icon: <Share2 className="w-5 h-5 md:w-4 md:h-4" />, label: t("Поделиться") },
                 { key: "report", onClick: () => setReportOpen(true), primary: false, icon: <Flag className="w-5 h-5 md:w-4 md:h-4" />, label: t("Пожаловаться") },
                 { key: "block", onClick: toggleBlock, disabled: blocked === null, primary: false, accent: true, icon: <Ban className="w-5 h-5 md:w-4 md:h-4" />,

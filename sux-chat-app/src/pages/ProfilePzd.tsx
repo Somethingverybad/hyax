@@ -10,6 +10,7 @@ import { getLang, t } from "@/lib/i18n";
 import { openExternal } from "@/lib/linkify";
 import { useSwipeBack } from "@/hooks/use-swipe-back";
 import { readCache, writeCache } from "@/lib/session-cache";
+import { canSeePurchases } from "@/lib/device";
 import { cn } from "@/lib/utils";
 
 type Tx = { id: string; amount: number; kind: string; meta: Record<string, unknown>; created_at: string };
@@ -47,7 +48,8 @@ export default function ProfilePzd() {
   const goBack = useCallback(() => navigate(-1), [navigate]);
   useSwipeBack(goBack);
 
-  const cached = readCache<{ pzd_balance?: number; vibe?: number; email?: string }>("user");
+  const cached = readCache<{ pzd_balance?: number; vibe?: number; email?: string; allow_adult?: boolean }>("user");
+  const allowed = canSeePurchases(cached);
   const [balance, setBalance] = useState(cached?.pzd_balance ?? 0);
   const [vibe, setVibe] = useState(cached?.vibe ?? 0);
   const [rate, setRate] = useState(100);
@@ -89,9 +91,16 @@ export default function ProfilePzd() {
     }).catch(() => {});
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (!allowed) {
+      navigate("/profile", { replace: true });
+      return;
+    }
+    load();
+  }, [allowed, load, navigate]);
 
   useEffect(() => {
+    if (!allowed) return;
     return onUserMessage((msg) => {
       const payload = (msg?.data && typeof msg.data === "object" ? msg.data : msg) as Record<string, unknown> | undefined;
       if (!payload) return;
@@ -176,6 +185,8 @@ export default function ProfilePzd() {
 
   const progress = nextIn !== null ? Math.min(100, Math.max(0, Math.round(((rate - nextIn) / rate) * 100))) : (vibe % rate);
   const remaining = nextIn !== null ? nextIn : (rate - (vibe % rate));
+
+  if (!allowed) return null;
 
   return (
     <div className="h-screen flex flex-col bg-background pzd-page select-none">

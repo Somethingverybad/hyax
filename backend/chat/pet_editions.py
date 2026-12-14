@@ -137,14 +137,15 @@ class PetGiftsView(APIView):
             except Exception:
                 target_have = set()
         # Витрина: сколько осталось, цена в PZD и кому положено.
+        show_purchases = bool(me.allow_adult)
         editions = []
         for e in PetEdition.objects.filter(active=True):
             item = {
                 "species": e.species,
                 "edition_size": e.edition_size,
                 "issued": e.issued_count,
-                "price_pzd": e.price_pzd,
-                "auto": e.auto,
+                "price_pzd": e.price_pzd if show_purchases else 0,
+                "auto": ("manual" if (not show_purchases and e.auto == "premium") else e.auto),
                 "owned": e.species in have,
             }
             if target_have is not None:
@@ -268,6 +269,8 @@ class PetEditionBuyView(APIView):
         me = _me(request)
         if not me or me.is_bot:
             return Response({"error": "Нет профиля"}, status=403)
+        if not me.allow_adult:
+            return Response({"error": "Покупки недоступны в режиме 4+"}, status=403)
 
         species = str(request.data.get("species") or "").strip()
         target_id = str(request.data.get("target_id") or "").strip()

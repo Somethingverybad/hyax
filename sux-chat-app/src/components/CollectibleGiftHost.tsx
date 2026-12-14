@@ -5,6 +5,7 @@ import { api, type AuraGift, type CollectibleCardInfo, type PetGift } from "@/ap
 import { Aura, AURA_STYLE_NAMES } from "./Aura";
 import Identicon from "./Identicon";
 import { readCache, writeCache } from "@/lib/session-cache";
+import { canSeePurchases } from "@/lib/device";
 import { getLang, t } from "@/lib/i18n";
 import { loadPack, rememberMyPet, storePetOf, type PetPack } from "@/lib/pets";
 import { onUserMessage } from "@/lib/userSocket";
@@ -190,7 +191,7 @@ export default function CollectibleGiftHost() {
         <button type="button" className="cc-gift-action" {...tapProps(() => { void activateCardMotion().finally(() => dismissCard(present.card, true)); })}>{t("Принять подарок")}</button>
       </> : present.kind === "aura" ? <>
         <h2>{t("Новая аура в подарок")}</h2>
-        <p>{present.gift.source === "premium" ? t("Аура для WYX Premium — остаётся навсегда") : t("Тебе подарили ауру — она остаётся навсегда")}</p>
+        <p>{present.gift.source === "premium" && canSeePurchases() ? t("Аура для WYX Premium — остаётся навсегда") : t("Тебе подарили ауру — она остаётся навсегда")}</p>
         <div className="cc-gift-reveal cc-gift-pet">
           <div className="cc-gift-aura-stage">
             <Aura active owner={{ aura_color: me?.aura_color, aura_style: present.gift.style }} size={104}>
@@ -203,7 +204,7 @@ export default function CollectibleGiftHost() {
         <button type="button" className="cc-gift-action" disabled={busy} {...tapProps(() => void dismissAura(present.gift, true))}>{busy ? `${t("Надеть ауру")}…` : t("Надеть ауру")}</button>
       </> : <>
         <h2>{t("Новый питомец в подарок")}</h2>
-        <p>{present.gift.source === "premium" ? t("Лимитированный питомец для WYX Premium") : t("Тебе подарили лимитированного питомца")}</p>
+        <p>{present.gift.source === "premium" && canSeePurchases() ? t("Лимитированный питомец для WYX Premium") : t("Тебе подарили лимитированного питомца")}</p>
         <div className="cc-gift-reveal cc-gift-pet">
           <div className="cc-gift-pet-stage"><PetSprite species={present.gift.species} pose="purr" sex="f" scale={0.9} /></div>
           <div className="cc-gift-pet-name">{petName}</div>

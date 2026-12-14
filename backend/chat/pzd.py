@@ -84,6 +84,8 @@ def _pack_offer(pack: dict) -> str:
 
 def _push_pzd_ws(profile_id, balance: int, vibe: int, delta: int) -> None:
     try:
+        if not Profile.objects.filter(id=profile_id, allow_adult=True).exists():
+            return
         from asgiref.sync import async_to_sync
         from channels.layers import get_channel_layer
         layer = get_channel_layer()
@@ -185,6 +187,8 @@ class PzdPacksView(APIView):
 
     def get(self, request):
         me = getattr(request.user, "profile", None)
+        if not me or not me.allow_adult:
+            return Response({"error": "Недоступно в режиме 4+"}, status=403)
         has_api = bool(_env("LAVA_API_KEY"))
         packs = []
         for p in PZD_PACKS:
@@ -220,6 +224,8 @@ class PzdCheckoutView(APIView):
         me = getattr(request.user, "profile", None)
         if not me or me.is_bot:
             return Response({"error": "Профиль не найден"}, status=400)
+        if not me.allow_adult:
+            return Response({"error": "Покупки недоступны в режиме 4+"}, status=403)
 
         pack_id = str(request.data.get("pack_id") or "").strip()
         pack = PZD_PACK_BY_ID.get(pack_id)

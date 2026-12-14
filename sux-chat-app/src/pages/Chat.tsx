@@ -12,6 +12,7 @@ import { startCall as startCallGlobal } from "@/lib/calls";
 import { dismissChatNotifications, sweepReadNotifications } from "@/lib/chatNotifications";
 import { readCache, writeCache, clearSessionCache } from "@/lib/session-cache";
 import { hasPremiumProfile } from "@/lib/accounts";
+import { canSeePurchases } from "@/lib/device";
 import BottomNav from "@/components/BottomNav";
 import { QuickChats, sortQuickChats, updateQuickChatPresence } from "@/components/chat/QuickChatRail";
 import { useMint } from "@/themes/mint";
@@ -939,7 +940,7 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
         });
       } else if (msg?.data?.type === "pzd_updated") {
         const delta = Number(msg.data.delta || 0);
-        if (delta > 0) {
+        if (delta > 0 && canSeePurchases()) {
           toast.success(`+${delta} PZD`, { id: "pzd-updated" });
         }
         setUser((u) => {

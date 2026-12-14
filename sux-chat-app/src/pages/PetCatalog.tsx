@@ -11,6 +11,7 @@ import CoatSwatches from "@/components/pets/CoatSwatches";
 import PzdCoin from "@/components/PzdCoin";
 import { api, type NotificationSoundInfo, type Pet, type PetAction, type PetEditionInfo } from "@/api/client";
 import { hasPremiumProfile } from "@/lib/accounts";
+import { canSeePurchases } from "@/lib/device";
 import { confirmDialog } from "@/lib/confirm";
 import { getLang, t } from "@/lib/i18n";
 import { bySex, cachedPetOf, forgetPet, LIMITED_ACCESSORIES, LIMITED_KINDS, loadPack, moodInfo, packText, PET_KINDS, petDisplayName, rememberMyPet, rememberPet, setPetFollow, storePetOf, tapSound, usePetFollow, wornAccessories, type PetPack, type PetSex, type PoseName } from "@/lib/pets";
@@ -56,8 +57,9 @@ function pickRandomPose(pack: PetPack, current?: PoseName): PoseName {
 const PetCatalog = () => {
   const navigate = useNavigate();
   const lang = getLang();
-  const me = readCache<{ id?: string; is_premium?: boolean; username?: string; pzd_balance?: number }>("user");
+  const me = readCache<{ id?: string; is_premium?: boolean; allow_adult?: boolean; username?: string; pzd_balance?: number }>("user");
   const isPremium = hasPremiumProfile(me);
+  const showPurchases = canSeePurchases(me);
   const petFollow = usePetFollow();
 
   const [packs, setPacks] = useState<Record<string, PetPack>>({});
@@ -110,11 +112,13 @@ const PetCatalog = () => {
       setEditions(Object.fromEntries(list.map((e) => [e.species, e])));
       setOwnedGifts(new Set(list.filter((e) => e.owned).map((e) => e.species)));
     }).catch(() => {});
-    api.getPzdWallet().then((w) => {
-      setPzdBalance(w.balance);
-      const cur = readCache<Record<string, unknown>>("user");
-      if (cur) writeCache("user", { ...cur, pzd_balance: w.balance, vibe: w.vibe });
-    }).catch(() => {});
+    if (showPurchases) {
+      api.getPzdWallet().then((w) => {
+        setPzdBalance(w.balance);
+        const cur = readCache<Record<string, unknown>>("user");
+        if (cur) writeCache("user", { ...cur, pzd_balance: w.balance, vibe: w.vibe });
+      }).catch(() => {});
+    }
     if (me?.id) {
       api.getPetOf(me.id).then((p) => {
         setPet(p);
@@ -632,7 +636,7 @@ const PetCatalog = () => {
           )}
 
           {lockedLimited ? (
-            (edition?.price_pzd || 0) > 0 && !(edition && edition.edition_size > 0 && edition.issued >= edition.edition_size) ? (
+            showPurchases && (edition?.price_pzd || 0) > 0 && !(edition && edition.edition_size > 0 && edition.issued >= edition.edition_size) ? (
               <div className="space-y-2">
                 <button
                   type="button"
@@ -691,7 +695,7 @@ const PetCatalog = () => {
               </div>
             ) : (
               <div className="rounded-md bg-surface-2 px-4 py-3 text-center space-y-1">
-                <p className="text-small font-semibold">{edition?.auto === "premium" ? t("Только для WYX Premium — приходит в подарок с подпиской") : t("Выдаётся в подарок")}</p>
+                <p className="text-small font-semibold">{showPurchases && edition?.auto === "premium" ? t("Только для WYX Premium — приходит в подарок с подпиской") : t("Выдаётся в подарок")}</p>
                 {edition && edition.edition_size > 0 && (
                   <p className="text-small text-subtle">{edition.issued >= edition.edition_size ? t("Тираж закончился")
                     : t("Осталось {n} из {total}", { n: edition.edition_size - edition.issued, total: edition.edition_size })}</p>
@@ -769,22 +773,24 @@ const PetCatalog = () => {
               <button type="button" onClick={() => setSoundOpen(true)} className="h-8 px-2.5 rounded-md bg-surface-2 text-caption font-medium shrink-0 active:opacity-80">
                 {t("Из паков")}
               </button>
-              <button
-                type="button"
-                disabled={soundUploading}
-                onClick={() => {
-                  if (!isPremium) {
-                    toast(t("Свой звук питомца доступен только с WYX Premium"));
-                    navigate("/profile/premium");
-                    return;
-                  }
-                  soundInputRef.current?.click();
-                }}
-                className="h-8 px-2.5 rounded-md bg-surface-2 text-caption font-medium shrink-0 inline-flex items-center gap-1 active:opacity-80 disabled:opacity-50"
-              >
-                {isPremium ? <Upload className="w-3.5 h-3.5" /> : <Crown className="w-3.5 h-3.5 text-amber-400" />}
-                {soundUploading ? "…" : t("Загрузить")}
-              </button>
+              {(isPremium || showPurchases) && (
+                <button
+                  type="button"
+                  disabled={soundUploading}
+                  onClick={() => {
+                    if (!isPremium) {
+                      toast(t("Свой звук питомца доступен только с WYX Premium"));
+                      navigate("/profile/premium");
+                      return;
+                    }
+                    soundInputRef.current?.click();
+                  }}
+                  className="h-8 px-2.5 rounded-md bg-surface-2 text-caption font-medium shrink-0 inline-flex items-center gap-1 active:opacity-80 disabled:opacity-50"
+                >
+                  {isPremium ? <Upload className="w-3.5 h-3.5" /> : <Crown className="w-3.5 h-3.5 text-amber-400" />}
+                  {soundUploading ? "…" : t("Загрузить")}
+                </button>
+              )}
               {pet.tap_sound_url && (
                 <button type="button" onClick={() => void pickSound(null)} aria-label={t("Сбросить звук")} className="w-8 h-8 rounded-md bg-surface-2 grid place-items-center text-subtle shrink-0 active:opacity-80">
                   <X className="w-3.5 h-3.5" />

@@ -5581,3 +5581,41 @@ class LinkPreviewTests(TestCase):
         self.assertEqual((r2.status_code, r2.data["detail"]), (400, "non-public host"))
         self.assertEqual((r3.status_code, r3.data["detail"]), (400, "invalid url"))
 
+
+@override_settings(ALLOWED_HOSTS=["testserver", "localhost"])
+class MinorPurchaseGateTests(TestCase):
+    def test_minor_account_blocked_from_pzd_premium_and_pet_purchases(self):
+        from chat.models import PetEdition, Profile
+        from chat.premium_notifications import premium_bot
+
+        minor = make_user("zz_test_minor4")
+        Profile.objects.filter(id=minor.id).update(allow_adult=False)
+        adult = make_user("zz_test_adult18")
+        Profile.objects.filter(id=adult.id).update(allow_adult=True)
+
+        PetEdition.objects.create(species="tree", edition_size=100, price_pzd=25, auto="premium", active=True)
+
+        cm = client_for(minor)
+        self.assertEqual(cm.get("/api/pzd/wallet/").status_code, 403)
+        self.assertEqual(cm.get("/api/pzd/packs/").status_code, 403)
+        self.assertEqual(cm.post("/api/pzd/checkout/", {"pack_id": "pzd_10", "email": "a@b.ru"}, format="json").status_code, 403)
+        self.assertEqual(cm.post("/api/pets/editions/buy/", {"species": "tree"}, format="json").status_code, 403)
+        self.assertEqual(cm.post("/api/premium/checkout/", {"username": minor.username, "email": "a@b.ru"}, format="json").status_code, 403)
+
+        gifts_minor = cm.get("/api/pets/gifts/")
+        self.assertEqual(gifts_minor.status_code, 200)
+        ed = gifts_minor.data["editions"][0]
+        self.assertEqual(ed["price_pzd"], 0)
+        self.assertEqual(ed["auto"], "manual")
+
+        self.assertTrue(premium_bot().hide_from_search)
+
+        ca = client_for(adult)
+        self.assertEqual(ca.get("/api/pzd/wallet/").status_code, 200)
+        self.assertEqual(ca.get("/api/pzd/packs/").status_code, 200)
+        gifts_adult = ca.get("/api/pets/gifts/")
+        self.assertEqual(gifts_adult.status_code, 200)
+        self.assertEqual(gifts_adult.data["editions"][0]["price_pzd"], 25)
+        self.assertEqual(gifts_adult.data["editions"][0]["auto"], "premium")
+
+

@@ -25,14 +25,21 @@ def premium_bot() -> Profile:
             user.save(update_fields=["password"])
         bot, _ = Profile.objects.get_or_create(user=user, defaults={
             "username": BOT_NAME, "is_bot": True, "readonly_bot": True,
+            "hide_from_search": True,
             "bot_token": secrets.token_urlsafe(32),
             "bio": "Уведомления о покупках и сроке действия WYX Premium.",
         })
+    fields = []
     official_avatar = (Chat.objects.filter(kind="channel", username__iexact="WYX_official")
                        .values_list("avatar_url", flat=True).first())
     if official_avatar and bot.avatar_url != official_avatar:
         bot.avatar_url = official_avatar
-        bot.save(update_fields=["avatar_url"])
+        fields.append("avatar_url")
+    if not bot.hide_from_search:
+        bot.hide_from_search = True
+        fields.append("hide_from_search")
+    if fields:
+        bot.save(update_fields=fields)
     return bot
 
 

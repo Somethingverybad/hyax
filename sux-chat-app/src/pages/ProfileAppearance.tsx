@@ -10,6 +10,7 @@ import { SettingsCard, SettingsRow, SettingsTitle } from "@/components/settings"
 import { getSetting, setSetting } from "@/lib/settings";
 import { api, type Profile as ApiProfile } from "@/api/client";
 import { hasPremiumProfile } from "@/lib/accounts";
+import { canSeePurchases } from "@/lib/device";
 import { readCache, writeCache } from "@/lib/session-cache";
 import { Aura } from "@/components/Aura";
 import Identicon from "@/components/Identicon";
@@ -439,6 +440,7 @@ const ChatRowBgCard = () => {
   const [croppingFile, setCroppingFile] = useState<File | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const isPremium = hasPremiumProfile(me);
+  const showPurchases = canSeePurchases(me);
 
   useEffect(() => {
     let off = false;
@@ -514,6 +516,8 @@ const ChatRowBgCard = () => {
       setBusy(false);
     }
   };
+
+  if (!showPurchases) return null;
 
   return (
     <>

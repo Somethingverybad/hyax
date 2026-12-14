@@ -152,7 +152,7 @@ export default function StoriesBar({ userId, premium, allowAdult, previewTarget,
     try { await api.deleteStory(id); setStories((all) => all.filter((s) => s.id !== id)); setActiveStory(null); }
     catch (e) { toast.error((e as Error).message); }
   };
-  const showPremiumStory = now < PREMIUM_STORY_EXPIRES_AT;
+  const showPremiumStory = allowAdult && now < PREMIUM_STORY_EXPIRES_AT;
   if (!allowAdult && authors.length === 0 && !showPremiumStory) return null;
   return <>
     {/* Полоска занимает место обычной строки и скрывается за счёт прокрутки. */}
@@ -301,14 +301,16 @@ export default function StoriesBar({ userId, premium, allowAdult, previewTarget,
     {activeIndex >= 0 && <StoryViewer stories={visible} index={activeIndex} userId={userId}
       onIndex={(index) => setActiveStory(visible[index]?.id ?? null)} onClose={() => setActiveStory(null)} onDelete={remove}
       onStoryChange={(id, patch) => setStories((all) => all.map((item) => item.id === id ? { ...item, ...patch } : item))} />}
-    <PremiumStoriesViewer
-      open={premiumStoryOpen}
-      onClose={() => setPremiumStoryOpen(false)}
-      onComplete={markPremiumSeen}
-      onOpenPremium={() => {
-        setPremiumStoryOpen(false);
-        navigate("/profile/premium");
-      }}
-    />
+    {allowAdult && (
+      <PremiumStoriesViewer
+        open={premiumStoryOpen}
+        onClose={() => setPremiumStoryOpen(false)}
+        onComplete={markPremiumSeen}
+        onOpenPremium={() => {
+          setPremiumStoryOpen(false);
+          navigate("/profile/premium");
+        }}
+      />
+    )}
   </>;
 }

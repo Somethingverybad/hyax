@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "@/api/client";
+import { canSeePurchases } from "@/lib/device";
 import { onUserMessage } from "@/lib/userSocket";
 import PremiumGiftOverlay from "./PremiumGiftOverlay";
 
@@ -63,7 +64,7 @@ export default function PremiumGiftHost() {
     };
   }, []);
 
-  if (!gift) return null;
+  if (!gift || !canSeePurchases()) return null;
   return (
     <PremiumGiftOverlay
       fromUsername={gift.fromUsername}

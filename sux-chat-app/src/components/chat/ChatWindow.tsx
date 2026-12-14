@@ -104,6 +104,7 @@ import { takePendingJump } from "@/lib/jumpTo";
 import { Search as SearchIcon } from "lucide-react";
 import { saveFileToDevice } from "@/lib/saveFile";
 import { SHARE_PENDING_EVENT, takePendingShare, type SharedPayload } from "@/lib/shareInbox";
+import { canSeePurchases } from "@/lib/device";
 import ActionSheet from "@/components/chat/ActionSheet";
 import type { ChatActionInfo } from "@/api/client";
 import { loadStickerIndex, matchStickers, lastToken, noteStickerUsed, loadCustomEmojiIndex, matchCustomEmoji, trailingEmoji, type IndexedSticker, type IndexedEmoji } from "@/lib/stickerIndex";
@@ -677,6 +678,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   // чтобы переименование отражалось сразу.
   const [groupOpen, setGroupOpen] = useState(false);
   const [giftsOpen, setGiftsOpen] = useState(false);
+  const showPurchases = canSeePurchases();
   const [headerTitle, setHeaderTitle] = useState(title || "");
   useEffect(() => { setHeaderTitle(title || ""); }, [title]);
   const isGroup = !!group?.is_group;
@@ -4896,7 +4898,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                     <button type="button" onClick={() => { setHeaderMenuOpen(false); peer ? setProfileOpen(true) : setGroupOpen(true); }} className="h-11 px-4 text-left text-body flex items-center gap-3 active:bg-surface-3">
                       {peer ? <Users className="w-5 h-5 text-foreground/80" /> : <Users className="w-5 h-5 text-foreground/80" />}{peer ? tr("Профиль") : tr("Настройки группы")}
                     </button>
-                    {peer && !peer.is_bot && !saved && (
+                    {peer && !peer.is_bot && !saved && showPurchases && (
                       <button type="button" onClick={() => { setHeaderMenuOpen(false); setGiftsOpen(true); }} className="h-11 px-4 text-left text-body flex items-center gap-3 active:bg-surface-3">
                         <Gift className="w-5 h-5 text-amber-400" />{tr("Подарки")}</button>
                     )}
@@ -6594,7 +6596,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
               </Button>
               {attachMenuOpen && (
                 <div className={cn("absolute bottom-full mb-2 w-56 bg-surface-1 border border-border rounded-lg overflow-hidden z-10", mintM ? "right-0" : "left-0")}>
-                  {peer && !peer.is_bot && !saved && (
+                  {peer && !peer.is_bot && !saved && showPurchases && (
                     <button type="button" className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary"
                       onClick={() => { setAttachMenuOpen(false); setGiftsOpen(true); }}>
                       <Gift className="w-4 h-4 text-amber-400" /> {tr("Подарок")}
@@ -6981,7 +6983,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         );
       })()}
 
-      {giftsOpen && peer && (
+      {showPurchases && giftsOpen && peer && (
         <GiftSheet peer={{ id: peer.id, username: peer.username }} chatId={chatId} onClose={() => setGiftsOpen(false)} />
       )}
       {mySoundOpen && chatId && (

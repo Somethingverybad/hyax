@@ -14,6 +14,7 @@ import { confirmDialog } from "@/lib/confirm";
 import { useEscape } from "@/lib/escape";
 import { useT } from "@/lib/i18n";
 import { useMint } from "@/themes/mint";
+import { canSeePurchases } from "@/lib/device";
 import Identicon from "@/components/Identicon";
 import { Aura } from "@/components/Aura";
 import { cn } from "@/lib/utils";
@@ -28,6 +29,7 @@ const AccountSwitcherSheet = () => {
   const mint = useMint();
   const navigate = useNavigate();
   const { accounts, activeId, hasPremium, canAdd } = useAccounts();
+  const showPurchases = canSeePurchases();
   const [open, setOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -115,7 +117,9 @@ const AccountSwitcherSheet = () => {
                 ? t("Пуши приходят на активный аккаунт")
                 : hasPremium
                   ? t("Можно добавить до {n} аккаунтов", { n: MAX_ACCOUNTS })
-                  : t("Больше одного аккаунта доступно с Premium")}
+                  : showPurchases
+                    ? t("Больше одного аккаунта доступно с Premium")
+                    : t("Активный аккаунт")}
             </p>
           </div>
           <button
@@ -173,30 +177,32 @@ const AccountSwitcherSheet = () => {
           })}
         </div>
 
-        <div className="px-4 pt-3 pb-1 border-t border-border/60">
-          {canAdd ? (
-            <button
-              type="button"
-              onClick={handleAdd}
-              className={cn(
-                "w-full h-11 rounded-xl font-medium text-body flex items-center justify-center gap-2 transition-opacity active:opacity-80",
-                mint ? "mint-dark-pill" : "bg-primary text-primary-foreground",
-              )}
-            >
-              <UserPlus className="w-4 h-4" />
-              <span>{t("Добавить аккаунт")}</span>
-            </button>
-          ) : !hasPremium ? (
-            <div className="rounded-xl bg-primary/10 px-3.5 py-2.5 flex items-center gap-2.5 text-small text-foreground">
-              <Sparkles className="w-4 h-4 text-primary shrink-0" />
-              <span>{t("Больше одного аккаунта доступно с Premium")}</span>
-            </div>
-          ) : (
-            <p className="text-center text-caption text-subtle py-2">
-              {t("Достигнут лимит аккаунтов ({n})", { n: MAX_ACCOUNTS })}
-            </p>
-          )}
-        </div>
+        {(canAdd || hasPremium || showPurchases) && (
+          <div className="px-4 pt-3 pb-1 border-t border-border/60">
+            {canAdd ? (
+              <button
+                type="button"
+                onClick={handleAdd}
+                className={cn(
+                  "w-full h-11 rounded-xl font-medium text-body flex items-center justify-center gap-2 transition-opacity active:opacity-80",
+                  mint ? "mint-dark-pill" : "bg-primary text-primary-foreground",
+                )}
+              >
+                <UserPlus className="w-4 h-4" />
+                <span>{t("Добавить аккаунт")}</span>
+              </button>
+            ) : !hasPremium && showPurchases ? (
+              <div className="rounded-xl bg-primary/10 px-3.5 py-2.5 flex items-center gap-2.5 text-small text-foreground">
+                <Sparkles className="w-4 h-4 text-primary shrink-0" />
+                <span>{t("Больше одного аккаунта доступно с Premium")}</span>
+              </div>
+            ) : hasPremium ? (
+              <p className="text-center text-caption text-subtle py-2">
+                {t("Достигнут лимит аккаунтов ({n})", { n: MAX_ACCOUNTS })}
+              </p>
+            ) : null}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -9,6 +9,7 @@ import PzdCoin from "@/components/PzdCoin";
 import { getLang, t } from "@/lib/i18n";
 import { loadPack, type PetPack } from "@/lib/pets";
 import { readCache, writeCache } from "@/lib/session-cache";
+import { canSeePurchases } from "@/lib/device";
 
 interface GiftSheetProps {
   peer: { id: string; username: string };
@@ -31,8 +32,10 @@ export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
   const [selected, setSelected] = useState<PetEditionInfo | null>(null);
   const [note, setNote] = useState("");
   const [sending, setSending] = useState(false);
+  const allowed = canSeePurchases();
 
   useEffect(() => {
+    if (!allowed) { setLoading(false); return; }
     let alive = true;
     Promise.all([
       api.listPetGifts(peer.id).catch(() => ({ gifts: [], editions: [] as PetEditionInfo[] })),
@@ -96,6 +99,8 @@ export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
       setSending(false);
     }
   };
+
+  if (!allowed) return null;
 
   return createPortal(
     <div

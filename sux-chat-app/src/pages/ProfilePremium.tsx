@@ -7,6 +7,7 @@ import { hasPremiumProfile } from "@/lib/accounts";
 import { readCache, writeCache } from "@/lib/session-cache";
 import { getLang, tn } from "@/lib/i18n";
 import { openExternal } from "@/lib/linkify";
+import { canSeePurchases } from "@/lib/device";
 import "./ProfilePremium.css";
 
 const ORDER_KEY = "wyx-premium-pending-order";
@@ -18,6 +19,7 @@ type CachedUser = {
   email?: string;
   is_premium?: boolean;
   premium_until?: string | null;
+  allow_adult?: boolean;
 };
 
 function parseFutureDate(iso?: string | null): Date | null {
@@ -63,14 +65,20 @@ export default function ProfilePremium() {
   const [orderId, setOrderId] = useState(() => sessionStorage.getItem(ORDER_KEY) || "");
   const [paid, setPaid] = useState(false);
   const [paidUntil, setPaidUntil] = useState<string | null>(null);
+  const hasToken = !!localStorage.getItem("access_token");
+  const blocked4Plus = hasToken && !canSeePurchases(me);
 
   useEffect(() => {
+    if (blocked4Plus) {
+      navigate("/profile", { replace: true });
+      return;
+    }
     api.getPremiumPlans().then(setPlans).catch((e) => setError(e.message || "Не удалось загрузить тарифы"))
       .finally(() => setLoading(false));
-  }, []);
+  }, [blocked4Plus, navigate]);
 
   useEffect(() => {
-    if (!localStorage.getItem("access_token")) return;
+    if (!hasToken) return;
     let live = true;
     api.getCurrentUser()
       .then((p) => {
@@ -78,21 +86,22 @@ export default function ProfilePremium() {
         setMe(p);
         const cur = readCache<Record<string, unknown>>("user") || {};
         writeCache("user", { ...cur, ...p });
+        if (!p.allow_adult) navigate("/profile", { replace: true });
       })
       .catch(() => { /* используем кэш, если сети нет */ });
     return () => { live = false; };
-  }, []);
+  }, [hasToken, navigate]);
 
   useEffect(() => {
     const name = username.trim();
     setAccount(null);
-    if (name.length < 2) return;
+    if (blocked4Plus || name.length < 2) return;
     let live = true;
     const timer = window.setTimeout(() => {
       api.lookupPremiumAccount(name).then((value) => { if (live) setAccount(value); }).catch(() => { if (live) setAccount(null); });
     }, 450);
     return () => { live = false; window.clearTimeout(timer); };
-  }, [username]);
+  }, [username, blocked4Plus]);
 
   const checkOrder = async (id = orderId) => {
     if (!id || checking) return;
@@ -154,6 +163,8 @@ export default function ProfilePremium() {
   const meUntilDate = parseFutureDate(me?.premium_until);
   const accountUntilDate = parseFutureDate(account?.premium_until);
   const paidUntilDate = parseFutureDate(paidUntil);
+
+  if (blocked4Plus) return null;
 
   return <main className="premium-page">
     <div className="premium-topbar">

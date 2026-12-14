@@ -337,6 +337,8 @@ class PremiumCheckoutView(APIView):
         buyer_profile = None
         if getattr(request, "user", None) and request.user.is_authenticated:
             buyer_profile = getattr(request.user, "profile", None)
+        if buyer_profile and not buyer_profile.allow_adult:
+            return Response({"error": "Покупки недоступны в режиме 4+"}, status=403)
         profile = buyer_profile
         if not profile or d.get("username"):
             profile = _find_profile_by_handle(str(d.get("username") or ""))

@@ -55,6 +55,7 @@ import { useGlassHeight } from "@/themes/mint/glass";
 import SavedGallery, { pluralPhotos } from "@/components/SavedGallery";
 import "./ProfilePremiumTeaser.css";
 import PzdCoin from "@/components/PzdCoin";
+import { canSeePurchases } from "@/lib/device";
 
 export interface Profile {
   id: string;
@@ -542,32 +543,36 @@ const ProfilePage = () => {
             {t("Поделиться профилем")}
           </button>
 
-          <button type="button" className="premium-teaser shrink-0" onClick={() => navigate("/profile/premium")}
-            aria-label={t("WYX Premium — тарифы и оформление подписки")}>
-            <span className="premium-teaser-icon"><Sparkles size={21} strokeWidth={1.8} /></span>
-            <span className="premium-teaser-copy"><strong>WYX Premium</strong><small>{(() => {
-              if (!hasPremiumProfile(profile)) return t("Откройте больше возможностей");
-              const until = profile?.premium_until ? new Date(profile.premium_until) : null;
-              if (until && !Number.isNaN(until.getTime()) && until.getTime() > Date.now()) {
-                return t("Активна до {date}", { date: until.toLocaleDateString(getLang(), { day: "numeric", month: "long", year: "numeric" }) });
-              }
-              return t("Подписка активна — можно продлить");
-            })()}</small></span>
-            <span className="premium-teaser-arrow" aria-hidden="true">›</span>
-          </button>
+          {canSeePurchases(profile) && (
+            <>
+              <button type="button" className="premium-teaser shrink-0" onClick={() => navigate("/profile/premium")}
+                aria-label={t("WYX Premium — тарифы и оформление подписки")}>
+                <span className="premium-teaser-icon"><Sparkles size={21} strokeWidth={1.8} /></span>
+                <span className="premium-teaser-copy"><strong>WYX Premium</strong><small>{(() => {
+                  if (!hasPremiumProfile(profile)) return t("Откройте больше возможностей");
+                  const until = profile?.premium_until ? new Date(profile.premium_until) : null;
+                  if (until && !Number.isNaN(until.getTime()) && until.getTime() > Date.now()) {
+                    return t("Активна до {date}", { date: until.toLocaleDateString(getLang(), { day: "numeric", month: "long", year: "numeric" }) });
+                  }
+                  return t("Подписка активна — можно продлить");
+                })()}</small></span>
+                <span className="premium-teaser-arrow" aria-hidden="true">›</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => navigate("/profile/pzd")}
-            className="shrink-0 w-full rounded-xl bg-surface-4 px-3.5 py-2.5 flex items-center gap-3 text-left active:scale-[0.99] transition-transform"
-          >
-            <PzdCoin size={32} />
-            <span className="flex-1 min-w-0">
-              <span className="block text-body font-semibold">{t("Кошелёк PZD")}</span>
-              <span className="block text-caption text-subtle">{t("1 PZD за каждые 100 вайба")}</span>
-            </span>
-            <span className="text-body font-bold text-amber-400 tabular-nums shrink-0">{(profile as { pzd_balance?: number } | null)?.pzd_balance ?? 0} PZD</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => navigate("/profile/pzd")}
+                className="shrink-0 w-full rounded-xl bg-surface-4 px-3.5 py-2.5 flex items-center gap-3 text-left active:scale-[0.99] transition-transform"
+              >
+                <PzdCoin size={32} />
+                <span className="flex-1 min-w-0">
+                  <span className="block text-body font-semibold">{t("Кошелёк PZD")}</span>
+                  <span className="block text-caption text-subtle">{t("1 PZD за каждые 100 вайба")}</span>
+                </span>
+                <span className="text-body font-bold text-amber-400 tabular-nums shrink-0">{(profile as { pzd_balance?: number } | null)?.pzd_balance ?? 0} PZD</span>
+              </button>
+            </>
+          )}
 
           {!mintDesktop && vibeCard}
           {!mintDesktop && petCard}
@@ -616,50 +621,52 @@ const ProfilePage = () => {
           {mintDesktop && petCard}
           {mintDesktop && <SettingsCard>{profileExtras}</SettingsCard>}
 
-          <SettingsCard>
-            {accounts.length > 1 && accounts.map((acc) => {
-              const isCurrent = acc.id === activeId;
-              return (
+          {(accounts.length > 1 || canAdd || (canSeePurchases(profile) && !hasPremium)) && (
+            <SettingsCard>
+              {accounts.length > 1 && accounts.map((acc) => {
+                const isCurrent = acc.id === activeId;
+                return (
+                  <SettingsRow
+                    key={acc.id}
+                    leading={<Identicon id={acc.id} avatarUrl={acc.avatar_url} className="w-7 h-7 shrink-0" />}
+                    label={acc.username || "…"}
+                    hint={isCurrent ? t("Активный аккаунт") : `@${acc.username}`}
+                    trailing={isCurrent ? <Check className="w-4 h-4 text-primary shrink-0" /> : undefined}
+                    onClick={() => {
+                      if (isCurrent) {
+                        openAccountSwitcher();
+                      } else {
+                        void switchAccount(acc.id).then((switched) => {
+                          if (switched) toast.success(t("Переключено на {name}", { name: switched.username }));
+                        });
+                      }
+                    }}
+                  />
+                );
+              })}
+              {canAdd ? (
                 <SettingsRow
-                  key={acc.id}
-                  leading={<Identicon id={acc.id} avatarUrl={acc.avatar_url} className="w-7 h-7 shrink-0" />}
-                  label={acc.username || "…"}
-                  hint={isCurrent ? t("Активный аккаунт") : `@${acc.username}`}
-                  trailing={isCurrent ? <Check className="w-4 h-4 text-primary shrink-0" /> : undefined}
-                  onClick={() => {
-                    if (isCurrent) {
-                      openAccountSwitcher();
-                    } else {
-                      void switchAccount(acc.id).then((switched) => {
-                        if (switched) toast.success(t("Переключено на {name}", { name: switched.username }));
-                      });
-                    }
-                  }}
+                  icon={UserPlus}
+                  label={t("Добавить аккаунт")}
+                  hint={accounts.length <= 1 ? t("Переключение между несколькими аккаунтами") : undefined}
+                  onClick={() => navigate("/auth?add=1")}
                 />
-              );
-            })}
-            {canAdd ? (
-              <SettingsRow
-                icon={UserPlus}
-                label={t("Добавить аккаунт")}
-                hint={accounts.length <= 1 ? t("Переключение между несколькими аккаунтами") : undefined}
-                onClick={() => navigate("/auth?add=1")}
-              />
-            ) : !hasPremium ? (
-              <SettingsRow
-                icon={UserPlus}
-                label={t("Добавить аккаунт")}
-                hint={t("Больше одного аккаунта доступно с Premium")}
-                trailing={
-                  <span className="px-2 h-5 rounded-full bg-primary/15 text-[11px] font-semibold text-primary inline-flex items-center gap-1 shrink-0">
-                    <Sparkles className="w-3 h-3" />
-                    {t("Премиум")}
-                  </span>
-                }
-                onClick={() => navigate("/profile/premium")}
-              />
-            ) : null}
-          </SettingsCard>
+              ) : !hasPremium && canSeePurchases(profile) ? (
+                <SettingsRow
+                  icon={UserPlus}
+                  label={t("Добавить аккаунт")}
+                  hint={t("Больше одного аккаунта доступно с Premium")}
+                  trailing={
+                    <span className="px-2 h-5 rounded-full bg-primary/15 text-[11px] font-semibold text-primary inline-flex items-center gap-1 shrink-0">
+                      <Sparkles className="w-3 h-3" />
+                      {t("Премиум")}
+                    </span>
+                  }
+                  onClick={() => navigate("/profile/premium")}
+                />
+              ) : null}
+            </SettingsCard>
+          )}
 
           <SettingsCard>
             <SettingsRow
