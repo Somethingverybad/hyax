@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
+import { toast } from "sonner";
+import { t as tr } from "@/lib/i18n";
 import { applog } from "@/lib/applog";
 import { setBusy } from "@/lib/busy";
 import { keepScreenAwake } from "@/lib/screenAwake";
@@ -195,6 +197,33 @@ export function useMediaRecorder() {
   // при закреплённой записи (палец уже отпущен) файл было некому забрать.
   const autoStopRef = useRef<((r: VoiceRecording | null) => void) | null>(null);
 
+  const finalizeChunks = useCallback((recorder: MediaRecorder, mix: CameraMix | null) => {
+    const kindNow = kindRef.current;
+    const type = recorder.mimeType || (kindNow === "video" ? "video/webm" : "audio/webm");
+    const ext = type.includes("mp4")
+      ? kindNow === "video"
+        ? "mp4"
+        : "m4a"
+      : type.includes("ogg")
+        ? "ogg"
+        : "webm";
+    const blob = new Blob(chunksRef.current, { type });
+    const elapsed = Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000));
+    let recording: VoiceRecording | null = null;
+    // Слишком короткое нажатие — это промах по кнопке, а не сообщение.
+    if (!cancelledRef.current && blob.size >= 1200 && elapsed >= 1) {
+      const name = kindNow === "video" ? `video.${ext}` : `voice.${ext}`;
+      recording = {
+        file: new File([blob], name, { type }),
+        seconds: elapsed,
+        kind: kindNow,
+        // Через холст кадры уже отзеркалены по кускам; напрямую — как раньше, по камере.
+        mirror: kindNow === "video" ? (mix ? false : facingRef.current === "user") : undefined,
+      };
+    }
+    return { kindNow, blob, elapsed, type, recording };
+  }, []);
+
   const cleanup = useCallback(() => {
     startGenRef.current += 1;
     if (timerRef.current) clearInterval(timerRef.current);
@@ -308,40 +337,31 @@ export function useMediaRecorder() {
       recorder.onerror = (ev) => {
         const ename = (ev as { error?: { name?: string } })?.error?.name || "?";
         applog.warn(`rec recorder error (${kind}): ${ename}`);
+        const cancelled = cancelledRef.current;
         const done = resolveRef.current ?? autoStopRef.current;
         resolveRef.current = null;
         autoStopRef.current = null;
         cleanup();
+        if (!cancelled) toast.error(tr("Не удалось сохранить запись — попробуйте ещё раз"));
         done?.(null);
       };
       recorder.ondataavailable = (e) => {
         if (e.data.size > 0) chunksRef.current.push(e.data);
       };
       recorder.onstop = () => {
-        const kindNow = kindRef.current;
-        const type = recorder.mimeType || (kindNow === "video" ? "video/webm" : "audio/webm");
-        const ext = type.includes("mp4")
-          ? kindNow === "video"
-            ? "mp4"
-            : "m4a"
-          : type.includes("ogg")
-            ? "ogg"
-            : "webm";
-        const blob = new Blob(chunksRef.current, { type });
-        const elapsed = Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000));
+        const cancelled = cancelledRef.current;
+        const { kindNow, blob, elapsed, type, recording } = finalizeChunks(recorder, mix);
         const done = resolveRef.current ?? autoStopRef.current;
         resolveRef.current = null;
         autoStopRef.current = null;
         cleanup();
-        // Слишком короткое нажатие — это промах по кнопке, а не сообщение.
-        if (cancelledRef.current || blob.size < 1200 || elapsed < 1) {
-          done?.(null);
-          return;
+        if (recording) {
+          applog.info(`rec stop ok (${kindNow}, ${elapsed}s, ${Math.round(blob.size / 1024)}KB, ${type})`);
+        } else if (!cancelled && elapsed >= 2 && blob.size < 1200) {
+          applog.warn(`rec stop empty (${kindNow}, ${elapsed}s, ${blob.size}B, ${type})`);
+          toast.error(tr("Не удалось сохранить запись — попробуйте ещё раз"));
         }
-        const name = kindNow === "video" ? `video.${ext}` : `voice.${ext}`;
-        done?.({ file: new File([blob], name, { type }), seconds: elapsed, kind: kindNow,
-          // Через холст кадры уже отзеркалены по кускам; напрямую — как раньше, по камере.
-          mirror: kindNow === "video" ? (mix ? false : facingRef.current === "user") : undefined });
+        done?.(recording);
       };
 
       streamRef.current = stream;
@@ -378,7 +398,7 @@ export function useMediaRecorder() {
       cleanup();
       return false;
     }
-  }, [cleanup]);
+  }, [cleanup, finalizeChunks]);
 
   /** Останавливает запись. cancel — выбросить, иначе вернуть файл. */
   const stop = useCallback((cancel = false): Promise<VoiceRecording | null> => {
@@ -387,32 +407,55 @@ export function useMediaRecorder() {
       cleanup();
       return Promise.resolve(null);
     }
+    const mix = mixRef.current;
     cancelledRef.current = cancel;
     return new Promise((resolve) => {
-      const timer = window.setTimeout(() => {
-        if (resolveRef.current === wrapped) {
-          applog.warn("rec stop timeout — forced cleanup");
-          resolveRef.current = null;
-          autoStopRef.current = null;
-          cleanup();
-          resolve(null);
-        }
-      }, 1500);
-      const wrapped = (r: VoiceRecording | null) => {
+      let nudgeTimer = 0;
+      const clearTimers = () => {
         window.clearTimeout(timer);
+        if (nudgeTimer) window.clearTimeout(nudgeTimer);
+      };
+      const wrapped = (r: VoiceRecording | null) => {
+        clearTimers();
         resolve(r);
       };
+      if (!cancel) {
+        // На iOS WebKit MediaRecorder.stop() иногда ждёт EOF от треков; остановка
+        // треков захвата без сброса буфера помогает дописать audio/mp4.
+        nudgeTimer = window.setTimeout(() => {
+          if (resolveRef.current !== wrapped) return;
+          applog.info(`rec stop nudge (${kindRef.current}, state=${recorder.state}, chunks=${chunksRef.current.length})`);
+          streamRef.current?.getTracks().forEach((t) => t.stop());
+          camRef.current?.getTracks().forEach((t) => t.stop());
+          mixRef.current?.stop();
+        }, 2500);
+      }
+      const timer = window.setTimeout(() => {
+        if (resolveRef.current !== wrapped) return;
+        const { kindNow, blob, elapsed, recording } = finalizeChunks(recorder, mix);
+        applog.warn(`rec stop timeout (${kindNow}, state=${recorder.state}, chunks=${chunksRef.current.length}, bytes=${blob.size}, elapsed=${elapsed}s) — forced cleanup`);
+        resolveRef.current = null;
+        autoStopRef.current = null;
+        cleanup();
+        if (!cancel && recording) {
+          resolve(recording);
+          return;
+        }
+        if (!cancel) toast.error(tr("Не удалось сохранить запись — попробуйте ещё раз"));
+        resolve(null);
+      }, cancel ? 1500 : 6000);
       resolveRef.current = wrapped;
       try {
         recorder.stop();
       } catch {
-        window.clearTimeout(timer);
+        clearTimers();
         resolveRef.current = null;
         cleanup();
+        if (!cancel) toast.error(tr("Не удалось сохранить запись — попробуйте ещё раз"));
         resolve(null);
       }
     });
-  }, [cleanup]);
+  }, [cleanup, finalizeChunks]);
 
   /** Сменить камеру посреди записи треугольника (фронтальная ↔ задняя).
    *  Вернёт камеру, что снимает теперь, или null — не вышло. */

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useState, useRef, useMemo, useCallback, type ReactNode, memo, lazy, Suspense } from "react";
 import { writeClipboard } from "@/lib/clipboard";
+import { formatMessagesForCopy } from "@/lib/copyMessages";
 import { getDraftText, saveDraftText } from "@/lib/drafts";
 import CachedImg from "@/components/CachedImg";
 import { Capacitor } from "@capacitor/core";
@@ -1102,6 +1103,40 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     }
     await forwardTo(list, id, list.length > 1 ? tr("В избранное: {n}", { n: list.length }) : tr("Добавлено в избранное"));
   };
+  /** Скопировать текст выбранных сообщений (медиа заменяются тегами без ссылок). */
+  const selectionCopy = async () => {
+    const list = selectedMessages();
+    if (!list.length) return;
+    const myUsername = readCache<{ username?: string }>("user")?.username || "";
+    const text = formatMessagesForCopy(list, {
+      myUserId: userId,
+      myUsername,
+      peerUsername: peer?.username,
+      saved,
+      resolveActionText: (raw) => {
+        const msg = raw as Message;
+        if (!msg.action) return "";
+        const view: ActionView = msg.sender?.id === userId ? "self" : msg.action_target?.id === userId ? "you" : "third";
+        const who = msg.sender?.username || tr("Кто-то");
+        const whom = msg.action_target?.username || "";
+        const phrase = actionTemplate(msg.action, myLang, view).replace("{who}", who).replace("{whom}", whom);
+        return `${msg.action.emoji ? `${msg.action.emoji} ` : ""}${phrase}`.trim();
+      },
+    });
+    if (!text) {
+      toast.error(tr("Нечего копировать"));
+      return;
+    }
+    try {
+      await writeClipboard(text);
+      toast.success(list.length > 1 ? tr("Скопировано: {n}", { n: list.length }) : tr("Скопировано"));
+      setSelected(null);
+    } catch {
+      toast.error(tr("Не удалось скопировать"));
+    }
+  };
+  const selectionCopyRef = useRef(selectionCopy);
+  selectionCopyRef.current = selectionCopy;
 
   /** Название чата для списка пересылки. */
   const chatLabel = (c: ChatPick) => {
@@ -3263,6 +3298,20 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       case "reply": setReplyTo(null); break;
     }
   });
+  useEffect(() => {
+    if (!selected || !selected.size) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      if (e.key.toLowerCase() !== "c" && e.code !== "KeyC") return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+      if (window.getSelection()?.toString()) return;
+      e.preventDefault();
+      void selectionCopyRef.current();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selected]);
   const sendLocation = async (fix: GeoFix) => {
     setGeoOpen(false);
     if (!chatId) return;
@@ -5890,6 +5939,14 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
           style={{ marginBottom: "var(--mint-nav-space, 0px)" }}>
           <button type="button" onClick={() => setSelected(null)} className="p-2 -ml-2" aria-label={tr("Отменить выбор")}><X className="w-5 h-5" /></button>
           <span className="text-body font-medium flex-1 min-w-0 truncate">{selected.size ? tr("Выбрано: {n}", { n: selected.size }) : tr("Выберите сообщения")}</span>
+          <button
+            type="button"
+            disabled={!selected.size}
+            onClick={() => void selectionCopy()}
+            className="h-10 w-10 shrink-0 rounded-md bg-surface-4 flex items-center justify-center disabled:opacity-40"
+            aria-label={tr("Скопировать")} title={tr("Скопировать")}
+          >
+            <Copy className="w-5 h-5" /></button>
           <button
             type="button"
             disabled={!selected.size}
