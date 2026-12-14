@@ -5,7 +5,8 @@ import Identicon from "@/components/Identicon";
 import {
   Area, Bar, BarChart, CartesianGrid, ComposedChart, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
-import { Activity, Cpu, Database, Gift, HardDrive, MemoryStick, MessageSquare, Phone, RefreshCw, Users, UserPlus, Radio } from "lucide-react";
+import { Activity, ArrowDownToLine, Cpu, Database, Gift, HardDrive, MemoryStick, MessageSquare, Phone, RefreshCw, Users, UserPlus, Radio } from "lucide-react";
+import SafeBoundary from "@/components/SafeBoundary";
 import ScreenHeader from "@/components/ScreenHeader";
 import { api, type AdminMetrics } from "@/api/client";
 import { normUniqueStyle, VibeUniquePill } from "@/components/Vibometer";
@@ -273,6 +274,182 @@ function VibeTop({ users }: { users: NonNullable<AdminMetrics["vibe_top"]> }) {
         </button>
       )}
     </>
+  );
+}
+
+const PLATFORM_LABELS: Record<string, string> = {
+  ios: "iOS",
+  android: "Android",
+  desktop: "Desktop",
+  web: "Web",
+};
+
+/** Статус обновлений клиентских устройств: актуальный билд, платформы, сборки и список кто ещё не обновился. */
+function UpdateStatsCard({ stats, pal }: { stats: NonNullable<AdminMetrics["update_stats"]>; pal: ReturnType<typeof usePalette> }) {
+  const navigate = useNavigate();
+  const [tab, setTab] = useState<"outdated" | "updated">("outdated");
+  const [all, setAll] = useState(false);
+  const LIMIT = 15;
+
+  const list = tab === "outdated" ? stats.outdated_list : stats.updated_list;
+  const shown = all ? list : list.slice(0, LIMIT);
+  const pct = stats.updated_pct ?? 0;
+  const barColor = pct >= 90 ? pal.good : pct >= 50 ? pal.warn : pal.s1;
+  const latestLabel = stats.latest_version || (stats.latest_build ? `#${stats.latest_build}` : "—");
+  const visiblePlatforms = stats.by_platform.filter((p) => p.total > 0);
+
+  return (
+    <Card
+      title={tr("Обновления клиентов")}
+      sub={tr("Актуальная сборка {ver} · активные устройства за выбранный период (без учёта Бупеня)", { ver: latestLabel })}
+    >
+      <div className="space-y-3">
+        <div>
+          <div className="flex flex-wrap items-baseline justify-between gap-2 text-small mb-1.5">
+            <span className="inline-flex items-center gap-1.5 text-foreground font-medium">
+              <ArrowDownToLine className="w-4 h-4 text-primary" />
+              {tr("На актуальной сборке: {n} из {total} устр.", { n: fmt(stats.updated_devices), total: fmt(stats.total_devices) })}
+            </span>
+            <span className="tabular-nums font-semibold text-foreground">{pct.toFixed(1)}%</span>
+          </div>
+          <div className="h-2.5 rounded-full bg-surface-3 overflow-hidden">
+            <div className="h-full rounded-full transition-all" style={{ width: `${Math.min(100, Math.max(0, pct))}%`, background: barColor }} />
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-caption">
+            <span className="inline-flex items-center gap-1 px-2.5 h-6 rounded-full bg-surface-3 border border-border tabular-nums">
+              <span className="w-2 h-2 rounded-full" style={{ background: pal.good }} />
+              <span className="text-subtle">{tr("Актуальная:")}</span>
+              <strong className="text-foreground">{fmt(stats.updated_devices)}</strong>
+            </span>
+            <span className="inline-flex items-center gap-1 px-2.5 h-6 rounded-full bg-surface-3 border border-border tabular-nums">
+              <span className="w-2 h-2 rounded-full" style={{ background: pal.warn }} />
+              <span className="text-subtle">{tr("Устарели:")}</span>
+              <strong className="text-foreground">{fmt(stats.outdated_devices)}</strong>
+            </span>
+            <span className="inline-flex items-center gap-1 px-2.5 h-6 rounded-full bg-surface-3 border border-border tabular-nums">
+              <span className="w-2 h-2 rounded-full" style={{ background: pal.axis }} />
+              <span className="text-subtle">{tr("До метрик:")}</span>
+              <strong className="text-foreground">{fmt(stats.legacy_devices)}</strong>
+            </span>
+            <span className="ml-auto text-subtle tabular-nums">
+              {tr("Пользователей обновлено полностью: {u} из {all}", { u: fmt(stats.users_all_updated), all: fmt(stats.total_users) })}
+            </span>
+          </div>
+        </div>
+
+        {visiblePlatforms.length > 0 && (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {visiblePlatforms.map((p) => {
+              const pPct = p.total ? Math.round((100 * p.updated) / p.total) : 0;
+              return (
+                <div key={p.platform} className="rounded-md bg-surface-3/70 border border-border px-2.5 py-2">
+                  <div className="flex items-center justify-between text-caption">
+                    <span className="font-medium text-foreground">{PLATFORM_LABELS[p.platform] || p.platform}</span>
+                    <span className="tabular-nums text-subtle">{pPct}%</span>
+                  </div>
+                  <div className="mt-1 text-caption text-subtle tabular-nums">
+                    {fmt(p.updated)} / {fmt(p.total)}
+                    {p.outdated > 0 ? ` · ${tr("уст.")} ${p.outdated}` : ""}
+                    {p.legacy > 0 ? ` · ${tr("стар.")} ${p.legacy}` : ""}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {stats.by_build.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {stats.by_build.map((b) => (
+              <span
+                key={b.build}
+                className={`inline-flex items-center gap-1.5 px-2.5 h-6 rounded-full border text-caption tabular-nums ${
+                  b.is_latest ? "border-primary/50 bg-primary/10 text-foreground" : "border-border bg-surface-3 text-subtle"
+                }`}
+              >
+                <span className="font-medium text-foreground">
+                  {b.build > 0 ? `#${b.build}${b.version ? ` · ${b.version}` : ""}` : tr("До метрик")}
+                </span>
+                <span>{fmt(b.count)}</span>
+              </span>
+            ))}
+          </div>
+        )}
+
+        <div>
+          <div className="inline-flex rounded-md border border-border bg-surface-3 p-0.5 mb-2">
+            <button
+              type="button"
+              onClick={() => { setTab("outdated"); setAll(false); }}
+              className={`px-3 h-7 rounded text-caption font-medium transition-colors ${tab === "outdated" ? "bg-primary text-primary-foreground" : "text-foreground hover:bg-surface-2"}`}
+            >
+              {tr("Не обновились ({n})", { n: fmt(stats.outdated_devices + stats.legacy_devices) })}
+            </button>
+            <button
+              type="button"
+              onClick={() => { setTab("updated"); setAll(false); }}
+              className={`px-3 h-7 rounded text-caption font-medium transition-colors ${tab === "updated" ? "bg-primary text-primary-foreground" : "text-foreground hover:bg-surface-2"}`}
+            >
+              {tr("Обновились ({n})", { n: fmt(stats.updated_devices) })}
+            </button>
+          </div>
+
+          {!list.length ? (
+            <p className="text-small text-subtle">
+              {tab === "outdated" ? tr("Все активные устройства за период обновились!") : tr("Пока никто не прислал актуальную сборку.")}
+            </p>
+          ) : (
+            <>
+              <ul className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-4">
+                {shown.map((d) => (
+                  <li key={`${d.profile_id}:${d.device_id}`}>
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/u/${encodeURIComponent(d.username)}`)}
+                      className="w-full flex items-center gap-3 py-2 text-left rounded-md active:bg-surface-3 hover:bg-surface-3/60 -mx-1 px-1"
+                    >
+                      <Identicon id={d.profile_id} avatarUrl={d.avatar_url} className="w-9 h-9 shrink-0" />
+                      <span className="flex-1 min-w-0">
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-body text-foreground truncate">{d.username}</span>
+                          <span className="shrink-0 text-[10px] uppercase tracking-wide rounded px-1 py-px bg-surface-3 text-subtle">
+                            {PLATFORM_LABELS[d.platform] || d.platform || "—"}
+                          </span>
+                          {d.ota_channel === "test" && (
+                            <span className="shrink-0 text-[10px] uppercase tracking-wide rounded px-1 py-px bg-primary/15 text-primary">test</span>
+                          )}
+                        </span>
+                        <span className="block text-caption text-subtle truncate leading-snug">
+                          {d.name || d.device_id.slice(0, 8)}
+                          {d.last_seen ? ` · ${timeAt(d.last_seen)}` : ""}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-right tabular-nums">
+                        <span
+                          className="block text-small font-semibold"
+                          style={{ color: d.status === "updated" ? pal.good : d.status === "outdated" ? pal.warn : pal.axis }}
+                        >
+                          {d.app_build > 0 ? `#${d.app_build}` : tr("старая")}
+                        </span>
+                        <span className="block text-[11px] text-subtle">
+                          {d.app_version || "—"}
+                          {d.native_build ? ` · n${d.native_build}` : ""}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {list.length > LIMIT && (
+                <button type="button" onClick={() => setAll((v) => !v)} className="mt-2 text-small text-primary active:opacity-60">
+                  {all ? tr("Свернуть") : tr("Показать всех ({n})", { n: list.length })}
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </Card>
   );
 }
 
@@ -556,10 +733,19 @@ export default function AdminMetrics() {
                 sub={tr("Зелёная точка — приложение открыто на экране, серая — свёрнуто, но соединение живо")}>
                 <OnlineList users={live.users_online || []} pal={pal} />
               </Card>
+              {data.update_stats && (
+                <SafeBoundary name="UpdateStatsCard">
+                  <UpdateStatsCard stats={data.update_stats} pal={pal} />
+                </SafeBoundary>
+              )}
               <Card title={tr("Рейтинг вайбометра")} sub={tr("У кого сколько баллов; уровни — из настроек вайбометра")}>
                 <VibeTop users={data.vibe_top || []} />
               </Card>
-              {data.gift_stats && <GiftStatsCard stats={data.gift_stats} />}
+              {data.gift_stats && (
+                <SafeBoundary name="GiftStatsCard">
+                  <GiftStatsCard stats={data.gift_stats} />
+                </SafeBoundary>
+              )}
 
               {/* ---- сервер ---- */}
               <Card title={tr("Сервер")} sub={tr("{cores} ядер · нагрузка {load} (1 / 5 / 15 мин)", { cores: live.cores ?? "?", load: live.load ? live.load.map((x) => x.toFixed(2)).join(" / ") : "—" })}>

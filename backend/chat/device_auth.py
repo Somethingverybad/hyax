@@ -9,39 +9,54 @@ from django.utils import timezone
 from rest_framework import exceptions
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
+from .compat import parse_build
 from .models import Device, Profile
 
 DEVICE_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 CACHE_TTL = 20
-_cache: dict = {}  # (profile_id, did) -> (expires, revoked, valid_from_ts)
+_cache: dict = {}  # (profile_id, did) -> (expires, revoked, valid_from_ts, app_build)
 
 
 def _state(profile_id, did):
-    """revoked, valid_from_ts — с кэшем на CACHE_TTL секунд."""
+    """revoked, valid_from_ts, app_build — с кэшем на CACHE_TTL секунд."""
     key = (profile_id, did)
     now = time.time()
     hit = _cache.get(key)
     if hit and hit[0] > now:
-        return hit[1], hit[2]
+        return hit[1], hit[2], hit[3]
     revoked = False
+    app_build = 0
     if did:
-        d = Device.objects.filter(profile_id=profile_id, device_id=did).only("revoked_at", "last_seen").first()
+        d = (
+            Device.objects.filter(profile_id=profile_id, device_id=did)
+            .only("revoked_at", "last_seen", "app_build")
+            .first()
+        )
         revoked = bool(d and d.revoked_at)
+        app_build = int(d.app_build or 0) if d else 0
         if d and not revoked and (timezone.now() - d.last_seen).total_seconds() > 600:
             Device.objects.filter(pk=d.pk).update(last_seen=timezone.now())
     vf = Profile.objects.filter(id=profile_id).values_list("sessions_valid_from", flat=True).first()
     vf_ts = vf.timestamp() if vf else 0
-    _cache[key] = (now + CACHE_TTL, revoked, vf_ts)
+    _cache[key] = (now + CACHE_TTL, revoked, vf_ts, app_build)
     if len(_cache) > 5000:
         _cache.clear()
-    return revoked, vf_ts
+    return revoked, vf_ts, app_build
+
+
+def get_device_build(profile_id, did) -> int:
+    """Возвращает сохранённый номер сборки устройства (из 20-секундного кэша)."""
+    if not profile_id or not did:
+        return 0
+    _, _, app_build = _state(profile_id, did)
+    return int(app_build or 0)
 
 
 def check_token(profile_id, payload):
     """Бросает AuthenticationFailed, если сеанс завершён."""
     did = payload.get("did") or ""
     iat = payload.get("iat") or 0
-    revoked, vf_ts = _state(profile_id, did)
+    revoked, vf_ts, _ = _state(profile_id, did)
     # iat в токене — целые секунды, граница — с микросекундами: токен,
     # выданный в ту же секунду, что и «выйти везде», должен пройти.
     if revoked or (vf_ts and iat and iat < int(vf_ts)):
@@ -50,6 +65,24 @@ def check_token(profile_id, payload):
 
 
 class DeviceJWTAuthentication(JWTAuthentication):
+    def authenticate(self, request):
+        res = super().authenticate(request)
+        if res is None:
+            return None
+        user, validated_token = res
+        header_build = parse_build(request.META.get("HTTP_X_APP_BUILD"))
+        if header_build > 0:
+            request.client_build = header_build
+        else:
+            profile = getattr(user, "profile", None)
+            did = ""
+            try:
+                did = validated_token.get("did") or ""
+            except Exception:
+                did = ""
+            request.client_build = get_device_build(profile.id, did) if profile is not None else 0
+        return user, validated_token
+
     def get_user(self, validated_token):
         user = super().get_user(validated_token)
         profile = getattr(user, "profile", None)

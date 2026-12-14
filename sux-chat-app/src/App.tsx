@@ -11,6 +11,7 @@ import { readCache } from "@/lib/session-cache";
 
 import EscapeKey from "./components/EscapeKey";
 import SettingsFrame from "./components/SettingsFrame";
+import SafeBoundary from "./components/SafeBoundary";
 import CollectibleGiftHost from "./components/CollectibleGiftHost";
 import PremiumGiftHost from "./components/PremiumGiftHost";
 import { installCardMotionAutoGrant } from "./lib/cardMotion";
@@ -183,6 +184,41 @@ const ThemeFromProfile = () => {
       .then(({ api }) => api.getCurrentUser())
       .then((p: any) => syncThemeFromProfile(p?.active_theme))
       .catch(() => { /* без сети останется тема с устройства */ });
+  }, []);
+  return null;
+};
+
+/** Передаёт бэкенду актуальный билд и канал OTA для метрик обновлений. */
+const DeviceBuildReporter = () => {
+  useEffect(() => {
+    let cancelled = false;
+    const send = (force = false) => {
+      if (cancelled || !localStorage.getItem("access_token")) return;
+      void import("@/lib/device").then((m) => m.reportDeviceBuild(force)).catch(() => {});
+    };
+    const timer = window.setTimeout(() => send(true), 1500);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") send(false);
+    };
+    const onPending = () => send(true);
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("hyax:ota-pending", onPending);
+    let sub: { remove: () => void } | null = null;
+    if (Capacitor.isNativePlatform()) {
+      void CapApp.addListener("appStateChange", ({ isActive }) => {
+        if (isActive) send(false);
+      }).then((h) => {
+        if (cancelled) h.remove();
+        else sub = h;
+      }).catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("hyax:ota-pending", onPending);
+      sub?.remove();
+    };
   }, []);
   return null;
 };
@@ -509,12 +545,12 @@ const App = () => {
             <ShareInboxSheet />
             <ConfirmHost />
             <AccountSwitcherSheet />
-            <CollectibleGiftHost />
-            <PremiumGiftHost />
+            <SafeBoundary name="CollectibleGiftHost"><CollectibleGiftHost /></SafeBoundary>
+            <SafeBoundary name="PremiumGiftHost"><PremiumGiftHost /></SafeBoundary>
             <ThemeTryBar />
             {/* Плеер живёт выше экранов: музыка не обрывается при переходе. */}
-            <MiniPlayer />
-            <RoomVideoPiP />
+            <SafeBoundary name="MiniPlayer"><MiniPlayer /></SafeBoundary>
+            <SafeBoundary name="RoomVideoPiP"><RoomVideoPiP /></SafeBoundary>
             {/* Видео-сообщение во весь экран и виджетом — тоже выше экранов (lib/videoNote). */}
             <VideoNoteHost />
             {/* Звонки — тоже выше экранов: разговор идёт, куда бы ни перешли;
@@ -525,6 +561,7 @@ const App = () => {
             {/* Переводчик вставленного текста — кнопкой в шапке чатов и ⌘/Ctrl+Shift+Y. */}
             <TranslatorHost />
             <ThemeFromProfile />
+            <DeviceBuildReporter />
             <PushOpen />
             <PrefetchScreens />
             <DesktopNavRail />

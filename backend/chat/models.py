@@ -1655,6 +1655,10 @@ class Device(models.Model):
     name = models.CharField(max_length=120, blank=True, default="")
     platform = models.CharField(max_length=16, blank=True, default="")  # ios | android | desktop | web
     app_version = models.CharField(max_length=32, blank=True, default="")
+    app_build = models.PositiveIntegerField(default=0, db_index=True)
+    native_build = models.CharField(max_length=32, blank=True, default="")
+    ota_channel = models.CharField(max_length=16, blank=True, default="")
+    build_reported_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     last_seen = models.DateTimeField(default=timezone.now)
     revoked_at = models.DateTimeField(null=True, blank=True)

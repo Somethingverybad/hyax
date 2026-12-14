@@ -17,9 +17,13 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from .compat import latest_published_build, parse_build
 from .models import Device, Profile, PushToken
 
 from .device_auth import DEVICE_RE, _cache, check_token  # noqa: F401
+
+VALID_PLATFORMS = {"ios", "android", "desktop", "web"}
+VALID_CHANNELS = {"main", "test", "web", ""}
 
 
 class DeviceTokenRefreshSerializer(TokenRefreshSerializer):
@@ -44,15 +48,27 @@ def attach_device(user, data):
     profile = getattr(user, "profile", None)
     if not profile:
         return ""
+    now = timezone.now()
+    app_build = parse_build(data.get("app_build"))
+    native_build = str(data.get("native_build") or "").strip()[:32]
+    ota_channel = str(data.get("ota_channel") or "").strip()[:16]
+    if ota_channel not in VALID_CHANNELS:
+        ota_channel = ""
+    defaults = {
+        "name": (data.get("device_name") or "")[:120],
+        "platform": (data.get("platform") or "")[:16],
+        "app_version": (data.get("app_version") or "")[:32],
+        "app_build": app_build,
+        "native_build": native_build,
+        "ota_channel": ota_channel,
+        "last_seen": now,
+        "revoked_at": None,
+    }
+    if app_build > 0:
+        defaults["build_reported_at"] = now
     Device.objects.update_or_create(
         profile=profile, device_id=did,
-        defaults={
-            "name": (data.get("device_name") or "")[:120],
-            "platform": (data.get("platform") or "")[:16],
-            "app_version": (data.get("app_version") or "")[:32],
-            "last_seen": timezone.now(),
-            "revoked_at": None,
-        },
+        defaults=defaults,
     )
     _cache.pop((profile.id, did), None)
     return did
@@ -92,8 +108,85 @@ class DevicesView(APIView):
             "current": cur,
             "devices": [{
                 "device_id": d.device_id, "name": d.name, "platform": d.platform, "app_version": d.app_version,
+                "app_build": d.app_build, "native_build": d.native_build,
                 "created_at": d.created_at.isoformat(), "last_seen": d.last_seen.isoformat(), "current": d.device_id == cur,
             } for d in rows],
+        })
+
+
+class DevicePingView(APIView):
+    """POST account/devices/ping/ — фиксация текущей версии, билда и канала OTA."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        me = getattr(request.user, "profile", None)
+        if not me:
+            return Response({"error": "Нет профиля"}, status=403)
+        data = request.data if isinstance(request.data, dict) else {}
+        did = _current_did(request) or str(data.get("device_id") or "").strip()
+        if not did or not DEVICE_RE.match(did):
+            return Response({"error": "Некорректный идентификатор устройства"}, status=400)
+
+        existing = Device.objects.filter(profile=me, device_id=did).first()
+        if existing and existing.revoked_at is not None:
+            return Response({"detail": "Сеанс завершён — войдите снова", "code": "session_revoked"}, status=401)
+
+        now = timezone.now()
+        app_version = str(data.get("app_version") or "").strip()[:32]
+        app_build = parse_build(data.get("app_build"))
+        native_build = str(data.get("native_build") or "").strip()[:32]
+        ota_channel = str(data.get("ota_channel") or "").strip()[:16]
+        if ota_channel not in VALID_CHANNELS:
+            ota_channel = ""
+        platform = str(data.get("platform") or "").strip().lower()[:16]
+        name = str(data.get("device_name") or "").strip()[:120]
+
+        if existing:
+            fields = ["last_seen"]
+            existing.last_seen = now
+            if app_version:
+                existing.app_version = app_version
+                fields.append("app_version")
+            if app_build > 0:
+                existing.app_build = app_build
+                existing.build_reported_at = now
+                fields.extend(["app_build", "build_reported_at"])
+            if native_build:
+                existing.native_build = native_build
+                fields.append("native_build")
+            if ota_channel or data.get("ota_channel") == "":
+                existing.ota_channel = ota_channel
+                fields.append("ota_channel")
+            if platform in VALID_PLATFORMS:
+                existing.platform = platform
+                fields.append("platform")
+            if name:
+                existing.name = name
+                fields.append("name")
+            existing.save(update_fields=list(dict.fromkeys(fields)))
+            reported_build = existing.app_build
+        else:
+            Device.objects.create(
+                profile=me,
+                device_id=did,
+                name=name,
+                platform=platform if platform in VALID_PLATFORMS else "",
+                app_version=app_version,
+                app_build=app_build,
+                native_build=native_build,
+                ota_channel=ota_channel,
+                last_seen=now,
+                build_reported_at=now if app_build > 0 else None,
+            )
+            reported_build = app_build
+
+        _cache.pop((me.id, did), None)
+        latest = latest_published_build()
+        return Response({
+            "ok": True,
+            "app_build": reported_build,
+            "latest_build": latest["build"],
+            "latest_version": latest["version"],
         })
 
 

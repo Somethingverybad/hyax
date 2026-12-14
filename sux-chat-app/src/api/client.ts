@@ -286,6 +286,41 @@ export interface AdminGiftStats {
   }[];
 }
 
+export interface AdminUpdateDevice {
+  profile_id: string;
+  username: string;
+  avatar_url: string | null;
+  role: string;
+  device_id: string;
+  name: string;
+  platform: string;
+  app_version: string;
+  app_build: number;
+  native_build: string;
+  ota_channel: string;
+  status: "updated" | "outdated" | "legacy";
+  last_seen: string | null;
+  build_reported_at: string | null;
+}
+
+export interface AdminUpdateStats {
+  range: "24h" | "7d" | "30d";
+  latest_build: number;
+  latest_version: string;
+  total_devices: number;
+  updated_devices: number;
+  outdated_devices: number;
+  legacy_devices: number;
+  updated_pct: number;
+  total_users: number;
+  users_all_updated: number;
+  users_any_updated: number;
+  by_platform: { platform: string; total: number; updated: number; outdated: number; legacy: number }[];
+  by_build: { build: number; version: string; count: number; is_latest: boolean; platforms: Record<string, number> }[];
+  outdated_list: AdminUpdateDevice[];
+  updated_list: AdminUpdateDevice[];
+}
+
 /** Сводка мониторинга (GET /api/admin/metrics/, только админам). */
 export interface AdminMetrics {
   now: string;
@@ -317,6 +352,8 @@ export interface AdminMetrics {
   vibe_top?: { id: string; username: string; avatar_url: string | null; vibe: number; role: string; vibe_title?: string; vibe_badge_style?: string }[];
   /** Счётчики подарков по типам и пользователям. */
   gift_stats?: AdminGiftStats;
+  /** Метрики обновлений клиентских устройств за период. */
+  update_stats?: AdminUpdateStats;
 }
 
 export interface ChatTranslate { translate_in: boolean; translate_out: boolean; explicit_in?: boolean; explicit_out?: boolean; my_language: string; peer_language: string | null; available: boolean; is_group?: boolean; peer_languages?: string[] }
@@ -1742,6 +1779,24 @@ export const api = {
     return body;
   },
 
+  /** Передать серверу текущий номер сборки и канал OTA устройства. */
+  pingDevice: async (payload: {
+    device_id: string;
+    device_name: string;
+    platform: string;
+    app_version: string;
+    app_build: number;
+    native_build?: string;
+    ota_channel?: string;
+  }): Promise<{ ok: boolean; app_build: number; latest_build: number; latest_version: string }> => {
+    const res = await fetchWithAuth(`${API_URL}/account/devices/ping/`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new LError("Не удалось отправить версию устройства");
+    return res.json();
+  },
   /** Устройства с действующим входом (Конфиденциальность → Устройства). */
   listDevices: async (): Promise<{ current: string; devices: DeviceSession[] }> => {
     const res = await fetchWithAuth(`${API_URL}/account/devices/`, { method: "GET", headers: authHeaders() });

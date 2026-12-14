@@ -401,6 +401,7 @@ def summary(range_key="24h", tz_offset_min=0):
         "hours": hours,
         "stt": stt_summary(now),
         "gift_stats": gift_stats_summary(),
+        "update_stats": update_stats_summary(now, range_key),
         # Рейтинг вайбометра: у кого сколько (люди, без ботов), сверху больше.
         "vibe_top": [
             {
@@ -488,6 +489,142 @@ def gift_stats_summary():
         users.sort(key=lambda u: (-u["sent"]["total"], -u["received"]["total"], u["username"]))
 
     return {"totals": totals, "users": users}
+
+
+def update_stats_summary(now, range_key="24h"):
+    """Метрики обновлений клиентских устройств за выбранный период (для мониторинга)."""
+    from .compat import latest_published_build
+    from .models import Device
+
+    norm_range = range_key if range_key in RANGES else "24h"
+    window, _ = RANGES[norm_range]
+    since = now - window
+
+    latest = latest_published_build()
+    latest_build = int(latest.get("build") or 0)
+    latest_version = latest.get("version") or ""
+
+    devices = list(
+        Device.objects.filter(
+            revoked_at__isnull=True,
+            profile__is_bot=False,
+            last_seen__gte=since,
+        )
+        .exclude(name__startswith="Бупень")
+        .select_related("profile")
+        .order_by("-last_seen")
+    )
+
+    if latest_build == 0:
+        max_b = max((int(d.app_build or 0) for d in devices), default=0)
+        if max_b > 0:
+            latest_build = max_b
+            ver = next((d.app_version for d in devices if d.app_build == max_b and d.app_version), "")
+            latest_version = f"{ver}-{max_b}" if ver else f"#{max_b}"
+
+    plat_buckets = {
+        p: {"platform": p, "total": 0, "updated": 0, "outdated": 0, "legacy": 0}
+        for p in ("ios", "android", "desktop", "web")
+    }
+    build_buckets = {}
+    user_statuses = {}
+    updated_list = []
+    outdated_list = []
+    updated_devices = 0
+    outdated_devices = 0
+    legacy_devices = 0
+
+    for d in devices:
+        b = int(d.app_build or 0)
+        if b == 0:
+            status = "legacy"
+            legacy_devices += 1
+        elif latest_build == 0 or b >= latest_build:
+            status = "updated"
+            updated_devices += 1
+        else:
+            status = "outdated"
+            outdated_devices += 1
+
+        plat = (d.platform or "").lower()
+        if plat not in plat_buckets:
+            plat_buckets[plat] = {"platform": plat or "other", "total": 0, "updated": 0, "outdated": 0, "legacy": 0}
+        pb = plat_buckets[plat]
+        pb["total"] += 1
+        pb[status] += 1
+
+        bb = build_buckets.get(b)
+        if bb is None:
+            bb = {
+                "build": b,
+                "version": d.app_version or "",
+                "count": 0,
+                "is_latest": bool(latest_build > 0 and b >= latest_build),
+                "platforms": {},
+            }
+            build_buckets[b] = bb
+        elif not bb["version"] and d.app_version:
+            bb["version"] = d.app_version
+        bb["count"] += 1
+        pk = plat or "other"
+        bb["platforms"][pk] = bb["platforms"].get(pk, 0) + 1
+
+        uid = str(d.profile_id)
+        us = user_statuses.setdefault(uid, {"all": True, "any": False})
+        if status == "updated":
+            us["any"] = True
+        else:
+            us["all"] = False
+
+        item = {
+            "profile_id": uid,
+            "username": d.profile.username,
+            "avatar_url": d.profile.avatar_url,
+            "role": d.profile.role,
+            "device_id": d.device_id,
+            "name": d.name,
+            "platform": d.platform,
+            "app_version": d.app_version,
+            "app_build": b,
+            "native_build": d.native_build or "",
+            "ota_channel": d.ota_channel or "",
+            "status": status,
+            "last_seen": d.last_seen.isoformat() if d.last_seen else None,
+            "build_reported_at": d.build_reported_at.isoformat() if d.build_reported_at else None,
+        }
+        if status == "updated":
+            if len(updated_list) < 100:
+                updated_list.append(item)
+        else:
+            if len(outdated_list) < 100:
+                outdated_list.append(item)
+
+    total_devices = len(devices)
+    updated_pct = round(100.0 * updated_devices / total_devices, 1) if total_devices else 100.0
+    by_platform = [plat_buckets[p] for p in ("ios", "android", "desktop", "web")] + [
+        v for k, v in plat_buckets.items() if k not in ("ios", "android", "desktop", "web") and v["total"] > 0
+    ]
+    by_build = sorted(
+        build_buckets.values(),
+        key=lambda x: (0 if x["build"] > 0 else 1, -x["build"]),
+    )
+    return {
+        "range": norm_range,
+        "latest_build": latest_build,
+        "latest_version": latest_version,
+        "total_devices": total_devices,
+        "updated_devices": updated_devices,
+        "outdated_devices": outdated_devices,
+        "legacy_devices": legacy_devices,
+        "updated_pct": updated_pct,
+        "total_users": len(user_statuses),
+        "users_all_updated": sum(1 for v in user_statuses.values() if v["all"]),
+        "users_any_updated": sum(1 for v in user_statuses.values() if v["any"]),
+        "by_platform": by_platform,
+        "by_build": by_build,
+        "outdated_list": outdated_list,
+        "updated_list": updated_list,
+    }
 
 
 def registrations(date_from, date_to, tz_offset_min=0):

@@ -1,5 +1,5 @@
 import { Capacitor } from "@capacitor/core";
-import { APP_VERSION } from "@/lib/appVersion";
+import { APP_BUILD, APP_VERSION } from "@/lib/appVersion";
 import { deviceId } from "@/lib/secret";
 
 /**
@@ -30,7 +30,56 @@ export function deviceName(): string {
 }
 
 export function deviceInfo() {
-  return { device_id: deviceId(), device_name: deviceName(), platform: devicePlatform(), app_version: APP_VERSION };
+  return {
+    device_id: deviceId(),
+    device_name: deviceName(),
+    platform: devicePlatform(),
+    app_version: APP_VERSION,
+    app_build: parseInt(APP_BUILD, 10) || 0,
+  };
+}
+
+let lastPingKey = "";
+let lastPingAt = 0;
+let pingInFlight: Promise<void> | null = null;
+const PING_THROTTLE_MS = 15 * 60 * 1000;
+
+/** Сообщает бэкенду актуальную сборку, платформу и канал OTA устройства (не чаще раза в 15 минут). */
+export async function reportDeviceBuild(force = false): Promise<void> {
+  const token = localStorage.getItem("access_token");
+  if (!token) return;
+  const key = `${token.slice(-16)}:${APP_BUILD}`;
+  const now = Date.now();
+  if (!force && key === lastPingKey && now - lastPingAt < PING_THROTTLE_MS) return;
+  if (pingInFlight) return pingInFlight;
+
+  pingInFlight = (async () => {
+    try {
+      const [{ api }, { otaInfo, otaReadTestChannel }] = await Promise.all([
+        import("@/api/client"),
+        import("@/lib/ota"),
+      ]);
+      const info = deviceInfo();
+      const [ota, isTest] = await Promise.all([
+        otaInfo().catch(() => null),
+        info.platform === "web" ? Promise.resolve(false) : otaReadTestChannel().catch(() => false),
+      ]);
+      const otaChannel = info.platform === "web" ? "web" : isTest ? "test" : "main";
+      await api.pingDevice({
+        ...info,
+        native_build: ota?.native || "",
+        ota_channel: otaChannel,
+      });
+      lastPingKey = key;
+      lastPingAt = Date.now();
+    } catch {
+      /* тихо: отчёт версии не должен ломать интерфейс */
+    } finally {
+      pingInFlight = null;
+    }
+  })();
+
+  return pingInFlight;
 }
 
 /**
