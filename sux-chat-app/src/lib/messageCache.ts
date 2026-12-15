@@ -40,9 +40,12 @@ export interface CachedHistory {
   messages: any[];
   oldestAt: string | null;
   complete: boolean;
+  completeVerified?: boolean;
   syncedAt: string;
   savedAt: number;
 }
+
+const isHistoryComplete = (h: CachedHistory) => Boolean(h.complete && h.completeVerified);
 
 const dbPromises = new Map<string, Promise<IDBDatabase | null>>();
 
@@ -112,7 +115,7 @@ export async function writeMessages(chatId: string, messages: any[], syncedAt: s
     const rec: CachedChat = {
       chatId, messages: tail, syncedAt,
       // Обрезали хвост — значит, старое есть, даже если сервер сказал «всё».
-      hasMore: hasMore || confirmed.length > KEEP,
+      hasMore: hasMore || confirmed.length >= KEEP,
       savedAt: Date.now(),
     };
     await done(tx(db, "readwrite").put(rec));
@@ -172,7 +175,7 @@ export function sliceHistoryWindow(history: CachedHistory, targetId: string, rad
   const end = Math.min(list.length, idx + radius + 1);
   return {
     messages: list.slice(start, end),
-    hasMore: start > 0 || !history.complete,
+    hasMore: start > 0 || !isHistoryComplete(history),
     hasNewer: end < list.length,
     syncedAt: history.syncedAt || "",
   };
@@ -183,11 +186,12 @@ export function sliceHistoryOlder(history: CachedHistory, beforeIso: string, lim
   if (!Number.isFinite(beforeTs)) return null;
   const list = history.messages || [];
   const older = list.filter((m) => Date.parse(m?.created_at || "") < beforeTs);
-  if (!older.length && !history.complete) return null;
+  const done = isHistoryComplete(history);
+  if (!older.length && !done) return null;
   const slice = older.slice(-limit);
   return {
     messages: slice,
-    hasMore: older.length > slice.length || !history.complete,
+    hasMore: older.length > slice.length || !done,
   };
 }
 
@@ -240,16 +244,23 @@ export async function mergeHistory(
     const prev = ((await done(tx(db, "readonly", HISTORY_STORE).get(chatId))) as CachedHistory) || null;
     const { messages, trimmed } = mergeHistoryMessages(prev?.messages || [], incoming);
     const oldestAt = messages[0]?.created_at ?? prev?.oldestAt ?? null;
+    const prevVerified = Boolean(prev?.complete && prev?.completeVerified);
     const complete = trimmed
       ? false
       : opts?.complete !== undefined
         ? opts.complete
-        : Boolean(prev?.complete) || opts?.hasMore === false;
+        : prevVerified;
+    const completeVerified = trimmed
+      ? false
+      : opts?.complete !== undefined
+        ? opts.complete
+        : prevVerified;
     const rec: CachedHistory = {
       chatId,
       messages,
       oldestAt,
       complete,
+      completeVerified,
       syncedAt: opts?.syncedAt || prev?.syncedAt || "",
       savedAt: Date.now(),
     };

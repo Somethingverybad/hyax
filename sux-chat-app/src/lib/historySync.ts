@@ -56,7 +56,7 @@ export function startHistorySync(
           if (!ok) break;
         }
         const cur = await readHistory(chatId);
-        if (cancelled || cur?.complete) break;
+        if (cancelled || (cur?.complete && cur?.completeVerified)) break;
         if (cur && cur.messages.length >= MAX_HISTORY_MESSAGES) break;
         const before = cur?.oldestAt;
         if (!before) break;

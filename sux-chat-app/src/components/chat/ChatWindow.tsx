@@ -1237,6 +1237,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   const touchInputRef = useRef(false);
   const holdStartRef = useRef<{ x: number; y: number } | null>(null);
   const [messages, setMessages] = useState<Message[]>(() => (chatId && chatMemo.get(chatId)?.messages.filter((m) => belongsTo(m, chatId))) || []);
+  const [hasMore, setHasMore] = useState(false);
   // Для какого чата сейчас состояние messages: при смене чата этот эффект
   // срабатывает раньше эффекта загрузки, и без проверки клал бы сообщения
   // старого чата под id нового (баг-репорты 790dd6da, bfc1e8db — «сообщения
@@ -1247,7 +1248,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     if (!messages.every((m) => belongsTo(m, chatId))) return;
     chatMemo.set(chatId, { messages, syncedAt: syncedAtRef.current, hasMore: hasMoreRef.current });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [messages, chatId]);
+  }, [messages, chatId, hasMore]);
   // Открыли чат из поиска по сообщениям (ChatSidebar → lib/jumpTo): лента
   // загрузилась — подкручиваем к найденному.
   const loaded = messages.length > 0;
@@ -1774,7 +1775,6 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   // loadOlder), кэш IndexedDB рисует чат мгновенно. syncedAtRef — серверное
   // время последней синхронизации, следующий запрос since=… приносит только
   // новое/изменённое/удалённое.
-  const [hasMore, setHasMore] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const syncedAtRef = useRef<string | null>(null);
   const loadingOlderRef = useRef(false);
@@ -2251,6 +2251,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     syncedAtRef.current = null;
     primedRef.current = false;
     pinnedRef.current = true;
+    verifiedTopRef.current = null;
     windowedRef.current = false;
     setWindowed(false);
     jumpAnchorRef.current = null;
@@ -2267,7 +2268,9 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     const memoRaw = secretSession.has(chatId) ? undefined : chatMemo.get(chatId);
     const memo = memoRaw ? { ...memoRaw, messages: memoRaw.messages.filter((m) => belongsTo(m, chatId)) } : undefined;
     messagesForRef.current = chatId;
-    setHasMore(memo?.hasMore ?? false);
+    const initHasMore = memo?.hasMore ?? false;
+    setHasMore(initHasMore);
+    hasMoreRef.current = initHasMore;
     setMessages(memo?.messages ?? []);
     setSelected(null);
     // «Поделиться → WYX» из другого приложения: выбранный чат открыт —
@@ -2301,6 +2304,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       if (sess && sessMsgs.length) {
         syncedAtRef.current = sess.syncedAt;
         setHasMore(sess.hasMore);
+        hasMoreRef.current = sess.hasMore;
         setMessages(sessMsgs);
         scrollToBottomOnOpen(true);
         await syncSince(chatId);
@@ -2317,6 +2321,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       if (cached && cached.messages.length) {
         syncedAtRef.current = cached.syncedAt;
         setHasMore(cached.hasMore);
+        hasMoreRef.current = cached.hasMore;
         setMessages(cached.messages);
         histInitial = cached.messages;
         histHasMore = cached.hasMore;
@@ -2328,6 +2333,8 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
           if (!alive) return;
           syncedAtRef.current = r.now;
           setHasMore(r.has_more);
+          hasMoreRef.current = r.has_more;
+          if (!r.has_more) verifiedTopRef.current = chatId;
           const pre = r.messages.map(prefillSecret);
           setMessages(pre);
           histInitial = pre;
@@ -2881,16 +2888,16 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   hasMoreRef.current = hasMore;
 
   /** Страница старее первого загруженного — при прокрутке к верху. */
-  const loadOlder = async (): Promise<boolean> => {
+  const loadOlder = async (forceServer = false): Promise<boolean> => {
     const id = chatId;
-    if (!id || loadingOlderRef.current || !hasMoreRef.current) return false;
+    if (!id || loadingOlderRef.current || (!hasMoreRef.current && !forceServer)) return false;
     const first = messagesListRef.current.find(m => !m.pending);
     if (!first) return false;
     loadingOlderRef.current = true;
     setLoadingOlder(true);
     let deferredUnlock = false;
     try {
-      if (!isSecret) {
+      if (!isSecret && !forceServer) {
         const local = await getHistoryOlder(id, first.created_at, 50).catch(() => null);
         if (id !== chatIdRef.current) return false;
         if (local && (local.messages.length > 0 || !local.hasMore)) {
@@ -2918,6 +2925,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       if (el) rememberScrollAnchor(el);
       setHasMore(r.has_more);
       hasMoreRef.current = r.has_more;
+      if (!r.has_more) verifiedTopRef.current = id;
       if (r.messages.length) {
         if (el) {
           deferredUnlock = true;
@@ -2925,6 +2933,19 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         }
         applyBatch(r.messages, [], "prepend");
         setRenderLimit((l) => l + r.messages.length);
+        void writeMessages(
+          id,
+          [...r.messages, ...messagesListRef.current].filter((m) => belongsTo(m, id) && !m.pending),
+          syncedAtRef.current || r.now,
+          r.has_more,
+        );
+      } else if (!r.has_more) {
+        void writeMessages(
+          id,
+          messagesListRef.current.filter((m) => belongsTo(m, id) && !m.pending),
+          syncedAtRef.current || r.now,
+          false,
+        );
       }
       if (!isSecret) void mergeHistory(id, r.messages, { complete: !r.has_more });
       return r.messages.length > 0;
@@ -2993,6 +3014,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
           setRenderLimit((l) => l + RENDER_STEP);
         }
       } else if (hasMoreRef.current && !loadingOlderRef.current) void loadOlder();
+      else if (!hasMoreRef.current && verifiedTopRef.current !== chatIdRef.current && !loadingOlderRef.current && messagesListRef.current.length > 0) void loadOlder(true);
       else if (!hasMoreRef.current && el.scrollTop < 40 && topLoggedRef.current !== chatIdRef.current) {
         // Долистали до верха, а старше «нет» — раз на чат в журнал: так видно,
         // правда это начало переписки или флаг «есть ещё» потерялся.
@@ -3002,6 +3024,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     }
   };
   const topLoggedRef = useRef<string | null>(null);
+  const verifiedTopRef = useRef<string | null>(null);
 
   /** Окно вокруг найденного: листаем вниз — тянем страницу новее (sync?after=),
    *  как сверху тянем старые. Дошли до хвоста — окно кончилось, лента обычная.
@@ -3074,6 +3097,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       syncedAtRef.current = r.now;
       setHasMore(r.has_more);
       hasMoreRef.current = r.has_more;
+      if (!r.has_more) verifiedTopRef.current = chatId;
       setRenderLimit(FIRST_ROWS);
       setMessages(r.messages);
       void writeMessages(chatId, r.messages, r.now, r.has_more);
