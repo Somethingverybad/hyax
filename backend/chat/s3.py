@@ -53,10 +53,12 @@ def public_url(key: str) -> str:
     return f"{base}/{key}"
 
 
-def upload_file(local_path: str, key: str, content_type: str | None = None) -> str:
+def upload_file(local_path: str, key: str, content_type: str | None = None, progress_cb=None) -> str:
     """Загружает локальный файл в бакет ПРИВАТНО и возвращает маркер s3://key.
     Прямого публичного URL нет — доступ только по временной подписанной ссылке
     (см. presigned_get), которую сервер выдаёт после проверки прав."""
+    from boto3.s3.transfer import TransferConfig
+
     key = key.replace("\\", "/").lstrip("/")
     c = _cfg()
     cl = _client(c)
@@ -71,8 +73,16 @@ def upload_file(local_path: str, key: str, content_type: str | None = None) -> s
     if kms:
         extra["ServerSideEncryption"] = "aws:kms"
         extra["SSEKMSKeyId"] = kms
+    tcfg = TransferConfig(
+        multipart_threshold=64 * 1024 * 1024,
+        multipart_chunksize=64 * 1024 * 1024,
+        max_concurrency=4,
+    )
+    kwargs = {"ExtraArgs": extra, "Config": tcfg}
+    if progress_cb is not None:
+        kwargs["Callback"] = progress_cb
     with open(local_path, "rb") as f:
-        cl.upload_fileobj(f, c["bucket"], key, ExtraArgs=extra)
+        cl.upload_fileobj(f, c["bucket"], key, **kwargs)
     return f"s3://{key}"
 
 

@@ -904,12 +904,42 @@ export interface RoomMember extends RoomBriefUser {
   role: "moderator" | "dj";
 }
 
+export interface RoomTorrentJob {
+  id: string;
+  source_kind: "torrent" | "magnet";
+  info_hash: string;
+  title: string;
+  selected_file_index?: number | null;
+  selected_file_name: string;
+  total_bytes: number;
+  downloaded_bytes: number;
+  progress: number;
+  download_rate: number;
+  peers: number;
+  status: "awaiting_approval" | "queued" | "fetching_meta" | "downloading" | "verifying" | "uploading" | "ready" | "failed" | "cancelled";
+  error: string;
+  play_now: boolean;
+  assigned_node: string;
+  worker_node: string;
+  video_item_id?: string | null;
+  submitted_by: RoomBriefUser;
+  created_at: number;
+}
+
+export interface RoomTorrentInspectResult {
+  name: string;
+  info_hash: string;
+  default_index: number;
+  files: { index: number; name: string; path: string; size: number; too_large: boolean }[];
+}
+
 export interface RoomState {
   room: RoomInfo;
   server_now: number;
   music: RoomMusicState | null;
   video: RoomVideoState | null;
   video_queue?: RoomVideoItem[];
+  torrent_jobs?: RoomTorrentJob[];
   memes?: RoomMemesState | null;
   suggestions?: RoomSuggestion[];
   members?: RoomMember[];
@@ -2690,6 +2720,66 @@ export const api = {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new LError(data?.error || "Не удалось удалить предложение");
+    return data;
+  },
+
+  inspectRoomTorrent: async (id: string, file: File): Promise<RoomTorrentInspectResult> => {
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await fetchWithAuthMultipart(`${API_URL}/rooms/${id}/torrent/inspect/`, { method: "POST", body: fd });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(data?.error || "Не удалось прочитать торрент-файл");
+    return data;
+  },
+
+  submitRoomTorrent: async (
+    id: string,
+    body: { file?: File; magnet_uri?: string; file_index?: number | null; title?: string; play_now?: boolean },
+  ): Promise<RoomState & { job_id?: string; awaiting_approval?: boolean }> => {
+    if (body.file) {
+      const fd = new FormData();
+      fd.append("file", body.file);
+      if (body.file_index !== undefined && body.file_index !== null) fd.append("file_index", String(body.file_index));
+      if (body.title) fd.append("title", body.title);
+      if (body.play_now) fd.append("play_now", "1");
+      const res = await fetchWithAuthMultipart(`${API_URL}/rooms/${id}/torrent/`, { method: "POST", body: fd });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new LError(data?.error || "Не удалось добавить торрент");
+      return data;
+    }
+    const res = await fetchWithAuth(`${API_URL}/rooms/${id}/torrent/`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        magnet_uri: body.magnet_uri,
+        file_index: body.file_index,
+        title: body.title,
+        play_now: !!body.play_now,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(data?.error || "Не удалось добавить magnet-ссылку");
+    return data;
+  },
+
+  actionRoomTorrent: async (id: string, jobId: string, action: "approve" | "reject", playNow?: boolean): Promise<RoomState> => {
+    const res = await fetchWithAuth(`${API_URL}/rooms/${id}/torrent/${jobId}/`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ action, ...(playNow !== undefined ? { play_now: playNow } : {}) }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(data?.error || "Не удалось обработать загрузку");
+    return data;
+  },
+
+  cancelRoomTorrent: async (id: string, jobId: string): Promise<RoomState> => {
+    const res = await fetchWithAuth(`${API_URL}/rooms/${id}/torrent/${jobId}/`, {
+      method: "DELETE",
+      headers: authHeaders(),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(data?.error || "Не удалось отменить загрузку");
     return data;
   },
 

@@ -45,6 +45,7 @@ from .models import (
     RoomMessage,
     RoomParticipant,
     RoomSuggestion,
+    RoomTorrentJob,
     RoomVideoItem,
 )
 from .radio import (
@@ -492,6 +493,34 @@ def _base_room_dict(room: Room, now):
     }
 
 
+def _torrent_jobs_payload(room: Room) -> list[dict]:
+    rows = room.torrent_jobs.select_related("submitted_by", "approved_by")[:12]
+    return [
+        {
+            "id": str(j.id),
+            "source_kind": j.source_kind,
+            "info_hash": j.info_hash or "",
+            "title": j.title or j.selected_file_name or "Торрент",
+            "selected_file_index": j.selected_file_index,
+            "selected_file_name": j.selected_file_name or "",
+            "total_bytes": int(j.total_bytes or 0),
+            "downloaded_bytes": int(j.downloaded_bytes or 0),
+            "progress": float(j.progress or 0.0),
+            "download_rate": int(j.download_rate or 0),
+            "peers": int(j.peers or 0),
+            "status": j.status,
+            "error": j.error or "",
+            "play_now": bool(j.play_now),
+            "assigned_node": j.assigned_node or "",
+            "worker_node": j.worker_node or "",
+            "video_item_id": str(j.video_item_id) if j.video_item_id else None,
+            "submitted_by": _brief(j.submitted_by),
+            "created_at": _ms(j.created_at),
+        }
+        for j in rows
+    ]
+
+
 def room_summary(room: Room, me, now=None) -> dict:
     now = now or timezone.now()
     unlocked = _has_unlocked(room, me)
@@ -566,6 +595,7 @@ def room_state(room: Room, me) -> dict:
             "music": None,
             "video": None,
             "video_queue": [],
+            "torrent_jobs": [],
             "memes": None,
             "suggestions": [],
             "members": [],
@@ -598,6 +628,7 @@ def room_state(room: Room, me) -> dict:
         "music": music,
         "video": _video_payload(room),
         "video_queue": video_queue,
+        "torrent_jobs": _torrent_jobs_payload(room),
         "memes": memes,
         "suggestions": suggestions,
         "members": _members_payload(room),
@@ -634,6 +665,7 @@ def _neutral_room_state(room: Room) -> dict:
         "music": music,
         "video": _video_payload(room),
         "video_queue": video_queue,
+        "torrent_jobs": _torrent_jobs_payload(room),
         "memes": memes,
         "all_suggestions": all_suggestions,
         "members": _members_payload(room),
@@ -2127,3 +2159,221 @@ def start_room_cleanup():
             return
         _cleanup_started = True
     threading.Thread(target=_cleanup_loop, name="rooms-video-cleanup", daemon=True).start()
+
+
+def _check_room_torrent_access(room: Room | None, me):
+    if not me or me.is_bot:
+        return Response({"error": "Нет доступа"}, status=403)
+    if not room:
+        return Response({"error": "Комната не найдена"}, status=404)
+    if _is_banned(room, me) and not _can_control(room, me):
+        return Response({"error": "Вы заблокированы в этой комнате"}, status=403)
+    if not _has_unlocked(room, me):
+        return Response({"error": "Нужен пароль комнаты"}, status=403)
+    if not _can_direct_add(room, me) and not _can_suggest(room, me):
+        return Response({"error": "Владелец запретил добавлять контент"}, status=403)
+    return None
+
+
+class RoomTorrentInspectView(APIView):
+    """POST multipart {file} — прочитать и проверить .torrent-файл без загрузки."""
+    permission_classes = [permissions.IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request, pk):
+        from .torrents import MAX_TORRENT_META_BYTES, MAX_VIDEO_BYTES, TorrentValidationError, parse_torrent_bytes, validate_torrent_files
+        me = _me(request)
+        room = _resolve_room(pk)
+        err = _check_room_torrent_access(room, me)
+        if err:
+            return err
+        f = request.FILES.get("file")
+        if not f:
+            return Response({"error": "Торрент-файл не передан"}, status=400)
+        if f.size > MAX_TORRENT_META_BYTES:
+            return Response({"error": "Торрент-файл больше 2 МБ"}, status=400)
+        if os.path.splitext(f.name or "")[1].lower() != ".torrent":
+            return Response({"error": "Нужен файл с расширением .torrent"}, status=400)
+        try:
+            raw = f.read()
+            parsed = parse_torrent_bytes(raw)
+            chosen, candidates = validate_torrent_files(parsed["files"])
+        except TorrentValidationError as e:
+            return Response({"error": str(e)}, status=400)
+        return Response({
+            "name": parsed["name"],
+            "info_hash": parsed["info_hash"],
+            "default_index": chosen["index"],
+            "files": [
+                {
+                    "index": c["index"],
+                    "name": c["name"],
+                    "path": c["path"],
+                    "size": int(c["size"]),
+                    "too_large": int(c["size"]) > MAX_VIDEO_BYTES,
+                }
+                for c in candidates
+            ],
+        })
+
+
+class RoomTorrentView(APIView):
+    """POST — поставить .torrent-файл или magnet-ссылку на скачивание (или в предложку)."""
+    permission_classes = [permissions.IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def post(self, request, pk):
+        import base64
+        from .torrents import (
+            ACTIVE_JOB_STATUSES,
+            MAX_TORRENT_META_BYTES,
+            TorrentValidationError,
+            parse_magnet_uri,
+            parse_torrent_bytes,
+            pick_best_storage_node,
+            validate_torrent_files,
+        )
+        me = _me(request)
+        room = _resolve_room(pk)
+        err = _check_room_torrent_access(room, me)
+        if err:
+            return err
+
+        if RoomTorrentJob.objects.filter(room=room, status__in=ACTIVE_JOB_STATUSES).count() >= 2:
+            return Response({"error": "В комнате уже идут 2 загрузки, дождитесь окончания"}, status=429)
+
+        can_ctrl = _can_control(room, me)
+        is_direct = _can_direct_add(room, me)
+        play_now = can_ctrl and (request.data.get("play_now") in (True, "true", "1", 1))
+        title_override = str(request.data.get("title") or "").strip()[:240]
+        raw_idx = request.data.get("file_index")
+        file_index = None
+        if raw_idx not in (None, ""):
+            try:
+                file_index = int(raw_idx)
+            except (TypeError, ValueError):
+                return Response({"error": "Неверный индекс файла"}, status=400)
+
+        f = request.FILES.get("file")
+        magnet_raw = str(request.data.get("magnet_uri") or "").strip()
+
+        if f:
+            if f.size > MAX_TORRENT_META_BYTES:
+                return Response({"error": "Торрент-файл больше 2 МБ"}, status=400)
+            if os.path.splitext(f.name or "")[1].lower() != ".torrent":
+                return Response({"error": "Нужен файл .torrent"}, status=400)
+            raw = f.read()
+            try:
+                parsed = parse_torrent_bytes(raw)
+                chosen, _ = validate_torrent_files(parsed["files"], file_index)
+            except TorrentValidationError as e:
+                return Response({"error": str(e)}, status=400)
+
+            source_kind = "torrent"
+            torrent_b64 = base64.b64encode(raw).decode("ascii")
+            magnet_uri = ""
+            info_hash = parsed["info_hash"]
+            title = title_override or parsed["name"] or os.path.splitext(chosen["name"])[0]
+            sel_idx = int(chosen["index"])
+            sel_name = chosen["name"][:260]
+            total_bytes = int(chosen["size"])
+        elif magnet_raw:
+            try:
+                parsed_m = parse_magnet_uri(magnet_raw)
+            except TorrentValidationError as e:
+                return Response({"error": str(e)}, status=400)
+            source_kind = "magnet"
+            torrent_b64 = ""
+            magnet_uri = parsed_m["magnet_uri"]
+            info_hash = parsed_m["info_hash"]
+            title = title_override or parsed_m["title"] or f"Magnet {info_hash[:8]}"
+            sel_idx = file_index
+            sel_name = ""
+            total_bytes = 0
+        else:
+            return Response({"error": "Передайте .torrent-файл или magnet_uri"}, status=400)
+
+        assigned_node = ""
+        if is_direct:
+            node = pick_best_storage_node(total_bytes)
+            if not node:
+                return Response({"error": "Нет свободной ноды хранения для загрузки торрента"}, status=503)
+            assigned_node = node.node_id
+
+        job = RoomTorrentJob.objects.create(
+            room=room,
+            submitted_by=me,
+            source_kind=source_kind,
+            magnet_uri=magnet_uri,
+            torrent_b64=torrent_b64,
+            info_hash=info_hash,
+            title=title[:240],
+            selected_file_index=sel_idx,
+            selected_file_name=sel_name,
+            total_bytes=total_bytes,
+            status="queued" if is_direct else "awaiting_approval",
+            play_now=play_now,
+            assigned_node=assigned_node,
+        )
+        broadcast_room(room)
+        return Response({"job_id": str(job.id), "awaiting_approval": not is_direct, **room_state(room, me)}, status=201)
+
+
+class RoomTorrentJobActionView(APIView):
+    """POST {action: 'approve'|'reject', play_now?} — рассмотреть; DELETE — отменить."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, pk, job_id):
+        from .torrents import ACTIVE_JOB_STATUSES, pick_best_storage_node
+        me = _me(request)
+        room = _resolve_room(pk)
+        if not room or not _can_control(room, me):
+            return Response({"error": "Нет прав"}, status=403)
+        job = RoomTorrentJob.objects.filter(room=room, id=job_id).first()
+        if not job:
+            return Response({"error": "Загрузка не найдена"}, status=404)
+        if job.status != "awaiting_approval":
+            return Response({"error": "Загрузка уже обработана"}, status=400)
+
+        action = str(request.data.get("action") or "").strip()
+        if action == "reject":
+            job.status = "cancelled"
+            job.torrent_b64 = ""
+            job.approved_by = me
+            job.save(update_fields=["status", "torrent_b64", "approved_by", "updated_at"])
+            broadcast_room(room)
+            return Response(room_state(room, me))
+        if action != "approve":
+            return Response({"error": "Неверное действие"}, status=400)
+
+        if RoomTorrentJob.objects.filter(room=room, status__in=ACTIVE_JOB_STATUSES).count() >= 2:
+            return Response({"error": "В комнате уже идут 2 загрузки"}, status=429)
+        node = pick_best_storage_node(job.total_bytes)
+        if not node:
+            return Response({"error": "Нет свободной ноды хранения"}, status=503)
+
+        job.status = "queued"
+        job.approved_by = me
+        job.assigned_node = node.node_id
+        if "play_now" in request.data:
+            job.play_now = bool(request.data.get("play_now"))
+        job.save(update_fields=["status", "approved_by", "assigned_node", "play_now", "updated_at"])
+        broadcast_room(room)
+        return Response(room_state(room, me))
+
+    def delete(self, request, pk, job_id):
+        me = _me(request)
+        room = _resolve_room(pk)
+        if not room or not _has_unlocked(room, me):
+            return Response({"error": "Комната не найдена"}, status=404)
+        job = RoomTorrentJob.objects.filter(room=room, id=job_id).first()
+        if not job:
+            return Response({"error": "Загрузка не найдена"}, status=404)
+        if not _can_control(room, me) and job.submitted_by_id != me.id:
+            return Response({"error": "Нет прав"}, status=403)
+        if job.status not in ("ready", "failed", "cancelled"):
+            job.status = "cancelled"
+            job.torrent_b64 = ""
+            job.save(update_fields=["status", "torrent_b64", "updated_at"])
+            broadcast_room(room)
+        return Response(room_state(room, me))

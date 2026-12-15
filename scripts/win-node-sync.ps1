@@ -48,9 +48,11 @@ try {
     }
 
     $reqChanged = ''
+    $torrentReqChanged = ''
     $backendChanged = ''
     if ($local -ne $remote) {
         $reqChanged = ((& $gitExe -C $RepoDir diff --name-only $local $remote -- backend/requirements.txt) -join "`n").Trim()
+        $torrentReqChanged = ((& $gitExe -C $RepoDir diff --name-only $local $remote -- backend/requirements-torrent.txt) -join "`n").Trim()
         $backendChanged = ((& $gitExe -C $RepoDir diff --name-only $local $remote -- backend/) -join "`n").Trim()
         Write-SyncLog "Updating $local -> $remote"
         & $gitExe -C $RepoDir reset --hard origin/main | Out-Null
@@ -88,6 +90,15 @@ try {
         cmd /c "`"C:\wyx-api\venv\Scripts\pip.exe`" install -r `"$reqWin`" >> `"$LogFile`" 2>&1"
         if ($LASTEXITCODE -ne 0) {
             throw "pip install failed with exit code $LASTEXITCODE"
+        }
+    }
+
+    $reqTorrent = Join-Path $RepoDir 'backend\requirements-torrent.txt'
+    if ((Test-Path $reqTorrent) -and ($torrentReqChanged -or $Force)) {
+        Write-SyncLog 'Installing torrent worker dependencies from requirements-torrent.txt'
+        cmd /c "`"C:\wyx-api\venv\Scripts\pip.exe`" install -r `"$reqTorrent`" >> `"$LogFile`" 2>&1"
+        if ($LASTEXITCODE -ne 0) {
+            throw "pip install torrent deps failed with exit code $LASTEXITCODE"
         }
     }
 

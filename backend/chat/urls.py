@@ -19,6 +19,9 @@ from .rooms import (
     RoomMembersView,
     RoomContentView,
     RoomSuggestionsView,
+    RoomTorrentInspectView,
+    RoomTorrentView,
+    RoomTorrentJobActionView,
 )
 from .push_reply import PushReplyView
 from .webapp import WebAppInitView, WebAppDataView, WebAppCatalogView, wyx_user_page, wyx_link_page
@@ -202,6 +205,9 @@ urlpatterns = [
     path('rooms/<uuid:pk>/members/', RoomMembersView.as_view(), name='room-members'),
     path('rooms/<uuid:pk>/content/', RoomContentView.as_view(), name='room-content'),
     path('rooms/<uuid:pk>/suggestions/', RoomSuggestionsView.as_view(), name='room-suggestions'),
+    path('rooms/<uuid:pk>/torrent/inspect/', RoomTorrentInspectView.as_view(), name='room-torrent-inspect'),
+    path('rooms/<uuid:pk>/torrent/', RoomTorrentView.as_view(), name='room-torrent'),
+    path('rooms/<uuid:pk>/torrent/<uuid:job_id>/', RoomTorrentJobActionView.as_view(), name='room-torrent-job'),
     path('playlists/tracks/upload/', PlaylistTrackUploadView.as_view(), name='playlist-upload-default'),
     path('playlists/<uuid:pk>/tracks/upload/', PlaylistTrackUploadView.as_view(), name='playlist-upload'),
     path('scheduled/', ScheduledListView.as_view(), name='scheduled'),

@@ -5995,5 +5995,196 @@ class RoomsStage1Tests(TestCase):
         self.assertEqual(RoomVideoItem.objects.filter(room=room).count(), 0)
 
 
+def _bencode_encode(val):
+    if isinstance(val, int):
+        return f"i{val}e".encode("ascii")
+    if isinstance(val, bytes):
+        return f"{len(val)}:".encode("ascii") + val
+    if isinstance(val, str):
+        b = val.encode("utf-8")
+        return f"{len(b)}:".encode("ascii") + b
+    if isinstance(val, list):
+        return b"l" + b"".join(_bencode_encode(x) for x in val) + b"e"
+    if isinstance(val, dict):
+        items = sorted((k.encode("utf-8") if isinstance(k, str) else k, v) for k, v in val.items())
+        return b"d" + b"".join(_bencode_encode(k) + _bencode_encode(v) for k, v in items) + b"e"
+    raise TypeError(type(val))
+
+
+class RoomsStage2TorrentsTests(TestCase):
+    """Проверка безопасности .torrent/magnet, ffprobe-контейнеров, распределителя нод и прав в комнате."""
+
+    def setUp(self):
+        self.owner = make_user("t2_owner")
+        self.guest = make_user("t2_guest")
+        ch = Chat.objects.create(kind="direct")
+        ChatParticipant.objects.create(chat=ch, user=self.owner)
+        ChatParticipant.objects.create(chat=ch, user=self.guest)
+        self.c_owner = client_for(self.owner)
+        self.c_guest = client_for(self.guest)
+
+    def _make_single_torrent(self, name="movie.mp4", length=150 * 1024 * 1024):
+        return _bencode_encode({
+            "info": {
+                "name": name,
+                "length": length,
+                "piece length": 262144,
+                "pieces": b"\x00" * 20,
+            }
+        })
+
+    def _make_multi_torrent(self, entries):
+        return _bencode_encode({
+            "info": {
+                "name": "Pack",
+                "files": entries,
+                "piece length": 262144,
+                "pieces": b"\x00" * 20,
+            }
+        })
+
+    def test_bencode_validator_security_checks(self):
+        from .torrents import MAX_VIDEO_BYTES, TorrentValidationError, parse_torrent_bytes, validate_torrent_files
+
+        # 1. Валидный одиночный mp4
+        parsed = parse_torrent_bytes(self._make_single_torrent("film.mp4", 900 * 1024 * 1024))
+        self.assertEqual(len(parsed["info_hash"]), 40)
+        chosen, cands = validate_torrent_files(parsed["files"])
+        self.assertEqual(chosen["name"], "film.mp4")
+        self.assertEqual(len(cands), 1)
+
+        # 2. Многофайловая раздача: выбираем самую большую серию
+        multi = self._make_multi_torrent([
+            {"path": ["ep1.mkv"], "length": 400 * 1024 * 1024},
+            {"path": ["ep2.mkv"], "length": 700 * 1024 * 1024},
+            {"path": ["subs.srt"], "length": 50 * 1024},
+        ])
+        pm = parse_torrent_bytes(multi)
+        chosen_m, cands_m = validate_torrent_files(pm["files"])
+        self.assertEqual(chosen_m["name"], "ep2.mkv")
+        self.assertEqual(len(cands_m), 2)
+
+        # 3. Исполняемый файл внутри торрента блокирует весь торрент
+        bad_exe = parse_torrent_bytes(self._make_multi_torrent([
+            {"path": ["movie.mp4"], "length": 100 * 1024 * 1024},
+            {"path": ["codec_setup.exe"], "length": 2 * 1024 * 1024},
+        ]))
+        with self.assertRaises(TorrentValidationError):
+            validate_torrent_files(bad_exe["files"])
+
+        # 4. Path traversal (..) и симлинки отклоняются
+        bad_trav = parse_torrent_bytes(self._make_multi_torrent([
+            {"path": ["..", "evil.mp4"], "length": 100 * 1024 * 1024},
+        ]))
+        with self.assertRaises(TorrentValidationError):
+            validate_torrent_files(bad_trav["files"])
+
+        bad_sym = parse_torrent_bytes(self._make_multi_torrent([
+            {"path": ["link.mp4"], "length": 100 * 1024 * 1024, "attr": b"l"},
+        ]))
+        with self.assertRaises(TorrentValidationError):
+            validate_torrent_files(bad_sym["files"])
+
+        # 5. Лимит > 5 ГБ отклоняется
+        too_big = parse_torrent_bytes(self._make_single_torrent("huge.mkv", MAX_VIDEO_BYTES + 1024))
+        with self.assertRaises(TorrentValidationError):
+            validate_torrent_files(too_big["files"])
+
+        # 6. Торрент без видеофайлов отклоняется
+        no_vid = parse_torrent_bytes(self._make_single_torrent("readme.txt", 1024))
+        with self.assertRaises(TorrentValidationError):
+            validate_torrent_files(no_vid["files"])
+
+    def test_validate_video_container_ffprobe(self):
+        import json as _json
+        import tempfile
+        from unittest.mock import MagicMock, patch
+        from .torrents import TorrentValidationError, validate_video_container
+
+        with tempfile.NamedTemporaryFile(suffix=".mkv") as tmp:
+            tmp.write(b"fake-header")
+            tmp.flush()
+
+            ok_mkv = MagicMock(
+                returncode=0,
+                stdout=_json.dumps({
+                    "format": {"format_name": "matroska,webm", "duration": "120.5"},
+                    "streams": [
+                        {"codec_type": "video", "codec_name": "h264", "width": 1920, "height": 1080},
+                        {"codec_type": "audio", "codec_name": "ac3"},
+                    ],
+                }),
+            )
+            with patch("subprocess.run", return_value=ok_mkv):
+                meta = validate_video_container(tmp.name)
+            self.assertTrue(meta["needs_remux"])
+            self.assertEqual(meta["duration"], 120.5)
+
+            bad_html = MagicMock(
+                returncode=0,
+                stdout=_json.dumps({
+                    "format": {"format_name": "tty", "duration": "1.0"},
+                    "streams": [],
+                }),
+            )
+            with patch("subprocess.run", return_value=bad_html):
+                with self.assertRaises(TorrentValidationError):
+                    validate_video_container(tmp.name)
+
+    def test_storage_distributor_and_api_lifecycle(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from .models import RoomTorrentJob, StorageNode
+        from .torrents import pick_best_storage_node
+
+        # Нода diwatch (6 ГБ свободно, без libtorrent) vs win-node (66 ГБ свободно, с libtorrent)
+        StorageNode.objects.create(
+            node_id="diwatch", platform="linux",
+            free_bytes=6 * 1024**3, total_bytes=87 * 1024**3,
+            has_libtorrent=False, has_s3=True, active_jobs=0,
+        )
+        StorageNode.objects.create(
+            node_id="win-node", platform="windows",
+            free_bytes=66 * 1024**3, total_bytes=90 * 1024**3,
+            has_libtorrent=True, has_s3=True, active_jobs=0,
+        )
+        best = pick_best_storage_node(1024**3)
+        self.assertIsNotNone(best)
+        self.assertEqual(best.node_id, "win-node")
+
+        r = self.c_owner.post("/api/rooms/", {"name": "Cinema", "visibility": "contacts", "guest_policy": "suggest", "mode": "video"}, format="json")
+        self.assertEqual(r.status_code, 201)
+        rid = r.data["room"]["id"]
+
+        raw = self._make_single_torrent("cinema.mp4", 800 * 1024 * 1024)
+        # inspect
+        up_inspect = SimpleUploadedFile("cinema.torrent", raw, content_type="application/x-bittorrent")
+        ri = self.c_guest.post(f"/api/rooms/{rid}/torrent/inspect/", {"file": up_inspect}, format="multipart")
+        self.assertEqual(ri.status_code, 200, ri.data)
+        self.assertEqual(ri.data["files"][0]["name"], "cinema.mp4")
+
+        # Гость (suggest) -> awaiting_approval
+        up_sub = SimpleUploadedFile("cinema.torrent", raw, content_type="application/x-bittorrent")
+        rs = self.c_guest.post(f"/api/rooms/{rid}/torrent/", {"file": up_sub}, format="multipart")
+        self.assertEqual(rs.status_code, 201, rs.data)
+        self.assertTrue(rs.data["awaiting_approval"])
+        jid = rs.data["job_id"]
+        self.assertEqual(RoomTorrentJob.objects.get(id=jid).status, "awaiting_approval")
+
+        # Владелец одобряет -> queued на win-node
+        ra = self.c_owner.post(f"/api/rooms/{rid}/torrent/{jid}/", {"action": "approve", "play_now": True}, format="json")
+        self.assertEqual(ra.status_code, 200, ra.data)
+        j = RoomTorrentJob.objects.get(id=jid)
+        self.assertEqual(j.status, "queued")
+        self.assertEqual(j.assigned_node, "win-node")
+        self.assertTrue(j.play_now)
+
+        # Отмена очищает torrent_b64
+        rc = self.c_guest.delete(f"/api/rooms/{rid}/torrent/{jid}/")
+        self.assertEqual(rc.status_code, 200)
+        j.refresh_from_db()
+        self.assertEqual(j.status, "cancelled")
+        self.assertEqual(j.torrent_b64, "")
+
+
 
 

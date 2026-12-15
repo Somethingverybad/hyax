@@ -2292,3 +2292,60 @@ class RoomSuggestion(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+
+class StorageNode(models.Model):
+    node_id = models.CharField(max_length=128, primary_key=True)
+    platform = models.CharField(max_length=32, blank=True, default="")
+    free_bytes = models.BigIntegerField(default=0)
+    total_bytes = models.BigIntegerField(default=0)
+    has_libtorrent = models.BooleanField(default=False)
+    has_s3 = models.BooleanField(default=False)
+    active_jobs = models.PositiveSmallIntegerField(default=0)
+    updated_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+
+class RoomTorrentJob(models.Model):
+    SOURCE_CHOICES = [
+        ("torrent", "Торрент-файл"),
+        ("magnet", "Magnet-ссылка"),
+    ]
+    STATUS_CHOICES = [
+        ("awaiting_approval", "Ожидает одобрения"),
+        ("queued", "В очереди"),
+        ("fetching_meta", "Получение метаданных"),
+        ("downloading", "Скачивание"),
+        ("verifying", "Проверка видео"),
+        ("uploading", "Загрузка в хранилище"),
+        ("ready", "Готово"),
+        ("failed", "Ошибка"),
+        ("cancelled", "Отменено"),
+    ]
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    room = models.ForeignKey(Room, on_delete=models.CASCADE, related_name="torrent_jobs")
+    submitted_by = models.ForeignKey("Profile", on_delete=models.CASCADE, related_name="room_torrent_jobs")
+    approved_by = models.ForeignKey("Profile", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    source_kind = models.CharField(max_length=16, choices=SOURCE_CHOICES, default="torrent")
+    magnet_uri = models.TextField(blank=True, default="")
+    torrent_b64 = models.TextField(blank=True, default="")
+    info_hash = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    title = models.CharField(max_length=240, blank=True, default="")
+    selected_file_index = models.IntegerField(null=True, blank=True)
+    selected_file_name = models.CharField(max_length=260, blank=True, default="")
+    total_bytes = models.BigIntegerField(default=0)
+    downloaded_bytes = models.BigIntegerField(default=0)
+    progress = models.FloatField(default=0.0)
+    download_rate = models.BigIntegerField(default=0)
+    peers = models.PositiveIntegerField(default=0)
+    status = models.CharField(max_length=24, choices=STATUS_CHOICES, default="queued", db_index=True)
+    error = models.CharField(max_length=400, blank=True, default="")
+    play_now = models.BooleanField(default=False)
+    assigned_node = models.CharField(max_length=128, blank=True, default="", db_index=True)
+    worker_node = models.CharField(max_length=128, blank=True, default="")
+    video_item = models.ForeignKey(RoomVideoItem, null=True, blank=True, on_delete=models.SET_NULL, related_name="torrent_jobs")
+    heartbeat_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]

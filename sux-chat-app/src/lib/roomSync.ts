@@ -314,6 +314,7 @@ function applyState(d: RoomState, partial = false) {
         messages: d.messages ?? state.data.messages,
         bans: d.bans ?? state.data.bans,
         video_queue: d.video_queue ?? state.data.video_queue,
+        torrent_jobs: d.torrent_jobs ?? state.data.torrent_jobs,
         memes: d.memes !== undefined ? d.memes : state.data.memes,
         suggestions: d.suggestions ?? state.data.suggestions,
         members: d.members ?? state.data.members,
