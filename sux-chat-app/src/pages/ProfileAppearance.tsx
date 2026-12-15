@@ -260,9 +260,10 @@ const AppIconCard = () => {
     setBusy(true);
     try {
       const res = await setAppIcon(id);
-      if (res.needsNativeUpdate) toast.info(tr("Новая иконка заработает после обновления приложения"));
-      else if (res.ok) toast.success(tr("Иконка изменена"));
-      else toast.error(tr("Не удалось сменить иконку"));
+      if (res.needsNativeUpdate) {
+        toast.info(res.error ? `${tr("Новая иконка заработает после обновления приложения")} (${res.error})` : tr("Новая иконка заработает после обновления приложения"));
+      } else if (res.ok) toast.success(tr("Иконка изменена"));
+      else toast.error(res.error || tr("Не удалось сменить иконку"));
     } finally {
       setBusy(false);
     }

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { Capacitor, registerPlugin } from "@capacitor/core";
+import { applog } from "@/lib/applog";
 
 export interface AppIconDef {
   id: string;
@@ -66,14 +67,14 @@ export function initAppIcon(): void {
   window.electronAPI?.setAppIcon?.(icon.id);
 }
 
-export async function setAppIcon(id: string): Promise<{ ok: boolean; needsNativeUpdate?: boolean }> {
+export async function setAppIcon(id: string): Promise<{ ok: boolean; needsNativeUpdate?: boolean; error?: string }> {
   const icon = APP_ICONS.find((x) => x.id === id);
   if (!icon) return { ok: false };
 
   const platform = Capacitor.getPlatform();
   if (platform === "ios") {
+    const { AppIcon } = await import("@capacitor-community/app-icon");
     try {
-      const { AppIcon } = await import("@capacitor-community/app-icon");
       if (icon.iosName === null) {
         await AppIcon.reset({ suppressNotification: false });
       } else {
@@ -81,8 +82,25 @@ export async function setAppIcon(id: string): Promise<{ ok: boolean; needsNative
       }
       saveId(icon.id);
       return { ok: true };
-    } catch {
-      return { ok: false, needsNativeUpdate: true };
+    } catch (err) {
+      const avail = Capacitor.isPluginAvailable("AppIcon");
+      let sup = "?";
+      try {
+        const r = await AppIcon.isSupported();
+        sup = String(r?.value);
+      } catch (e: any) {
+        sup = `err:${e?.message || e}`;
+      }
+      let cur = "?";
+      try {
+        const r = await AppIcon.getName();
+        cur = String(r?.value ?? "null");
+      } catch (e: any) {
+        cur = `err:${e?.message || e}`;
+      }
+      const msg = err instanceof Error ? err.message : String(err || "unknown");
+      applog.warn(`appIcon ios fail: target=${icon.iosName ?? "default"} avail=${avail} sup=${sup} cur=${cur} err=${msg}`);
+      return { ok: false, needsNativeUpdate: true, error: `${msg} (avail=${avail}, sup=${sup})` };
     }
   }
 
