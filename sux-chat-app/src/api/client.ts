@@ -1879,7 +1879,7 @@ export const api = {
   /** Вход без перезаписи текущих токенов в localStorage — нужно при добавлении
    *  второго аккаунта, чтобы ошибка сети не задела активную сессию. */
   loginRaw: async (username: string, password: string): Promise<{ access: string; refresh: string }> => {
-    let device: Record<string, string> = {};
+    let device: Record<string, string | number> = {};
     try { const { deviceInfo } = await import("@/lib/device"); device = deviceInfo(); } catch { /* без него тоже войдём */ }
     const res = await fetchWithFallback(`${API_URL}/token/`, {
       method: "POST",

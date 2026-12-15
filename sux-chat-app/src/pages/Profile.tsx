@@ -80,6 +80,8 @@ export interface Profile {
   /** Видит админские разделы (мониторинг) — приходит только в своём профиле. */
   is_admin?: boolean;
   is_premium?: boolean;
+  premium_until?: string | null;
+  allow_adult?: boolean;
   aura_color?: string | null;
   aura_text?: string | null;
 }
