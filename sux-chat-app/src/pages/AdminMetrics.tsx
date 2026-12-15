@@ -612,6 +612,106 @@ function RegistrationsCard({ pal }: { pal: ReturnType<typeof usePalette> }) {
   );
 }
 
+type StorageStats = NonNullable<AdminMetrics["storage_stats"]>;
+
+/** Ноды хранения, торрент/yt-dlp воркеры и последние загрузки в комнатах. */
+function StorageNodesCard({ stats, pal }: { stats: StorageStats; pal: ReturnType<typeof usePalette> }) {
+  const nodes = stats.nodes || [];
+  const jobs = stats.recent_jobs || [];
+  const onlineCount = nodes.filter((n) => n.online).length;
+  const totalFree = nodes.reduce((acc, n) => acc + (n.free_bytes || 0), 0);
+
+  return (
+    <Card
+      title={tr("Ноды хранения и загрузки")}
+      sub={tr("Онлайн: {online} из {total} · свободно {free}", {
+        online: onlineCount,
+        total: nodes.length,
+        free: bytes(totalFree),
+      })}
+    >
+      {nodes.length === 0 ? (
+        <p className="text-small text-subtle">{tr("Ноды ещё не отчитались.")}</p>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {nodes.map((n) => {
+            const used = n.total_bytes > 0 ? Math.max(0, n.total_bytes - n.free_bytes) : 0;
+            const pct = n.total_bytes > 0 ? (100 * used) / n.total_bytes : null;
+            return (
+              <div key={n.node_id} className="rounded-md border border-border bg-background/40 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ background: n.online ? pal.good : pal.crit }}
+                        aria-hidden
+                      />
+                      <span className="text-small font-medium text-foreground truncate">{n.node_id}</span>
+                      <span className="text-[10px] uppercase rounded px-1 py-px bg-surface-3 text-subtle">{n.platform || "—"}</span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 text-[10px] shrink-0">
+                    {n.has_libtorrent && <span className="rounded px-1.5 py-0.5 bg-surface-3 text-foreground">torrent</span>}
+                    {n.has_ytdlp && <span className="rounded px-1.5 py-0.5 bg-surface-3 text-foreground">yt-dlp</span>}
+                    {n.has_s3 && <span className="rounded px-1.5 py-0.5 bg-surface-3 text-foreground">s3</span>}
+                  </div>
+                </div>
+                <Meter
+                  icon={HardDrive}
+                  label={tr("Свободно {free}", { free: bytes(n.free_bytes) })}
+                  pct={pct}
+                  pal={pal}
+                  detail={tr("Занято {used} из {total} · активных: {jobs}", {
+                    used: bytes(used),
+                    total: bytes(n.total_bytes),
+                    jobs: n.active_jobs,
+                  })}
+                />
+                {n.updated_at && (
+                  <div className="text-[11px] text-subtle">
+                    {tr("Пинг")}: {timeAt(n.updated_at)}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {jobs.length > 0 && (
+        <div className="mt-4 pt-3 border-t border-border">
+          <p className="text-caption text-subtle mb-2">{tr("Последние загрузки в комнатах")}</p>
+          <ul className="divide-y divide-border text-small">
+            {jobs.map((j) => (
+              <li key={j.id} className="py-1.5 flex items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <ArrowDownToLine className="w-3.5 h-3.5 text-subtle shrink-0" />
+                    <span className="truncate font-medium text-foreground">{j.title}</span>
+                    <span className="text-[10px] uppercase rounded px-1 py-px bg-surface-3 text-subtle shrink-0">{j.source_kind}</span>
+                  </div>
+                  <div className="text-caption text-subtle truncate">
+                    {j.room_name || "—"} · @{j.submitted_by || "—"}
+                    {j.assigned_node ? ` · ${j.assigned_node}` : ""}
+                    {j.total_bytes > 0 ? ` · ${bytes(j.total_bytes)}` : ""}
+                  </div>
+                </div>
+                <div className="text-right shrink-0 tabular-nums">
+                  <span className="text-caption font-medium text-foreground">{j.status}</span>
+                  {(j.status === "downloading" || j.status === "uploading") && (
+                    <div className="text-[11px] text-subtle">{j.progress.toFixed(1)}%</div>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 // ---------- страница ----------
 
 export default function AdminMetrics() {
@@ -760,6 +860,12 @@ export default function AdminMetrics() {
                     detail={tr("{used} из {total}", { used: bytes(live.disk_used), total: bytes(live.disk_total) })} />
                 </div>
               </Card>
+
+              {data.storage_stats && (
+                <SafeBoundary name="StorageNodesCard">
+                  <StorageNodesCard stats={data.storage_stats} pal={pal} />
+                </SafeBoundary>
+              )}
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
                 {/* ---- онлайн ---- */}

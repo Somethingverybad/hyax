@@ -50,6 +50,8 @@ STALL_TIMEOUT_SECONDS = 180
 DOWNLOAD_HARD_TIMEOUT_SECONDS = 45 * 60
 
 ALLOWED_VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".m4v"}
+ALLOWED_SUB_EXTS = {".srt", ".vtt"}
+MAX_SUB_BYTES = 5 * 1024 * 1024
 FORBIDDEN_EXTS = {
     ".exe", ".bat", ".cmd", ".com", ".msi", ".msp", ".ps1", ".psm1",
     ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".sh", ".bash", ".zsh",
@@ -78,6 +80,96 @@ def _has_libtorrent() -> bool:
         return True
     except Exception:
         return False
+
+
+def _has_ytdlp() -> bool:
+    try:
+        import yt_dlp  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def validate_video_url(raw: str) -> str:
+    import ipaddress
+    from urllib.parse import urlparse
+
+    s = str(raw or "").strip()
+    if not s or len(s) > 2000:
+        raise TorrentValidationError("Ссылка на видео пустая или длиннее 2000 символов")
+    p = urlparse(s)
+    if p.scheme.lower() not in ("http", "https") or not p.hostname:
+        raise TorrentValidationError("Разрешены только http:// и https:// ссылки")
+    host = p.hostname.lower().rstrip(".")
+    if host in ("localhost", "ip6-localhost") or host.endswith((".local", ".internal", ".localhost")):
+        raise TorrentValidationError("Недопустимый адрес источника")
+    try:
+        infos = socket.getaddrinfo(host, p.port or (443 if p.scheme.lower() == "https" else 80), type=socket.SOCK_STREAM)
+    except Exception as e:
+        raise TorrentValidationError("Не удалось разрешить домен ссылки") from e
+    if not infos:
+        raise TorrentValidationError("Домен не вернул IP-адрес")
+    for fam, _, _, _, sockaddr in infos:
+        ip_str = sockaddr[0]
+        try:
+            ip = ipaddress.ip_address(ip_str)
+        except ValueError as e:
+            raise TorrentValidationError("Некорректный IP источника") from e
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
+            raise TorrentValidationError("Ссылка ведёт во внутреннюю или недопустимую сеть")
+    return s
+
+
+def pick_matching_subtitle(files: list[dict], chosen_video: dict) -> dict | None:
+    if not files or not chosen_video:
+        return None
+    v_path = str(chosen_video.get("path") or "")
+    v_dir = "/".join(v_path.split("/")[:-1])
+    v_stem = os.path.splitext(str(chosen_video.get("name") or ""))[0].lower()
+    subs = [
+        f for f in files
+        if not f.get("is_symlink")
+        and (f.get("ext") or os.path.splitext(f.get("name") or "")[1]).lower() in ALLOWED_SUB_EXTS
+        and 0 < int(f.get("size") or 0) <= MAX_SUB_BYTES
+    ]
+    if not subs:
+        return None
+
+    def _score(s: dict) -> tuple[int, int, int, int]:
+        sp = str(s.get("path") or "")
+        s_dir = "/".join(sp.split("/")[:-1])
+        s_name = os.path.splitext(str(s.get("name") or ""))[0].lower()
+        same_dir = 1 if s_dir == v_dir else 0
+        stem_match = 1 if v_stem and (s_name == v_stem or s_name.startswith(v_stem)) else 0
+        ru_hint = 1 if re.search(r"(^|[.\s_\-\[])(ru|rus|russian)([.\s_\-\]]|$)", s_name) else 0
+        is_vtt = 1 if (s.get("ext") or "").lower() == ".vtt" else 0
+        return (same_dir, stem_match, ru_hint, is_vtt)
+
+    return max(subs, key=_score)
+
+
+def srt_to_vtt(raw: bytes) -> bytes:
+    if not raw:
+        return b""
+    text = None
+    for enc in ("utf-8-sig", "utf-8", "cp1251", "latin-1"):
+        try:
+            text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    if text is None:
+        text = raw.decode("utf-8", errors="replace")
+    text = text.replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff")
+    if text.lstrip().startswith("WEBVTT"):
+        return text.encode("utf-8")
+    # Конвертируем таймкоды SRT `00:01:23,456 --> 00:01:25,000` в WebVTT `.`
+    converted = re.sub(
+        r"(\d{1,2}:\d{2}:\d{2}),(\d{3})",
+        r"\1.\2",
+        text,
+    )
+    return ("WEBVTT\n\n" + converted).encode("utf-8")
 
 
 def get_node_id() -> str:
@@ -411,6 +503,7 @@ def refresh_node_storage():
             "free_bytes": int(usage.free),
             "total_bytes": int(usage.total),
             "has_libtorrent": _has_libtorrent(),
+            "has_ytdlp": _has_ytdlp(),
             "has_s3": s3_enabled(),
             "active_jobs": active,
             "updated_at": timezone.now(),
@@ -419,17 +512,19 @@ def refresh_node_storage():
     return node
 
 
-def pick_best_storage_node(required_bytes: int = 0):
+def pick_best_storage_node(required_bytes: int = 0, source_kind: str = "torrent"):
     from .models import RoomTorrentJob, StorageNode
 
     cutoff = timezone.now() - timedelta(seconds=NODE_STALE_SECONDS)
-    nodes = list(
-        StorageNode.objects.filter(
-            updated_at__gte=cutoff,
-            has_libtorrent=True,
-            active_jobs__lt=MAX_CONCURRENT_PER_NODE,
-        ).order_by("-free_bytes")
+    qs = StorageNode.objects.filter(
+        updated_at__gte=cutoff,
+        active_jobs__lt=MAX_CONCURRENT_PER_NODE,
     )
+    if source_kind == "url":
+        qs = qs.filter(has_ytdlp=True)
+    else:
+        qs = qs.filter(has_libtorrent=True)
+    nodes = list(qs.order_by("-free_bytes"))
     if not nodes:
         return None
 
@@ -510,7 +605,17 @@ def _claim_next_job(node_id: str):
         offline_nodes = list(
             StorageNode.objects.filter(updated_at__lt=offline_cutoff).values_list("node_id", flat=True)
         )
-        qs = RoomTorrentJob.objects.select_for_update(skip_locked=True).filter(status="queued").filter(
+        allowed_kinds = []
+        if _has_libtorrent():
+            allowed_kinds.extend(["torrent", "magnet"])
+        if _has_ytdlp():
+            allowed_kinds.append("url")
+        if not allowed_kinds:
+            return None
+        qs = RoomTorrentJob.objects.select_for_update(skip_locked=True).filter(
+            status="queued",
+            source_kind__in=allowed_kinds,
+        ).filter(
             Q(assigned_node="") | Q(assigned_node=node_id) | Q(assigned_node__in=offline_nodes)
         ).order_by("created_at")
         job = qs.first()
@@ -542,8 +647,89 @@ def _extract_lt_files(ti) -> list[dict]:
     return out
 
 
+def _download_from_url(job, work_dir: str) -> tuple[str, str | None, str]:
+    import yt_dlp
+    from urllib.parse import urlparse
+    from .models import RoomTorrentJob
+
+    url = validate_video_url(job.source_url)
+    host = (urlparse(url).hostname or "").lower()
+    proxy = ""
+    if any(d in host for d in ("youtube.com", "youtu.be", "googlevideo.com", "vimeo.com", "twitch.tv", "x.com", "twitter.com", "instagram.com", "tiktok.com")):
+        proxy = (
+            os.getenv("YTDLP_PROXY", "").strip()
+            or os.getenv("LINK_PROXY", "").strip()
+            or ("http://10.10.0.1:8888" if platform.system().lower() == "windows" else "")
+        )
+
+    last_hb = 0.0
+    resolved_title = ""
+
+    def _hook(d):
+        nonlocal last_hb
+        if RoomTorrentJob.objects.filter(id=job.id, status="cancelled").exists():
+            raise TorrentValidationError("Загрузка отменена")
+        now_m = time.monotonic()
+        if now_m - last_hb < 2.0 and d.get("status") != "finished":
+            return
+        last_hb = now_m
+        total = int(d.get("total_bytes") or d.get("total_bytes_estimate") or 0)
+        done = int(d.get("downloaded_bytes") or 0)
+        if done > MAX_VIDEO_BYTES + 16 * 1024 * 1024 or total > MAX_VIDEO_BYTES:
+            raise TorrentValidationError("Видео по ссылке превышает лимит 5 ГБ")
+        pct = round(min(99.9, (done / max(total, 1)) * 100.0), 1) if total > 0 else 0.0
+        rate = max(0, int(d.get("speed") or 0))
+        RoomTorrentJob.objects.filter(id=job.id).update(
+            downloaded_bytes=done,
+            total_bytes=total,
+            progress=pct,
+            download_rate=rate,
+            heartbeat_at=timezone.now(),
+        )
+        _broadcast_job_room(job.id)
+
+    ydl_opts = {
+        "outtmpl": os.path.join(work_dir, "%(id)s.%(ext)s"),
+        "format": "bv*[ext=mp4][height<=1080]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/best",
+        "merge_output_format": "mp4",
+        "noplaylist": True,
+        "max_filesize": MAX_VIDEO_BYTES,
+        "writesubtitles": True,
+        "subtitleslangs": ["ru", "en"],
+        "subtitlesformat": "vtt/srt",
+        "quiet": True,
+        "no_warnings": True,
+        "socket_timeout": 30,
+        "progress_hooks": [_hook],
+    }
+    if proxy:
+        ydl_opts["proxy"] = proxy
+
+    RoomTorrentJob.objects.filter(id=job.id).update(status="downloading", heartbeat_at=timezone.now())
+    _broadcast_job_room(job.id)
+
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        info = ydl.extract_info(url, download=True)
+        resolved_title = str((info or {}).get("title") or "")[:240]
+
+    video_path = None
+    sub_path = None
+    for root, _, fnames in os.walk(work_dir):
+        for fn in fnames:
+            full = os.path.join(root, fn)
+            ext = os.path.splitext(fn)[1].lower()
+            if ext in ALLOWED_VIDEO_EXTS:
+                if not video_path or os.path.getsize(full) > os.path.getsize(video_path):
+                    video_path = full
+            elif ext in ALLOWED_SUB_EXTS and 0 < os.path.getsize(full) <= MAX_SUB_BYTES:
+                if not sub_path or ".ru." in fn.lower():
+                    sub_path = full
+    if not video_path:
+        raise TorrentValidationError("По ссылке не удалось скачать видеофайл")
+    return video_path, sub_path, resolved_title
+
+
 def _process_job(job_id) -> None:
-    import libtorrent as lt
     from .models import Room, RoomTorrentJob, RoomVideoItem
     from .rooms import _can_control
     from .s3 import s3_enabled, upload_file as s3_upload
@@ -560,122 +746,147 @@ def _process_job(job_id) -> None:
     last_broadcast = 0.0
 
     try:
-        ses = lt.session({
-            "listen_interfaces": "0.0.0.0:0",
-            "enable_dht": True,
-            "enable_lsd": False,
-            "enable_upnp": False,
-            "enable_natpmp": False,
-        })
-        if job.source_kind == "magnet":
-            atp = lt.parse_magnet_uri(job.magnet_uri)
-            atp.save_path = work_dir
-            atp.flags |= lt.torrent_flags.upload_mode | lt.torrent_flags.default_dont_download
-            handle = ses.add_torrent(atp)
-            _broadcast_job_room(job.id)
+        sub_src = None
+        chosen = {"name": job.title or "Видео"}
 
-            meta_start = time.monotonic()
-            while not handle.status().has_metadata:
+        if job.source_kind == "url":
+            local_src, sub_src, resolved_title = _download_from_url(job, work_dir)
+            chosen = {"name": resolved_title or os.path.basename(local_src)}
+            if resolved_title and (not job.title or job.title.startswith("http")):
+                job.title = resolved_title
+                RoomTorrentJob.objects.filter(id=job.id).update(title=resolved_title)
+        else:
+            import libtorrent as lt
+            ses = lt.session({
+                "listen_interfaces": "0.0.0.0:0",
+                "enable_dht": True,
+                "enable_lsd": False,
+                "enable_upnp": False,
+                "enable_natpmp": False,
+            })
+            chosen_sub = None
+            if job.source_kind == "magnet":
+                atp = lt.parse_magnet_uri(job.magnet_uri)
+                atp.save_path = work_dir
+                atp.flags |= lt.torrent_flags.upload_mode | lt.torrent_flags.default_dont_download
+                handle = ses.add_torrent(atp)
+                _broadcast_job_room(job.id)
+
+                meta_start = time.monotonic()
+                while not handle.status().has_metadata:
+                    if RoomTorrentJob.objects.filter(id=job.id, status="cancelled").exists():
+                        return
+                    if time.monotonic() - meta_start > META_TIMEOUT_SECONDS:
+                        raise TorrentValidationError("Таймаут ожидания метаданных magnet-ссылки (нет пиров)")
+                    st = handle.status()
+                    RoomTorrentJob.objects.filter(id=job.id).update(
+                        peers=max(0, int(st.num_peers)),
+                        heartbeat_at=timezone.now(),
+                    )
+                    time.sleep(1.5)
+
+                ti = handle.torrent_file()
+                files = _extract_lt_files(ti)
+                chosen, _ = validate_torrent_files(files, job.selected_file_index)
+                chosen_sub = pick_matching_subtitle(files, chosen)
+                fs = ti.files()
+                priorities = [
+                    4 if (i == chosen["index"] or (chosen_sub and i == chosen_sub["index"])) else 0
+                    for i in range(fs.num_files())
+                ]
+                handle.prioritize_files(priorities)
+                handle.unset_flags(lt.torrent_flags.upload_mode)
+                RoomTorrentJob.objects.filter(id=job.id).update(
+                    status="downloading",
+                    selected_file_index=chosen["index"],
+                    selected_file_name=chosen["name"][:260],
+                    title=(job.title or ti.name() or chosen["name"])[:240],
+                    total_bytes=int(chosen["size"]),
+                    heartbeat_at=timezone.now(),
+                )
+                _broadcast_job_room(job.id)
+            else:
+                raw_torrent = base64.b64decode(job.torrent_b64.encode("ascii"))
+                parsed = parse_torrent_bytes(raw_torrent)
+                chosen, _ = validate_torrent_files(parsed["files"], job.selected_file_index)
+                chosen_sub = pick_matching_subtitle(parsed["files"], chosen)
+                ti = lt.torrent_info(raw_torrent)
+                atp = lt.add_torrent_params()
+                atp.ti = ti
+                atp.save_path = work_dir
+                atp.flags |= lt.torrent_flags.default_dont_download
+                handle = ses.add_torrent(atp)
+                fs = ti.files()
+                priorities = [
+                    4 if (i == chosen["index"] or (chosen_sub and i == chosen_sub["index"])) else 0
+                    for i in range(fs.num_files())
+                ]
+                handle.prioritize_files(priorities)
+                RoomTorrentJob.objects.filter(id=job.id).update(
+                    status="downloading",
+                    selected_file_index=chosen["index"],
+                    selected_file_name=chosen["name"][:260],
+                    total_bytes=int(chosen["size"]),
+                    heartbeat_at=timezone.now(),
+                )
+                _broadcast_job_room(job.id)
+
+            dl_start = time.monotonic()
+            last_progress_ts = dl_start
+            last_done = 0
+
+            while True:
                 if RoomTorrentJob.objects.filter(id=job.id, status="cancelled").exists():
                     return
-                if time.monotonic() - meta_start > META_TIMEOUT_SECONDS:
-                    raise TorrentValidationError("Таймаут ожидания метаданных magnet-ссылки (нет пиров)")
+                now_mono = time.monotonic()
+                if now_mono - dl_start > DOWNLOAD_HARD_TIMEOUT_SECONDS:
+                    raise TorrentValidationError("Превышено максимальное время скачивания (45 минут)")
+
                 st = handle.status()
+                done = int(st.total_wanted_done)
+                wanted = max(int(chosen["size"]), int(st.total_wanted), 1)
+                if done > MAX_VIDEO_BYTES + 24 * 1024 * 1024:
+                    raise TorrentValidationError("Объём скачиваемых данных превысил лимит 5 ГБ")
+                if done > last_done:
+                    last_done = done
+                    last_progress_ts = now_mono
+                elif now_mono - last_progress_ts > STALL_TIMEOUT_SECONDS and not st.is_seeding:
+                    raise TorrentValidationError("Скачивание остановилось (нет раздающих пиров)")
+
+                pct = round(min(99.9, (done / wanted) * 100.0), 1)
+                fp = handle.file_progress()
+                vid_done = fp[chosen["index"]] >= chosen["size"]
+                sub_done = (not chosen_sub) or (fp[chosen_sub["index"]] >= chosen_sub["size"])
+                finished_file = st.is_seeding or (st.total_wanted > 0 and vid_done and sub_done)
                 RoomTorrentJob.objects.filter(id=job.id).update(
+                    downloaded_bytes=done,
+                    total_bytes=wanted,
+                    progress=pct,
+                    download_rate=max(0, int(st.download_rate)),
                     peers=max(0, int(st.num_peers)),
                     heartbeat_at=timezone.now(),
                 )
-                time.sleep(1.5)
+                if now_mono - last_broadcast >= 2.5:
+                    _broadcast_job_room(job.id)
+                    last_broadcast = now_mono
 
-            ti = handle.torrent_file()
-            files = _extract_lt_files(ti)
-            chosen, _ = validate_torrent_files(files, job.selected_file_index)
-            fs = ti.files()
-            priorities = [4 if i == chosen["index"] else 0 for i in range(fs.num_files())]
-            handle.prioritize_files(priorities)
-            handle.unset_flags(lt.torrent_flags.upload_mode)
-            RoomTorrentJob.objects.filter(id=job.id).update(
-                status="downloading",
-                selected_file_index=chosen["index"],
-                selected_file_name=chosen["name"][:260],
-                title=(job.title or ti.name() or chosen["name"])[:240],
-                total_bytes=int(chosen["size"]),
-                heartbeat_at=timezone.now(),
-            )
-            _broadcast_job_room(job.id)
-        else:
-            raw_torrent = base64.b64decode(job.torrent_b64.encode("ascii"))
-            parsed = parse_torrent_bytes(raw_torrent)
-            chosen, _ = validate_torrent_files(parsed["files"], job.selected_file_index)
-            ti = lt.torrent_info(raw_torrent)
-            atp = lt.add_torrent_params()
-            atp.ti = ti
-            atp.save_path = work_dir
-            atp.flags |= lt.torrent_flags.default_dont_download
-            handle = ses.add_torrent(atp)
-            fs = ti.files()
-            priorities = [4 if i == chosen["index"] else 0 for i in range(fs.num_files())]
-            handle.prioritize_files(priorities)
-            RoomTorrentJob.objects.filter(id=job.id).update(
-                status="downloading",
-                selected_file_index=chosen["index"],
-                selected_file_name=chosen["name"][:260],
-                total_bytes=int(chosen["size"]),
-                heartbeat_at=timezone.now(),
-            )
-            _broadcast_job_room(job.id)
+                if finished_file:
+                    break
+                time.sleep(2.0)
 
-        dl_start = time.monotonic()
-        last_progress_ts = dl_start
-        last_done = 0
+            try:
+                ses.remove_torrent(handle)
+            except Exception:
+                pass
+            handle = None
 
-        while True:
-            if RoomTorrentJob.objects.filter(id=job.id, status="cancelled").exists():
-                return
-            now_mono = time.monotonic()
-            if now_mono - dl_start > DOWNLOAD_HARD_TIMEOUT_SECONDS:
-                raise TorrentValidationError("Превышено максимальное время скачивания (45 минут)")
-
-            st = handle.status()
-            done = int(st.total_wanted_done)
-            wanted = max(int(chosen["size"]), int(st.total_wanted), 1)
-            if done > MAX_VIDEO_BYTES + 16 * 1024 * 1024:
-                raise TorrentValidationError("Объём скачиваемых данных превысил лимит 5 ГБ")
-            if done > last_done:
-                last_done = done
-                last_progress_ts = now_mono
-            elif now_mono - last_progress_ts > STALL_TIMEOUT_SECONDS and not st.is_seeding:
-                raise TorrentValidationError("Скачивание остановилось (нет раздающих пиров)")
-
-            pct = round(min(99.9, (done / wanted) * 100.0), 1)
-            finished_file = st.is_seeding or (st.total_wanted > 0 and done >= st.total_wanted and handle.file_progress()[chosen["index"]] >= chosen["size"])
-            RoomTorrentJob.objects.filter(id=job.id).update(
-                downloaded_bytes=done,
-                total_bytes=wanted,
-                progress=pct,
-                download_rate=max(0, int(st.download_rate)),
-                peers=max(0, int(st.num_peers)),
-                heartbeat_at=timezone.now(),
-            )
-            if now_mono - last_broadcast >= 2.5:
-                _broadcast_job_room(job.id)
-                last_broadcast = now_mono
-
-            if finished_file:
-                break
-            time.sleep(2.0)
-
-        # Сразу убираем торрент из сессии (не сидируем).
-        try:
-            ses.remove_torrent(handle)
-        except Exception:
-            pass
-        handle = None
-
-        fs_rel = chosen["path"]
-        local_src = os.path.abspath(os.path.join(work_dir, *fs_rel.replace("\\", "/").split("/")))
-        if not local_src.startswith(os.path.abspath(work_dir) + os.sep):
-            raise TorrentValidationError("Некорректный путь скачанного файла")
+            local_src = os.path.abspath(os.path.join(work_dir, *chosen["path"].replace("\\", "/").split("/")))
+            if not local_src.startswith(os.path.abspath(work_dir) + os.sep):
+                raise TorrentValidationError("Некорректный путь скачанного файла")
+            if chosen_sub:
+                cand_sub = os.path.abspath(os.path.join(work_dir, *chosen_sub["path"].replace("\\", "/").split("/")))
+                if cand_sub.startswith(os.path.abspath(work_dir) + os.sep) and os.path.isfile(cand_sub):
+                    sub_src = cand_sub
 
         RoomTorrentJob.objects.filter(id=job.id).update(
             status="verifying",
@@ -722,6 +933,26 @@ def _process_job(job_id) -> None:
             shutil.move(upload_src, dst_path)
             stored_url = f"/media/{rel_key}"
 
+        stored_sub_url = ""
+        if sub_src and os.path.isfile(sub_src) and 0 < os.path.getsize(sub_src) <= MAX_SUB_BYTES:
+            try:
+                with open(sub_src, "rb") as sf:
+                    vtt_bytes = srt_to_vtt(sf.read())
+                if vtt_bytes:
+                    vtt_local = os.path.join(work_dir, f"{uuid.uuid4()}.vtt")
+                    with open(vtt_local, "wb") as vf:
+                        vf.write(vtt_bytes)
+                    sub_rel = f"rooms_videos/{uuid.uuid4()}.vtt"
+                    if s3_enabled():
+                        stored_sub_url = s3_upload(vtt_local, sub_rel, content_type="text/vtt; charset=utf-8")
+                    else:
+                        dst_dir = os.path.join(settings.MEDIA_ROOT, "rooms_videos")
+                        os.makedirs(dst_dir, exist_ok=True)
+                        shutil.move(vtt_local, os.path.join(settings.MEDIA_ROOT, sub_rel))
+                        stored_sub_url = f"/media/{sub_rel}"
+            except Exception:
+                logger.exception("torrents: не удалось сохранить субтитры для %s", job_id)
+
         now = timezone.now()
         job.refresh_from_db()
         if job.status == "cancelled":
@@ -736,6 +967,7 @@ def _process_job(job_id) -> None:
         v_item = RoomVideoItem.objects.create(
             room=room,
             url=stored_url,
+            subtitle_url=stored_sub_url,
             title=title_final,
             duration=int(round(meta["duration"])),
             position=last_pos + 1,
@@ -749,6 +981,7 @@ def _process_job(job_id) -> None:
         if can_auto_play or (room.mode == "video" and not room.video_url):
             room.mode = "video"
             room.video_url = v_item.url
+            room.video_subtitle_url = v_item.subtitle_url
             room.video_name = v_item.title
             room.video_size = final_size
             room.video_duration = float(meta["duration"])
@@ -757,7 +990,7 @@ def _process_job(job_id) -> None:
             room.video_updated_at = now
             room.video_last_played_at = now
             room.save(update_fields=[
-                "mode", "video_url", "video_name", "video_size", "video_duration",
+                "mode", "video_url", "video_subtitle_url", "video_name", "video_size", "video_duration",
                 "video_position", "video_playing", "video_updated_at", "video_last_played_at", "updated_at",
             ])
 
@@ -795,7 +1028,7 @@ def _worker_loop():
     try:
         refresh_node_storage()
         last_hb = time.monotonic()
-        if _has_libtorrent():
+        if _has_libtorrent() or _has_ytdlp():
             _recover_stuck_jobs(node_id)
     except Exception:
         logger.exception("torrents: init node")
@@ -808,7 +1041,7 @@ def _worker_loop():
                 refresh_node_storage()
                 last_hb = now_m
 
-            if _has_libtorrent():
+            if _has_libtorrent() or _has_ytdlp():
                 job = _claim_next_job(node_id)
                 if job is not None:
                     _process_job(job.id)

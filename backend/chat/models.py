@@ -2110,6 +2110,7 @@ class Room(models.Model):
     video_playing = models.BooleanField(default=False)
     video_updated_at = models.DateTimeField(default=timezone.now)
     video_last_played_at = models.DateTimeField(null=True, blank=True)
+    video_subtitle_url = models.TextField(blank=True, default="")
 
     meme_index = models.PositiveIntegerField(default=0)
     meme_interval = models.PositiveSmallIntegerField(default=8)
@@ -2240,6 +2241,7 @@ class RoomVideoItem(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     room = models.ForeignKey(Room, on_delete=models.CASCADE, related_name="video_queue")
     url = models.TextField()
+    subtitle_url = models.TextField(blank=True, default="")
     title = models.CharField(max_length=240, blank=True, default="")
     duration = models.IntegerField(default=0)
     position = models.IntegerField(default=0)
@@ -2300,6 +2302,7 @@ class StorageNode(models.Model):
     free_bytes = models.BigIntegerField(default=0)
     total_bytes = models.BigIntegerField(default=0)
     has_libtorrent = models.BooleanField(default=False)
+    has_ytdlp = models.BooleanField(default=False)
     has_s3 = models.BooleanField(default=False)
     active_jobs = models.PositiveSmallIntegerField(default=0)
     updated_at = models.DateTimeField(default=timezone.now, db_index=True)
@@ -2309,6 +2312,7 @@ class RoomTorrentJob(models.Model):
     SOURCE_CHOICES = [
         ("torrent", "Торрент-файл"),
         ("magnet", "Magnet-ссылка"),
+        ("url", "Ссылка на видео"),
     ]
     STATUS_CHOICES = [
         ("awaiting_approval", "Ожидает одобрения"),
@@ -2327,6 +2331,7 @@ class RoomTorrentJob(models.Model):
     approved_by = models.ForeignKey("Profile", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     source_kind = models.CharField(max_length=16, choices=SOURCE_CHOICES, default="torrent")
     magnet_uri = models.TextField(blank=True, default="")
+    source_url = models.TextField(blank=True, default="")
     torrent_b64 = models.TextField(blank=True, default="")
     info_hash = models.CharField(max_length=64, blank=True, default="", db_index=True)
     title = models.CharField(max_length=240, blank=True, default="")

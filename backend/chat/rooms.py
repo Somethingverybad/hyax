@@ -350,6 +350,8 @@ def _video_payload(room: Room):
     return {
         "url": room.video_url or "",
         "signed_url": _signed_video_url(room.video_url or ""),
+        "subtitle_url": room.video_subtitle_url or "",
+        "signed_subtitle_url": _signed_video_url(room.video_subtitle_url or ""),
         "name": room.video_name or "",
         "size": int(room.video_size or 0),
         "duration": float(room.video_duration or 0.0),
@@ -366,6 +368,8 @@ def _video_queue_payload(room: Room) -> list[dict]:
             "id": str(v.id),
             "url": v.url,
             "signed_url": _signed_video_url(v.url),
+            "subtitle_url": v.subtitle_url or "",
+            "signed_subtitle_url": _signed_video_url(v.subtitle_url or ""),
             "title": v.title or "Видео",
             "duration": int(v.duration or 0),
             "position": int(v.position or 0),
@@ -499,6 +503,7 @@ def _torrent_jobs_payload(room: Room) -> list[dict]:
         {
             "id": str(j.id),
             "source_kind": j.source_kind,
+            "source_url": j.source_url or "",
             "info_hash": j.info_hash or "",
             "title": j.title or j.selected_file_name or "Торрент",
             "selected_file_index": j.selected_file_index,
@@ -1129,30 +1134,86 @@ class RoomControlView(APIView):
             "video_stop",
             "video_clear",
             "video_play_item",
+            "video_next",
+            "video_prev",
+            "video_ended",
+            "video_reorder",
         ):
-            if room.mode != "video" and action not in ("video_set", "video_play_item"):
+            if room.mode != "video" and action not in ("video_set", "video_play_item", "video_next", "video_prev"):
                 return Response({"error": "Комната не в режиме видео"}, status=400)
-            if action == "video_play_item":
-                item = RoomVideoItem.objects.filter(room=room, id=request.data.get("item_id")).first()
-                if not item:
-                    return Response({"error": "Видео в очереди не найдено"}, status=404)
+
+            def _activate_queue_item(item: RoomVideoItem, playing: bool = True) -> None:
                 room.mode = "video"
                 room.video_url = item.url
+                room.video_subtitle_url = item.subtitle_url or ""
                 room.video_name = item.title or "Видео"
                 room.video_size = 0
                 room.video_duration = float(item.duration or 0.0)
                 room.video_position = 0.0
-                room.video_playing = True
+                room.video_playing = playing
                 room.video_updated_at = now
                 room.video_last_played_at = now
                 item.last_played_at = now
                 item.save(update_fields=["last_played_at"])
+
+            if action == "video_play_item":
+                item = RoomVideoItem.objects.filter(room=room, id=request.data.get("item_id")).first()
+                if not item:
+                    return Response({"error": "Видео в очереди не найдено"}, status=404)
+                _activate_queue_item(item, playing=True)
+            elif action in ("video_next", "video_prev", "video_ended"):
+                items = list(room.video_queue.all()[:100])
+                if not items:
+                    if action == "video_ended":
+                        room.video_playing = False
+                        room.video_updated_at = now
+                    else:
+                        return Response({"error": "Очередь видео пуста"}, status=400)
+                else:
+                    cur_idx = next((idx for idx, it in enumerate(items) if it.url == room.video_url), -1)
+                    if action == "video_ended":
+                        if cur_idx == -1:
+                            nxt = items[0]
+                            _activate_queue_item(nxt, playing=True)
+                        elif cur_idx + 1 < len(items):
+                            nxt = items[cur_idx + 1]
+                            _activate_queue_item(nxt, playing=True)
+                        else:
+                            room.video_playing = False
+                            room.video_updated_at = now
+                    elif action == "video_next":
+                        nxt = items[(cur_idx + 1) % len(items)]
+                        _activate_queue_item(nxt, playing=True)
+                    else:
+                        prv = items[(cur_idx - 1) % len(items)] if cur_idx >= 0 else items[-1]
+                        _activate_queue_item(prv, playing=True)
+            elif action == "video_reorder":
+                ids = request.data.get("ids")
+                if not isinstance(ids, list) or len(ids) > 200:
+                    return Response({"error": "Нужен список ids"}, status=400)
+                items = list(room.video_queue.all())
+                by_id = {str(it.id): it for it in items}
+                order, seen = [], set()
+                for rid in ids:
+                    it = by_id.get(str(rid))
+                    if it and it.id not in seen:
+                        order.append(it)
+                        seen.add(it.id)
+                order += [it for it in items if it.id not in seen]
+                changed = []
+                for pos, it in enumerate(order, start=1):
+                    if it.position != pos:
+                        it.position = pos
+                        changed.append(it)
+                if changed:
+                    RoomVideoItem.objects.bulk_update(changed, ["position"])
             elif action == "video_set":
                 if "url" in request.data:
                     clean_url = _clean_room_video_url(request.data.get("url"))
                     if clean_url is None:
                         return Response({"error": "Некорректная ссылка на видео"}, status=400)
                     room.video_url = clean_url
+                room.video_subtitle_url = ""
                 room.mode = "video"
                 room.video_name = str(request.data.get("name") or "")[:255]
                 room.video_size = max(0, int(request.data.get("size") or 0))
@@ -1163,6 +1224,7 @@ class RoomControlView(APIView):
                 room.video_last_played_at = now
             elif action == "video_clear":
                 room.video_url = ""
+                room.video_subtitle_url = ""
                 room.video_name = ""
                 room.video_size = 0
                 room.video_duration = 0.0
@@ -1585,9 +1647,9 @@ def video_in_room_for(me, file_url: str) -> bool:
     for r in visible_rooms(me):
         if not _has_unlocked(r, me):
             continue
-        if r.video_url == file_url:
+        if r.video_url == file_url or r.video_subtitle_url == file_url:
             return True
-        if r.video_queue.filter(url=file_url).exists():
+        if r.video_queue.filter(Q(url=file_url) | Q(subtitle_url=file_url)).exists():
             return True
         if r.memes.filter(url=file_url).exists():
             return True
@@ -2063,9 +2125,9 @@ def _url_still_referenced(url: str) -> bool:
         return True
     if PlaylistTrack.objects.filter(file_url=url).exists():
         return True
-    if Room.objects.filter(video_url=url).exists():
+    if Room.objects.filter(Q(video_url=url) | Q(video_subtitle_url=url)).exists():
         return True
-    if RoomVideoItem.objects.filter(url=url).exists():
+    if RoomVideoItem.objects.filter(Q(url=url) | Q(subtitle_url=url)).exists():
         return True
     if RoomSuggestion.objects.filter(url=url, status="pending").exists():
         return True
@@ -2097,6 +2159,8 @@ def cleanup_unused_room_videos(days: int = 7) -> int:
     for item in stale_items:
         if item.url:
             candidates.add(item.url)
+        if item.subtitle_url:
+            candidates.add(item.subtitle_url)
     stale_items.delete()
 
     stale_rooms = Room.objects.exclude(video_url="").filter(
@@ -2106,14 +2170,17 @@ def cleanup_unused_room_videos(days: int = 7) -> int:
     )
     for room in stale_rooms:
         candidates.add(room.video_url)
+        if room.video_subtitle_url:
+            candidates.add(room.video_subtitle_url)
         room.video_url = ""
+        room.video_subtitle_url = ""
         room.video_name = ""
         room.video_size = 0
         room.video_duration = 0.0
         room.video_position = 0.0
         room.video_playing = False
         room.video_updated_at = timezone.now()
-        room.save(update_fields=["video_url", "video_name", "video_size", "video_duration", "video_position", "video_playing", "video_updated_at", "updated_at"])
+        room.save(update_fields=["video_url", "video_subtitle_url", "video_name", "video_size", "video_duration", "video_position", "video_playing", "video_updated_at", "updated_at"])
         broadcast_room(room)
 
     removed = 0
@@ -2232,6 +2299,7 @@ class RoomTorrentView(APIView):
             parse_torrent_bytes,
             pick_best_storage_node,
             validate_torrent_files,
+            validate_video_url,
         )
         me = _me(request)
         room = _resolve_room(pk)
@@ -2256,6 +2324,8 @@ class RoomTorrentView(APIView):
 
         f = request.FILES.get("file")
         magnet_raw = str(request.data.get("magnet_uri") or "").strip()
+        source_url_raw = str(request.data.get("source_url") or request.data.get("url") or "").strip()
+        source_url = ""
 
         if f:
             if f.size > MAX_TORRENT_META_BYTES:
@@ -2290,14 +2360,27 @@ class RoomTorrentView(APIView):
             sel_idx = file_index
             sel_name = ""
             total_bytes = 0
+        elif source_url_raw:
+            try:
+                source_url = validate_video_url(source_url_raw)
+            except TorrentValidationError as e:
+                return Response({"error": str(e)}, status=400)
+            source_kind = "url"
+            torrent_b64 = ""
+            magnet_uri = ""
+            info_hash = ""
+            title = title_override or source_url_raw[:200]
+            sel_idx = None
+            sel_name = ""
+            total_bytes = 0
         else:
-            return Response({"error": "Передайте .torrent-файл или magnet_uri"}, status=400)
+            return Response({"error": "Передайте .torrent-файл, magnet_uri или ссылку на видео"}, status=400)
 
         assigned_node = ""
         if is_direct:
-            node = pick_best_storage_node(total_bytes)
+            node = pick_best_storage_node(total_bytes, source_kind=source_kind)
             if not node:
-                return Response({"error": "Нет свободной ноды хранения для загрузки торрента"}, status=503)
+                return Response({"error": "Нет свободной ноды хранения для загрузки"}, status=503)
             assigned_node = node.node_id
 
         job = RoomTorrentJob.objects.create(
@@ -2305,6 +2388,7 @@ class RoomTorrentView(APIView):
             submitted_by=me,
             source_kind=source_kind,
             magnet_uri=magnet_uri,
+            source_url=source_url,
             torrent_b64=torrent_b64,
             info_hash=info_hash,
             title=title[:240],
@@ -2348,7 +2432,7 @@ class RoomTorrentJobActionView(APIView):
 
         if RoomTorrentJob.objects.filter(room=room, status__in=ACTIVE_JOB_STATUSES).count() >= 2:
             return Response({"error": "В комнате уже идут 2 загрузки"}, status=429)
-        node = pick_best_storage_node(job.total_bytes)
+        node = pick_best_storage_node(job.total_bytes, source_kind=job.source_kind)
         if not node:
             return Response({"error": "Нет свободной ноды хранения"}, status=503)
 

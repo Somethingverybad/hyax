@@ -6186,5 +6186,111 @@ class RoomsStage2TorrentsTests(TestCase):
         self.assertEqual(j.torrent_b64, "")
 
 
+class RoomsStage3Tests(TestCase):
+    """Этап 3: субтитры из раздач, SSRF-проверка URL, автопереход и порядок очереди, мониторинг нод."""
+
+    def setUp(self):
+        self.owner = make_user("s3_owner")
+        self.c_owner = client_for(self.owner)
+
+    def test_srt_to_vtt_and_subtitle_picker(self):
+        from .torrents import pick_matching_subtitle, srt_to_vtt
+
+        vtt = srt_to_vtt("1\r\n00:00:01,500 --> 00:00:03,250\r\nПривет, мир!\r\n".encode("utf-8"))
+        txt = vtt.decode("utf-8")
+        self.assertTrue(txt.startswith("WEBVTT\n\n"))
+        self.assertIn("00:00:01.500 --> 00:00:03.250", txt)
+        self.assertIn("Привет, мир!", txt)
+
+        video = {"index": 0, "path": "Film/movie.mkv", "name": "movie.mkv", "ext": ".mkv", "size": 500 * 1024 * 1024}
+        files = [
+            video,
+            {"index": 1, "path": "Other/other.srt", "name": "other.srt", "ext": ".srt", "size": 20000},
+            {"index": 2, "path": "Film/movie.en.srt", "name": "movie.en.srt", "ext": ".srt", "size": 25000},
+            {"index": 3, "path": "Film/movie.ru.srt", "name": "movie.ru.srt", "ext": ".srt", "size": 26000},
+        ]
+        chosen_sub = pick_matching_subtitle(files, video)
+        self.assertIsNotNone(chosen_sub)
+        self.assertEqual(chosen_sub["index"], 3)
+
+    def test_validate_video_url_ssrf_protection(self):
+        import socket
+        from unittest.mock import patch
+        from .torrents import TorrentValidationError, validate_video_url
+
+        for bad in ("file:///etc/passwd", "http://127.0.0.1/v.mp4", "http://10.10.0.1/x.mp4", "http://169.254.169.254/latest", "http://localhost:8000/a.mp4"):
+            with self.assertRaises(TorrentValidationError):
+                validate_video_url(bad)
+
+        fake_pub = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+        with patch("socket.getaddrinfo", return_value=fake_pub):
+            self.assertEqual(validate_video_url("https://example.com/watch?v=123"), "https://example.com/watch?v=123")
+
+        fake_priv = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.5", 80))]
+        with patch("socket.getaddrinfo", return_value=fake_priv):
+            with self.assertRaises(TorrentValidationError):
+                validate_video_url("https://rebind.example.com/v.mp4")
+
+    def test_video_queue_next_ended_reorder_and_subtitles(self):
+        from .models import Room, RoomVideoItem
+
+        r = self.c_owner.post("/api/rooms/", {"name": "Series", "mode": "video"}, format="json")
+        self.assertEqual(r.status_code, 201)
+        rid = r.data["room"]["id"]
+        room = Room.objects.get(id=rid)
+
+        v1 = RoomVideoItem.objects.create(room=room, url="/media/rooms_videos/ep1.mp4", subtitle_url="/media/rooms_videos/ep1.vtt", title="Ep 1", position=1)
+        v2 = RoomVideoItem.objects.create(room=room, url="/media/rooms_videos/ep2.mp4", subtitle_url="/media/rooms_videos/ep2.vtt", title="Ep 2", position=2)
+
+        rp1 = self.c_owner.post(f"/api/rooms/{rid}/control/", {"action": "video_play_item", "item_id": str(v1.id)}, format="json")
+        self.assertEqual(rp1.status_code, 200)
+        self.assertEqual(rp1.data["video"]["subtitle_url"], "/media/rooms_videos/ep1.vtt")
+
+        rend = self.c_owner.post(f"/api/rooms/{rid}/control/", {"action": "video_ended"}, format="json")
+        self.assertEqual(rend.status_code, 200)
+        self.assertEqual(rend.data["video"]["url"], "/media/rooms_videos/ep2.mp4")
+        self.assertEqual(rend.data["video"]["subtitle_url"], "/media/rooms_videos/ep2.vtt")
+        self.assertTrue(rend.data["video"]["playing"])
+
+        # Конец последнего видео ставит паузу
+        rend2 = self.c_owner.post(f"/api/rooms/{rid}/control/", {"action": "video_ended"}, format="json")
+        self.assertEqual(rend2.status_code, 200)
+        self.assertFalse(rend2.data["video"]["playing"])
+
+        # Смена порядка очереди [v2, v1] -> video_next от v2 перейдёт к v1
+        rre = self.c_owner.post(f"/api/rooms/{rid}/control/", {"action": "video_reorder", "ids": [str(v2.id), str(v1.id)]}, format="json")
+        self.assertEqual(rre.status_code, 200)
+        self.assertEqual([x["id"] for x in rre.data["video_queue"]], [str(v2.id), str(v1.id)])
+        rnxt = self.c_owner.post(f"/api/rooms/{rid}/control/", {"action": "video_next"}, format="json")
+        self.assertEqual(rnxt.data["video"]["url"], "/media/rooms_videos/ep1.mp4")
+
+    def test_url_job_routing_and_storage_metrics(self):
+        import socket
+        from unittest.mock import patch
+        from .metrics import storage_nodes_summary
+        from .models import RoomTorrentJob, StorageNode
+
+        StorageNode.objects.create(
+            node_id="win-yt", platform="windows",
+            free_bytes=66 * 1024**3, total_bytes=90 * 1024**3,
+            has_libtorrent=True, has_ytdlp=True, has_s3=True, active_jobs=0,
+        )
+        r = self.c_owner.post("/api/rooms/", {"name": "YouTubeRoom", "mode": "video"}, format="json")
+        rid = r.data["room"]["id"]
+
+        fake_pub = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("142.250.74.78", 443))]
+        with patch("socket.getaddrinfo", return_value=fake_pub):
+            rs = self.c_owner.post(f"/api/rooms/{rid}/torrent/", {"source_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "play_now": True}, format="json")
+        self.assertEqual(rs.status_code, 201, rs.data)
+        job = RoomTorrentJob.objects.get(id=rs.data["job_id"])
+        self.assertEqual(job.source_kind, "url")
+        self.assertEqual(job.assigned_node, "win-yt")
+
+        summary = storage_nodes_summary()
+        self.assertEqual(len(summary["nodes"]), 1)
+        self.assertTrue(summary["nodes"][0]["has_ytdlp"])
+        self.assertEqual(summary["recent_jobs"][0]["source_kind"], "url")
+
+
 
 

@@ -402,6 +402,7 @@ def summary(range_key="24h", tz_offset_min=0):
         "stt": stt_summary(now),
         "gift_stats": gift_stats_summary(),
         "update_stats": update_stats_summary(now, range_key),
+        "storage_stats": storage_nodes_summary(now),
         # Рейтинг вайбометра: у кого сколько (люди, без ботов), сверху больше.
         "vibe_top": [
             {
@@ -412,6 +413,46 @@ def summary(range_key="24h", tz_offset_min=0):
             for p in humans.filter(vibe__gt=0).order_by("-vibe", "username")[:100]
         ],
     }
+
+
+def storage_nodes_summary(now=None):
+    """Статус нод хранения, свободное место и последние задачи загрузки (Этап 2/3)."""
+    from .models import RoomTorrentJob, StorageNode
+    from .torrents import NODE_STALE_SECONDS
+
+    now = now or timezone.now()
+    cutoff = now - timedelta(seconds=NODE_STALE_SECONDS)
+    nodes = [
+        {
+            "node_id": n.node_id,
+            "platform": n.platform,
+            "free_bytes": int(n.free_bytes or 0),
+            "total_bytes": int(n.total_bytes or 0),
+            "has_libtorrent": bool(n.has_libtorrent),
+            "has_ytdlp": bool(n.has_ytdlp),
+            "has_s3": bool(n.has_s3),
+            "active_jobs": int(n.active_jobs or 0),
+            "online": bool(n.updated_at and n.updated_at >= cutoff),
+            "updated_at": n.updated_at.isoformat() if n.updated_at else None,
+        }
+        for n in StorageNode.objects.order_by("-free_bytes")
+    ]
+    recent_jobs = [
+        {
+            "id": str(j.id),
+            "room_name": j.room.name if j.room else "",
+            "source_kind": j.source_kind,
+            "title": j.title or j.selected_file_name or "Видео",
+            "status": j.status,
+            "progress": float(j.progress or 0.0),
+            "total_bytes": int(j.total_bytes or 0),
+            "assigned_node": j.assigned_node or j.worker_node or "",
+            "submitted_by": j.submitted_by.username if j.submitted_by else "",
+            "created_at": j.created_at.isoformat() if j.created_at else None,
+        }
+        for j in RoomTorrentJob.objects.select_related("room", "submitted_by").order_by("-created_at")[:10]
+    ]
+    return {"nodes": nodes, "recent_jobs": recent_jobs}
 
 
 def gift_stats_summary():

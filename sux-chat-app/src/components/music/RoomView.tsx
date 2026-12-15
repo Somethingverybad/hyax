@@ -4,7 +4,9 @@ import {
   AlertTriangle,
   Captions,
   Check,
+  ChevronDown,
   ChevronLeft,
+  ChevronUp,
   Clock,
   Download,
   Film,
@@ -111,6 +113,8 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
   const [torrentInspect, setTorrentInspect] = useState<RoomTorrentInspectResult | null>(null);
   const [torrentFileIndex, setTorrentFileIndex] = useState<number | null>(null);
   const [torrentMagnet, setTorrentMagnet] = useState("");
+  const [torrentUrl, setTorrentUrl] = useState("");
+  const [torrentModeTab, setTorrentModeTab] = useState<"torrent" | "url">("torrent");
   const [torrentTitle, setTorrentTitle] = useState("");
   const [torrentPlayNow, setTorrentPlayNow] = useState(false);
   const [torrentBusy, setTorrentBusy] = useState(false);
@@ -133,6 +137,12 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
   const rm = activeState?.room || initialRoom;
   const canonicalId = rm?.id || roomId;
   const activeVideoSrc = getActiveVideoSrc(roomSync);
+  const vStateSub = activeState?.video;
+  const activeSubUrl =
+    roomSync.subtitle?.url ||
+    vStateSub?.signed_subtitle_url ||
+    (vStateSub?.subtitle_url && !vStateSub.subtitle_url.startsWith("s3://") ? mediaUrl(vStateSub.subtitle_url) : null);
+  const activeSubLabel = roomSync.subtitle?.name || tr("Субтитры");
 
   useEffect(() => {
     setAutoplayBlocked(false);
@@ -159,7 +169,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
 
     const tracks = el.textTracks;
     if (tracks && tracks.length > 0) {
-      tracks[0].mode = subVisible && roomSync.subtitle ? "showing" : "hidden";
+      tracks[0].mode = subVisible && activeSubUrl ? "showing" : "hidden";
     }
 
     const sync = () => {
@@ -194,7 +204,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
     rm?.mode,
     roomSync.videoVolume,
     roomSync.videoMuted,
-    roomSync.subtitle?.url,
+    activeSubUrl,
     subVisible,
   ]);
 
@@ -249,7 +259,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
   };
 
   const runControl = async (
-    action: "skip" | "prev" | "play" | "pause" | "resume" | "seek" | "shuffle" | "playlist" | "video_set" | "video_clear" | "video_play" | "video_pause" | "video_seek" | "video_play_item" | "meme_play" | "meme_pause" | "meme_next" | "meme_prev" | "meme_goto" | "meme_interval",
+    action: "skip" | "prev" | "play" | "pause" | "resume" | "seek" | "shuffle" | "playlist" | "video_set" | "video_clear" | "video_play" | "video_pause" | "video_seek" | "video_play_item" | "video_next" | "video_prev" | "video_ended" | "video_reorder" | "meme_play" | "meme_pause" | "meme_next" | "meme_prev" | "meme_goto" | "meme_interval",
     extra?: Record<string, unknown>,
   ) => {
     setBusy(true);
@@ -935,6 +945,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                       <video
                         ref={videoRef}
                         src={activeVideoSrc}
+                        crossOrigin={activeSubUrl?.startsWith("http") ? "anonymous" : undefined}
                         playsInline
                         preload="metadata"
                         className="w-full h-full object-contain bg-black"
@@ -944,6 +955,11 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                           const target = getExpectedVideoPosition();
                           if (target > 0) {
                             try { el.currentTime = target; } catch { /* ignore */ }
+                          }
+                        }}
+                        onEnded={() => {
+                          if (activeState.room.can_control && (activeState.video_queue || []).length > 0) {
+                            void runControl("video_ended");
                           }
                         }}
                         onError={() => {
@@ -960,12 +976,12 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                           }
                         }}
                       >
-                        {roomSync.subtitle && (
+                        {activeSubUrl && (
                           <track
                             kind="subtitles"
-                            src={roomSync.subtitle.url}
+                            src={activeSubUrl}
                             srcLang="ru"
-                            label={roomSync.subtitle.name}
+                            label={activeSubLabel}
                             default
                           />
                         )}
@@ -1080,6 +1096,17 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                     <div className="flex items-center gap-1.5">
                       {activeState.room.can_control ? (
                         <>
+                          {(activeState.video_queue || []).length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => void runControl("video_prev")}
+                              className="h-9 px-2 rounded-md bg-surface-4 text-caption flex items-center"
+                              title={tr("Предыдущее видео")}
+                              aria-label={tr("Предыдущее видео")}
+                            >
+                              <SkipBack className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => void runControl("video_seek", { position: Math.max(0, effectiveVideoPos - 10) })}
@@ -1104,6 +1131,17 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                           >
                             10 <RotateCw className="w-3.5 h-3.5" />
                           </button>
+                          {(activeState.video_queue || []).length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => void runControl("video_next")}
+                              className="h-9 px-2 rounded-md bg-surface-4 text-caption flex items-center"
+                              title={tr("Следующее видео")}
+                              aria-label={tr("Следующее видео")}
+                            >
+                              <SkipForward className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </>
                       ) : (
                         <span className="text-caption text-subtle">
@@ -1143,7 +1181,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                         }}
                         className="hidden sm:block w-20 accent-primary cursor-pointer"
                       />
-                      {roomSync.subtitle && (
+                      {activeSubUrl && (
                         <button
                           type="button"
                           onClick={() => setSubVisible((s) => !s)}
@@ -1183,7 +1221,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                             )}
                           >
                             <Download className="w-3.5 h-3.5" />
-                            {tr("Торрент / Magnet")}
+                            {tr("Торрент / Ссылка")}
                           </button>
                           <button
                             type="button"
@@ -1212,97 +1250,138 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                     {torrentOpen && (activeState.room.can_direct_add || activeState.room.can_suggest) && (
                       <div className="p-2.5 rounded-lg bg-surface-3/60 border border-border space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
-                          <p className="text-caption font-semibold">{tr("Загрузка по .torrent или magnet (до 5 ГБ)")}</p>
+                          <div className="flex items-center gap-1 rounded-md bg-surface-4 p-0.5">
+                            <button
+                              type="button"
+                              onClick={() => setTorrentModeTab("torrent")}
+                              className={cn(
+                                "h-7 px-2.5 rounded text-caption font-medium transition-colors",
+                                torrentModeTab === "torrent" ? "bg-surface-2 text-foreground shadow-xs" : "text-subtle hover:text-foreground",
+                              )}
+                            >
+                              {tr("Торрент / Magnet")}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setTorrentModeTab("url")}
+                              className={cn(
+                                "h-7 px-2.5 rounded text-caption font-medium transition-colors",
+                                torrentModeTab === "url" ? "bg-surface-2 text-foreground shadow-xs" : "text-subtle hover:text-foreground",
+                              )}
+                            >
+                              {tr("Ссылка на видео")}
+                            </button>
+                          </div>
                           <button type="button" onClick={() => setTorrentOpen(false)} className="text-subtle hover:text-foreground">
                             <X className="w-4 h-4" />
                           </button>
                         </div>
-                        <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            disabled={torrentBusy}
-                            onClick={() => torrentInputRef.current?.click()}
-                            className="h-9 px-3 rounded-md bg-surface-4 text-caption font-medium flex items-center gap-1.5"
-                          >
-                            <Upload className="w-3.5 h-3.5" />
-                            {torrentFile ? torrentFile.name : tr("Выбрать .torrent файл")}
-                          </button>
-                          {torrentFile && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setTorrentFile(null);
-                                setTorrentInspect(null);
-                                setTorrentFileIndex(null);
-                              }}
-                              className="h-9 px-2.5 rounded-md bg-surface-4 text-caption text-subtle hover:text-destructive"
-                            >
-                              {tr("Сбросить")}
-                            </button>
-                          )}
-                          <input
-                            ref={torrentInputRef}
-                            type="file"
-                            accept=".torrent,application/x-bittorrent"
-                            hidden
-                            onChange={async (e) => {
-                              const f = e.target.files?.[0];
-                              e.target.value = "";
-                              if (!f) return;
-                              setTorrentBusy(true);
-                              setTorrentFile(f);
-                              setTorrentInspect(null);
-                              try {
-                                const info = await api.inspectRoomTorrent(canonicalId, f);
-                                setTorrentInspect(info);
-                                setTorrentFileIndex(info.default_index);
-                                if (!torrentTitle.trim()) setTorrentTitle(info.name || "");
-                                setTorrentMagnet("");
-                              } catch (err: any) {
-                                setTorrentFile(null);
-                                toast.error(err?.message || tr("Торрент отклонён проверкой"));
-                              } finally {
-                                setTorrentBusy(false);
-                              }
-                            }}
-                          />
-                        </div>
 
-                        {torrentInspect && (
-                          <div className="space-y-1 max-h-36 overflow-y-auto p-2 rounded-md bg-surface-2 border border-border">
-                            {torrentInspect.files.map((tf) => (
-                              <label
-                                key={tf.index}
-                                className={cn(
-                                  "flex items-center gap-2 text-caption py-1 px-1.5 rounded cursor-pointer",
-                                  tf.too_large && "opacity-50 cursor-not-allowed",
-                                  torrentFileIndex === tf.index && "bg-primary/10 text-primary",
-                                )}
+                        {torrentModeTab === "torrent" ? (
+                          <>
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                disabled={torrentBusy}
+                                onClick={() => torrentInputRef.current?.click()}
+                                className="h-9 px-3 rounded-md bg-surface-4 text-caption font-medium flex items-center gap-1.5"
                               >
-                                <input
-                                  type="radio"
-                                  name="torrent-file"
-                                  disabled={tf.too_large}
-                                  checked={torrentFileIndex === tf.index}
-                                  onChange={() => setTorrentFileIndex(tf.index)}
-                                  className="accent-primary"
-                                />
-                                <span className="flex-1 truncate">{tf.path || tf.name}</span>
-                                <span className="shrink-0 text-subtle">{fmtSize(tf.size)}{tf.too_large ? " >5ГБ" : ""}</span>
-                              </label>
-                            ))}
-                          </div>
-                        )}
+                                <Upload className="w-3.5 h-3.5" />
+                                {torrentFile ? torrentFile.name : tr("Выбрать .torrent файл")}
+                              </button>
+                              {torrentFile && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setTorrentFile(null);
+                                    setTorrentInspect(null);
+                                    setTorrentFileIndex(null);
+                                  }}
+                                  className="h-9 px-2.5 rounded-md bg-surface-4 text-caption text-subtle hover:text-destructive"
+                                >
+                                  {tr("Сбросить")}
+                                </button>
+                              )}
+                              <input
+                                ref={torrentInputRef}
+                                type="file"
+                                accept=".torrent,application/x-bittorrent"
+                                hidden
+                                onChange={async (e) => {
+                                  const f = e.target.files?.[0];
+                                  e.target.value = "";
+                                  if (!f) return;
+                                  setTorrentBusy(true);
+                                  setTorrentFile(f);
+                                  setTorrentInspect(null);
+                                  try {
+                                    const info = await api.inspectRoomTorrent(canonicalId, f);
+                                    setTorrentInspect(info);
+                                    setTorrentFileIndex(info.default_index);
+                                    if (!torrentTitle.trim()) setTorrentTitle(info.name || "");
+                                    setTorrentMagnet("");
+                                  } catch (err: any) {
+                                    setTorrentFile(null);
+                                    toast.error(err?.message || tr("Торрент отклонён проверкой"));
+                                  } finally {
+                                    setTorrentBusy(false);
+                                  }
+                                }}
+                              />
+                            </div>
 
-                        {!torrentFile && (
-                          <div className="flex items-center gap-1.5">
-                            <Link2 className="w-4 h-4 text-subtle shrink-0" />
-                            <input
-                              value={torrentMagnet}
-                              onChange={(e) => setTorrentMagnet(e.target.value)}
-                              placeholder="magnet:?xt=urn:btih:..."
-                              className="flex-1 h-9 px-2.5 rounded-md bg-surface-4 outline-none text-small min-w-0"
-                            />
+                            {torrentInspect && (
+                              <div className="space-y-1 max-h-36 overflow-y-auto p-2 rounded-md bg-surface-2 border border-border">
+                                {torrentInspect.files.map((tf) => (
+                                  <label
+                                    key={tf.index}
+                                    className={cn(
+                                      "flex items-center gap-2 text-caption py-1 px-1.5 rounded cursor-pointer",
+                                      tf.too_large && "opacity-50 cursor-not-allowed",
+                                      torrentFileIndex === tf.index && "bg-primary/10 text-primary",
+                                    )}
+                                  >
+                                    <input
+                                      type="radio"
+                                      name="torrent-file"
+                                      disabled={tf.too_large}
+                                      checked={torrentFileIndex === tf.index}
+                                      onChange={() => setTorrentFileIndex(tf.index)}
+                                      className="accent-primary"
+                                    />
+                                    <span className="flex-1 truncate">{tf.path || tf.name}</span>
+                                    <span className="shrink-0 text-subtle">{fmtSize(tf.size)}{tf.too_large ? " >5ГБ" : ""}</span>
+                                  </label>
+                                ))}
+                              </div>
+                            )}
+
+                            {!torrentFile && (
+                              <div className="flex items-center gap-1.5">
+                                <Link2 className="w-4 h-4 text-subtle shrink-0" />
+                                <input
+                                  value={torrentMagnet}
+                                  onChange={(e) => setTorrentMagnet(e.target.value)}
+                                  placeholder="magnet:?xt=urn:btih:..."
+                                  className="flex-1 h-9 px-2.5 rounded-md bg-surface-4 outline-none text-small min-w-0"
+                                />
+                              </div>
+                            )}
+                          </>
+                        ) : (
+                          <div className="space-y-1.5">
+                            <div className="flex items-center gap-1.5">
+                              <Link2 className="w-4 h-4 text-subtle shrink-0" />
+                              <input
+                                value={torrentUrl}
+                                onChange={(e) => setTorrentUrl(e.target.value)}
+                                placeholder="https://youtube.com/watch?v=... / vk / twitch / .mp4"
+                                className="flex-1 h-9 px-2.5 rounded-md bg-surface-4 outline-none text-small min-w-0"
+                              />
+                            </div>
+                            <p className="text-[11px] text-subtle">
+                              {tr("Скачивание видео (до 5 ГБ) и автоматических субтитров, если они есть.")}
+                            </p>
                           </div>
                         )}
 
@@ -1328,25 +1407,36 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
 
                         <button
                           type="button"
-                          disabled={torrentBusy || (!torrentFile && !torrentMagnet.trim())}
+                          disabled={
+                            torrentBusy ||
+                            (torrentModeTab === "torrent" ? (!torrentFile && !torrentMagnet.trim()) : !torrentUrl.trim())
+                          }
                           onClick={async () => {
                             setTorrentBusy(true);
                             try {
-                              const r = await api.submitRoomTorrent(canonicalId, {
-                                file: torrentFile || undefined,
-                                magnet_uri: torrentFile ? undefined : torrentMagnet.trim(),
-                                file_index: torrentFileIndex,
-                                title: torrentTitle.trim() || undefined,
-                                play_now: torrentPlayNow,
-                              });
+                              const payload = torrentModeTab === "url"
+                                ? {
+                                    source_url: torrentUrl.trim(),
+                                    title: torrentTitle.trim() || undefined,
+                                    play_now: torrentPlayNow,
+                                  }
+                                : {
+                                    file: torrentFile || undefined,
+                                    magnet_uri: torrentFile ? undefined : torrentMagnet.trim(),
+                                    file_index: torrentFileIndex,
+                                    title: torrentTitle.trim() || undefined,
+                                    play_now: torrentPlayNow,
+                                  };
+                              const r = await api.submitRoomTorrent(canonicalId, payload);
                               applyStateFromControl(r);
                               setTorrentOpen(false);
                               setTorrentFile(null);
                               setTorrentInspect(null);
                               setTorrentFileIndex(null);
                               setTorrentMagnet("");
+                              setTorrentUrl("");
                               setTorrentTitle("");
-                              toast.success(r.awaiting_approval ? tr("Торрент отправлен на одобрение") : tr("Загрузка поставлена в очередь"));
+                              toast.success(r.awaiting_approval ? tr("Отправлено на одобрение") : tr("Загрузка поставлена в очередь"));
                             } catch (err: any) {
                               toast.error(err?.message || tr("Не удалось поставить загрузку"));
                             } finally {
@@ -1356,7 +1446,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                           className="w-full h-9 rounded-md bg-primary text-primary-foreground text-caption font-semibold disabled:opacity-50 flex items-center justify-center gap-1.5"
                         >
                           {torrentBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                          {activeState.room.can_direct_add ? tr("Скачать в комнату") : tr("Предложить торрент")}
+                          {activeState.room.can_direct_add ? tr("Скачать в комнату") : tr("Предложить загрузку")}
                         </button>
                       </div>
                     )}
@@ -1431,7 +1521,8 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                     )}
                     {(activeState.video_queue || []).length > 0 && (
                       <div className="space-y-1 max-h-44 overflow-y-auto">
-                        {(activeState.video_queue || []).map((vq) => {
+                        {(activeState.video_queue || []).map((vq, idx) => {
+                          const queueLen = (activeState.video_queue || []).length;
                           const isPlayingItem = vState?.url === vq.url;
                           const canDelVid = activeState.room.can_control || (!!meId && vq.added_by?.id === meId);
                           return (
@@ -1446,9 +1537,36 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                             >
                               <Film className="w-4 h-4 shrink-0 text-primary" />
                               <div className="min-w-0 flex-1">
-                                <p className="text-small font-medium truncate">{vq.title}</p>
+                                <p className="text-small font-medium truncate">
+                                  {vq.title}
+                                  {(vq.subtitle_url || vq.signed_subtitle_url) && (
+                                    <span className="ml-1.5 inline-block text-[10px] px-1 py-px rounded bg-surface-4 text-subtle align-middle">CC</span>
+                                  )}
+                                </p>
                                 {vq.added_by && <p className="text-caption text-subtle truncate">@{vq.added_by.username}</p>}
                               </div>
+                              {activeState.room.can_control && queueLen > 1 && (
+                                <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                                  <button
+                                    type="button"
+                                    disabled={idx === 0 || busy}
+                                    onClick={() => void runControl("video_reorder", { item_id: vq.id, direction: "up" })}
+                                    className="p-1 text-subtle hover:text-foreground disabled:opacity-30"
+                                    aria-label={tr("Выше")}
+                                  >
+                                    <ChevronUp className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={idx === queueLen - 1 || busy}
+                                    onClick={() => void runControl("video_reorder", { item_id: vq.id, direction: "down" })}
+                                    className="p-1 text-subtle hover:text-foreground disabled:opacity-30"
+                                    aria-label={tr("Ниже")}
+                                  >
+                                    <ChevronDown className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              )}
                               {canDelVid && (
                                 <button
                                   type="button"

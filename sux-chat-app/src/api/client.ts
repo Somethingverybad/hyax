@@ -344,6 +344,33 @@ export interface AdminUpdateStats {
 }
 
 /** Сводка мониторинга (GET /api/admin/metrics/, только админам). */
+export interface AdminStorageStats {
+  nodes: {
+    node_id: string;
+    platform: string;
+    free_bytes: number;
+    total_bytes: number;
+    has_libtorrent: boolean;
+    has_ytdlp: boolean;
+    has_s3: boolean;
+    active_jobs: number;
+    online: boolean;
+    updated_at: string | null;
+  }[];
+  recent_jobs: {
+    id: string;
+    room_name: string;
+    source_kind: string;
+    title: string;
+    status: string;
+    progress: number;
+    total_bytes: number;
+    assigned_node: string;
+    submitted_by: string;
+    created_at: string | null;
+  }[];
+}
+
 export interface AdminMetrics {
   now: string;
   range: "24h" | "7d" | "30d";
@@ -376,6 +403,8 @@ export interface AdminMetrics {
   gift_stats?: AdminGiftStats;
   /** Метрики обновлений клиентских устройств за период. */
   update_stats?: AdminUpdateStats;
+  /** Ноды хранения и очереди загрузок торрентов/видео. */
+  storage_stats?: AdminStorageStats;
 }
 
 export interface ChatTranslate { translate_in: boolean; translate_out: boolean; explicit_in?: boolean; explicit_out?: boolean; my_language: string; peer_language: string | null; available: boolean; is_group?: boolean; peer_languages?: string[] }
@@ -829,6 +858,8 @@ export interface RoomMusicState {
 export interface RoomVideoState {
   url?: string;
   signed_url?: string;
+  subtitle_url?: string;
+  signed_subtitle_url?: string;
   name: string;
   size: number;
   duration: number;
@@ -859,6 +890,8 @@ export interface RoomVideoItem {
   id: string;
   url: string;
   signed_url?: string;
+  subtitle_url?: string;
+  signed_subtitle_url?: string;
   title: string;
   duration: number;
   position: number;
@@ -906,7 +939,8 @@ export interface RoomMember extends RoomBriefUser {
 
 export interface RoomTorrentJob {
   id: string;
-  source_kind: "torrent" | "magnet";
+  source_kind: "torrent" | "magnet" | "url";
+  source_url?: string;
   info_hash: string;
   title: string;
   selected_file_index?: number | null;
@@ -2567,7 +2601,7 @@ export const api = {
 
   controlRoom: async (
     id: string,
-    action: "skip" | "prev" | "play" | "pause" | "resume" | "seek" | "shuffle" | "playlist" | "video_set" | "video_clear" | "video_play" | "video_pause" | "video_seek" | "video_stop" | "video_play_item" | "meme_play" | "meme_pause" | "meme_next" | "meme_prev" | "meme_goto" | "meme_interval",
+    action: "skip" | "prev" | "play" | "pause" | "resume" | "seek" | "shuffle" | "playlist" | "video_set" | "video_clear" | "video_play" | "video_pause" | "video_seek" | "video_stop" | "video_play_item" | "video_next" | "video_prev" | "video_ended" | "video_reorder" | "meme_play" | "meme_pause" | "meme_next" | "meme_prev" | "meme_goto" | "meme_interval",
     extra?: Record<string, unknown>,
   ): Promise<RoomState> => {
     const res = await fetchWithAuth(`${API_URL}/rooms/${id}/control/`, {
@@ -2734,7 +2768,7 @@ export const api = {
 
   submitRoomTorrent: async (
     id: string,
-    body: { file?: File; magnet_uri?: string; file_index?: number | null; title?: string; play_now?: boolean },
+    body: { file?: File; magnet_uri?: string; source_url?: string; file_index?: number | null; title?: string; play_now?: boolean },
   ): Promise<RoomState & { job_id?: string; awaiting_approval?: boolean }> => {
     if (body.file) {
       const fd = new FormData();
@@ -2752,6 +2786,7 @@ export const api = {
       headers: authHeaders(),
       body: JSON.stringify({
         magnet_uri: body.magnet_uri,
+        source_url: body.source_url,
         file_index: body.file_index,
         title: body.title,
         play_now: !!body.play_now,
