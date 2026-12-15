@@ -17,6 +17,7 @@ import { installNativePaste } from "./lib/nativePaste";
 import { warmImages } from "./lib/imageCache";
 import { installErrorSound } from "./lib/errorSound";
 import { otaBoot, otaRestoreRoute, startOtaAutoApply, startOtaChecks } from "./lib/ota";
+import { reloadOnceForStaleChunk } from "./lib/chunkReload";
 // Мини-плеер и кнопки плеера в оболочке компьютера (electron/playerWidget.cjs).
 import "./lib/desktopPlayer";
 // Единый слушатель состояния автообновления десктопа (electron-updater).
@@ -28,6 +29,11 @@ import "./lib/nativeMedia";
 installAppLog();
 // Ctrl/⌘+Shift+B на компьютере — отправить лог, даже если интерфейс сломан (lib/bugHotkey).
 installBugHotkey();
+// Устаревший lazy-чанк на открытой вкладке после выкладки новой версии — перезагружаемся вместо падения.
+window.addEventListener("vite:preloadError", (event) => {
+  event.preventDefault();
+  reloadOnceForStaleChunk();
+});
 // Упали целиком — при следующем запуске предложим отправить журнал того запуска (lib/crashGuard).
 installCrashGuard();
 // Картинки из клавиатуры Android (буфер Gboard) — во вставку поля (lib/nativePaste).
