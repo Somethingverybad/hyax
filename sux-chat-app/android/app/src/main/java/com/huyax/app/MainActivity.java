@@ -35,6 +35,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ScreenAwakePlugin.class);
         registerPlugin(MediaPlaybackPlugin.class);
         registerPlugin(WebDiagPlugin.class);
+        registerPlugin(NearbyTransportPlugin.class);
         registerPlugin(AppIconPlugin.class);
         super.onCreate(savedInstanceState);
         // Гибель процесса отрисовки WebView — в диагностику (WebDiagPlugin).

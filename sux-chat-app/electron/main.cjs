@@ -10,6 +10,7 @@ const { autoUpdater } = require('electron-updater');
 const ota = require('./ota.cjs');
 const report = require('./report.cjs');
 const playerWidget = require('./playerWidget.cjs');
+const { createNearbyBridge } = require('./nearby.cjs');
 const dockWidget = require('./dockWidget.cjs');
 
 // Каталог данных переименование не задело: Electron берёт его из поля name в
@@ -40,6 +41,11 @@ logLine('start', { version: app.getVersion(), packaged: app.isPackaged, platform
 // Electron; HYAX_DEBUG_PORT — порт DevTools-протокола для проверки без GUI.
 // Упакованное приложение флаги командной строки не принимает.
 const isDev = !app.isPackaged && !process.env.HYAX_FORCE_PROD;
+
+const nearbyBridge = createNearbyBridge(() => mainWindow);
+ipcMain.handle('nearby-start', (_e, opts) => { nearbyBridge.start(opts || {}); });
+ipcMain.handle('nearby-stop', () => { nearbyBridge.stop(); });
+ipcMain.handle('nearby-send', (_e, packet) => { nearbyBridge.sendPacket(packet); });
 
 // Мессенджер должен пищать о сообщении, даже когда окно не в фокусе. Chromium
 // же считает неактивное окно фоновым и душит ему таймеры и рендер — звук

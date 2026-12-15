@@ -101,6 +101,7 @@ const SoundPackPage = lazy(() => import("./pages/SoundPackPage"));
 const StickerPackPage = lazy(() => import("./pages/StickerPackPage"));
 const PublicProfile = lazy(() => import("./pages/PublicProfile"));
 const PublicChannel = lazy(() => import("./pages/PublicChannel"));
+const Nearby = lazy(() => import("./pages/Nearby"));
 
 const queryClient = new QueryClient();
 
@@ -584,6 +585,7 @@ const App = () => {
               {/* «Избранное» — та же страница чатов, сразу открытая на личном чате. */}
               <Route path="/saved" element={<ChatRoute savedMode />} />
               <Route path="/wall" element={<ChatRoute wallMode />} />
+              <Route path="/nearby" element={<Nearby />} />
               {/* Музыка: плейлисты из того, что присылали в переписке. */}
               <Route path="/music" element={<MusicRoute />} />
               <Route path="/profile" element={<ProfileRoute />} />

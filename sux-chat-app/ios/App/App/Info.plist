@@ -53,6 +53,15 @@
 	<string>Микрофон включается во время звонка и при записи голосового или видеосообщения: например, чтобы отправить другу голосовое вместо текста.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Медиатека открывается, когда вы выбираете фото или видео для чата или поста: например, чтобы поделиться с другом фотографиями из отпуска. Отправляется только то, что вы выбрали.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>WYX использует локальную сеть, чтобы находить устройства рядом и общаться без интернета.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>WYX использует Bluetooth, чтобы находить устройства рядом и общаться без интернета.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_wyx-nearby._tcp</string>
+		<string>_wyx-nearby._udp</string>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>
@@ -61,8 +70,25 @@
 	</array>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
-	<key>UIMainStoryboardFile</key>
-	<string>Main</string>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneConfigurationName</key>
+					<string>Default Configuration</string>
+					<key>UISceneDelegateClassName</key>
+					<string>$(PRODUCT_MODULE_NAME).SceneDelegate</string>
+					<key>UISceneStoryboardFile</key>
+					<string>Main</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
 	<key>UIRequiredDeviceCapabilities</key>
 	<array>
 		<string>armv7</string>

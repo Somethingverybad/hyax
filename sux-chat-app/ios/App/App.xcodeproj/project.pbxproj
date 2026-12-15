@@ -25,6 +25,7 @@
 		6039706E2F0589C7952D4939 /* PushSecretPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A77330A3DA33D0913557776 /* PushSecretPlugin.swift */; };
 		7B3C1E9A2F4D5A6B8C9D0E1F /* KeyboardSyncPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B3C1E9A2F4D5A6B8C9D0E20 /* KeyboardSyncPlugin.swift */; };
 		A1B2C3D4E5F60718293A4B51 /* NativeSocketPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B52 /* NativeSocketPlugin.swift */; };
+		A1B2C3D4E5F60718293A4B61 /* NearbyTransportPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B62 /* NearbyTransportPlugin.swift */; };
 		822C8275AB840634EA2B1E30 /* MusicUploadPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0C7D44678A04F6988C44FFC /* MusicUploadPlugin.swift */; };
 		94680289572F917D80031A2A /* AppLang.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46C9F112EC6F883378FB33E9 /* AppLang.swift */; };
 		A084ECDBA7D38E1E42DFC39D /* Pods_App.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AF277DCFFFF123FFC6DF26C7 /* Pods_App.framework */; };
@@ -103,6 +104,7 @@
 		744AD230D7DEE2BC6E6EC8E2 /* ShareExtension.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = ShareExtension.entitlements; sourceTree = "<group>"; };
 		7B3C1E9A2F4D5A6B8C9D0E20 /* KeyboardSyncPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KeyboardSyncPlugin.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B52 /* NativeSocketPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeSocketPlugin.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B62 /* NearbyTransportPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NearbyTransportPlugin.swift; sourceTree = "<group>"; };
 		97D2444EC471EED9B418509C /* ScreenAwakePlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ScreenAwakePlugin.swift; sourceTree = "<group>"; };
 		EF4630670C2388F6A35F42E0 /* WebDiagPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WebDiagPlugin.swift; sourceTree = "<group>"; };
 		9A77330A3DA33D0913557776 /* PushSecretPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PushSecretPlugin.swift; sourceTree = "<group>"; };
@@ -215,6 +217,7 @@
 				9A77330A3DA33D0913557776 /* PushSecretPlugin.swift */,
 				7B3C1E9A2F4D5A6B8C9D0E20 /* KeyboardSyncPlugin.swift */,
 				A1B2C3D4E5F60718293A4B52 /* NativeSocketPlugin.swift */,
+				A1B2C3D4E5F60718293A4B62 /* NearbyTransportPlugin.swift */,
 				20D7B0E9196B806A74AE5E71 /* RovHapticsPlugin.swift */,
 				ED379667670D792A0A0F21B7 /* ShareInboxPlugin.swift */,
 				245D956CC6E7AE4974F982D3 /* InfoPlist.strings */,
@@ -443,6 +446,7 @@
 				6039706E2F0589C7952D4939 /* PushSecretPlugin.swift in Sources */,
 				7B3C1E9A2F4D5A6B8C9D0E1F /* KeyboardSyncPlugin.swift in Sources */,
 				A1B2C3D4E5F60718293A4B51 /* NativeSocketPlugin.swift in Sources */,
+				A1B2C3D4E5F60718293A4B61 /* NearbyTransportPlugin.swift in Sources */,
 				FA16F02EBAD904FA7EBA2ABE /* RovHapticsPlugin.swift in Sources */,
 				E608F6A9ABD29907EA528372 /* ShareInboxPlugin.swift in Sources */,
 				2D93DAB165ECA15AF0D852D8 /* AppLang.swift in Sources */,
@@ -560,7 +564,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 204;
+				CURRENT_PROJECT_VERSION = 208;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -579,7 +583,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.1.52;
+				MARKETING_VERSION = 1.1.53;
 				MTL_ENABLE_DEBUG_INFO = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
@@ -619,7 +623,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 204;
+				CURRENT_PROJECT_VERSION = 208;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -632,7 +636,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.1.52;
+				MARKETING_VERSION = 1.1.53;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				SDKROOT = iphoneos;
 				SWIFT_OPTIMIZATION_LEVEL = "-Owholemodule";
@@ -649,12 +653,12 @@
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 204;
+				CURRENT_PROJECT_VERSION = 208;
 				DEVELOPMENT_TEAM = BTQ69VVHX6;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 1.1.52;
+				MARKETING_VERSION = 1.1.53;
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
 				PRODUCT_BUNDLE_IDENTIFIER = com.hyax.messenger;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -673,12 +677,12 @@
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 204;
+				CURRENT_PROJECT_VERSION = 208;
 				DEVELOPMENT_TEAM = BTQ69VVHX6;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 1.1.52;
+				MARKETING_VERSION = 1.1.53;
 				PRODUCT_BUNDLE_IDENTIFIER = com.hyax.messenger;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
