@@ -160,7 +160,7 @@ export function Aura({
     if (!gift) return;
     const avatar = findAvatar();
     if (avatar) measure(avatar);
-  });
+  }, [gift, size]);
   useEffect(() => {
     const avatar = gift ? findAvatar() : undefined;
     if (!avatar || typeof ResizeObserver === "undefined") return;

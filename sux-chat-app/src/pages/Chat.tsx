@@ -25,6 +25,7 @@ import { getPushSecret } from "@/lib/pushSecret";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useNavigate, useLocation } from "react-router-dom";
 import ChatSidebar from "@/components/chat/ChatSidebar";
+import { setChatRowTiltPaused } from "@/components/chat/ChatRowBg";
 import type { LatestMessage } from "@/components/chat/ChatWindow";
 import UpdateBanner from "@/components/UpdateBanner";
 import TermsGate from "@/components/TermsGate";
@@ -248,6 +249,10 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
     return null;
   };
   const [selectedChatId, setSelectedChatId] = useState<string | null>(() => initialOpen()?.id ?? null);
+  useEffect(() => {
+    setChatRowTiltPaused(!screenActive || (isMobile === true && (!!selectedChatId || wallMode || savedMode)));
+    return () => setChatRowTiltPaused(false);
+  }, [screenActive, isMobile, selectedChatId, wallMode, savedMode]);
   // Имя собеседника для шапки: приходит из сайдбара, он единственный, кто его
   // вычисляет — участники грузятся отдельно от списка чатов.
   const [selectedChatTitle, setSelectedChatTitle] = useState<string>(() => initialOpen()?.title ?? tr("Чат"));

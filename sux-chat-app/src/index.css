@@ -1473,7 +1473,7 @@ html.theme-switch, html.theme-switch * {
 .aura-wrap { position: relative; display: inline-flex; flex-shrink: 0; isolation: isolate; height: max-content; align-self: center; }
 .aura-wrap > :not(.aura-flame) { position: relative; z-index: 1; }
 .aura-flame { position: absolute; inset: -30%; z-index: 0; pointer-events: none; }
-.aura-flame > span { position: absolute; border-radius: 50%; will-change: transform, opacity; }
+.aura-flame > span { position: absolute; border-radius: 50%; }
 .aura-tongues {
   inset: 0;
   background: conic-gradient(from 0deg,
@@ -1568,7 +1568,6 @@ html.theme-switch, html.theme-switch * {
   -webkit-mask-position: 0 0; mask-position: 0 0;
   image-rendering: pixelated;
   animation: pf-run 1.6s steps(16) infinite; animation-delay: var(--d, 0s);
-  will-change: mask-position;
 }
 .aura-flame > .pf-outer { background: color-mix(in srgb, var(--aura) 60%, #2a0800); -webkit-mask-image: url("./assets/aura/pixel-flame-outer.png"); mask-image: url("./assets/aura/pixel-flame-outer.png"); }
 .aura-flame > .pf-mid { background: var(--aura); -webkit-mask-image: url("./assets/aura/pixel-flame-mid.png"); mask-image: url("./assets/aura/pixel-flame-mid.png"); }
@@ -1621,7 +1620,6 @@ html.theme-switch, html.theme-switch * {
   box-shadow: 0 0 calc(var(--s) * .08 + 2px) calc(var(--s) * .02) var(--c);
   transform: rotate(var(--a)) translateY(calc(var(--s) * -.56)) rotate(180deg);
   animation: g-blink 1.6s steps(1, end) infinite;
-  will-change: filter;
 }
 /* Аватар скруглённым квадратом: провод повторяет угол, лампочки разложены по
    нему в Aura.tsx (--x, --y — смещение от центра, --a — угол наружу). */
@@ -2082,4 +2080,19 @@ html.native-video .call-layer {
 }
 [data-base="light"] .attach-menu-glass > button:active {
   background: hsl(var(--primary) / 0.16);
+}
+
+/* Оптимизация батареи/нагрева: легче блюр стекла на телефонах и пауза вечных
+   анимаций в скрытых слоях и при сворачивании приложения (main.tsx → app-hidden). */
+@media (max-width: 767px) and (hover: none) {
+  [data-shape="glass"] { --glass-blur: 10px; }
+}
+html.app-hidden *,
+html.app-hidden *::before,
+html.app-hidden *::after,
+[aria-hidden="true"] .aura-flame *,
+.invisible .aura-flame *,
+[aria-hidden="true"] .supra-shape,
+.invisible .supra-shape {
+  animation-play-state: paused !important;
 }

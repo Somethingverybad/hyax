@@ -262,17 +262,15 @@ function PetActor({ pet, group, feedRef, scrollRef }: { pet: PetBrief; group: bo
       const top = row.getBoundingClientRect().top - feed.getBoundingClientRect().top;
       setPos((p) => (Math.abs(p.y - top) > 0.5 || p.ydur ? { ...p, y: top, ydur: 0 } : p));
     };
-    let syncRaf = 0, syncUntil = 0;
-    const syncLoop = () => {
+    let syncRaf = 0;
+    const syncOnce = () => {
       syncRaf = 0;
-      if (!alive) return;
+      if (!alive || document.hidden) return;
       syncY();
-      if (performance.now() < syncUntil) syncRaf = requestAnimationFrame(syncLoop);
-      else checkEdges();
+      checkEdges();
     };
     const wake = () => {
-      syncUntil = performance.now() + 700;
-      if (!syncRaf) syncRaf = requestAnimationFrame(syncLoop);
+      if (!syncRaf && !document.hidden) syncRaf = requestAnimationFrame(syncOnce);
     };
     const feedEl = feedRef.current;
     const ro = feedEl && typeof ResizeObserver !== "undefined" ? new ResizeObserver(wake) : null;
@@ -280,12 +278,12 @@ function PetActor({ pet, group, feedRef, scrollRef }: { pet: PetBrief; group: bo
     const moFeed = feedEl ? new MutationObserver(wake) : null;
     if (feedEl) {
       ro?.observe(feedEl);
-      moRows!.observe(feedEl, { childList: true, subtree: true });
+      moRows!.observe(feedEl, { childList: true });
       moFeed!.observe(feedEl, { attributes: true, attributeFilter: ["class", "style"] });
     }
 
-    // Запасной ход: раз в 0,7 с сверка с пузырём и краями экрана.
-    const follow = window.setInterval(() => { syncY(); checkEdges(); }, 700);
+    // Запасной ход: раз в 2,5 с сверка с пузырём и краями экрана (только пока вкладка видна).
+    const follow = window.setInterval(() => { if (!document.hidden) { syncY(); checkEdges(); } }, 2500);
 
     timer.current = window.setTimeout(step, 600);
     return () => {
@@ -409,8 +407,16 @@ function useShakeTrick(pet: PetBrief | undefined, trick: string) {
       window.dispatchEvent(new CustomEvent(PET_TRICK_EVENT, { detail: { petId: pet.id, trick } }));
       void api.petTrick(pet.id, trick);
     };
-    window.addEventListener("devicemotion", on);
-    return () => window.removeEventListener("devicemotion", on);
+    const syncMotion = () => {
+      window.removeEventListener("devicemotion", on);
+      if (!document.hidden) window.addEventListener("devicemotion", on, { passive: true });
+    };
+    syncMotion();
+    document.addEventListener("visibilitychange", syncMotion);
+    return () => {
+      document.removeEventListener("visibilitychange", syncMotion);
+      window.removeEventListener("devicemotion", on);
+    };
   }, [pet?.id, trick]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 

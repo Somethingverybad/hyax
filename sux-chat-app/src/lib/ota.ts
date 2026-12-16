@@ -78,6 +78,9 @@ export const otaTestChannel = () => {
   return typeof flag === "boolean" ? flag : BUILT_CHANNEL === "test";
 };
 
+/** Сборка с зашитым тестовым каналом (VITE_OTA_CHANNEL=test): для фич только в тестовой OTA. */
+export const isTestOtaBundle = () => BUILT_CHANNEL === "test";
+
 /** Аварийный откат OTA на предыдущий/встроенный бандл при падении экрана. */
 export async function rollbackOtaOnCrash(): Promise<boolean> {
   const desktop = (window as { electronAPI?: { otaRollback?: () => Promise<boolean> } }).electronAPI;

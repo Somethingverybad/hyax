@@ -26,6 +26,26 @@ export default function PetSprite({ species, pose, coat, sex, acc, scale, flip, 
   const box = useRef<HTMLDivElement>(null);
   const anim = useRef<AnimationItem | null>(null);
   const [pack, setPack] = useState<PetPack | null>(() => peekPack(species));
+  const [inView, setInView] = useState(true);
+  const [docHidden, setDocHidden] = useState(() => typeof document !== "undefined" && document.hidden);
+  const effectivePaused = paused || !inView || docHidden;
+  const pausedRef = useRef(effectivePaused);
+  pausedRef.current = effectivePaused;
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onVis = () => setDocHidden(document.hidden);
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
+
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting), { rootMargin: "80px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
 
   useEffect(() => {
     let off = false;
@@ -35,8 +55,8 @@ export default function PetSprite({ species, pose, coat, sex, acc, scale, flip, 
       onPack?.(p);
       anim.current?.destroy();
       anim.current = lottie.loadAnimation({
-        container: box.current, renderer: "svg", loop: true, autoplay: !paused,
-        animationData: data, rendererSettings: { preserveAspectRatio: "xMidYMid meet" },
+        container: box.current, renderer: "canvas", loop: true, autoplay: !pausedRef.current,
+        animationData: data, rendererSettings: { clearCanvas: true, preserveAspectRatio: "xMidYMid meet" },
       });
     }).catch(() => {});
     return () => { off = true; };
@@ -45,8 +65,8 @@ export default function PetSprite({ species, pose, coat, sex, acc, scale, flip, 
 
   useEffect(() => {
     if (!anim.current) return;
-    if (paused) anim.current.pause(); else anim.current.play();
-  }, [paused]);
+    if (effectivePaused) anim.current.pause(); else anim.current.play();
+  }, [effectivePaused]);
 
   useEffect(() => () => { anim.current?.destroy(); anim.current = null; }, []);
 

@@ -106,7 +106,7 @@ function formatTime(ts: number): string {
 }
 
 function resolveAccountName(): string {
-  const user = readCache<any>('user') || readCache<any>('me');
+  const user = readCache<any>('user');
   return (
     user?.display_name ||
     user?.first_name ||

@@ -48,7 +48,7 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
   const [pageHidden, setPageHidden] = useState(() => typeof document !== "undefined" && document.visibilityState === "hidden");
   const musicPlaying = usePlayerSlice((s) => s.playing);
   useEffect(() => {
-    if (!IS_IOS || typeof document === "undefined") return;
+    if (typeof document === "undefined") return;
     const onVis = () => setPageHidden(document.visibilityState === "hidden");
     document.addEventListener("visibilitychange", onVis);
     return () => document.removeEventListener("visibilitychange", onVis);
@@ -61,10 +61,10 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
     io.observe(el);
     return () => io.disconnect();
   }, []);
-  const blockIosVideo = IS_IOS && (pageHidden || (preferWebp && noWebp && musicPlaying));
+  const blockHiddenOrAudioVideo = pageHidden || (IS_IOS && preferWebp && noWebp && musicPlaying);
   useEffect(() => {
     const v = video.current;
-    if (!visible || !v || (preferWebp && !noWebp) || blockIosVideo) { setPlaying(false); return; }
+    if (!visible || !v || (preferWebp && !noWebp) || blockHiddenOrAudioVideo) { setPlaying(false); return; }
     // iOS запускает автовоспроизведение только у беззвучного видео — и
     // проверяет атрибуты, а React ставит лишь свойства.
     v.muted = true;
@@ -91,7 +91,7 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
     };
     if (v.readyState >= 2) tryPlay(); else v.addEventListener("loadeddata", tryPlay, { once: true });
     return () => { alive = false; v.removeEventListener("loadeddata", tryPlay); };
-  }, [visible, src, denied, preferWebp, noWebp, blockIosVideo]);
+  }, [visible, src, denied, preferWebp, noWebp, blockHiddenOrAudioVideo]);
   const showWebp = (preferWebp || denied) && !noWebp;
   // Постер и анимация имеют разные URL. Кэш кадра не сохранял движение;
   // сам WebP теперь хранится в том же IndexedDB-кэше, пока аватар на экране.
@@ -108,7 +108,7 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
         }}
           className="absolute inset-0 w-full h-full object-cover" style={{ objectFit: "inherit" }} />
       )}
-      {visible && !denied && !blockIosVideo && (!preferWebp || noWebp) && (
+      {visible && !denied && !blockHiddenOrAudioVideo && (!preferWebp || noWebp) && (
         <video
           ref={video}
           src={preferWebp ? directMediaUrl(src) ?? src : src}

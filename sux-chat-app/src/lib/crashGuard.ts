@@ -171,7 +171,7 @@ export function installCrashGuard() {
 
   beat();
   saveLog(true);
-  window.setInterval(() => { if (document.visibilityState === "visible") { beat(); saveLog(); } }, 5000);
+  window.setInterval(() => { if (document.visibilityState === "visible") { beat(); saveLog(); } }, 20000);
   document.addEventListener("visibilitychange", () => { beat(); saveLog(true); });
   if (Capacitor.isNativePlatform()) {
     void App.addListener("appStateChange", ({ isActive }) => { appActive = isActive; beat(); saveLog(true); }).catch(() => {});

@@ -3,7 +3,7 @@ import { Capacitor } from "@capacitor/core";
 import { writeClipboard } from "@/lib/clipboard";
 import { App } from "@capacitor/app";
 import { APP_VERSION, APP_BUILD } from "@/lib/appVersion";
-import { canChooseOtaChannel, otaApplyNow, otaCheck, otaCheckNow, otaEnabled, otaInfo, otaPending, otaReadTestChannel, otaTestChannel, setOtaTestChannel } from "@/lib/ota";
+import { canChooseOtaChannel, isTestOtaBundle, otaApplyNow, otaCheck, otaCheckNow, otaEnabled, otaInfo, otaPending, otaReadTestChannel, otaTestChannel, setOtaTestChannel } from "@/lib/ota";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, mediaUrl, type NotificationSoundInfo } from "@/api/client";
@@ -728,12 +728,14 @@ const ProfilePage = () => {
               value={LANG_NAMES[getLang()]}
               onClick={() => navigate("/profile/language")}
             />
-            <SettingsRow
-              icon={Radio}
-              label={t("Чат рядом (без интернета)")}
-              hint={t("Wi-Fi, Bluetooth и P2P · iPhone и Mac")}
-              onClick={() => navigate("/nearby")}
-            />
+            {isTestOtaBundle() && (
+              <SettingsRow
+                icon={Radio}
+                label={t("Чат рядом (без интернета)")}
+                hint={t("Wi-Fi, Bluetooth и P2P · iPhone и Mac")}
+                onClick={() => navigate("/nearby")}
+              />
+            )}
           </SettingsCard>
 
           {desktopUpd && desktopUpd.state !== "none" && desktopUpd.state !== "error" && (

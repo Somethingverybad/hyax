@@ -133,8 +133,23 @@ document.addEventListener(
 // анимации и несут её высоту и длительность, поэтому панель ввода едет вместе
 // с клавиатурой, а не догоняет её рывком после ресайза WebView.
 import { Keyboard, KeyboardResize } from "@capacitor/keyboard";
+import { App as CapApp } from "@capacitor/app";
 import { Capacitor as Cap, registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 import { screenBelowWebView, watchSafeArea, imeOverlap, onInsetsChange, refreshSafeArea, webViewHeight } from "./lib/safeArea";
+
+// Помечаем скрытое/фоновое состояние, чтобы CSS мог поставить анимации на паузу и не греть телефон.
+let nativeInactive = false;
+const syncAppHidden = () => {
+  document.documentElement.classList.toggle("app-hidden", document.visibilityState === "hidden" || nativeInactive);
+};
+syncAppHidden();
+document.addEventListener("visibilitychange", syncAppHidden);
+if (Cap.isNativePlatform()) {
+  void CapApp.addListener("appStateChange", ({ isActive }) => {
+    nativeInactive = !isActive;
+    syncAppHidden();
+  }).catch(() => {});
+}
 
 watchSafeArea();
 

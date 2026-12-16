@@ -29,6 +29,9 @@ let pendingTilt: Tilt = { x: 0, y: 0 };
 let tiltRaf = 0;
 const tiltListeners = new Set<() => void>();
 let tiltListening = false;
+let tiltPaused = false;
+let tiltVisHooked = false;
+let lastOrientationAt = 0;
 
 const clampTilt = (v: number) => Math.max(-1, Math.min(1, v));
 
@@ -37,13 +40,16 @@ const scheduleTilt = (x: number, y: number) => {
   if (tiltRaf) return;
   tiltRaf = requestAnimationFrame(() => {
     tiltRaf = 0;
-    if (Math.abs(pendingTilt.x - tiltState.x) < 0.004 && Math.abs(pendingTilt.y - tiltState.y) < 0.004) return;
+    if (Math.abs(pendingTilt.x - tiltState.x) < 0.02 && Math.abs(pendingTilt.y - tiltState.y) < 0.02) return;
     tiltState = pendingTilt;
     tiltListeners.forEach((cb) => cb());
   });
 };
 
 const onDeviceOrientation = (e: DeviceOrientationEvent) => {
+  const now = performance.now();
+  if (now - lastOrientationAt < 50) return;
+  lastOrientationAt = now;
   const gx = (e.gamma ?? 0) / 30;
   const by = ((e.beta ?? 35) - 35) / 30;
   scheduleTilt(gx, by);
@@ -56,27 +62,42 @@ const onPointerMove = (e: PointerEvent) => {
   scheduleTilt((e.clientX / w - 0.5) * 2, (e.clientY / h - 0.5) * 2);
 };
 
-const subscribeTilt = (cb: () => void) => {
-  tiltListeners.add(cb);
-  if (!tiltListening && typeof window !== "undefined") {
-    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-    if (!reduce) {
-      tiltListening = true;
-      window.addEventListener("deviceorientation", onDeviceOrientation, { passive: true });
-      window.addEventListener("pointermove", onPointerMove, { passive: true });
+const syncTiltListeners = () => {
+  if (typeof window === "undefined") return;
+  const hidden = typeof document !== "undefined" && document.hidden;
+  const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+  const want = tiltListeners.size > 0 && !tiltPaused && !hidden && !reduce;
+  if (want && !tiltListening) {
+    tiltListening = true;
+    window.addEventListener("deviceorientation", onDeviceOrientation, { passive: true });
+    window.addEventListener("pointermove", onPointerMove, { passive: true });
+  } else if (!want && tiltListening) {
+    tiltListening = false;
+    window.removeEventListener("deviceorientation", onDeviceOrientation);
+    window.removeEventListener("pointermove", onPointerMove);
+    if (tiltRaf) {
+      cancelAnimationFrame(tiltRaf);
+      tiltRaf = 0;
     }
   }
+};
+
+export const setChatRowTiltPaused = (paused: boolean) => {
+  if (tiltPaused === paused) return;
+  tiltPaused = paused;
+  syncTiltListeners();
+};
+
+const subscribeTilt = (cb: () => void) => {
+  tiltListeners.add(cb);
+  if (!tiltVisHooked && typeof document !== "undefined") {
+    tiltVisHooked = true;
+    document.addEventListener("visibilitychange", syncTiltListeners);
+  }
+  syncTiltListeners();
   return () => {
     tiltListeners.delete(cb);
-    if (tiltListeners.size === 0 && tiltListening) {
-      tiltListening = false;
-      window.removeEventListener("deviceorientation", onDeviceOrientation);
-      window.removeEventListener("pointermove", onPointerMove);
-      if (tiltRaf) {
-        cancelAnimationFrame(tiltRaf);
-        tiltRaf = 0;
-      }
-    }
+    syncTiltListeners();
   };
 };
 
