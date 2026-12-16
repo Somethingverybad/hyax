@@ -17,6 +17,7 @@ export interface AppIconDef {
 export const APP_ICONS: AppIconDef[] = [
   { id: "default", label: "Классическая", preview: "/app-icons/default.png", iosName: null, androidAlias: "" },
   { id: "dark-glass", label: "Тёмное стекло", preview: "/app-icons/dark-glass.png", iosName: "DarkGlass", androidAlias: "MainActivityDarkGlass" },
+  { id: "new-year", label: "Новогодняя", preview: "/app-icons/new-year.png", iosName: "NewYear", androidAlias: "MainActivityNewYear" },
 ];
 
 const STORAGE_KEY = "wyx_app_icon";

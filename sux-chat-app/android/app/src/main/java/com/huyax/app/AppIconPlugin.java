@@ -19,7 +19,8 @@ public class AppIconPlugin extends Plugin {
 
     private static final String DEFAULT_COMPONENT = "com.huyax.app.MainActivity";
     private static final List<String> ALIASES = Arrays.asList(
-        "com.huyax.app.MainActivityDarkGlass"
+        "com.huyax.app.MainActivityDarkGlass",
+        "com.huyax.app.MainActivityNewYear"
     );
 
     @PluginMethod

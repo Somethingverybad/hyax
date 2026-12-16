@@ -659,6 +659,7 @@
 					Glass,
 					Mint,
 					DarkGlass,
+					NewYear,
 				);
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
@@ -690,6 +691,7 @@
 					Glass,
 					Mint,
 					DarkGlass,
+					NewYear,
 				);
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;

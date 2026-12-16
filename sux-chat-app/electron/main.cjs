@@ -131,14 +131,18 @@ const LINUX_ICON = path.join(__dirname, '../assets/icons/512x512.png');
 
 function resolveAppIconPath(iconId) {
   const safe = typeof iconId === 'string' && /^[a-z0-9_-]{1,32}$/.test(iconId) ? iconId : 'default';
-  const rel = path.join('app-icons', `${safe}.png`);
+  const rels = process.platform === 'darwin'
+    ? [path.join('app-icons', 'mac', `${safe}.png`), path.join('app-icons', `${safe}.png`)]
+    : [path.join('app-icons', `${safe}.png`)];
   const roots = isDev
     ? [path.join(__dirname, '../public')]
     : [ota.root(), DIST];
   for (const r of roots) {
     if (!r) continue;
-    const p = path.join(r, rel);
-    if (fs.existsSync(p)) return p;
+    for (const rel of rels) {
+      const p = path.join(r, rel);
+      if (fs.existsSync(p)) return p;
+    }
   }
   return LINUX_ICON;
 }
