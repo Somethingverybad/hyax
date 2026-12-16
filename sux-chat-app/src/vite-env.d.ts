@@ -37,6 +37,8 @@ interface ElectronAPI {
   windowGlass?: "native" | "css" | "none";
   /** Смена иконки окна/Dock в десктопной оболочке (electron/main.cjs). */
   setAppIcon?: (iconId: string) => void;
+  /** Локальный транспорт и потоковая передача файлов (electron/nearby.cjs). */
+  nearby?: Record<string, any>;
 }
 
 declare global {

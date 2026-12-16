@@ -109,10 +109,17 @@ export async function setAppIcon(id: string): Promise<{ ok: boolean; needsNative
         await NativeAppIcon.setIcon({ name: icon.iosName });
       } else {
         const { AppIcon } = await import("@capacitor-community/app-icon");
-        if (icon.iosName === null) {
-          await AppIcon.reset({ suppressNotification: false });
-        } else {
-          await AppIcon.change({ name: icon.iosName, suppressNotification: false });
+        const applyLegacy = () =>
+          icon.iosName === null
+            ? AppIcon.reset({ suppressNotification: false })
+            : AppIcon.change({ name: icon.iosName, suppressNotification: false });
+        try {
+          await applyLegacy();
+        } catch (firstErr) {
+          const firstMsg = firstErr instanceof Error ? firstErr.message : String(firstErr || "");
+          if (!/temporarily unavailable|временно недоступен/i.test(firstMsg)) throw firstErr;
+          await new Promise((r) => setTimeout(r, 450));
+          await applyLegacy();
         }
       }
       saveId(icon.id);

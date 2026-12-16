@@ -10,6 +10,25 @@ const DISCOVERY_PORT = 41234;
 const WS_PORT = 8765;
 const MULTICAST_ADDR = '239.255.42.99';
 
+const MIME_BY_EXT = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.heic': 'image/heic',
+  '.mp4': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.webm': 'video/webm',
+  '.mkv': 'video/x-matroska',
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.pdf': 'application/pdf',
+  '.zip': 'application/zip',
+};
+
 function getLocalIPv4() {
   const ifaces = os.networkInterfaces();
   for (const name of Object.keys(ifaces)) {
@@ -20,6 +39,25 @@ function getLocalIPv4() {
     }
   }
   return '127.0.0.1';
+}
+
+function sanitizeFileName(name) {
+  const raw = String(name || 'file').trim() || 'file';
+  return raw.replace(/[\\/:\0]+/g, '_').replace(/\.\.+/g, '_');
+}
+
+function safeDecode(val, fallback) {
+  if (!val) return fallback;
+  try {
+    return decodeURIComponent(String(val));
+  } catch {
+    return String(val);
+  }
+}
+
+function mimeOf(fileName, fallback = 'application/octet-stream') {
+  const ext = path.extname(String(fileName || '')).toLowerCase();
+  return MIME_BY_EXT[ext] || fallback;
 }
 
 function encodeWsTextFrame(text) {
@@ -49,8 +87,205 @@ function createNearbyBridge(getMainWindow) {
   let httpServer = null;
   let announceTimer = null;
   let mpcProc = null;
+  let boundPort = WS_PORT;
   const clients = new Set();
+  const sharedFiles = new Map();
+  const rxDir = path.join(os.tmpdir(), 'wyx-nearby');
   let localPeer = { peerId: '', name: 'Mac' };
+
+  function emitToRenderer(channel, payload) {
+    const win = getMainWindow();
+    if (win && !win.isDestroyed()) {
+      win.webContents.send(channel, payload);
+    }
+  }
+
+  function setCors(res) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, PUT, OPTIONS');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Content-Type, X-File-Name, X-Chat-Id, X-Sender-Id, X-Sender-Name, X-Kind, X-Mime-Type, Range',
+    );
+  }
+
+  function localHttpUrl(transferId) {
+    return `http://127.0.0.1:${boundPort}/nearby-file/${encodeURIComponent(transferId)}`;
+  }
+
+  function lanHttpUrl(transferId) {
+    return `http://${getLocalIPv4()}:${boundPort}/nearby-file/${encodeURIComponent(transferId)}`;
+  }
+
+  function handleHttpRequest(req, res) {
+    setCors(res);
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    const reqUrl = new URL(req.url || '/', `http://127.0.0.1:${boundPort}`);
+    if (!reqUrl.pathname.startsWith('/nearby-file/')) {
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('WYX Nearby Relay');
+      return;
+    }
+
+    const transferId = safeDecode(reqUrl.pathname.slice('/nearby-file/'.length), '');
+    if (!transferId || transferId.includes('/') || transferId.includes('..')) {
+      res.writeHead(400);
+      res.end('Bad transferId');
+      return;
+    }
+
+    if (req.method === 'GET') {
+      const entry = sharedFiles.get(transferId);
+      if (!entry || !entry.filePath || !fs.existsSync(entry.filePath)) {
+        res.writeHead(404);
+        res.end('Not found');
+        return;
+      }
+      const stat = fs.statSync(entry.filePath);
+      const total = stat.size;
+      const headers = {
+        'Content-Type': entry.mimeType || mimeOf(entry.fileName),
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': 'private, max-age=3600',
+      };
+      if (reqUrl.searchParams.get('download') === '1') {
+        headers['Content-Disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(entry.fileName || 'file')}`;
+      }
+
+      const rangeHeader = req.headers.range;
+      if (rangeHeader) {
+        const m = /^bytes=(\d*)-(\d*)$/.exec(String(rangeHeader).trim());
+        if (m) {
+          let start = m[1] ? parseInt(m[1], 10) : 0;
+          let end = m[2] ? parseInt(m[2], 10) : total - 1;
+          if (!m[1] && m[2]) {
+            start = Math.max(0, total - parseInt(m[2], 10));
+            end = total - 1;
+          }
+          if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= total) {
+            res.writeHead(416, { 'Content-Range': `bytes */${total}` });
+            res.end();
+            return;
+          }
+          end = Math.min(end, total - 1);
+          res.writeHead(206, {
+            ...headers,
+            'Content-Range': `bytes ${start}-${end}/${total}`,
+            'Content-Length': end - start + 1,
+          });
+          fs.createReadStream(entry.filePath, { start, end }).pipe(res);
+          return;
+        }
+      }
+
+      res.writeHead(200, { ...headers, 'Content-Length': total });
+      fs.createReadStream(entry.filePath).pipe(res);
+      return;
+    }
+
+    if (req.method === 'PUT') {
+      fs.mkdirSync(rxDir, { recursive: true });
+      const fileName = sanitizeFileName(safeDecode(req.headers['x-file-name'], `file_${transferId}`));
+      const chatId = safeDecode(req.headers['x-chat-id'], 'room');
+      const senderId = safeDecode(req.headers['x-sender-id'], 'wifi-peer');
+      const senderName = safeDecode(req.headers['x-sender-name'], 'Собеседник');
+      const mimeType = safeDecode(req.headers['x-mime-type'], mimeOf(fileName));
+      const kindHeader = safeDecode(req.headers['x-kind'], '');
+      const kind =
+        kindHeader === 'image' || kindHeader === 'video' || kindHeader === 'file'
+          ? kindHeader
+          : mimeType.startsWith('image/')
+            ? 'image'
+            : mimeType.startsWith('video/')
+              ? 'video'
+              : 'file';
+
+      const destPath = path.join(rxDir, `${sanitizeFileName(transferId)}_${fileName}`);
+      const ws = fs.createWriteStream(destPath);
+      let written = 0;
+
+      req.on('data', (chunk) => {
+        written += chunk.length;
+      });
+
+      req.on('error', () => {
+        ws.destroy();
+        try {
+          fs.rmSync(destPath, { force: true });
+        } catch {}
+        if (!res.headersSent) {
+          res.writeHead(500);
+          res.end('Stream error');
+        }
+      });
+
+      ws.on('error', () => {
+        if (!res.headersSent) {
+          res.writeHead(500);
+          res.end('Write error');
+        }
+      });
+
+      ws.on('finish', () => {
+        sharedFiles.set(transferId, { filePath: destPath, fileName, mimeType, fileSize: written });
+        const urlForLan = lanHttpUrl(transferId);
+        const urlForLocal = localHttpUrl(transferId);
+        if (senderId !== localPeer.peerId) {
+          emitToRenderer('nearby-file-received', {
+            transferId,
+            chatId: chatId === 'room' ? 'room' : senderId,
+            senderId,
+            senderName,
+            kind,
+            fileName,
+            mimeType,
+            fileSize: written,
+            localPath: destPath,
+            httpUrl: urlForLocal,
+            transport: 'wifi',
+          });
+          broadcastWs(
+            JSON.stringify({
+              type: 'file-offer',
+              transferId,
+              chatId,
+              senderId,
+              senderName,
+              kind,
+              fileName,
+              mimeType,
+              fileSize: written,
+              httpUrl: urlForLan,
+              timestamp: Date.now(),
+            }),
+            null,
+          );
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            transferId,
+            httpUrl: urlForLan,
+            localHttpUrl: urlForLocal,
+            localPath: destPath,
+            fileSize: written,
+          }),
+        );
+      });
+
+      req.pipe(ws);
+      return;
+    }
+
+    res.writeHead(405);
+    res.end('Method not allowed');
+  }
 
   function broadcastWs(data, exceptSocket) {
     const payload = typeof data === 'string' ? data : JSON.stringify(data);
@@ -85,15 +320,32 @@ function createNearbyBridge(getMainWindow) {
           if (!line) continue;
           try {
             const msg = JSON.parse(line);
-            const win = getMainWindow();
-            if (!win || win.isDestroyed()) continue;
             if (msg.event === 'peerFound' && msg.peer) {
-              win.webContents.send('nearby-peer', msg.peer);
+              emitToRenderer('nearby-peer', msg.peer);
             } else if (msg.event === 'packet' && msg.packet) {
-              win.webContents.send('nearby-packet', {
+              emitToRenderer('nearby-packet', {
                 packet: msg.packet,
                 transport: msg.transport || 'p2p',
               });
+            } else if (msg.event === 'fileIncoming') {
+              emitToRenderer('nearby-file-incoming', msg);
+            } else if (msg.event === 'fileProgress') {
+              emitToRenderer('nearby-file-progress', msg);
+            } else if (msg.event === 'fileComplete') {
+              emitToRenderer('nearby-file-complete', msg);
+            } else if (msg.event === 'fileError') {
+              emitToRenderer('nearby-file-error', msg);
+            } else if (msg.event === 'fileReceived') {
+              if (msg.transferId && msg.localPath) {
+                sharedFiles.set(msg.transferId, {
+                  filePath: msg.localPath,
+                  fileName: msg.fileName || path.basename(msg.localPath),
+                  mimeType: msg.mimeType || mimeOf(msg.fileName || msg.localPath),
+                  fileSize: Number(msg.fileSize) || 0,
+                });
+                msg.httpUrl = localHttpUrl(msg.transferId);
+              }
+              emitToRenderer('nearby-file-received', msg);
             }
           } catch {}
         }
@@ -114,12 +366,9 @@ function createNearbyBridge(getMainWindow) {
       startMpcHelper(localPeer);
     }
 
-    if (mode === 'auto' || mode === 'wifi') {
-      // 1. WebSocket server with proper multi-chunk frame buffering (supports large files/photos)
-      httpServer = http.createServer((_req, res) => {
-        res.writeHead(200);
-        res.end('WYX Nearby Relay');
-      });
+    if (mode === 'auto' || mode === 'wifi' || mode === 'p2p') {
+      // HTTP + WebSocket server (serves /nearby-file/:id with Range + PUT streaming + WS packets)
+      httpServer = http.createServer(handleHttpRequest);
 
       httpServer.on('upgrade', (req, socket) => {
         const key = req.headers['sec-websocket-key'];
@@ -175,10 +424,7 @@ function createNearbyBridge(getMainWindow) {
             if (opcode === 0x1 || opcode === 0x2) {
               const text = payload.toString('utf8');
               broadcastWs(text, socket);
-              const win = getMainWindow();
-              if (win && !win.isDestroyed()) {
-                win.webContents.send('nearby-packet', { packet: text, transport: 'wifi' });
-              }
+              emitToRenderer('nearby-packet', { packet: text, transport: 'wifi' });
             }
           }
         });
@@ -187,18 +433,21 @@ function createNearbyBridge(getMainWindow) {
         socket.on('error', () => clients.delete(socket));
       });
 
-      httpServer.listen(WS_PORT, '0.0.0.0', () => {});
+      const listenHost = mode === 'p2p' ? '127.0.0.1' : '0.0.0.0';
+      httpServer.listen(WS_PORT, listenHost, () => {
+        const addr = httpServer && httpServer.address();
+        if (addr && typeof addr === 'object' && addr.port) boundPort = addr.port;
+      });
+    }
 
+    if (mode === 'auto' || mode === 'wifi') {
       // 2. UDP multicast + broadcast discovery
       udpSocket = dgram.createSocket({ type: 'udp4', reuseAddr: true });
       udpSocket.on('message', (msg) => {
         try {
           const data = JSON.parse(msg.toString('utf8'));
           if (data.peerId === localPeer.peerId) return;
-          const win = getMainWindow();
-          if (win && !win.isDestroyed()) {
-            win.webContents.send('nearby-peer', data);
-          }
+          emitToRenderer('nearby-peer', data);
         } catch {}
       });
       udpSocket.bind(DISCOVERY_PORT, () => {
@@ -210,13 +459,15 @@ function createNearbyBridge(getMainWindow) {
         } catch {}
         const sendBeacon = () => {
           if (!udpSocket) return;
+          const ip = getLocalIPv4();
           const beacon = JSON.stringify({
             type: 'hello',
             peerId: localPeer.peerId,
             name: localPeer.name,
-            platform: 'macos',
+            platform: process.platform === 'darwin' ? 'macos' : 'web',
             capabilities: { wifi: true, ble: false, p2p: process.platform === 'darwin' },
-            wsUrl: `ws://${getLocalIPv4()}:${WS_PORT}`,
+            wsUrl: `ws://${ip}:${boundPort}`,
+            httpBase: `http://${ip}:${boundPort}`,
           });
           udpSocket.send(beacon, DISCOVERY_PORT, MULTICAST_ADDR);
           try {
@@ -264,12 +515,95 @@ function createNearbyBridge(getMainWindow) {
     broadcastWs(packet, null);
     if (mpcProc && mpcProc.stdin && !mpcProc.stdin.destroyed) {
       try {
-        mpcProc.stdin.write(JSON.stringify({ packet, targetPeerId }) + '\n');
+        mpcProc.stdin.write(JSON.stringify({ action: 'packet', packet, targetPeerId }) + '\n');
       } catch {}
     }
   }
 
-  return { start, stop, sendPacket };
+  function sendFile(opts = {}) {
+    const filePath = String(opts.filePath || '');
+    if (!filePath || !fs.existsSync(filePath)) {
+      return { ok: false, error: 'Файл не найден' };
+    }
+    const stat = fs.statSync(filePath);
+    const fileSize = Number(opts.fileSize) || stat.size;
+    const transferId = String(opts.transferId || `tr_${Date.now()}`);
+    const fileName = String(opts.fileName || path.basename(filePath));
+    const mimeType = String(opts.mimeType || mimeOf(fileName));
+    const kind = String(opts.kind || (mimeType.startsWith('image/') ? 'image' : mimeType.startsWith('video/') ? 'video' : 'file'));
+    const chatId = String(opts.chatId || 'room');
+    const senderId = String(opts.senderId || localPeer.peerId);
+    const senderName = String(opts.senderName || localPeer.name);
+    const targetPeerId = String(opts.targetPeerId || chatId || 'room');
+
+    sharedFiles.set(transferId, { filePath, fileName, mimeType, fileSize });
+
+    const localUrl = localHttpUrl(transferId);
+    const lanUrl = lanHttpUrl(transferId);
+
+    broadcastWs(
+      JSON.stringify({
+        type: 'file-offer',
+        transferId,
+        chatId,
+        senderId,
+        senderName,
+        kind,
+        fileName,
+        mimeType,
+        fileSize,
+        httpUrl: lanUrl,
+        timestamp: Date.now(),
+      }),
+      null,
+    );
+
+    const hasP2P = !!(mpcProc && mpcProc.stdin && !mpcProc.stdin.destroyed);
+    if (hasP2P) {
+      const resourceName = JSON.stringify({
+        id: transferId,
+        c: chatId,
+        s: senderId,
+        sn: senderName,
+        k: kind,
+        m: mimeType,
+        n: fileName.slice(0, 120),
+        z: fileSize,
+      });
+      try {
+        mpcProc.stdin.write(
+          JSON.stringify({
+            action: 'sendResource',
+            filePath,
+            resourceName,
+            transferId,
+            targetPeerId,
+            fileSize,
+          }) + '\n',
+        );
+      } catch {}
+    }
+
+    return {
+      ok: true,
+      transferId,
+      httpUrl: localUrl,
+      lanHttpUrl: lanUrl,
+      fileSize,
+      hasP2P,
+    };
+  }
+
+  function cancelTransfer(transferId) {
+    if (!transferId) return;
+    if (mpcProc && mpcProc.stdin && !mpcProc.stdin.destroyed) {
+      try {
+        mpcProc.stdin.write(JSON.stringify({ action: 'cancelTransfer', transferId }) + '\n');
+      } catch {}
+    }
+  }
+
+  return { start, stop, sendPacket, sendFile, cancelTransfer };
 }
 
 module.exports = { createNearbyBridge };

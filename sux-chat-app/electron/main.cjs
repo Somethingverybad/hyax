@@ -45,7 +45,61 @@ const isDev = !app.isPackaged && !process.env.HYAX_FORCE_PROD;
 const nearbyBridge = createNearbyBridge(() => mainWindow);
 ipcMain.handle('nearby-start', (_e, opts) => { nearbyBridge.start(opts || {}); });
 ipcMain.handle('nearby-stop', () => { nearbyBridge.stop(); });
-ipcMain.handle('nearby-send', (_e, packet) => { nearbyBridge.sendPacket(packet); });
+ipcMain.handle('nearby-send', (_e, packet, targetPeerId) => { nearbyBridge.sendPacket(packet, targetPeerId); });
+ipcMain.handle('nearby-send-file', (_e, opts) => nearbyBridge.sendFile(opts || {}));
+ipcMain.handle('nearby-cancel-transfer', (_e, transferId) => { nearbyBridge.cancelTransfer(transferId); });
+ipcMain.handle('nearby-pick-file', async (_e, opts = {}) => {
+  const kind = opts?.kind === 'media' ? 'media' : 'file';
+  const filters = kind === 'media'
+    ? [{ name: 'Медиа', extensions: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'mp4', 'mov', 'webm', 'mkv'] }]
+    : undefined;
+  const res = await dialog.showOpenDialog(mainWindow, {
+    properties: ['openFile'],
+    filters,
+  });
+  if (res.canceled || !res.filePaths?.[0]) return null;
+  const filePath = res.filePaths[0];
+  try {
+    const stat = fs.statSync(filePath);
+    const name = path.basename(filePath);
+    const ext = path.extname(name).toLowerCase();
+    const mimeMap = {
+      '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
+      '.gif': 'image/gif', '.webp': 'image/webp', '.heic': 'image/heic',
+      '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.mkv': 'video/x-matroska',
+      '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.wav': 'audio/wav', '.pdf': 'application/pdf', '.zip': 'application/zip',
+    };
+    const mimeType = mimeMap[ext] || 'application/octet-stream';
+    const fileKind = mimeType.startsWith('image/') ? 'image' : mimeType.startsWith('video/') ? 'video' : 'file';
+    return { path: filePath, name, size: stat.size, mimeType, kind: fileKind };
+  } catch {
+    return null;
+  }
+});
+ipcMain.handle('nearby-open-file', async (_e, localPath) => {
+  if (!localPath || !fs.existsSync(localPath)) return false;
+  await shell.openPath(localPath);
+  return true;
+});
+ipcMain.handle('nearby-reveal-file', (_e, localPath) => {
+  if (!localPath || !fs.existsSync(localPath)) return false;
+  shell.showItemInFolder(localPath);
+  return true;
+});
+ipcMain.handle('nearby-save-file-as', async (_e, localPath, fileName) => {
+  if (!localPath || !fs.existsSync(localPath)) return { ok: false, error: 'Файл не найден' };
+  const res = await dialog.showSaveDialog(mainWindow, { defaultPath: fileName || path.basename(localPath) });
+  if (res.canceled || !res.filePath) return { ok: false, canceled: true };
+  await new Promise((resolve, reject) => {
+    const rs = fs.createReadStream(localPath);
+    const ws = fs.createWriteStream(res.filePath);
+    rs.on('error', reject);
+    ws.on('error', reject);
+    ws.on('finish', resolve);
+    rs.pipe(ws);
+  });
+  return { ok: true, path: res.filePath };
+});
 
 // Мессенджер должен пищать о сообщении, даже когда окно не в фокусе. Chromium
 // же считает неактивное окно фоновым и душит ему таймеры и рендер — звук

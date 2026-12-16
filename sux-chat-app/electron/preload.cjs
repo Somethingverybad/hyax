@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const windowGlass = (() => {
   const arg = process.argv.find((a) => a.startsWith('--wyx-glass='));
@@ -70,8 +70,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
   nearby: {
     startDiscovery: (opts) => ipcRenderer.invoke('nearby-start', opts),
     stopDiscovery: () => ipcRenderer.invoke('nearby-stop'),
-    sendPacket: (packet) => ipcRenderer.invoke('nearby-send', packet),
+    sendPacket: (packet, targetPeerId) => ipcRenderer.invoke('nearby-send', packet, targetPeerId),
+    pickFile: (opts) => ipcRenderer.invoke('nearby-pick-file', opts),
+    sendFile: (opts) => ipcRenderer.invoke('nearby-send-file', opts),
+    cancelTransfer: (transferId) => ipcRenderer.invoke('nearby-cancel-transfer', transferId),
+    openFile: (localPath) => ipcRenderer.invoke('nearby-open-file', localPath),
+    revealFile: (localPath) => ipcRenderer.invoke('nearby-reveal-file', localPath),
+    saveFileAs: (localPath, fileName) => ipcRenderer.invoke('nearby-save-file-as', localPath, fileName),
+    getFilePath: (file) => { try { return webUtils?.getPathForFile ? webUtils.getPathForFile(file) : (file?.path || ''); } catch { return ''; } },
     onPeer: (cb) => { const h = (_e, p) => cb(p); ipcRenderer.on('nearby-peer', h); return () => ipcRenderer.removeListener('nearby-peer', h); },
     onPacket: (cb) => { const h = (_e, p) => cb(p); ipcRenderer.on('nearby-packet', h); return () => ipcRenderer.removeListener('nearby-packet', h); },
+    onFileIncoming: (cb) => { const h = (_e, p) => cb(p); ipcRenderer.on('nearby-file-incoming', h); return () => ipcRenderer.removeListener('nearby-file-incoming', h); },
+    onFileProgress: (cb) => { const h = (_e, p) => cb(p); ipcRenderer.on('nearby-file-progress', h); return () => ipcRenderer.removeListener('nearby-file-progress', h); },
+    onFileComplete: (cb) => { const h = (_e, p) => cb(p); ipcRenderer.on('nearby-file-complete', h); return () => ipcRenderer.removeListener('nearby-file-complete', h); },
+    onFileReceived: (cb) => { const h = (_e, p) => cb(p); ipcRenderer.on('nearby-file-received', h); return () => ipcRenderer.removeListener('nearby-file-received', h); },
+    onFileError: (cb) => { const h = (_e, p) => cb(p); ipcRenderer.on('nearby-file-error', h); return () => ipcRenderer.removeListener('nearby-file-error', h); },
   },
 });

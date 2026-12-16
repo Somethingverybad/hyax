@@ -20,9 +20,13 @@ export interface NearbyPeer {
   rssi?: number;
   lastSeen: number;
   connected: boolean;
+  wsUrl?: string;
+  httpBase?: string;
 }
 
-export type NearbyMessageKind = 'text' | 'image' | 'voice' | 'file';
+export type NearbyMessageKind = 'text' | 'image' | 'video' | 'voice' | 'file';
+
+export type NearbyTransferStatus = 'sending' | 'receiving' | 'done' | 'error' | 'cancelled';
 
 export interface NearbyMessage {
   id: string;
@@ -32,7 +36,7 @@ export interface NearbyMessage {
   senderName: string;
   kind: NearbyMessageKind;
   text?: string;
-  /** Base64 or object URL for local media / files */
+  /** Data URL or object URL for local media / files */
   mediaData?: string;
   mimeType?: string;
   fileName?: string;
@@ -41,6 +45,41 @@ export interface NearbyMessage {
   timestamp: number;
   transport: ActiveTransport;
   isMine: boolean;
+  transferId?: string;
+  transferStatus?: NearbyTransferStatus;
+  progress?: number;
+  speedBps?: number;
+  localPath?: string;
+  httpUrl?: string;
+  blobKey?: string;
+  errorText?: string;
+}
+
+export interface NearbyFileOfferPacket {
+  type: 'file-offer';
+  transferId: string;
+  chatId: string;
+  senderId: string;
+  senderName: string;
+  kind: NearbyMessageKind;
+  fileName: string;
+  mimeType: string;
+  fileSize: number;
+  httpUrl?: string;
+  timestamp: number;
+}
+
+export interface NearbyFileChunkPacket {
+  type: 'file-chunk';
+  transferId: string;
+  index: number;
+  total: number;
+  data: string;
+}
+
+export interface NearbyFileCancelPacket {
+  type: 'file-cancel';
+  transferId: string;
 }
 
 export type NearbyPacket =
@@ -50,6 +89,7 @@ export type NearbyPacket =
       name: string;
       platform: NearbyPlatform;
       capabilities: NearbyCapabilities;
+      httpBase?: string;
     }
   | {
       type: 'message';
@@ -58,7 +98,10 @@ export type NearbyPacket =
   | {
       type: 'ack';
       messageId: string;
-    };
+    }
+  | NearbyFileOfferPacket
+  | NearbyFileChunkPacket
+  | NearbyFileCancelPacket;
 
 export interface NearbyTransportState {
   scanning: boolean;

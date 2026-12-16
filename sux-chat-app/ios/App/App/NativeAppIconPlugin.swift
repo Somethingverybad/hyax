@@ -43,7 +43,12 @@ public class NativeAppIconPlugin: CAPPlugin, CAPBridgedPlugin {
         let targetName: String? = (raw == nil || raw!.isEmpty) ? nil : raw
         let declared = declaredAlternateIcons()
 
-        DispatchQueue.main.async {
+        if let wanted = targetName, !declared.isEmpty, !declared.contains(wanted) {
+            call.reject("Icon \(wanted) is not in CFBundleAlternateIcons (declared=\(declared))")
+            return
+        }
+
+        func attempt(_ allowRetry: Bool) {
             guard UIApplication.shared.supportsAlternateIcons else {
                 call.reject("Alternate icons not supported (declared=\(declared))")
                 return
@@ -51,6 +56,12 @@ public class NativeAppIconPlugin: CAPPlugin, CAPBridgedPlugin {
             UIApplication.shared.setAlternateIconName(targetName) { error in
                 if let error = error {
                     let nsErr = error as NSError
+                    if allowRetry && nsErr.domain == NSPOSIXErrorDomain && nsErr.code == 35 {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                            attempt(false)
+                        }
+                        return
+                    }
                     call.reject("[\(nsErr.domain):\(nsErr.code)] \(nsErr.localizedDescription) (target=\(targetName ?? "default"), declared=\(declared))")
                 } else {
                     call.resolve([
@@ -58,6 +69,10 @@ public class NativeAppIconPlugin: CAPPlugin, CAPBridgedPlugin {
                     ])
                 }
             }
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            attempt(true)
         }
     }
 }

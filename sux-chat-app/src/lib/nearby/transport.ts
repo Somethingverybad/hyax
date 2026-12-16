@@ -1,14 +1,24 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { saveNearbyBlob } from './storage';
 import {
   ActiveTransport,
   NearbyCapabilities,
   NearbyMessage,
+  NearbyMessageKind,
   NearbyPacket,
   NearbyPeer,
   NearbyPlatform,
   NearbyTransportKind,
   negotiateBestTransport,
 } from './types';
+
+export interface NativePickedFile {
+  localPath: string;
+  fileName: string;
+  fileSize: number;
+  mimeType: string;
+  kind: NearbyMessageKind;
+}
 
 export interface NearbyNativePlugin {
   startDiscovery(options: {
@@ -21,8 +31,35 @@ export interface NearbyNativePlugin {
     targetPeerId: string; // 'room' or specific peerId
     packet: string;
   }): Promise<{ transport: ActiveTransport }>;
+  pickFile(options: {
+    kind: 'media' | 'file';
+  }): Promise<(NativePickedFile & { cancelled?: boolean }) | { cancelled: true }>;
+  sendFile(options: {
+    localPath: string;
+    targetPeerId: string;
+    transferId: string;
+    chatId: string;
+    senderId: string;
+    senderName: string;
+    kind: NearbyMessageKind;
+    fileName: string;
+    mimeType: string;
+    fileSize: number;
+  }): Promise<{ transport: string; sentPeers: number }>;
+  cancelTransfer(options: { transferId: string }): Promise<void>;
+  shareFile(options: { localPath: string; fileName?: string }): Promise<void>;
+  notifyLocal(options: { title: string; body: string; chatId: string; force?: boolean }): Promise<void>;
   addListener(
-    eventName: 'peerFound' | 'peerLost' | 'packetReceived' | 'error',
+    eventName:
+      | 'peerFound'
+      | 'peerLost'
+      | 'packetReceived'
+      | 'fileIncoming'
+      | 'fileProgress'
+      | 'fileComplete'
+      | 'fileReceived'
+      | 'fileError'
+      | 'error',
     listenerFunc: (data: any) => void,
   ): Promise<{ remove: () => Promise<void> }>;
 }
@@ -32,8 +69,38 @@ const NativeNearby = registerPlugin<NearbyNativePlugin>('NearbyTransport');
 export type NearbyEventListener = {
   onPeersChange?: (peers: NearbyPeer[]) => void;
   onMessage?: (msg: NearbyMessage) => void;
+  onMessageUpdate?: (transferId: string, patch: Partial<NearbyMessage>) => void;
   onStatusChange?: (status: { scanning: boolean; relayConnected: boolean; error?: string }) => void;
 };
+
+const CHUNK_BYTES = 192 * 1024; // 192 KB chunk fallback for Web/WS
+
+function kindFromMime(mimeType: string, fileName = ''): NearbyMessageKind {
+  if (mimeType.startsWith('image/')) return 'image';
+  if (mimeType.startsWith('video/')) return 'video';
+  if (/\.(jpg|jpeg|png|gif|webp|heic)$/i.test(fileName)) return 'image';
+  if (/\.(mp4|mov|webm|mkv|m4v)$/i.test(fileName)) return 'video';
+  return 'file';
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + step));
+  }
+  return btoa(binary);
+}
+
+function base64ToUint8(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const len = binary.length;
+  const out = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
 
 export function detectLocalPlatform(): NearbyPlatform {
   const capPlatform = Capacitor.getPlatform();
@@ -55,6 +122,33 @@ export function getLocalCapabilities(platform: NearbyPlatform): NearbyCapabiliti
   return { wifi: true, ble: false, p2p: false };
 }
 
+type ActiveTransfer = {
+  cancel: () => void;
+  startedAt: number;
+  lastBytes: number;
+  lastAt: number;
+  speedBps: number;
+};
+
+type IncomingChunkState = {
+  meta: {
+    transferId: string;
+    chatId: string;
+    senderId: string;
+    senderName: string;
+    kind: NearbyMessageKind;
+    fileName: string;
+    mimeType: string;
+    fileSize: number;
+    transport: ActiveTransport;
+  };
+  total: number;
+  receivedCount: number;
+  receivedBytes: number;
+  parts: (Uint8Array | undefined)[];
+  startedAt: number;
+};
+
 export class NearbyTransportManager {
   readonly peerId: string;
   readonly platform: NearbyPlatform;
@@ -62,13 +156,17 @@ export class NearbyTransportManager {
 
   private peers = new Map<string, NearbyPeer>();
   private seenMessageIds = new Set<string>();
+  private seenTransferIds = new Set<string>();
   private ws: WebSocket | null = null;
+  private httpRelayBase: string | null = null;
   private bc: BroadcastChannel | null = null;
   private scanning = false;
   private mode: NearbyTransportKind = 'auto';
   private localName = 'Гость';
   private listeners: NearbyEventListener = {};
   private nativeCleanups: Array<() => void> = [];
+  private activeTransfers = new Map<string, ActiveTransfer>();
+  private incomingChunks = new Map<string, IncomingChunkState>();
 
   constructor(peerId?: string) {
     this.peerId = peerId || `peer_${Math.random().toString(36).slice(2, 10)}`;
@@ -88,12 +186,79 @@ export class NearbyTransportManager {
     return Array.from(this.peers.values());
   }
 
+  getElectronNearby() {
+    return (window as any).electronAPI?.nearby;
+  }
+
+  supportsNativeMediaPicker(): boolean {
+    return Capacitor.getPlatform() === 'ios' || !!this.getElectronNearby()?.pickFile;
+  }
+
+  async pickNativeFile(kind: 'media' | 'file'): Promise<NativePickedFile | null> {
+    if (Capacitor.getPlatform() === 'ios') {
+      const res = await NativeNearby.pickFile({ kind });
+      if (!res || 'cancelled' in res && res.cancelled) return null;
+      const picked = res as NativePickedFile;
+      if (!picked.localPath) return null;
+      return {
+        localPath: picked.localPath,
+        fileName: picked.fileName || 'file',
+        fileSize: Number(picked.fileSize) || 0,
+        mimeType: picked.mimeType || 'application/octet-stream',
+        kind: picked.kind || kindFromMime(picked.mimeType || '', picked.fileName || ''),
+      };
+    }
+    const electronNearby = this.getElectronNearby();
+    if (electronNearby?.pickFile) {
+      const picked = await electronNearby.pickFile({ kind });
+      if (!picked?.path) return null;
+      return {
+        localPath: picked.path,
+        fileName: picked.name || 'file',
+        fileSize: Number(picked.size) || 0,
+        mimeType: picked.mimeType || 'application/octet-stream',
+        kind: picked.kind || kindFromMime(picked.mimeType || '', picked.name || ''),
+      };
+    }
+    return null;
+  }
+
+  async shareNativeFile(localPath: string, fileName?: string): Promise<boolean> {
+    if (Capacitor.getPlatform() === 'ios') {
+      await NativeNearby.shareFile({ localPath, fileName });
+      return true;
+    }
+    const electronNearby = this.getElectronNearby();
+    if (electronNearby?.saveFileAs) {
+      const res = await electronNearby.saveFileAs(localPath, fileName);
+      return !!res?.ok;
+    }
+    return false;
+  }
+
+  notifyIncomingMessage(msg: NearbyMessage): void {
+    if (Capacitor.getPlatform() !== 'ios' || typeof document === 'undefined' || !document.hidden) return;
+    const body =
+      msg.kind === 'text'
+        ? msg.text || 'Сообщение'
+        : msg.kind === 'image'
+          ? `🖼 ${msg.fileName || 'Фото'}`
+          : msg.kind === 'video'
+            ? `🎬 ${msg.fileName || 'Видео'}`
+            : `📎 ${msg.fileName || 'Файл'}`;
+    void NativeNearby.notifyLocal({
+      title: msg.senderName,
+      body,
+      chatId: msg.chatId,
+    }).catch(() => {});
+  }
+
   async start(mode: NearbyTransportKind = 'auto'): Promise<void> {
     this.mode = mode;
     this.scanning = true;
     this.emitStatus();
 
-    // 1. Same-device BroadcastChannel (great for quick local testing)
+    // 1. Same-device BroadcastChannel
     if (typeof BroadcastChannel !== 'undefined' && !this.bc) {
       this.bc = new BroadcastChannel('wyx_nearby_v1');
       this.bc.onmessage = (ev) => {
@@ -116,24 +281,11 @@ export class NearbyTransportManager {
       }
     }
 
-    // 3. Electron (Mac) Wi-Fi/UDP bridge if available
-    const electronNearby = (window as any).electronAPI?.nearby;
+    // 3. Electron (Mac) Wi-Fi/UDP + MPC bridge
+    const electronNearby = this.getElectronNearby();
     if (electronNearby?.startDiscovery) {
       try {
-        if (electronNearby.onPeer) {
-          const offPeer = electronNearby.onPeer((data: any) => {
-            if (data) this.handleIncomingPacket(data as NearbyPacket, 'wifi');
-          });
-          if (typeof offPeer === 'function') this.nativeCleanups.push(offPeer);
-        }
-        if (electronNearby.onPacket) {
-          const offPkt = electronNearby.onPacket(({ packet, transport }: any) => {
-            try {
-              this.handleIncomingPacket(JSON.parse(packet), transport || 'wifi');
-            } catch {}
-          });
-          if (typeof offPkt === 'function') this.nativeCleanups.push(offPkt);
-        }
+        this.attachElectronListeners(electronNearby);
         await electronNearby.startDiscovery({
           peerId: this.peerId,
           name: this.localName,
@@ -147,6 +299,11 @@ export class NearbyTransportManager {
 
   async stop(): Promise<void> {
     this.scanning = false;
+    for (const [id, tr] of this.activeTransfers) {
+      tr.cancel();
+      this.activeTransfers.delete(id);
+    }
+    this.incomingChunks.clear();
     if (this.bc) {
       this.bc.close();
       this.bc = null;
@@ -162,7 +319,7 @@ export class NearbyTransportManager {
         // Ignore if native plugin not installed yet
       }
     }
-    const electronNearby = (window as any).electronAPI?.nearby;
+    const electronNearby = this.getElectronNearby();
     if (electronNearby?.stopDiscovery) {
       try {
         await electronNearby.stopDiscovery();
@@ -173,15 +330,20 @@ export class NearbyTransportManager {
     this.emitStatus();
   }
 
-  /**
-   * Connect directly to a local Wi-Fi WebSocket relay (e.g. ESP32 SoftAP at ws://192.168.4.1:81
-   * or another phone/Mac hotspot).
-   */
   connectRelay(url: string): void {
     this.disconnectRelay();
     try {
       const ws = new WebSocket(url);
       this.ws = ws;
+      try {
+        const u = new URL(url);
+        u.protocol = u.protocol === 'wss:' ? 'https:' : 'http:';
+        u.pathname = '';
+        u.search = '';
+        this.httpRelayBase = u.toString().replace(/\/$/, '');
+      } catch {
+        this.httpRelayBase = null;
+      }
       ws.onopen = () => {
         ws.send(JSON.stringify(this.buildHelloPacket()));
         this.emitStatus();
@@ -214,6 +376,42 @@ export class NearbyTransportManager {
       this.ws = null;
       this.emitStatus();
     }
+    this.httpRelayBase = null;
+  }
+
+  private resolveTransport(chatId: string): ActiveTransport {
+    const targetPeer = chatId !== 'room' ? this.peers.get(chatId) : undefined;
+    const hasElectronWifi = !!this.getElectronNearby()?.sendPacket;
+    return this.mode !== 'auto'
+      ? this.mode
+      : targetPeer
+        ? targetPeer.activeTransport
+        : this.ws?.readyState === WebSocket.OPEN || hasElectronWifi
+          ? 'wifi'
+          : 'ble';
+  }
+
+  private async dispatchPacket(packet: NearbyPacket, targetPeerId = 'room'): Promise<void> {
+    const serialized = JSON.stringify(packet);
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(serialized);
+    }
+    const electronNearby = this.getElectronNearby();
+    if (electronNearby?.sendPacket) {
+      try {
+        await electronNearby.sendPacket(serialized, targetPeerId);
+      } catch {}
+    }
+    if (this.bc) {
+      this.bc.postMessage(packet);
+    }
+    if (Capacitor.isNativePlatform()) {
+      try {
+        await NativeNearby.sendPacket({ targetPeerId, packet: serialized });
+      } catch {
+        // Fallback already sent via WS/BC if available
+      }
+    }
   }
 
   async sendMessage(
@@ -223,19 +421,12 @@ export class NearbyTransportManager {
       'kind' | 'text' | 'mediaData' | 'mimeType' | 'fileName' | 'fileSize' | 'durationSec'
     >,
   ): Promise<NearbyMessage> {
-    const targetPeer = chatId !== 'room' ? this.peers.get(chatId) : undefined;
-    const hasElectronWifi = !!(window as any).electronAPI?.nearby?.sendPacket;
-    const transport: ActiveTransport =
-      this.mode !== 'auto'
-        ? this.mode
-        : targetPeer
-          ? targetPeer.activeTransport
-          : this.ws?.readyState === WebSocket.OPEN || hasElectronWifi
-            ? 'wifi'
-            : 'ble';
+    const transport = this.resolveTransport(chatId);
 
     if (transport === 'ble' && payload.kind !== 'text') {
-      throw new Error('По Bluetooth (BLE) поддерживаются только текстовые сообщения. Для фото и файлов переключитесь на Wi-Fi или P2P.');
+      throw new Error(
+        'По Bluetooth (BLE) поддерживаются только текстовые сообщения. Для фото и файлов переключитесь на Wi-Fi или P2P.',
+      );
     }
 
     const msgCore: Omit<NearbyMessage, 'isMine' | 'transport'> = {
@@ -248,29 +439,369 @@ export class NearbyTransportManager {
     };
 
     const packet: NearbyPacket = { type: 'message', message: msgCore };
-    const serialized = JSON.stringify(packet);
+    await this.dispatchPacket(packet, chatId);
 
-    if (this.ws?.readyState === WebSocket.OPEN) {
-      this.ws.send(serialized);
+    return { ...msgCore, transport, isMine: true };
+  }
+
+  async sendFileStream(
+    chatId: string,
+    input: { file?: File; nativeFile?: NativePickedFile },
+  ): Promise<NearbyMessage> {
+    const transport = this.resolveTransport(chatId);
+    if (transport === 'ble') {
+      throw new Error(
+        'По Bluetooth (BLE) поддерживаются только текстовые сообщения. Для фото и файлов переключитесь на Wi-Fi или P2P.',
+      );
     }
-    const electronNearby = (window as any).electronAPI?.nearby;
-    if (electronNearby?.sendPacket) {
-      try {
-        await electronNearby.sendPacket(serialized);
-      } catch {}
-    }
-    if (this.bc) {
-      this.bc.postMessage(packet);
-    }
-    if (Capacitor.isNativePlatform()) {
-      try {
-        await NativeNearby.sendPacket({ targetPeerId: chatId, packet: serialized });
-      } catch {
-        // Fallback already sent via WS/BC if available
+
+    const transferId = `tr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const msgId = `msg_${transferId}`;
+    const electronNearby = this.getElectronNearby();
+
+    const file = input.file;
+    let nativeFile = input.nativeFile;
+
+    // On Electron, resolve real OS disk path from dropped/selected File via webUtils
+    if (!nativeFile && file && electronNearby?.getFilePath) {
+      const resolvedPath = electronNearby.getFilePath(file);
+      if (resolvedPath) {
+        const mime = file.type || 'application/octet-stream';
+        nativeFile = {
+          localPath: resolvedPath,
+          fileName: file.name,
+          fileSize: file.size,
+          mimeType: mime,
+          kind: kindFromMime(mime, file.name),
+        };
       }
     }
 
-    return { ...msgCore, transport, isMine: true };
+    const fileName = nativeFile?.fileName || file?.name || 'file';
+    const mimeType = nativeFile?.mimeType || file?.type || 'application/octet-stream';
+    const fileSize = nativeFile?.fileSize ?? file?.size ?? 0;
+    const kind = nativeFile?.kind || kindFromMime(mimeType, fileName);
+
+    const blobKey = file ? `blob_${transferId}` : undefined;
+    let previewUrl: string | undefined;
+    if (file) {
+      void saveNearbyBlob(blobKey!, file);
+      previewUrl = URL.createObjectURL(file);
+    } else if (nativeFile?.localPath && Capacitor.getPlatform() === 'ios') {
+      previewUrl = Capacitor.convertFileSrc(nativeFile.localPath);
+    }
+
+    const initialMsg: NearbyMessage = {
+      id: msgId,
+      chatId,
+      senderId: this.peerId,
+      senderName: this.localName,
+      kind,
+      fileName,
+      mimeType,
+      fileSize,
+      mediaData: previewUrl,
+      localPath: nativeFile?.localPath,
+      blobKey,
+      transferId,
+      transferStatus: 'sending',
+      progress: 0,
+      timestamp: Date.now(),
+      transport,
+      isMine: true,
+    };
+
+    const targetPeer = chatId !== 'room' ? this.peers.get(chatId) : undefined;
+    const peerHttpBase = this.httpRelayBase || targetPeer?.httpBase || null;
+
+    // Priority 1: Electron native disk stream (HTTP Range server + macOS Multipeer sendResource)
+    if (nativeFile?.localPath && electronNearby?.sendFile) {
+      const tracker = this.createTracker(transferId, () => {
+        void electronNearby.cancelTransfer?.(transferId);
+      });
+      this.activeTransfers.set(transferId, tracker);
+
+      const res = await electronNearby.sendFile({
+        filePath: nativeFile.localPath,
+        targetPeerId: chatId,
+        transferId,
+        chatId,
+        senderId: this.peerId,
+        senderName: this.localName,
+        kind,
+        fileName,
+        mimeType,
+        fileSize,
+      });
+
+      if (res?.ok) {
+        const msg: NearbyMessage = {
+          ...initialMsg,
+          httpUrl: res.httpUrl,
+          mediaData: initialMsg.mediaData || res.httpUrl,
+          fileSize: res.fileSize || fileSize,
+          // If no MPC peers connected, LAN peers pull directly over HTTP stream -> already ready
+          transferStatus: res.hasP2P && this.hasP2PTargets(chatId) ? 'sending' : 'done',
+          progress: res.hasP2P && this.hasP2PTargets(chatId) ? 0.05 : 1,
+        };
+        if (msg.transferStatus === 'done') this.activeTransfers.delete(transferId);
+        return msg;
+      }
+    }
+
+    // Priority 2: iOS native disk stream (MCSession.sendResource)
+    if (Capacitor.getPlatform() === 'ios' && nativeFile?.localPath && this.mode !== 'wifi') {
+      const tracker = this.createTracker(transferId, () => {
+        void NativeNearby.cancelTransfer({ transferId });
+      });
+      this.activeTransfers.set(transferId, tracker);
+
+      try {
+        const res = await NativeNearby.sendFile({
+          localPath: nativeFile.localPath,
+          targetPeerId: chatId,
+          transferId,
+          chatId,
+          senderId: this.peerId,
+          senderName: this.localName,
+          kind,
+          fileName,
+          mimeType,
+          fileSize,
+        });
+        if (res?.sentPeers > 0) {
+          return initialMsg;
+        }
+      } catch {
+        // Fall through to Wi-Fi PUT / chunks if P2P failed
+      }
+      this.activeTransfers.delete(transferId);
+    }
+
+    // Obtain a Blob/File if we picked via iOS PHPicker/UIDocumentPicker and need Wi-Fi fallback
+    let uploadBlob: Blob | undefined = file;
+    if (!uploadBlob && nativeFile?.localPath && Capacitor.getPlatform() === 'ios') {
+      try {
+        const resp = await fetch(Capacitor.convertFileSrc(nativeFile.localPath));
+        if (resp.ok) {
+          uploadBlob = await resp.blob();
+        }
+      } catch {
+        // Ignore
+      }
+    }
+
+    if (!uploadBlob) {
+      throw new Error('Не найден connected P2P-собеседник и локальный файл для передачи');
+    }
+
+    // Priority 3: Wi-Fi HTTP PUT streaming to Mac relay (zero base64 / zero RAM overhead)
+    if (peerHttpBase) {
+      this.startHttpPutTransfer(transferId, peerHttpBase, chatId, kind, fileName, mimeType, uploadBlob, initialMsg);
+      return { ...initialMsg, transport: 'wifi' };
+    }
+
+    // Priority 4: Universal 192 KB chunked streaming over active WS / P2P packet / BC
+    this.startChunkedTransfer(transferId, chatId, kind, fileName, mimeType, uploadBlob);
+    return initialMsg;
+  }
+
+  private hasP2PTargets(chatId: string): boolean {
+    if (chatId !== 'room') {
+      const p = this.peers.get(chatId);
+      return !!(p && p.activeTransport === 'p2p');
+    }
+    for (const p of this.peers.values()) {
+      if (p.capabilities.p2p && (p.platform === 'ios' || p.platform === 'macos')) return true;
+    }
+    return false;
+  }
+
+  private createTracker(transferId: string, cancelFn: () => void): ActiveTransfer {
+    const now = performance.now();
+    return {
+      cancel: cancelFn,
+      startedAt: now,
+      lastBytes: 0,
+      lastAt: now,
+      speedBps: 0,
+    };
+  }
+
+  private updateTransferSpeed(transferId: string, completedBytes: number): number {
+    const tr = this.activeTransfers.get(transferId);
+    if (!tr) return 0;
+    const now = performance.now();
+    const dt = (now - tr.lastAt) / 1000;
+    if (dt >= 0.25) {
+      const db = Math.max(0, completedBytes - tr.lastBytes);
+      tr.speedBps = dt > 0 ? db / dt : tr.speedBps;
+      tr.lastBytes = completedBytes;
+      tr.lastAt = now;
+    } else if (tr.speedBps === 0 && now > tr.startedAt) {
+      tr.speedBps = completedBytes / ((now - tr.startedAt) / 1000);
+    }
+    return tr.speedBps;
+  }
+
+  private startHttpPutTransfer(
+    transferId: string,
+    httpBase: string,
+    chatId: string,
+    kind: NearbyMessageKind,
+    fileName: string,
+    mimeType: string,
+    blob: Blob,
+    initialMsg: NearbyMessage,
+  ): void {
+    const xhr = new XMLHttpRequest();
+    let cancelled = false;
+    const tracker = this.createTracker(transferId, () => {
+      cancelled = true;
+      xhr.abort();
+    });
+    this.activeTransfers.set(transferId, tracker);
+
+    xhr.open('PUT', `${httpBase}/nearby-file/${encodeURIComponent(transferId)}`, true);
+    xhr.setRequestHeader('X-File-Name', encodeURIComponent(fileName));
+    xhr.setRequestHeader('X-Chat-Id', encodeURIComponent(chatId));
+    xhr.setRequestHeader('X-Sender-Id', encodeURIComponent(this.peerId));
+    xhr.setRequestHeader('X-Sender-Name', encodeURIComponent(this.localName));
+    xhr.setRequestHeader('X-Kind', encodeURIComponent(kind));
+    xhr.setRequestHeader('X-Mime-Type', encodeURIComponent(mimeType));
+
+    xhr.upload.onprogress = (ev) => {
+      if (!ev.lengthComputable || cancelled) return;
+      const progress = ev.total > 0 ? Math.min(1, ev.loaded / ev.total) : 0;
+      const speedBps = this.updateTransferSpeed(transferId, ev.loaded);
+      this.listeners.onMessageUpdate?.(transferId, { progress, speedBps, transferStatus: 'sending' });
+    };
+
+    xhr.onload = () => {
+      this.activeTransfers.delete(transferId);
+      if (cancelled) return;
+      if (xhr.status >= 200 && xhr.status < 300) {
+        let httpUrl: string | undefined;
+        try {
+          const body = JSON.parse(xhr.responseText);
+          httpUrl = body.httpUrl;
+        } catch {}
+        this.listeners.onMessageUpdate?.(transferId, {
+          transferStatus: 'done',
+          progress: 1,
+          speedBps: undefined,
+          httpUrl: httpUrl || initialMsg.httpUrl,
+        });
+      } else {
+        this.listeners.onMessageUpdate?.(transferId, {
+          transferStatus: 'error',
+          errorText: `HTTP ${xhr.status}`,
+        });
+      }
+    };
+
+    xhr.onerror = () => {
+      this.activeTransfers.delete(transferId);
+      if (!cancelled) {
+        this.listeners.onMessageUpdate?.(transferId, {
+          transferStatus: 'error',
+          errorText: 'Ошибка передачи по Wi-Fi',
+        });
+      }
+    };
+
+    xhr.send(blob);
+  }
+
+  private startChunkedTransfer(
+    transferId: string,
+    chatId: string,
+    kind: NearbyMessageKind,
+    fileName: string,
+    mimeType: string,
+    blob: Blob,
+  ): void {
+    let cancelled = false;
+    const tracker = this.createTracker(transferId, () => {
+      cancelled = true;
+    });
+    this.activeTransfers.set(transferId, tracker);
+
+    void (async () => {
+      try {
+        const total = Math.max(1, Math.ceil(blob.size / CHUNK_BYTES));
+        await this.dispatchPacket(
+          {
+            type: 'file-offer',
+            transferId,
+            chatId,
+            senderId: this.peerId,
+            senderName: this.localName,
+            kind,
+            fileName,
+            mimeType,
+            fileSize: blob.size,
+            timestamp: Date.now(),
+          },
+          chatId,
+        );
+
+        let sentBytes = 0;
+        for (let index = 0; index < total; index++) {
+          if (cancelled) {
+            await this.dispatchPacket({ type: 'file-cancel', transferId }, chatId);
+            return;
+          }
+          const slice = blob.slice(index * CHUNK_BYTES, (index + 1) * CHUNK_BYTES);
+          const buf = new Uint8Array(await slice.arrayBuffer());
+          const data = uint8ToBase64(buf);
+          await this.dispatchPacket({ type: 'file-chunk', transferId, index, total, data }, chatId);
+          sentBytes += buf.length;
+          const progress = Math.min(1, (index + 1) / total);
+          const speedBps = this.updateTransferSpeed(transferId, sentBytes);
+          this.listeners.onMessageUpdate?.(transferId, {
+            progress,
+            speedBps,
+            transferStatus: index + 1 >= total ? 'done' : 'sending',
+          });
+          if (index % 4 === 3) {
+            await new Promise((r) => setTimeout(r, 4));
+          }
+        }
+        this.activeTransfers.delete(transferId);
+        this.listeners.onMessageUpdate?.(transferId, {
+          transferStatus: 'done',
+          progress: 1,
+          speedBps: undefined,
+        });
+      } catch (err: any) {
+        this.activeTransfers.delete(transferId);
+        if (!cancelled) {
+          this.listeners.onMessageUpdate?.(transferId, {
+            transferStatus: 'error',
+            errorText: err?.message || 'Ошибка передачи файла',
+          });
+        }
+      }
+    })();
+  }
+
+  cancelTransfer(transferId: string): void {
+    const tr = this.activeTransfers.get(transferId);
+    if (tr) {
+      tr.cancel();
+      this.activeTransfers.delete(transferId);
+    }
+    this.incomingChunks.delete(transferId);
+    if (Capacitor.getPlatform() === 'ios') {
+      void NativeNearby.cancelTransfer({ transferId }).catch(() => {});
+    }
+    void this.getElectronNearby()?.cancelTransfer?.(transferId);
+    void this.dispatchPacket({ type: 'file-cancel', transferId });
+    this.listeners.onMessageUpdate?.(transferId, {
+      transferStatus: 'cancelled',
+      speedBps: undefined,
+    });
   }
 
   private buildHelloPacket(): NearbyPacket {
@@ -286,6 +817,9 @@ export class NearbyTransportManager {
   private handleIncomingPacket(packet: NearbyPacket, via: ActiveTransport): void {
     if (packet.type === 'hello') {
       if (packet.peerId === this.peerId) return;
+      if (packet.httpBase && !this.httpRelayBase) {
+        this.httpRelayBase = packet.httpBase;
+      }
       const activeTransport =
         this.mode !== 'auto'
           ? this.mode
@@ -299,6 +833,7 @@ export class NearbyTransportManager {
         platform: packet.platform,
         capabilities: packet.capabilities,
         activeTransport,
+        httpBase: packet.httpBase,
         lastSeen: Date.now(),
         connected: true,
       };
@@ -317,19 +852,316 @@ export class NearbyTransportManager {
       }
       const normalizedChatId =
         packet.message.chatId === 'room' ? 'room' : packet.message.senderId;
-      this.listeners.onMessage?.({
+      const incoming: NearbyMessage = {
         ...packet.message,
         chatId: normalizedChatId,
         transport: via,
         isMine: false,
+      };
+      this.notifyIncomingMessage(incoming);
+      this.listeners.onMessage?.(incoming);
+      return;
+    }
+
+    if (packet.type === 'file-offer') {
+      if (packet.senderId === this.peerId) return;
+      if (this.seenTransferIds.has(packet.transferId)) {
+        if (packet.httpUrl) {
+          this.listeners.onMessageUpdate?.(packet.transferId, { httpUrl: packet.httpUrl });
+        }
+        return;
+      }
+      this.seenTransferIds.add(packet.transferId);
+      const normalizedChatId = packet.chatId === 'room' ? 'room' : packet.senderId;
+
+      if (packet.httpUrl) {
+        const readyMsg: NearbyMessage = {
+          id: `msg_${packet.transferId}`,
+          transferId: packet.transferId,
+          chatId: normalizedChatId,
+          senderId: packet.senderId,
+          senderName: packet.senderName,
+          kind: packet.kind,
+          fileName: packet.fileName,
+          mimeType: packet.mimeType,
+          fileSize: packet.fileSize,
+          httpUrl: packet.httpUrl,
+          mediaData: packet.httpUrl,
+          transferStatus: 'done',
+          progress: 1,
+          timestamp: packet.timestamp || Date.now(),
+          transport: via,
+          isMine: false,
+        };
+        this.notifyIncomingMessage(readyMsg);
+        this.listeners.onMessage?.(readyMsg);
+        return;
+      }
+
+      // Chunked stream incoming
+      this.incomingChunks.set(packet.transferId, {
+        meta: {
+          transferId: packet.transferId,
+          chatId: normalizedChatId,
+          senderId: packet.senderId,
+          senderName: packet.senderName,
+          kind: packet.kind,
+          fileName: packet.fileName,
+          mimeType: packet.mimeType,
+          fileSize: packet.fileSize,
+          transport: via,
+        },
+        total: 0,
+        receivedCount: 0,
+        receivedBytes: 0,
+        parts: [],
+        startedAt: performance.now(),
+      });
+
+      this.listeners.onMessage?.({
+        id: `msg_${packet.transferId}`,
+        transferId: packet.transferId,
+        chatId: normalizedChatId,
+        senderId: packet.senderId,
+        senderName: packet.senderName,
+        kind: packet.kind,
+        fileName: packet.fileName,
+        mimeType: packet.mimeType,
+        fileSize: packet.fileSize,
+        transferStatus: 'receiving',
+        progress: 0,
+        timestamp: packet.timestamp || Date.now(),
+        transport: via,
+        isMine: false,
+      });
+      return;
+    }
+
+    if (packet.type === 'file-chunk') {
+      const state = this.incomingChunks.get(packet.transferId);
+      if (!state) return;
+      state.total = packet.total;
+      if (!state.parts[packet.index]) {
+        const bytes = base64ToUint8(packet.data);
+        state.parts[packet.index] = bytes;
+        state.receivedCount++;
+        state.receivedBytes += bytes.length;
+      }
+      const progress = state.total > 0 ? Math.min(1, state.receivedCount / state.total) : 0;
+      const elapsed = Math.max(0.1, (performance.now() - state.startedAt) / 1000);
+      const speedBps = state.receivedBytes / elapsed;
+
+      if (state.total > 0 && state.receivedCount >= state.total) {
+        const assembled = state.parts.filter((x): x is Uint8Array => !!x);
+        const blob = new Blob(assembled as unknown as BlobPart[], {
+          type: state.meta.mimeType || 'application/octet-stream',
+        });
+        const blobKey = `blob_${packet.transferId}`;
+        void saveNearbyBlob(blobKey, blob);
+        const mediaData = URL.createObjectURL(blob);
+        this.incomingChunks.delete(packet.transferId);
+
+        const completedMsg: NearbyMessage = {
+          id: `msg_${packet.transferId}`,
+          transferId: packet.transferId,
+          chatId: state.meta.chatId,
+          senderId: state.meta.senderId,
+          senderName: state.meta.senderName,
+          kind: state.meta.kind,
+          fileName: state.meta.fileName,
+          mimeType: state.meta.mimeType,
+          fileSize: blob.size || state.meta.fileSize,
+          blobKey,
+          mediaData,
+          transferStatus: 'done',
+          progress: 1,
+          speedBps: undefined,
+          timestamp: Date.now(),
+          transport: state.meta.transport,
+          isMine: false,
+        };
+        this.notifyIncomingMessage(completedMsg);
+        this.listeners.onMessageUpdate?.(packet.transferId, completedMsg);
+      } else {
+        this.listeners.onMessageUpdate?.(packet.transferId, {
+          progress,
+          speedBps,
+          transferStatus: 'receiving',
+        });
+      }
+      return;
+    }
+
+    if (packet.type === 'file-cancel') {
+      this.incomingChunks.delete(packet.transferId);
+      this.listeners.onMessageUpdate?.(packet.transferId, {
+        transferStatus: 'cancelled',
+        speedBps: undefined,
       });
     }
   }
 
+  private handleNativeFileIncoming(d: any): void {
+    const transferId = String(d?.transferId || '');
+    if (!transferId) return;
+    if (this.seenTransferIds.has(transferId)) return;
+    this.seenTransferIds.add(transferId);
+
+    const chatId = d.chatId === 'room' ? 'room' : String(d.senderId || d.chatId || 'room');
+    const mimeType = String(d.mimeType || 'application/octet-stream');
+    const fileName = String(d.fileName || 'file');
+    const kind = (d.kind as NearbyMessageKind) || kindFromMime(mimeType, fileName);
+
+    this.activeTransfers.set(
+      transferId,
+      this.createTracker(transferId, () => {}),
+    );
+
+    this.listeners.onMessage?.({
+      id: `msg_${transferId}`,
+      transferId,
+      chatId,
+      senderId: String(d.senderId || ''),
+      senderName: String(d.senderName || 'Собеседник'),
+      kind,
+      fileName,
+      mimeType,
+      fileSize: Number(d.fileSize) || 0,
+      transferStatus: 'receiving',
+      progress: 0,
+      timestamp: Date.now(),
+      transport: (d.transport as ActiveTransport) || 'p2p',
+      isMine: false,
+    });
+  }
+
+  private handleNativeFileProgress(d: any): void {
+    const transferId = String(d?.transferId || '');
+    if (!transferId) return;
+    const completedBytes = Number(d.completedBytes) || 0;
+    const speedBps = this.updateTransferSpeed(transferId, completedBytes);
+    this.listeners.onMessageUpdate?.(transferId, {
+      progress: Math.min(1, Math.max(0, Number(d.progress) || 0)),
+      speedBps,
+      transferStatus: d.direction === 'receiving' ? 'receiving' : 'sending',
+    });
+  }
+
+  private handleNativeFileComplete(d: any): void {
+    const transferId = String(d?.transferId || '');
+    if (!transferId) return;
+    this.activeTransfers.delete(transferId);
+    this.listeners.onMessageUpdate?.(transferId, {
+      transferStatus: 'done',
+      progress: 1,
+      speedBps: undefined,
+    });
+  }
+
+  private handleNativeFileReceived(d: any): void {
+    const transferId = String(d?.transferId || '');
+    if (!transferId) return;
+    this.activeTransfers.delete(transferId);
+
+    const chatId = d.chatId === 'room' ? 'room' : String(d.senderId || d.chatId || 'room');
+    const mimeType = String(d.mimeType || 'application/octet-stream');
+    const fileName = String(d.fileName || 'file');
+    const kind = (d.kind as NearbyMessageKind) || kindFromMime(mimeType, fileName);
+    const localPath = d.localPath ? String(d.localPath) : undefined;
+    const mediaSrc =
+      d.httpUrl
+        ? String(d.httpUrl)
+        : localPath && Capacitor.getPlatform() === 'ios'
+          ? Capacitor.convertFileSrc(localPath)
+          : undefined;
+
+    const alreadySeen = this.seenTransferIds.has(transferId);
+    this.seenTransferIds.add(transferId);
+
+    const patch: NearbyMessage = {
+      id: `msg_${transferId}`,
+      transferId,
+      chatId,
+      senderId: String(d.senderId || ''),
+      senderName: String(d.senderName || 'Собеседник'),
+      kind,
+      fileName,
+      mimeType,
+      fileSize: Number(d.fileSize) || 0,
+      localPath,
+      httpUrl: d.httpUrl ? String(d.httpUrl) : undefined,
+      mediaData: mediaSrc,
+      transferStatus: 'done',
+      progress: 1,
+      speedBps: undefined,
+      timestamp: Date.now(),
+      transport: (d.transport as ActiveTransport) || 'p2p',
+      isMine: false,
+    };
+
+    if (alreadySeen) {
+      this.listeners.onMessageUpdate?.(transferId, patch);
+    } else {
+      this.listeners.onMessage?.(patch);
+    }
+    this.notifyIncomingMessage(patch);
+  }
+
+  private handleNativeFileError(d: any): void {
+    const transferId = String(d?.transferId || '');
+    if (!transferId) return;
+    this.activeTransfers.delete(transferId);
+    this.listeners.onMessageUpdate?.(transferId, {
+      transferStatus: 'error',
+      speedBps: undefined,
+      errorText: String(d.error || 'Ошибка передачи'),
+    });
+  }
+
+  private attachElectronListeners(electronNearby: any): void {
+    if (electronNearby.onPeer) {
+      const off = electronNearby.onPeer((data: any) => {
+        if (data) this.handleIncomingPacket(data as NearbyPacket, 'wifi');
+      });
+      if (typeof off === 'function') this.nativeCleanups.push(off);
+    }
+    if (electronNearby.onPacket) {
+      const off = electronNearby.onPacket(({ packet, transport }: any) => {
+        try {
+          this.handleIncomingPacket(JSON.parse(packet), transport || 'wifi');
+        } catch {}
+      });
+      if (typeof off === 'function') this.nativeCleanups.push(off);
+    }
+    if (electronNearby.onFileIncoming) {
+      const off = electronNearby.onFileIncoming((d: any) => this.handleNativeFileIncoming(d));
+      if (typeof off === 'function') this.nativeCleanups.push(off);
+    }
+    if (electronNearby.onFileProgress) {
+      const off = electronNearby.onFileProgress((d: any) => this.handleNativeFileProgress(d));
+      if (typeof off === 'function') this.nativeCleanups.push(off);
+    }
+    if (electronNearby.onFileComplete) {
+      const off = electronNearby.onFileComplete((d: any) => this.handleNativeFileComplete(d));
+      if (typeof off === 'function') this.nativeCleanups.push(off);
+    }
+    if (electronNearby.onFileReceived) {
+      const off = electronNearby.onFileReceived((d: any) => this.handleNativeFileReceived(d));
+      if (typeof off === 'function') this.nativeCleanups.push(off);
+    }
+    if (electronNearby.onFileError) {
+      const off = electronNearby.onFileError((d: any) => this.handleNativeFileError(d));
+      if (typeof off === 'function') this.nativeCleanups.push(off);
+    }
+  }
+
   private async attachNativeListeners(): Promise<void> {
-    const h1 = await NativeNearby.addListener('peerFound', (peer: NearbyPeer & { wsUrl?: string }) => {
+    const h1 = await NativeNearby.addListener('peerFound', (peer: NearbyPeer & { wsUrl?: string; httpBase?: string }) => {
       this.peers.set(peer.id, peer);
       this.listeners.onPeersChange?.(this.getPeers());
+      if (peer.httpBase && !this.httpRelayBase) {
+        this.httpRelayBase = peer.httpBase;
+      }
       if (peer.wsUrl && (!this.ws || this.ws.readyState !== WebSocket.OPEN)) {
         this.connectRelay(peer.wsUrl);
       }
@@ -348,10 +1180,21 @@ export class NearbyTransportManager {
         }
       },
     );
+    const h4 = await NativeNearby.addListener('fileIncoming', (d: any) => this.handleNativeFileIncoming(d));
+    const h5 = await NativeNearby.addListener('fileProgress', (d: any) => this.handleNativeFileProgress(d));
+    const h6 = await NativeNearby.addListener('fileComplete', (d: any) => this.handleNativeFileComplete(d));
+    const h7 = await NativeNearby.addListener('fileReceived', (d: any) => this.handleNativeFileReceived(d));
+    const h8 = await NativeNearby.addListener('fileError', (d: any) => this.handleNativeFileError(d));
+
     this.nativeCleanups.push(
       () => void h1.remove(),
       () => void h2.remove(),
       () => void h3.remove(),
+      () => void h4.remove(),
+      () => void h5.remove(),
+      () => void h6.remove(),
+      () => void h7.remove(),
+      () => void h8.remove(),
     );
   }
 
