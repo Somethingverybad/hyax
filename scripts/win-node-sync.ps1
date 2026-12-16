@@ -71,10 +71,18 @@ try {
 
     if (Test-Path $EnvPath) {
         $envRaw = Get-Content -Path $EnvPath -Raw
-        if ($envRaw -match '(?m)^DEBUG=True\s*$') {
-            $envFixed = [regex]::Replace($envRaw, '(?m)^DEBUG=True\s*$', 'DEBUG=False')
-            Set-Content -Path $EnvPath -Value $envFixed -NoNewline -Encoding UTF8
+        $envFixed = $envRaw
+        if ($envFixed -match '(?m)^DEBUG=True\s*$') {
+            $envFixed = [regex]::Replace($envFixed, '(?m)^DEBUG=True\s*$', 'DEBUG=False')
             Write-SyncLog 'Enforced DEBUG=False in .env'
+        }
+        if ($envFixed -match '/app/certs/') {
+            $certsDir = (Join-Path $RepoDir 'backend\certs') + '\'
+            $envFixed = $envFixed.Replace('/app/certs/', $certsDir)
+            Write-SyncLog 'Rewrote /app/certs/ paths to Windows repo certs directory in .env'
+        }
+        if ($envFixed -ne $envRaw) {
+            Set-Content -Path $EnvPath -Value $envFixed -NoNewline -Encoding UTF8
         }
     }
 

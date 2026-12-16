@@ -73,8 +73,17 @@ def _openrouter_key():
 
 @functools.lru_cache(maxsize=4)
 def _ssl_for(cafile):
-    """Проверка сертификата: свой (ретранслятор) или обычные корневые."""
-    return ssl.create_default_context(cafile=cafile) if cafile else True
+    """Проверка сертификата: свой (ретранслятор) или обычные корневые.
+    Если в .env указан контейнерный путь (/app/certs/...), а процесс запущен
+    вне Docker (например, на Windows-ноде), подхватываем сертификат из backend/certs/."""
+    if not cafile:
+        return True
+    resolved = cafile
+    if not os.path.isfile(resolved):
+        alt = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "certs", os.path.basename(cafile))
+        if os.path.isfile(alt):
+            resolved = alt
+    return ssl.create_default_context(cafile=resolved)
 
 
 def _openrouter_on():
