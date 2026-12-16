@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { getSetting } from "@/lib/settings";
+import { getPerfEffects, PERF_EVENT } from "@/lib/perf";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 /**
@@ -134,10 +135,15 @@ export function Aura({
   const [, bump] = useState(0);
   useEffect(() => {
     const h = (e: Event) => { if ((e as CustomEvent).detail?.key === "aura_anim") bump((x) => x + 1); };
+    const onPerf = () => bump((x) => x + 1);
     window.addEventListener("hyax:setting", h);
-    return () => window.removeEventListener("hyax:setting", h);
+    window.addEventListener(PERF_EVENT, onPerf);
+    return () => {
+      window.removeEventListener("hyax:setting", h);
+      window.removeEventListener(PERF_EVENT, onPerf);
+    };
   }, []);
-  const staticAura = !getSetting("aura_anim");
+  const staticAura = !getSetting("aura_anim") || !getPerfEffects().aura;
 
   // Ауры-подарки повторяют форму и размер аватара: замеряем скругление и
   // ширину. Размер из пропса бывает примерным (в свёрнутом списке кнопка

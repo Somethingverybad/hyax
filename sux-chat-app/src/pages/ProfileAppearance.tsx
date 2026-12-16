@@ -26,6 +26,7 @@ import { RAIL_POS, RAIL_POS_LABELS, setRailPos, useRailPos, type RailPos } from 
 import { useIsMobile } from "@/hooks/use-mobile";
 import { DEFAULT_DESKTOP_GLASS, setDesktopGlassTransparency, useDesktopGlassTransparency } from "@/lib/desktopGlass";
 import { animationsOn, getNavAnimChoice, navAnimTrialVisible, reducedMotion, setAnimationsOn, setNavAnim, NAV_ANIMS, NAV_ANIM_LABELS, NAV_TRIAL, type NavAnim } from "@/lib/navAnim";
+import { getEffectivePerfTier, getPerfMode, getPerfProbe, openPerfModal, PERF_EVENT, runPerfProbe, setPerfEffect, setPerfMode, usePerfEffects, type PerfMode } from "@/lib/perf";
 import DockEditor from "@/components/DockEditor";
 import ImageCropper from "@/components/ImageCropper";
 import { APP_ICONS, setAppIcon, useAppIcon } from "@/lib/appIcon";
@@ -186,11 +187,38 @@ const ProfileAppearance = () => {
 const ThemeSyncCard = () => {
   const on = useThemeSync();
   const [boot, setBoot] = useState(isBootAnimOn);
+  const perfEffects = usePerfEffects();
+  const [perfMode, setPerfModeState] = useState<PerfMode>(getPerfMode);
+  const [perfTesting, setPerfTesting] = useState(false);
   const [motion, setMotion] = useState(animationsOn);
   const isMobile = useIsMobile();
   const [nav, setNav] = useState(getNavAnimChoice);
+  useEffect(() => {
+    const sync = () => {
+      setPerfModeState(getPerfMode());
+      setMotion(animationsOn());
+    };
+    window.addEventListener(PERF_EVENT, sync);
+    return () => window.removeEventListener(PERF_EVENT, sync);
+  }, []);
+  const probe = getPerfProbe();
+  const effTier = getEffectivePerfTier();
+  const tierText = effTier === "low" ? tr("Лёгкий") : effTier === "medium" ? tr("Средний") : tr("Полный");
   // Пробные — админу; выбранный раньше вариант остаётся в списке.
   const navOptions = NAV_ANIMS.filter((k) => !NAV_TRIAL.has(k) || navAnimTrialVisible() || k === nav);
+  const retestPerf = async () => {
+    if (perfTesting) return;
+    setPerfTesting(true);
+    try {
+      const res = await runPerfProbe({ force: true, apply: true });
+      setPerfModeState(getPerfMode());
+      setMotion(animationsOn());
+      if (res?.tier === "high") toast.success(tr("Устройство тянет все эффекты"));
+      else if (!res) toast.info(tr("Не удалось выполнить проверку"));
+    } finally {
+      setPerfTesting(false);
+    }
+  };
   return (
     <>
       <SettingsTitle>{tr("На этом устройстве")}</SettingsTitle>
@@ -203,6 +231,43 @@ const ThemeSyncCard = () => {
               checked={on} onChange={(e) => setThemeSync(e.target.checked)} />
           }
         />
+        <SettingsRow
+          label={tr("Производительность")}
+          hint={probe
+            ? `${tr("Определено")}: ${tierText}${probe.memoryGb ? ` · RAM ${probe.memoryGb} ГБ` : ""}`
+            : tr("Подбор эффектов под мощность устройства")}
+          trailing={
+            <select
+              value={perfMode}
+              onChange={(e) => {
+                const v = e.target.value as PerfMode;
+                if (v === "custom") openPerfModal("manual");
+                else setPerfMode(v);
+                setPerfModeState(getPerfMode());
+                setMotion(animationsOn());
+              }}
+              aria-label={tr("Производительность")}
+              className="h-9 max-w-[52%] rounded-md border border-border bg-surface-3 px-2 text-small text-foreground"
+            >
+              <option value="auto">{tr("Авто")}</option>
+              <option value="high">{tr("Полный")}</option>
+              <option value="medium">{tr("Средний")}</option>
+              <option value="low">{tr("Лёгкий")}</option>
+              {perfMode === "custom" && <option value="custom">{tr("Вручную")}</option>}
+            </select>
+          }
+        />
+        <SettingsRow
+          label={tr("Настроить эффекты")}
+          hint={perfEffects.blur && perfEffects.motion ? tr("Все визуальные эффекты включены") : tr("Часть тяжёлых эффектов отключена")}
+          onClick={() => openPerfModal("manual")}
+        />
+        <SettingsRow
+          label={tr("Проверить устройство")}
+          value={perfTesting ? tr("Проверяю…") : probe ? `${probe.score}/100` : undefined}
+          hint={tr("Повторный тест железа и плавности кадров")}
+          onClick={() => { void retestPerf(); }}
+        />
         {/* Всё движение разом: эффекты сообщений и действий, переходы,
             удаление, заставка (lib/navAnim animationsOn). */}
         <SettingsRow
@@ -212,7 +277,7 @@ const ThemeSyncCard = () => {
             : tr("Выключено: всё появляется сразу, без движения и эффектов")}
           trailing={
             <input type="checkbox" className="w-5 h-5 accent-primary shrink-0" aria-label={tr("Анимации и эффекты")}
-              checked={motion} onChange={(e) => { setAnimationsOn(e.target.checked); setMotion(e.target.checked); }} />
+              checked={motion} onChange={(e) => { setPerfEffect("motion", e.target.checked); setMotion(e.target.checked); }} />
           }
         />
         {motion && hasBootAnim() && (

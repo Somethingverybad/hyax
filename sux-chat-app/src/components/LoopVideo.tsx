@@ -3,6 +3,7 @@ import { applog } from "@/lib/applog";
 import { directMediaUrl } from "@/api/client";
 import { useCachedImage } from "@/lib/imageCache";
 import { usePlayerSlice } from "@/lib/player";
+import { usePerfEffects } from "@/lib/perf";
 
 const IS_IOS = typeof navigator !== "undefined" && /iPhone|iPad|iPod/i.test(navigator.userAgent);
 
@@ -61,7 +62,9 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
     io.observe(el);
     return () => io.disconnect();
   }, []);
-  const blockHiddenOrAudioVideo = pageHidden || (IS_IOS && preferWebp && noWebp && musicPlaying);
+  const { videoAvatars } = usePerfEffects();
+  const freezePoster = !videoAvatars && !!poster;
+  const blockHiddenOrAudioVideo = pageHidden || !videoAvatars || (IS_IOS && preferWebp && noWebp && musicPlaying);
   useEffect(() => {
     const v = video.current;
     if (!visible || !v || (preferWebp && !noWebp) || blockHiddenOrAudioVideo) { setPlaying(false); return; }
@@ -92,7 +95,7 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
     if (v.readyState >= 2) tryPlay(); else v.addEventListener("loadeddata", tryPlay, { once: true });
     return () => { alive = false; v.removeEventListener("loadeddata", tryPlay); };
   }, [visible, src, denied, preferWebp, noWebp, blockHiddenOrAudioVideo]);
-  const showWebp = (preferWebp || denied) && !noWebp;
+  const showWebp = !freezePoster && (preferWebp || denied) && !noWebp;
   // Постер и анимация имеют разные URL. Кэш кадра не сохранял движение;
   // сам WebP теперь хранится в том же IndexedDB-кэше, пока аватар на экране.
   const cachedWebp = useCachedImage(showWebp && visible ? webpSrc : null);
@@ -108,12 +111,12 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
         }}
           className="absolute inset-0 w-full h-full object-cover" style={{ objectFit: "inherit" }} />
       )}
-      {visible && !denied && !blockHiddenOrAudioVideo && (!preferWebp || noWebp) && (
+      {visible && !denied && !freezePoster && (!blockHiddenOrAudioVideo || !poster) && (!preferWebp || noWebp) && (
         <video
           ref={video}
           src={preferWebp ? directMediaUrl(src) ?? src : src}
           poster={poster}
-          autoPlay
+          autoPlay={videoAvatars}
           loop={loop}
           muted
           playsInline

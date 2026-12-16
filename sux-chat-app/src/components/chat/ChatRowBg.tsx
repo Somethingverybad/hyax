@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import { mediaUrl } from "@/api/client";
 import LoopVideo from "@/components/LoopVideo";
+import { usePerfEffects } from "@/lib/perf";
 
 const IS_IOS = typeof navigator !== "undefined" && /iPhone|iPad|iPod/i.test(navigator.userAgent);
 
@@ -454,15 +455,16 @@ function ChatRowVideo({ url }: { url: string }) {
 
 /** Фон карточки диалога в списке чатов (пресет, картинка или видео) с мягкой подложкой под текст. */
 export default function ChatRowBg({ value, roundedClass = "md:rounded-r-lg" }: { value?: string | null; roundedClass?: string }) {
+  const { backgrounds: bgAnim } = usePerfEffects();
   const preset = isChatRowPreset(value) ? value : null;
-  const tilt = useSharedTilt(Boolean(preset && isTiltPreset(preset)));
+  const tilt = useSharedTilt(Boolean(bgAnim && preset && isTiltPreset(preset)));
   if (!value) return null;
   return (
     <div className={`pointer-events-none absolute inset-0 overflow-hidden ${roundedClass}`} aria-hidden>
       {preset ? (
         <PresetArtwork preset={preset} tilt={tilt} />
       ) : isVideoBg(value) ? (
-        IS_IOS ? (
+        !bgAnim ? null : IS_IOS ? (
           <LoopVideo src={mediaUrl(value)} preferWebp className="absolute inset-0 w-full h-full object-cover" />
         ) : (
           <ChatRowVideo url={mediaUrl(value)} />

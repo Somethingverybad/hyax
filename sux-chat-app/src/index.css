@@ -2096,3 +2096,20 @@ html.app-hidden *::after,
 .invisible .supra-shape {
   animation-play-state: paused !important;
 }
+
+/* Отключение тяжёлого размытия стекла на слабых устройствах (lib/perf.ts). */
+[data-perf-blur="off"] * {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+[data-perf-blur="off"][data-shape="glass"] {
+  --glass-blur: 0px;
+}
+[data-perf-blur="off"][data-shape="glass"][data-base="dark"] {
+  --glass-surface: hsl(var(--surface-1) / 0.96);
+  --glass-surface-soft: hsl(var(--surface-1) / 0.90);
+}
+[data-perf-blur="off"][data-shape="glass"][data-base="light"] {
+  --glass-surface: hsl(var(--surface-1) / 0.97);
+  --glass-surface-soft: hsl(var(--surface-1) / 0.92);
+}

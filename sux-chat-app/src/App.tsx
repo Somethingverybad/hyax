@@ -14,6 +14,7 @@ import SettingsFrame from "./components/SettingsFrame";
 import SafeBoundary from "./components/SafeBoundary";
 import CollectibleGiftHost from "./components/CollectibleGiftHost";
 import PremiumGiftHost from "./components/PremiumGiftHost";
+import PerfOptimizeModal from "./components/PerfOptimizeModal";
 import { installCardMotionAutoGrant } from "./lib/cardMotion";
 
 import { DesktopNavRail } from "@/components/BottomNav";
@@ -547,6 +548,7 @@ const App = () => {
             <ShareInboxSheet />
             <ConfirmHost />
             <AccountSwitcherSheet />
+            <SafeBoundary name="PerfOptimizeModal"><PerfOptimizeModal /></SafeBoundary>
             <SafeBoundary name="CollectibleGiftHost"><CollectibleGiftHost /></SafeBoundary>
             <SafeBoundary name="PremiumGiftHost"><PremiumGiftHost /></SafeBoundary>
             <ThemeTryBar />

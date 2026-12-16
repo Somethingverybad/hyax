@@ -17,6 +17,7 @@ import { installNativePaste } from "./lib/nativePaste";
 import { warmImages } from "./lib/imageCache";
 import { installErrorSound } from "./lib/errorSound";
 import { otaBoot, otaRestoreRoute, startOtaAutoApply, startOtaChecks } from "./lib/ota";
+import { initPerf, schedulePerfProbe } from "./lib/perf";
 import { reloadOnceForStaleChunk } from "./lib/chunkReload";
 // Мини-плеер и кнопки плеера в оболочке компьютера (electron/playerWidget.cjs).
 import "./lib/desktopPlayer";
@@ -50,6 +51,7 @@ initTheme();
 initAppIcon();
 // «Без анимации» (lib/navAnim) — до первого кадра, чтобы не сыграл и первый переход.
 applyNavAnimAttr();
+initPerf();
 // Прозрачность правого меню и стекла на компьютере (lib/desktopGlass).
 const electronWindowGlass = window.electronAPI?.windowGlass;
 if (electronWindowGlass === "native" || electronWindowGlass === "css") {
@@ -74,6 +76,7 @@ const render = () => {
   createRoot(document.getElementById("root")!).render(<RootBoundary><App /></RootBoundary>);
   startOtaChecks();
   startOtaAutoApply();
+  schedulePerfProbe();
 };
 // Словарь выбранного языка — параллельно с проверкой OTA, до первого кадра.
 const langReady = loadLang(getLang()).catch(() => {});

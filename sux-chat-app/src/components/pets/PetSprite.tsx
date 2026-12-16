@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { AnimationItem } from "lottie-web";
 import { loadLottie } from "@/components/chat/StickerView";
 import { loadPose, type PetPack, type PetSex, type PoseName, peekPack } from "@/lib/pets";
+import { usePerfEffects } from "@/lib/perf";
 
 /**
  * Поза питомца: Lottie из пака вида (lib/pets). Размер — холст пака × scale;
@@ -28,7 +29,8 @@ export default function PetSprite({ species, pose, coat, sex, acc, scale, flip, 
   const [pack, setPack] = useState<PetPack | null>(() => peekPack(species));
   const [inView, setInView] = useState(true);
   const [docHidden, setDocHidden] = useState(() => typeof document !== "undefined" && document.hidden);
-  const effectivePaused = paused || !inView || docHidden;
+  const { pets: petsAnim } = usePerfEffects();
+  const effectivePaused = paused || !petsAnim || !inView || docHidden;
   const pausedRef = useRef(effectivePaused);
   pausedRef.current = effectivePaused;
 
