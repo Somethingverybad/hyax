@@ -148,7 +148,7 @@ class PetGiftsView(APIView):
         supports_acc_gift = client_supports(request, COMPAT_MIN_BUILDS["pet_acc_gift"])
         show_purchases = bool(me.allow_adult) or is_admin
         editions = []
-        for e in PetEdition.objects.filter(active=True).exclude(species__startswith="acc:"):
+        for e in PetEdition.objects.filter(active=True):
             item = {
                 "species": e.species,
                 "edition_size": e.edition_size,
