@@ -67,4 +67,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   screenAccess: () => ipcRenderer.invoke('screen-access'),
   openScreenSettings: () => ipcRenderer.send('open-screen-settings'),
   setAppIcon: (iconId) => ipcRenderer.send('set-app-icon', iconId),
+  nearby: {
+    startDiscovery: (opts) => ipcRenderer.invoke('nearby-start', opts),
+    stopDiscovery: () => ipcRenderer.invoke('nearby-stop'),
+    sendPacket: (packet) => ipcRenderer.invoke('nearby-send', packet),
+    onPeer: (cb) => { const h = (_e, p) => cb(p); ipcRenderer.on('nearby-peer', h); return () => ipcRenderer.removeListener('nearby-peer', h); },
+    onPacket: (cb) => { const h = (_e, p) => cb(p); ipcRenderer.on('nearby-packet', h); return () => ipcRenderer.removeListener('nearby-packet', h); },
+  },
 });
