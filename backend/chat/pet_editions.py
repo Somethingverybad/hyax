@@ -39,6 +39,11 @@ PET_DISPLAY_NAMES = {
     "tree": "Ёлка",
     "worm": "Червяк",
 }
+HEAD_ACCESSORIES = {
+    "bow_head", "flower", "crown", "hat", "headband",
+    "top_hat", "star", "cap", "headphones", "bandana", "santa_hat",
+}
+SANTA_HAT_UNSUPPORTED = {"worm"}
 
 
 class SoldOut(Exception):
@@ -137,9 +142,11 @@ class PetGiftsView(APIView):
             except Exception:
                 target_have = set()
         # Витрина: сколько осталось, цена в PZD и кому положено.
-        show_purchases = bool(me.allow_adult)
+        from .serializers import is_admin_profile
+        is_admin = is_admin_profile(me)
+        show_purchases = bool(me.allow_adult) or is_admin
         editions = []
-        for e in PetEdition.objects.filter(active=True):
+        for e in PetEdition.objects.filter(active=True).exclude(species__startswith="acc:"):
             item = {
                 "species": e.species,
                 "edition_size": e.edition_size,
@@ -151,12 +158,12 @@ class PetGiftsView(APIView):
             if target_have is not None:
                 item["target_owned"] = e.species in target_have
             editions.append(item)
-        return Response({"gifts": [unlock_json(u) for u in unlocks], "editions": editions})
+        return Response({"gifts": [unlock_json(u) for u in unlocks], "editions": editions, "is_admin": is_admin})
 
 
 class PetGiftAcceptView(APIView):
     """POST /api/pets/gifts/<id>/accept/ {apply?: true} — подарок показан; apply —
-    сделать этот вид моим питомцем (нет питомца — завести)."""
+    сделать этот вид моим питомцем (нет питомца — завести) или надеть украшение acc:*."""
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, pk):
@@ -171,7 +178,17 @@ class PetGiftAcceptView(APIView):
         pet = Pet.objects.filter(owner=me).first()
         if request.data.get("apply", True):
             species = u.edition.species
-            if not pet:
+            if species.startswith("acc:"):
+                acc_id = species[4:]
+                if pet and acc_id and not (acc_id == "santa_hat" and pet.species in SANTA_HAT_UNSUPPORTED):
+                    current = list(pet.accessories) if isinstance(pet.accessories, list) else []
+                    if acc_id in HEAD_ACCESSORIES:
+                        current = [a for a in current if a not in HEAD_ACCESSORIES]
+                    if acc_id not in current:
+                        current.append(acc_id)
+                    pet.accessories = current
+                    pet.save(update_fields=["accessories"])
+            elif not pet:
                 pet = Pet.objects.create(owner=me, species=species)
             elif pet.species != species:
                 pet.species = species
@@ -264,12 +281,15 @@ class PetEditionBuyView(APIView):
         from .models import PzdTransaction
         from .pets import pet_json
         from .pzd import _push_pzd_ws
+        from .serializers import is_admin_profile
         from .views import sync_vibe_pzd
 
         me = _me(request)
         if not me or me.is_bot:
             return Response({"error": "Нет профиля"}, status=403)
-        if not me.allow_adult:
+
+        is_admin = is_admin_profile(me)
+        if not me.allow_adult and not is_admin:
             return Response({"error": "Покупки недоступны в режиме 4+"}, status=403)
 
         species = str(request.data.get("species") or "").strip()
@@ -277,23 +297,26 @@ class PetEditionBuyView(APIView):
         chat_id = str(request.data.get("chat_id") or "").strip()
         clean_note = " ".join(str(request.data.get("note") or "").split())[:200]
         apply_self = bool(request.data.get("apply", True))
+        is_gift = bool(target_id and target_id != str(me.id))
+        admin_gift = bool(is_gift and is_admin and request.data.get("admin_grant"))
 
         # Досинхронизируем PZD за вайб перед проверкой баланса.
-        me = sync_vibe_pzd(me)
+        if not admin_gift:
+            me = sync_vibe_pzd(me)
 
-        is_gift = bool(target_id and target_id != str(me.id))
         if is_gift:
-            from .pzd import can_gift_with_pzd
-            ok_gift, days_left = can_gift_with_pzd(me)
-            if not ok_gift:
-                return Response(
-                    {
-                        "error": f"Дарить за PZD можно через {days_left} дн. после регистрации (или сразу с WYX Premium / после пополнения PZD)",
-                        "code": "account_too_new",
-                        "days_left": days_left,
-                    },
-                    status=403,
-                )
+            if not admin_gift:
+                from .pzd import can_gift_with_pzd
+                ok_gift, days_left = can_gift_with_pzd(me)
+                if not ok_gift:
+                    return Response(
+                        {
+                            "error": f"Дарить за PZD можно через {days_left} дн. после регистрации (или сразу с WYX Premium / после пополнения PZD)",
+                            "code": "account_too_new",
+                            "days_left": days_left,
+                        },
+                        status=403,
+                    )
             target = Profile.objects.filter(id=target_id, is_bot=False).first()
             if not target:
                 return Response({"error": "Получатель не найден"}, status=404)
@@ -301,10 +324,13 @@ class PetEditionBuyView(APIView):
             target = me
 
         pet_obj = None
+        charged = 0
         with transaction.atomic():
             buyer = Profile.objects.select_for_update().get(pk=me.pk)
             ed = PetEdition.objects.select_for_update().filter(species=species, active=True).first()
-            if not ed or ed.price_pzd <= 0:
+            if not ed or ed.species.startswith("acc:"):
+                return Response({"error": "Такого питомца нет в продаже"}, status=400)
+            if not admin_gift and ed.price_pzd <= 0:
                 return Response({"error": "Этого питомца нельзя купить за PZD"}, status=400)
 
             if PetUnlock.objects.filter(edition=ed, owner=target).exists():
@@ -314,17 +340,18 @@ class PetEditionBuyView(APIView):
             if ed.edition_size and ed.issued_count >= ed.edition_size:
                 return Response({"error": "Тираж закончился", "code": "sold_out"}, status=409)
 
-            price = ed.price_pzd
             bal = buyer.pzd_balance or 0
-            if bal < price:
-                return Response(
-                    {"error": f"Недостаточно PZD (нужно {price}, на балансе {bal})",
-                     "code": "insufficient_pzd", "need": price, "balance": bal},
-                    status=402,
-                )
-
-            buyer.pzd_balance = bal - price
-            buyer.save(update_fields=["pzd_balance"])
+            if not admin_gift:
+                price = ed.price_pzd
+                if bal < price:
+                    return Response(
+                        {"error": f"Недостаточно PZD (нужно {price}, на балансе {bal})",
+                         "code": "insufficient_pzd", "need": price, "balance": bal},
+                        status=402,
+                    )
+                buyer.pzd_balance = bal - price
+                buyer.save(update_fields=["pzd_balance"])
+                charged = price
 
             serial = ed.issued_count + 1
             unlock_note = ""
@@ -335,22 +362,23 @@ class PetEditionBuyView(APIView):
                 owner=target,
                 gifted_by=buyer if is_gift else None,
                 serial=serial,
-                source="gift" if is_gift else "buy",
+                source="grant" if admin_gift else ("gift" if is_gift else "buy"),
                 note=unlock_note[:NOTE_MAX],
                 seen_at=None if is_gift else timezone.now(),
             )
             PetEdition.objects.filter(pk=ed.pk).update(issued_count=F("issued_count") + 1)
 
-            PzdTransaction.objects.create(
-                user=buyer,
-                amount=-price,
-                kind="pet_gift" if is_gift else "pet_buy",
-                meta={
-                    "species": ed.species,
-                    "serial": serial,
-                    **({"to_username": target.username, "to_id": str(target.id)} if is_gift else {}),
-                },
-            )
+            if charged > 0:
+                PzdTransaction.objects.create(
+                    user=buyer,
+                    amount=-charged,
+                    kind="pet_gift" if is_gift else "pet_buy",
+                    meta={
+                        "species": ed.species,
+                        "serial": serial,
+                        **({"to_username": target.username, "to_id": str(target.id)} if is_gift else {}),
+                    },
+                )
 
             if not is_gift and apply_self:
                 pet_obj = Pet.objects.filter(owner=buyer).first()
@@ -362,11 +390,12 @@ class PetEditionBuyView(APIView):
                     pet_obj.color = ""
                     pet_obj.save(update_fields=["species", "accessories", "color"])
 
-            new_balance = buyer.pzd_balance
+            new_balance = buyer.pzd_balance or 0
             new_vibe = buyer.vibe or 0
 
         gift_payload = unlock_json(unlock)
-        _push_pzd_ws(me.id, new_balance, new_vibe, -ed.price_pzd)
+        if charged > 0:
+            _push_pzd_ws(me.id, new_balance, new_vibe, -charged)
 
         chat_msg = None
         if is_gift:

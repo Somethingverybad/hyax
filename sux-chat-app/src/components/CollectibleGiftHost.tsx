@@ -7,7 +7,7 @@ import Identicon from "./Identicon";
 import { readCache, writeCache } from "@/lib/session-cache";
 import { canSeePurchases } from "@/lib/device";
 import { getLang, t } from "@/lib/i18n";
-import { loadPack, rememberMyPet, storePetOf, type PetPack } from "@/lib/pets";
+import { loadPack, rememberMyPet, storePetOf, useMyPet, type PetPack } from "@/lib/pets";
 import { onUserMessage } from "@/lib/userSocket";
 import CollectibleCard from "./CollectibleCard";
 import PetSprite from "./pets/PetSprite";
@@ -16,6 +16,8 @@ import { activateCardMotion } from "@/lib/cardMotion";
 import "./CollectibleGiftHost.css";
 
 const seenId = (card: CollectibleCardInfo) => card.reveal_revision ? `${card.id}:${card.reveal_revision}` : card.id;
+const isAccGift = (species: string) => species.startsWith("acc:");
+const SANTA_HAT_SPECIES = new Set(["bunny", "cat", "dog", "frog", "kitty", "misa", "popoi", "rabbit", "snowman", "tree"]);
 
 /** Подарок в очереди: коллекционная карточка, лимитированный питомец (chat/pet_editions.py)
  *  или аура (chat/aura_gifts.py). */
@@ -38,6 +40,7 @@ export default function CollectibleGiftHost() {
   const [busyAction, setBusyAction] = useState<null | "apply" | "keep">(null);
   const busyRef = useRef(false);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const myPet = useMyPet(ownerId || null);
   const present = queue[0];
 
   useEffect(() => {
@@ -56,7 +59,9 @@ export default function CollectibleGiftHost() {
         setOwnerId(profile.id);
         setMe(profile as unknown as Me);
         const newPets = pets.gifts.filter((g) => !g.seen);
-        for (const g of newPets) loadPack(g.species).then((p) => setPacks((m) => ({ ...m, [g.species]: p }))).catch(() => {});
+        for (const g of newPets) {
+          if (!isAccGift(g.species)) loadPack(g.species).then((p) => setPacks((m) => ({ ...m, [g.species]: p }))).catch(() => {});
+        }
         const nextQueue: Present[] = [
           ...newPets.map((gift): Present => ({ kind: "pet", gift })),
           // Старые сверху: неон раньше пламени, как выданы.
@@ -97,7 +102,7 @@ export default function CollectibleGiftHost() {
       const payload = (msg?.data && typeof msg.data === "object" ? msg.data : msg) as { type?: string; gift?: PetGift } | undefined;
       if (payload?.type !== "pet_gift" || !payload.gift?.id) return;
       const g = payload.gift;
-      loadPack(g.species).then((p) => setPacks((m) => ({ ...m, [g.species]: p }))).catch(() => {});
+      if (!isAccGift(g.species)) loadPack(g.species).then((p) => setPacks((m) => ({ ...m, [g.species]: p }))).catch(() => {});
       setQueue((prev) => (prev.some((x) => x.kind === "pet" && x.gift.id === g.id) ? prev : [{ kind: "pet", gift: g }, ...prev]));
     });
   }, []);
@@ -204,11 +209,22 @@ export default function CollectibleGiftHost() {
 
   if (!present) return null;
   const lang = getLang();
-  const pack = present.kind === "pet" ? packs[present.gift.species] : undefined;
-  const petName = pack ? pack.name[lang] || pack.name.ru : "";
+  const isAccessory = present.kind === "pet" && isAccGift(present.gift.species);
+  const accId = isAccessory ? present.gift.species.slice(4) : "";
+  const previewSpecies = isAccessory
+    ? (myPet?.species && (accId !== "santa_hat" || SANTA_HAT_SPECIES.has(myPet.species)) ? myPet.species : "cat")
+    : (present.kind === "pet" ? present.gift.species : "");
+  const pack = present.kind === "pet" && !isAccessory ? packs[present.gift.species] : undefined;
+  const petName = isAccessory
+    ? (accId === "santa_hat" ? t("Новогодняя шапка") : accId)
+    : (pack ? pack.name[lang] || pack.name.ru : "");
   const close = () => (present.kind === "card" ? void dismissCard(present.card)
     : present.kind === "pet" ? void dismissPet(present.gift, false) : void dismissAura(present.gift, false));
-  const label = present.kind === "card" ? t("Новая карточка в подарок") : present.kind === "pet" ? t("Новый питомец в подарок") : t("Новая аура в подарок");
+  const label = present.kind === "card"
+    ? t("Новая карточка в подарок")
+    : present.kind === "pet"
+      ? (isAccessory ? (accId === "santa_hat" ? t("Новогодняя шапка в подарок") : t("Новое украшение в подарок")) : t("Новый питомец в подарок"))
+      : t("Новая аура в подарок");
 
   return <div className="cc-gift-backdrop" role="dialog" aria-modal="true"
     aria-label={label}>
@@ -247,6 +263,38 @@ export default function CollectibleGiftHost() {
         </div>
         <div className="cc-gift-actions">
           <button type="button" className="cc-gift-action" disabled={busy} {...tapProps(() => void dismissAura(present.gift, true))}>{busy ? `${t("Надеть ауру")}…` : t("Надеть ауру")}</button>
+          {queue.length > 1 && (
+            <button type="button" className="cc-gift-action cc-gift-action--secondary" disabled={busy} {...tapProps(() => void dismissAll())}>
+              {t("Принять все ({n})", { n: queue.length })}
+            </button>
+          )}
+        </div>
+      </> : isAccessory ? <>
+        <h2>{accId === "santa_hat" ? t("Новогодняя шапка в подарок") : t("Новое украшение в подарок")}</h2>
+        <p>{t("Украшение для твоего питомца — остаётся навсегда")}</p>
+        <div className="cc-gift-reveal cc-gift-pet">
+          <div className="cc-gift-pet-stage">
+            <PetSprite
+              species={previewSpecies}
+              pose="purr"
+              coat={previewSpecies === myPet?.species ? myPet?.color : undefined}
+              sex={previewSpecies === myPet?.species ? myPet?.sex : "f"}
+              acc={[accId]}
+              scale={0.9}
+            />
+          </div>
+          <div className="cc-gift-pet-name">{petName}</div>
+          {present.gift.note && <div className="cc-gift-pet-note">{present.gift.note}</div>}
+        </div>
+        <div className="cc-gift-actions">
+          {myPet && (accId !== "santa_hat" || SANTA_HAT_SPECIES.has(myPet.species)) ? (
+            <button type="button" className="cc-gift-action" disabled={busy} {...tapProps(() => void dismissPet(present.gift, true))}>
+              {busy && busyAction === "apply" ? `${t("Надеть на питомца")}…` : t("Надеть на питомца")}
+            </button>
+          ) : null}
+          <button type="button" className={myPet && (accId !== "santa_hat" || SANTA_HAT_SPECIES.has(myPet.species)) ? "cc-gift-action cc-gift-action--secondary" : "cc-gift-action"} disabled={busy} {...tapProps(() => void dismissPet(present.gift, false))}>
+            {busy && busyAction === "keep" ? `${t("Оставить в гардеробе")}…` : t("Оставить в гардеробе")}
+          </button>
           {queue.length > 1 && (
             <button type="button" className="cc-gift-action cc-gift-action--secondary" disabled={busy} {...tapProps(() => void dismissAll())}>
               {t("Принять все ({n})", { n: queue.length })}

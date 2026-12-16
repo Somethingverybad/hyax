@@ -30,7 +30,7 @@ const NAME_TO_SPECIES: Record<string, string> = {
   "tree": "tree",
 };
 
-const GIFT_RE = /^🎁\s+@([^\s]+)\s+подарил(?:\(а\)|а)?\s+питомца\s+«([^»]+)»(?:\s+№(\d+))?(?:\n«([\s\S]+?)»)?\s*$/;
+const GIFT_RE = /^🎁\s+@(.+?)\s+подарил(?:\(а\)|а)?\s+питомца\s+«([^»]+)»(?:\s+№(\d+))?(?:\n«([\s\S]+?)»)?\s*$/;
 
 /** Разбирает системное сообщение о подарке питомца в структурированную карточку. */
 export function parsePetGiftMessage(content: string | null | undefined): ParsedPetGift | null {

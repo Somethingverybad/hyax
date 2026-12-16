@@ -2997,15 +2997,15 @@ export const api = {
     return (await res.json()).pet ?? null;
   },
   /** Мои лимитированные питомцы и витрина лимиток; сервер заодно выдаёт положенное (премиум). */
-  listPetGifts: async (targetId?: string): Promise<{ gifts: PetGift[]; editions: PetEditionInfo[] }> => {
+  listPetGifts: async (targetId?: string): Promise<{ gifts: PetGift[]; editions: PetEditionInfo[]; is_admin?: boolean }> => {
     const qs = targetId ? `?target_id=${encodeURIComponent(targetId)}` : "";
     const res = await fetchWithAuth(`${API_URL}/pets/gifts/${qs}`, { method: "GET", headers: authHeaders() });
     if (!res.ok) throw new LError(`HTTP ${res.status}`);
     const d = await res.json();
-    return { gifts: d.gifts ?? [], editions: d.editions ?? [] };
+    return { gifts: d.gifts ?? [], editions: d.editions ?? [], is_admin: Boolean(d.is_admin) };
   },
-  /** Купить лимитированного питомца за PZD — себе или в подарок другу. */
-  buyPetEdition: async (data: { species: string; target_id?: string; chat_id?: string; note?: string; apply?: boolean }): Promise<{
+  /** Купить лимитированного питомца за PZD — себе или в подарок другу (админ может дарить любых бесплатно). */
+  buyPetEdition: async (data: { species: string; target_id?: string; chat_id?: string; note?: string; apply?: boolean; admin_grant?: boolean }): Promise<{
     gift: PetGift;
     balance: number;
     pet: Pet | null;

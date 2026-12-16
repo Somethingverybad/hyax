@@ -49,14 +49,27 @@ def notify_aura_gift(profile: Profile, style: str, note: str = "") -> None:
 
 
 def notify_pet_gift(profile: Profile, species: str, serial: int = 0, note: str = "") -> None:
-    """Отправить пуш о подаренном лимитированном питомце."""
+    """Отправить пуш о подаренном лимитированном питомце или украшении (acc:*)."""
     extra = {"kind": "gift", "gift_kind": "pet", "species": species}
     if serial:
         extra["serial"] = str(serial)
+    if species.startswith("acc:"):
+        acc_id = species[4:]
+        if acc_id == "santa_hat":
+            title = "🎅 Новогодний подарок в WYX"
+            body = "Тебе подарили новогоднюю шапку для питомца!"
+        else:
+            title = "🎁 Новое украшение в подарок"
+            body = "Тебе подарили украшение для питомца"
+    else:
+        from .pet_editions import PET_DISPLAY_NAMES
+        pet_name = PET_DISPLAY_NAMES.get(species)
+        title = "🎁 Новый питомец в подарок"
+        body = f"Тебе подарили питомца «{pet_name}»" if pet_name else "Тебе подарили лимитированного питомца"
     _send_gift_push(
         profile,
-        title="🎁 Новый питомец в подарок",
-        body="Тебе подарили лимитированного питомца",
+        title=title,
+        body=body,
         extra=extra,
         note=note,
     )

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
-import { ArrowLeft, Check, ChevronRight, Crown, Gift, Loader2, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, Crown, Gift, Loader2, Shield, X } from "lucide-react";
 import { api, type PetEditionInfo } from "@/api/client";
 import PetSprite from "@/components/pets/PetSprite";
 import PzdCoin from "@/components/PzdCoin";
@@ -24,27 +24,30 @@ interface GiftSheetProps {
 export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
   const navigate = useNavigate();
   const lang = getLang();
-  const cached = readCache<{ pzd_balance?: number }>("user");
+  const cached = readCache<{ pzd_balance?: number; role?: string }>("user");
   const [balance, setBalance] = useState<number>(cached?.pzd_balance ?? 0);
+  const [isAdmin, setIsAdmin] = useState<boolean>(cached?.role === "admin");
   const [editions, setEditions] = useState<PetEditionInfo[]>([]);
   const [packs, setPacks] = useState<Record<string, PetPack>>({});
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<PetEditionInfo | null>(null);
   const [note, setNote] = useState("");
   const [sending, setSending] = useState(false);
-  const allowed = canSeePurchases();
+  const allowed = canSeePurchases() || isAdmin;
 
   useEffect(() => {
     if (!allowed) { setLoading(false); return; }
     let alive = true;
     Promise.all([
-      api.listPetGifts(peer.id).catch(() => ({ gifts: [], editions: [] as PetEditionInfo[] })),
+      api.listPetGifts(peer.id).catch(() => ({ gifts: [], editions: [] as PetEditionInfo[], is_admin: false })),
       api.getPzdWallet().catch(() => null),
     ]).then(([petsRes, wallet]) => {
       if (!alive) return;
-      const buyable = (petsRes.editions || []).filter((e) => (e.price_pzd || 0) > 0);
-      setEditions(buyable);
-      for (const e of buyable) {
+      const admin = Boolean(petsRes.is_admin || cached?.role === "admin");
+      setIsAdmin(admin);
+      const list = (petsRes.editions || []).filter((e) => !e.species.startsWith("acc:") && (admin || (e.price_pzd || 0) > 0));
+      setEditions(list);
+      for (const e of list) {
         loadPack(e.species).then((p) => { if (alive) setPacks((m) => ({ ...m, [e.species]: p })); }).catch(() => {});
       }
       if (wallet) {
@@ -63,8 +66,8 @@ export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
 
   const sendPetGift = async () => {
     if (!selected || sending) return;
-    const price = selected.price_pzd || 0;
-    if (balance < price) {
+    const price = isAdmin ? 0 : (selected.price_pzd || 0);
+    if (!isAdmin && balance < price) {
       onClose();
       navigate("/profile/pzd");
       return;
@@ -76,6 +79,7 @@ export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
         target_id: peer.id,
         chat_id: chatId || undefined,
         note: note.trim() || undefined,
+        admin_grant: isAdmin || undefined,
       });
       setBalance(res.balance);
       const cur = readCache<Record<string, unknown>>("user");
@@ -175,13 +179,20 @@ export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
 
             <div className="rounded-xl bg-surface-2 px-3.5 py-2.5 flex items-center justify-between text-small">
               <span className="text-subtle">{t("Стоимость")}</span>
-              <span className="font-bold text-amber-400 tabular-nums inline-flex items-center gap-1.5">
-                <PzdCoin size={16} />
-                {selected.price_pzd} PZD
-              </span>
+              {isAdmin ? (
+                <span className="font-bold text-primary inline-flex items-center gap-1.5">
+                  <Shield className="w-4 h-4" />
+                  {t("Бесплатно (админ)")}
+                </span>
+              ) : (
+                <span className="font-bold text-amber-400 tabular-nums inline-flex items-center gap-1.5">
+                  <PzdCoin size={16} />
+                  {selected.price_pzd} PZD
+                </span>
+              )}
             </div>
 
-            {balance < (selected.price_pzd || 0) ? (
+            {!isAdmin && balance < (selected.price_pzd || 0) ? (
               <div className="space-y-2">
                 <p className="text-caption text-center text-amber-400">
                   {t("Не хватает ещё {n} PZD — пополните кошелёк или накопите вайбом", {
@@ -205,7 +216,11 @@ export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
                 className="w-full h-12 rounded-xl bg-primary text-primary-foreground font-semibold flex items-center justify-center gap-2 disabled:opacity-60 active:opacity-90"
               >
                 {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Gift className="w-4 h-4" />}
-                {sending ? t("Отправляем…") : t("Подарить за {n} PZD", { n: selected.price_pzd || 0 })}
+                {sending
+                  ? t("Отправляем…")
+                  : isAdmin
+                    ? t("Подарить бесплатно")
+                    : t("Подарить за {n} PZD", { n: selected.price_pzd || 0 })}
               </button>
             )}
           </div>
@@ -232,7 +247,9 @@ export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
 
             <div className="space-y-2">
               <div className="flex items-center justify-between px-0.5">
-                <span className="text-caption font-semibold uppercase tracking-wide text-subtle">{t("Питомцы за PZD")}</span>
+                <span className="text-caption font-semibold uppercase tracking-wide text-subtle">
+                  {isAdmin ? t("Питомцы (админ)") : t("Питомцы за PZD")}
+                </span>
               </div>
               {loading ? (
                 <div className="rounded-xl bg-surface-2 p-5 flex items-center justify-center text-subtle">
@@ -278,6 +295,11 @@ export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
                       {ed.target_owned ? (
                         <span className="px-2 py-1 rounded-full bg-surface-3 text-caption font-medium text-subtle inline-flex items-center gap-1 shrink-0">
                           <Check className="w-3.5 h-3.5" />
+                        </span>
+                      ) : isAdmin ? (
+                        <span className="px-2.5 h-8 rounded-full bg-primary/15 text-primary text-caption font-bold inline-flex items-center gap-1 shrink-0">
+                          <Shield className="w-3.5 h-3.5" />
+                          {t("Админ")}
                         </span>
                       ) : (
                         <span className="px-2.5 h-8 rounded-full bg-amber-500/15 text-amber-400 text-small font-bold tabular-nums inline-flex items-center gap-1 shrink-0">
