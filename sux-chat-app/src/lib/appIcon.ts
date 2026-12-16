@@ -97,6 +97,9 @@ export function initAppIcon(): void {
   window.electronAPI?.setAppIcon?.(icon.id);
 }
 
+let iosSwitchInFlight = false;
+let lastIosSwitchAt = 0;
+
 export async function setAppIcon(id: string): Promise<{ ok: boolean; needsNativeUpdate?: boolean; error?: string }> {
   const icon = APP_ICONS.find((x) => x.id === id);
   if (!icon) return { ok: false };
@@ -105,24 +108,37 @@ export async function setAppIcon(id: string): Promise<{ ok: boolean; needsNative
   if (platform === "ios") {
     const nativeAvail = Capacitor.isPluginAvailable("NativeAppIcon");
     const pluginAvail = Capacitor.isPluginAvailable("AppIcon");
+    // На старых нативных сборках (< 209), где нет NativeAppIcon с проверкой CFBundleAlternateIcons,
+    // нельзя вызывать setAlternateIconName для новых иконок из OTA: на iOS 26 вызов с отсутствующей
+    // в бинарнике иконкой оставляет залипший токен в системном LSIconAlertManager до перезагрузки iPhone.
+    if (!nativeAvail) {
+      return { ok: false, needsNativeUpdate: true };
+    }
+    if (iosSwitchInFlight) {
+      return { ok: false, error: "Подождите закрытия системного окна смены иконки" };
+    }
+    iosSwitchInFlight = true;
     try {
-      if (nativeAvail) {
-        await NativeAppIcon.setIcon({ name: icon.iosName });
-      } else {
-        const { AppIcon } = await import("@capacitor-community/app-icon");
-        const applyLegacy = () =>
-          icon.iosName === null
-            ? AppIcon.reset({ suppressNotification: false })
-            : AppIcon.change({ name: icon.iosName, suppressNotification: false });
-        try {
-          await applyLegacy();
-        } catch (firstErr) {
-          const firstMsg = firstErr instanceof Error ? firstErr.message : String(firstErr || "");
-          if (!/temporarily unavailable|временно недоступен/i.test(firstMsg)) throw firstErr;
-          await new Promise((r) => setTimeout(r, 450));
-          await applyLegacy();
-        }
+      const sinceLast = Date.now() - lastIosSwitchAt;
+      if (sinceLast < 1300) {
+        await new Promise((r) => setTimeout(r, 1300 - sinceLast));
       }
+      const info = await NativeAppIcon.isSupported();
+      if (!info?.value) {
+        return { ok: false, needsNativeUpdate: true };
+      }
+      if (icon.iosName !== null && Array.isArray(info.declared) && info.declared.length > 0 && !info.declared.includes(icon.iosName)) {
+        return { ok: false, needsNativeUpdate: true };
+      }
+      if ((info.current ?? null) === (icon.iosName ?? null)) {
+        saveId(icon.id);
+        return { ok: true };
+      }
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+        await new Promise((r) => setTimeout(r, 350));
+      }
+      await NativeAppIcon.setIcon({ name: icon.iosName });
+      lastIosSwitchAt = Date.now();
       saveId(icon.id);
       return { ok: true };
     } catch (err) {
@@ -171,6 +187,8 @@ export async function setAppIcon(id: string): Promise<{ ok: boolean; needsNative
           ? "Системный сервис иконок iOS временно занят — откройте WYX с рабочего стола (не из TestFlight) или перезагрузите iPhone"
           : `${msg} (native=${nativeAvail}, plugin=${pluginAvail}, sup=${sup}, decl=${declaredStr})`,
       };
+    } finally {
+      iosSwitchInFlight = false;
     }
   }
 
