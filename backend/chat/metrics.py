@@ -458,7 +458,7 @@ def storage_nodes_summary(now=None):
 def gift_stats_summary():
     """Статистика подарков по типам и пользователям (для страницы мониторинга)."""
     from django.db.models import Count, F
-    from .models import AuraGift, CollectibleCard, PetUnlock, PremiumOrder, Profile
+    from .models import AppIconGift, AuraGift, CollectibleCard, PetUnlock, PremiumOrder, Profile
 
     per_user = {}
 
@@ -467,8 +467,8 @@ def gift_stats_summary():
         row = per_user.get(k)
         if row is None:
             row = {
-                "sent": {"premium": 0, "pet": 0, "aura": 0, "card": 0, "total": 0},
-                "received": {"premium": 0, "pet": 0, "aura": 0, "card": 0, "total": 0},
+                "sent": {"premium": 0, "pet": 0, "aura": 0, "card": 0, "icon": 0, "total": 0},
+                "received": {"premium": 0, "pet": 0, "aura": 0, "card": 0, "icon": 0, "total": 0},
             }
             per_user[k] = row
         return row
@@ -503,9 +503,13 @@ def gift_stats_summary():
     _add(card_sent, "gifted_by_id", "sent", "card")
     _add(CollectibleCard.objects.all(), "owner_id", "received", "card")
 
+    icon_sent = AppIconGift.objects.filter(gifted_by_id__isnull=False).exclude(gifted_by_id=F("owner_id"))
+    _add(icon_sent, "gifted_by_id", "sent", "icon")
+    _add(AppIconGift.objects.all(), "owner_id", "received", "icon")
+
     totals = {
-        "premium_sent": 0, "pet_sent": 0, "aura_sent": 0, "card_sent": 0,
-        "premium_received": 0, "pet_received": 0, "aura_received": 0, "card_received": 0,
+        "premium_sent": 0, "pet_sent": 0, "aura_sent": 0, "card_sent": 0, "icon_sent": 0,
+        "premium_received": 0, "pet_received": 0, "aura_received": 0, "card_received": 0, "icon_received": 0,
     }
     users = []
     if per_user:
@@ -516,7 +520,7 @@ def gift_stats_summary():
                 continue
             if st["sent"]["total"] == 0 and st["received"]["total"] == 0:
                 continue
-            for kind in ("premium", "pet", "aura", "card"):
+            for kind in ("premium", "pet", "aura", "card", "icon"):
                 totals[f"{kind}_sent"] += st["sent"][kind]
                 totals[f"{kind}_received"] += st["received"][kind]
             users.append({

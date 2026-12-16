@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState, type CSSProperties, type TouchEvent as ReactTouchEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { X, Gift } from "lucide-react";
-import { api, type AuraGift, type CollectibleCardInfo, type PetGift } from "@/api/client";
+import { toast } from "sonner";
+import { api, type AppIconGift, type AuraGift, type CollectibleCardInfo, type PetGift } from "@/api/client";
+import {
+  addOwnedAppIcon,
+  canDeviceSwitchAlternateIcons,
+  findAppIconDef,
+  isAppIconSupportedOnDevice,
+  rememberOwnedAppIcons,
+  setAppIcon,
+} from "@/lib/appIcon";
 import { Aura, AURA_STYLE_NAMES } from "./Aura";
 import Identicon from "./Identicon";
 import { readCache, writeCache } from "@/lib/session-cache";
@@ -19,9 +28,13 @@ const seenId = (card: CollectibleCardInfo) => card.reveal_revision ? `${card.id}
 const isAccGift = (species: string) => species.startsWith("acc:");
 const SANTA_HAT_SPECIES = new Set(["bunny", "cat", "dog", "frog", "kitty", "misa", "popoi", "rabbit", "snowman", "tree"]);
 
-/** Подарок в очереди: коллекционная карточка, лимитированный питомец (chat/pet_editions.py)
- *  или аура (chat/aura_gifts.py). */
-type Present = { kind: "card"; card: CollectibleCardInfo } | { kind: "pet"; gift: PetGift } | { kind: "aura"; gift: AuraGift };
+/** Подарок в очереди: коллекционная карточка, лимитированный питомец (chat/pet_editions.py),
+ *  аура (chat/aura_gifts.py) или иконка приложения (chat/icon_gifts.py). */
+type Present =
+  | { kind: "card"; card: CollectibleCardInfo }
+  | { kind: "pet"; gift: PetGift }
+  | { kind: "aura"; gift: AuraGift }
+  | { kind: "icon"; gift: AppIconGift };
 type Me = { id: string; avatar_url?: string | null; aura_color?: string | null };
 
 /** Новые подарки показываем по одному. Карточку — один раз для аккаунта на этом
@@ -50,8 +63,16 @@ export default function CollectibleGiftHost() {
       if (!active || inFlight.current || hasQueueRef.current) return;
       if (location.pathname === "/auth" || !localStorage.getItem("access_token")) return;
       inFlight.current = true;
-      Promise.all([api.getProfile(), api.listCollectibles(), api.listPetGifts().catch(() => ({ gifts: [] as PetGift[] })),
-        api.listAuraGifts().catch(() => [] as AuraGift[])]).then(([profile, cards, pets, auras]) => {
+      canDeviceSwitchAlternateIcons().catch(() => false).then((capable) =>
+        Promise.all([
+          api.getProfile(),
+          api.listCollectibles(),
+          api.listPetGifts().catch(() => ({ gifts: [] as PetGift[] })),
+          api.listAuraGifts().catch(() => [] as AuraGift[]),
+          api.listIconGifts({ capable }).catch(() => ({ gifts: [] as AppIconGift[] })),
+        ]),
+      ).then(async ([profile, cards, pets, auras, icons]) => {
+        rememberOwnedAppIcons(icons.gifts.map((g) => g.icon_id));
         if (!active || hasQueueRef.current) return;
         const key = `hyax:collectibles:seen:${profile.id}`;
         let seen: string[] = [];
@@ -62,8 +83,15 @@ export default function CollectibleGiftHost() {
         for (const g of newPets) {
           if (!isAccGift(g.species)) loadPack(g.species).then((p) => setPacks((m) => ({ ...m, [g.species]: p }))).catch(() => {});
         }
+        const unseenIcons = icons.gifts.filter((g) => !g.seen).reverse();
+        const readyIcons: AppIconGift[] = [];
+        for (const g of unseenIcons) {
+          if (await isAppIconSupportedOnDevice(g.icon_id)) readyIcons.push(g);
+        }
+        if (!active || hasQueueRef.current) return;
         const nextQueue: Present[] = [
           ...newPets.map((gift): Present => ({ kind: "pet", gift })),
+          ...readyIcons.map((gift): Present => ({ kind: "icon", gift })),
           // Старые сверху: неон раньше пламени, как выданы.
           ...auras.filter((g) => !g.seen).reverse().map((gift): Present => ({ kind: "aura", gift })),
           ...cards.filter((item) => !item.seen && !seen.includes(seenId(item))).reverse().map((card): Present => ({ kind: "card", card })),
@@ -96,14 +124,27 @@ export default function CollectibleGiftHost() {
     return () => window.removeEventListener("hyax:collectible-gift-preview", preview);
   }, []);
 
-  // Мгновенный показ подаренного питомца по WebSocket (без ожидания 45с опроса).
+  // Мгновенный показ подаренного питомца или иконки по WebSocket (без ожидания 45с опроса).
   useEffect(() => {
     return onUserMessage((msg) => {
-      const payload = (msg?.data && typeof msg.data === "object" ? msg.data : msg) as { type?: string; gift?: PetGift } | undefined;
-      if (payload?.type !== "pet_gift" || !payload.gift?.id) return;
-      const g = payload.gift;
-      if (!isAccGift(g.species)) loadPack(g.species).then((p) => setPacks((m) => ({ ...m, [g.species]: p }))).catch(() => {});
-      setQueue((prev) => (prev.some((x) => x.kind === "pet" && x.gift.id === g.id) ? prev : [{ kind: "pet", gift: g }, ...prev]));
+      const payload = (msg?.data && typeof msg.data === "object" ? msg.data : msg) as {
+        type?: string;
+        gift?: PetGift | AppIconGift;
+      } | undefined;
+      if (payload?.type === "pet_gift" && payload.gift?.id) {
+        const g = payload.gift as PetGift;
+        if (!isAccGift(g.species)) loadPack(g.species).then((p) => setPacks((m) => ({ ...m, [g.species]: p }))).catch(() => {});
+        setQueue((prev) => (prev.some((x) => x.kind === "pet" && x.gift.id === g.id) ? prev : [{ kind: "pet", gift: g }, ...prev]));
+        return;
+      }
+      if (payload?.type === "icon_gift" && payload.gift?.id) {
+        const g = payload.gift as AppIconGift;
+        addOwnedAppIcon(g.icon_id);
+        void isAppIconSupportedOnDevice(g.icon_id).then((ok) => {
+          if (!ok) return;
+          setQueue((prev) => (prev.some((x) => x.kind === "icon" && x.gift.id === g.id) ? prev : [{ kind: "icon", gift: g }, ...prev]));
+        });
+      }
     });
   }, []);
 
@@ -147,6 +188,10 @@ export default function CollectibleGiftHost() {
             return api.markCollectibleSeen(item.card.id);
           }
           if (item.kind === "pet") return api.acceptPetGift(item.gift.id, false);
+          if (item.kind === "icon") {
+            addOwnedAppIcon(item.gift.icon_id);
+            return api.acceptIconGift(item.gift.id, false);
+          }
           return api.acceptAuraGift(item.gift.id, false);
         }),
       );
@@ -189,6 +234,33 @@ export default function CollectibleGiftHost() {
     setQueue((items) => items.slice(1));
   };
 
+  /** Иконка приложения: «Установить иконку» применяет иконку на этом устройстве, «Оставить текущую» — сохраняет в коллекцию. */
+  const dismissIcon = async (gift: AppIconGift, apply: boolean) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setBusyAction(apply ? "apply" : "keep");
+    addOwnedAppIcon(gift.icon_id);
+    try {
+      await api.acceptIconGift(gift.id, apply);
+      if (apply) {
+        const res = await setAppIcon(gift.icon_id);
+        if (res.needsNativeUpdate) {
+          toast.info(t("Иконка сохранена — переключить её можно после обновления приложения"));
+        } else if (res.ok) {
+          toast.success(t("Иконка изменена"));
+        } else if (res.error) {
+          toast.error(res.error);
+        }
+      }
+    } catch { /* сеть: покажем снова при следующем входе */ } finally {
+      busyRef.current = false;
+      setBusy(false);
+      setBusyAction(null);
+    }
+    setQueue((items) => items.slice(1));
+  };
+
   const tapProps = (fn: () => void) => ({
     onTouchStart: (e: ReactTouchEvent<HTMLButtonElement>) => {
       const touch = e.changedTouches[0];
@@ -218,13 +290,18 @@ export default function CollectibleGiftHost() {
   const petName = isAccessory
     ? (accId === "santa_hat" ? t("Новогодняя шапка") : accId)
     : (pack ? pack.name[lang] || pack.name.ru : "");
+  const iconDef = present.kind === "icon" ? findAppIconDef(present.gift.icon_id) : undefined;
   const close = () => (present.kind === "card" ? void dismissCard(present.card)
-    : present.kind === "pet" ? void dismissPet(present.gift, false) : void dismissAura(present.gift, false));
+    : present.kind === "pet" ? void dismissPet(present.gift, false)
+    : present.kind === "icon" ? void dismissIcon(present.gift, false)
+    : void dismissAura(present.gift, false));
   const label = present.kind === "card"
     ? t("Новая карточка в подарок")
     : present.kind === "pet"
       ? (isAccessory ? (accId === "santa_hat" ? t("Новогодняя шапка в подарок") : t("Новое украшение в подарок")) : t("Новый питомец в подарок"))
-      : t("Новая аура в подарок");
+      : present.kind === "icon"
+        ? t("Новая иконка в подарок")
+        : t("Новая аура в подарок");
 
   return <div className="cc-gift-backdrop" role="dialog" aria-modal="true"
     aria-label={label}>
@@ -243,6 +320,40 @@ export default function CollectibleGiftHost() {
         <div className="cc-gift-reveal"><CollectibleCard card={present.card} /></div>
         <div className="cc-gift-actions">
           <button type="button" className="cc-gift-action" disabled={busy} {...tapProps(() => { void activateCardMotion().finally(() => void dismissCard(present.card, true)); })}>{busy ? `${t("Принять подарок")}…` : t("Принять подарок")}</button>
+          {queue.length > 1 && (
+            <button type="button" className="cc-gift-action cc-gift-action--secondary" disabled={busy} {...tapProps(() => void dismissAll())}>
+              {t("Принять все ({n})", { n: queue.length })}
+            </button>
+          )}
+        </div>
+      </> : present.kind === "icon" ? <>
+        <h2>{t("Новая иконка в подарок")}</h2>
+        <p>
+          {present.gift.source === "premium" && canSeePurchases()
+            ? t("Иконка для WYX Premium — остаётся навсегда")
+            : t("Тебе подарили иконку приложения — она остаётся навсегда")}
+        </p>
+        <div className="cc-gift-reveal cc-gift-pet">
+          <div className="cc-gift-pet-stage flex items-center justify-center">
+            <img
+              src={iconDef?.preview || `/app-icons/${present.gift.icon_id}.png`}
+              alt={t(iconDef?.label || present.gift.title)}
+              className="w-24 h-24 rounded-[22%] object-cover shadow-[0_14px_34px_rgba(0,0,0,0.45)] border border-white/15"
+            />
+          </div>
+          <div className="cc-gift-pet-name">{t(iconDef?.label || present.gift.title)}</div>
+          {present.gift.edition_size > 0 && (
+            <div className="cc-gift-pet-serial">{t("№{n} из {total}", { n: present.gift.serial, total: present.gift.edition_size })}</div>
+          )}
+          {present.gift.note && <div className="cc-gift-pet-note">{present.gift.note}</div>}
+        </div>
+        <div className="cc-gift-actions">
+          <button type="button" className="cc-gift-action" disabled={busy} {...tapProps(() => void dismissIcon(present.gift, true))}>
+            {busy && busyAction === "apply" ? `${t("Установить иконку")}…` : t("Установить иконку")}
+          </button>
+          <button type="button" className="cc-gift-action cc-gift-action--secondary" disabled={busy} {...tapProps(() => void dismissIcon(present.gift, false))}>
+            {busy && busyAction === "keep" ? `${t("Оставить текущую")}…` : t("Оставить текущую")}
+          </button>
           {queue.length > 1 && (
             <button type="button" className="cc-gift-action cc-gift-action--secondary" disabled={busy} {...tapProps(() => void dismissAll())}>
               {t("Принять все ({n})", { n: queue.length })}

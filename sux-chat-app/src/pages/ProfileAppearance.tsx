@@ -8,7 +8,7 @@ import { Bookmark, Check, Crown, ImagePlus, Link2, MessageSquare, MoreHorizontal
 import ScreenHeader from "@/components/ScreenHeader";
 import { SettingsCard, SettingsRow, SettingsTitle } from "@/components/settings";
 import { getSetting, setSetting } from "@/lib/settings";
-import { api, type Profile as ApiProfile } from "@/api/client";
+import { api, type AppIconEditionInfo, type Profile as ApiProfile } from "@/api/client";
 import { hasPremiumProfile } from "@/lib/accounts";
 import { canSeePurchases } from "@/lib/device";
 import { readCache, writeCache } from "@/lib/session-cache";
@@ -29,7 +29,7 @@ import { animationsOn, getNavAnimChoice, navAnimTrialVisible, reducedMotion, set
 import { getEffectivePerfTier, getPerfMode, getPerfProbe, openPerfModal, PERF_EVENT, runPerfProbe, setPerfEffect, setPerfMode, usePerfEffects, type PerfMode } from "@/lib/perf";
 import DockEditor from "@/components/DockEditor";
 import ImageCropper from "@/components/ImageCropper";
-import { APP_ICONS, setAppIcon, useAppIcon } from "@/lib/appIcon";
+import { APP_ICONS, canDeviceSwitchAlternateIcons, rememberOwnedAppIcons, setAppIcon, useAppIcon, useOwnedAppIcons } from "@/lib/appIcon";
 
 /** Образец темы: фон, полоса шапки, акцент и обводка — цветами самой темы. */
 export const Swatch = ({ theme }: { theme: ThemeDef }) => {
@@ -315,13 +315,46 @@ const ThemeSyncCard = () => {
   );
 };
 
-/** Сменная иконка приложения: каталог APP_ICONS (iOS / Android / Electron / Web). */
+/** Сменная иконка приложения: базовая «Классическая» доступна всем, остальные — подарочные / Premium. */
 const AppIconCard = () => {
+  const navigate = useNavigate();
   const activeId = useAppIcon();
+  const owned = useOwnedAppIcons();
+  const [editions, setEditions] = useState<AppIconEditionInfo[]>([]);
   const [busy, setBusy] = useState(false);
+  const showPurchases = canSeePurchases();
 
-  const pick = async (id: string) => {
-    if (busy || id === activeId) return;
+  useEffect(() => {
+    let alive = true;
+    canDeviceSwitchAlternateIcons()
+      .catch(() => false)
+      .then((capable) => api.listIconGifts({ capable }))
+      .then((res) => {
+        if (!alive) return;
+        rememberOwnedAppIcons(res.gifts.map((g) => g.icon_id));
+        setEditions(res.editions || []);
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
+
+  const editionMap = new Map(editions.map((e) => [e.icon_id, e]));
+  const visibleIcons = APP_ICONS.filter((icon) => {
+    if (icon.baseFree || owned.includes(icon.id) || icon.id === activeId) return true;
+    const ed = editionMap.get(icon.id);
+    if (ed?.auto === "premium" && showPurchases) return true;
+    return false;
+  });
+
+  if (visibleIcons.length <= 1 && activeId === "default") return null;
+
+  const pick = async (id: string, lockedPremium: boolean) => {
+    if (busy) return;
+    if (lockedPremium) {
+      navigate("/profile/premium");
+      return;
+    }
+    if (id === activeId) return;
     setBusy(true);
     try {
       const res = await setAppIcon(id);
@@ -339,14 +372,17 @@ const AppIconCard = () => {
       <SettingsTitle>{tr("Иконка приложения")}</SettingsTitle>
       <SettingsCard>
         <div className="px-4 py-3.5 grid grid-cols-4 sm:grid-cols-5 gap-3">
-          {APP_ICONS.map((icon) => {
+          {visibleIcons.map((icon) => {
             const active = icon.id === activeId;
+            const unlocked = Boolean(icon.baseFree || owned.includes(icon.id) || active);
+            const ed = editionMap.get(icon.id);
+            const lockedPremium = !unlocked && ed?.auto === "premium" && showPurchases;
             return (
               <button
                 key={icon.id}
                 type="button"
                 disabled={busy}
-                onClick={() => void pick(icon.id)}
+                onClick={() => void pick(icon.id, lockedPremium)}
                 aria-pressed={active}
                 className="flex flex-col items-center gap-1.5 text-center group active:scale-95 transition-transform disabled:opacity-60"
               >
@@ -355,14 +391,18 @@ const AppIconCard = () => {
                     src={icon.preview}
                     alt={tr(icon.label)}
                     className={`w-14 h-14 rounded-[22%] object-cover bg-surface-2 border border-border transition-shadow ${
-                      active ? "ring-2 ring-primary ring-offset-2 ring-offset-surface-1" : "group-hover:brightness-110"
+                      active ? "ring-2 ring-primary ring-offset-2 ring-offset-surface-1" : lockedPremium ? "opacity-75" : "group-hover:brightness-110"
                     }`}
                   />
-                  {active && (
+                  {active ? (
                     <span className="absolute -right-1 -bottom-1 w-5 h-5 rounded-full bg-primary text-primary-foreground flex items-center justify-center shadow">
                       <Check className="w-3 h-3" strokeWidth={2.5} />
                     </span>
-                  )}
+                  ) : lockedPremium ? (
+                    <span className="absolute -right-1 -bottom-1 w-5 h-5 rounded-full bg-amber-500 text-[#231a08] flex items-center justify-center shadow" title="WYX Premium">
+                      <Crown className="w-3 h-3" strokeWidth={2.5} />
+                    </span>
+                  ) : null}
                 </span>
                 <span className={`text-caption leading-tight line-clamp-2 ${active ? "text-primary font-medium" : "text-subtle"}`}>
                   {tr(icon.label)}

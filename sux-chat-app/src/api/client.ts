@@ -654,6 +654,28 @@ export interface AuraGift {
   issued_at: string;
   seen: boolean;
 }
+/** Подарочная иконка приложения (chat/icon_gifts.py); seen=false — показать окно подарка. */
+export interface AppIconGift {
+  id: string;
+  icon_id: string;
+  title: string;
+  serial: number;
+  edition_size: number;
+  source: "premium" | "all" | "grant" | "achievement" | "buy" | "gift";
+  note: string;
+  issued_at: string;
+  seen: boolean;
+}
+export interface AppIconEditionInfo {
+  icon_id: string;
+  title: string;
+  edition_size: number;
+  issued: number;
+  price_pzd?: number;
+  auto: "premium" | "all" | "manual";
+  owned: boolean;
+  target_owned?: boolean;
+}
 /** Лимитированный вид на витрине: тираж, сколько выдано, как выдаётся, есть ли у меня. */
 export interface PetEditionInfo { species: string; edition_size: number; issued: number; price_pzd?: number; auto: "premium" | "all" | "manual"; owned: boolean; target_owned?: boolean }
 export interface PzdPack { id: string; pzd: number; rub: number; usd?: number; eur?: number; badge: string; enabled: boolean }
@@ -3043,6 +3065,55 @@ export const api = {
     const res = await fetchWithAuth(`${API_URL}/auras/gifts/${id}/accept/`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ apply }) });
     if (!res.ok) throw new LError((await res.json().catch(() => ({})))?.error || "Не удалось принять подарок");
     return (await res.json()).aura_style ?? "classic";
+  },
+  /** Мои подарочные иконки приложения и витрина доступных иконок. */
+  listIconGifts: async (opts?: { targetId?: string; capable?: boolean }): Promise<{ gifts: AppIconGift[]; editions: AppIconEditionInfo[]; is_admin?: boolean }> => {
+    const params = new URLSearchParams();
+    if (opts?.targetId) params.set("target_id", opts.targetId);
+    if (opts?.capable) params.set("capable", "1");
+    const qs = params.toString() ? `?${params.toString()}` : "";
+    const res = await fetchWithAuth(`${API_URL}/icons/gifts/${qs}`, { method: "GET", headers: authHeaders() });
+    if (!res.ok) throw new LError(`HTTP ${res.status}`);
+    const d = await res.json();
+    return { gifts: d.gifts ?? [], editions: d.editions ?? [], is_admin: Boolean(d.is_admin) };
+  },
+  /** Отметить подарок-иконку просмотренным. */
+  acceptIconGift: async (id: string, apply = true): Promise<{ gift: AppIconGift; icon_id: string }> => {
+    const res = await fetchWithAuth(`${API_URL}/icons/gifts/${id}/accept/`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ apply }) });
+    if (!res.ok) throw new LError((await res.json().catch(() => ({})))?.error || "Не удалось принять подарок");
+    return await res.json();
+  },
+  /** Подарить/купить иконку приложения за PZD или бесплатно от имени админа. */
+  sendIconGift: async (data: { icon_id: string; target_id?: string; chat_id?: string; note?: string; admin_grant?: boolean }): Promise<{
+    gift: AppIconGift;
+    balance: number;
+    message_id: string | null;
+  }> => {
+    const res = await fetchWithAuth(`${API_URL}/icons/gifts/send/`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(data),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err: any = new LError(body?.error || "Не удалось отправить подарок");
+      err.code = body?.code;
+      err.need = body?.need;
+      err.balance = body?.balance;
+      throw err;
+    }
+    return body;
+  },
+  /** Админская выдача иконки (одному профилю, списку usernames или всем пользователям all_users=true). */
+  grantIconGift: async (data: { icon_id: string; profile_id?: string; username?: string; usernames?: string[]; all_users?: boolean; note?: string }): Promise<{ gift?: AppIconGift | null; issued_count: number }> => {
+    const res = await fetchWithAuth(`${API_URL}/icons/gifts/grant/`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(data),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(body?.error || "Не удалось выдать иконку");
+    return body;
   },
   /** Питомцы во всех моих чатах (у каждого — chat_id): кот в ленте и лапка в списке чатов. */
   getPetsHere: async (): Promise<PetBrief[]> => {

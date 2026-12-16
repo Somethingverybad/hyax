@@ -1,6 +1,7 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from .aura_gifts import AuraGiftsView, AuraGiftAcceptView, AuraGiftGrantView
+from .icon_gifts import AppIconGiftsView, AppIconGiftAcceptView, AppIconGiftGrantView, AppIconGiftSendView
 from .views import *
 from .scheduled import ScheduledItemView, ScheduledListView, ScheduledSendView
 from .radio import StationsView, StationView, StationControlView, StationListenView
@@ -107,6 +108,10 @@ urlpatterns = [
     path('auras/gifts/', AuraGiftsView.as_view(), name='aura-gifts'),
     path('auras/gifts/grant/', AuraGiftGrantView.as_view(), name='aura-gift-grant'),
     path('auras/gifts/<uuid:pk>/accept/', AuraGiftAcceptView.as_view(), name='aura-gift-accept'),
+    path('icons/gifts/', AppIconGiftsView.as_view(), name='icon-gifts'),
+    path('icons/gifts/grant/', AppIconGiftGrantView.as_view(), name='icon-gift-grant'),
+    path('icons/gifts/send/', AppIconGiftSendView.as_view(), name='icon-gift-send'),
+    path('icons/gifts/<uuid:pk>/accept/', AppIconGiftAcceptView.as_view(), name='icon-gift-accept'),
     path('pets/gifts/grant/', PetGiftGrantView.as_view(), name='pet-gift-grant'),
     path('pets/gifts/<uuid:pk>/accept/', PetGiftAcceptView.as_view(), name='pet-gift-accept'),
     path('pets/of/<uuid:profile_id>/', PetOfView.as_view(), name='pet-of'),

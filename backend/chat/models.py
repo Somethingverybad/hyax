@@ -2024,6 +2024,41 @@ class AuraGift(models.Model):
         constraints = [models.UniqueConstraint(fields=("owner", "style"), name="unique_aura_gift_owner_style")]
 
 
+class AppIconEdition(models.Model):
+    """Подарочная иконка приложения (chat/icon_gifts.py): способ выдачи, цена в PZD и опциональный тираж.
+    auto: premium — автоматически подписчикам WYX Premium, all — всем, manual — выдачей/подарком."""
+    icon_id = models.CharField(max_length=32, unique=True)
+    title = models.CharField(max_length=64, default="")
+    edition_size = models.PositiveIntegerField(default=0)
+    issued_count = models.PositiveIntegerField(default=0)
+    price_pzd = models.PositiveIntegerField(default=0)
+    auto = models.CharField(max_length=16, default="manual")
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    def __str__(self):
+        return f"{self.icon_id} ({self.title}) {self.issued_count}/{self.edition_size or '∞'} · {self.auto}"
+
+
+class AppIconGift(models.Model):
+    """Выданная или подаренная иконка приложения у пользователя (навсегда, в том числе после конца премиума)."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    edition = models.ForeignKey(AppIconEdition, on_delete=models.PROTECT, related_name="gifts")
+    owner = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="icon_gifts")
+    gifted_by = models.ForeignKey(Profile, on_delete=models.SET_NULL, null=True, blank=True, related_name="icon_gifts_sent")
+    serial = models.PositiveIntegerField(default=0)
+    source = models.CharField(max_length=16, default="grant")
+    note = models.CharField(max_length=300, blank=True, default="")
+    issued_at = models.DateTimeField(default=timezone.now)
+    seen_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ("-issued_at",)
+        constraints = [
+            models.UniqueConstraint(fields=("edition", "owner"), name="unique_app_icon_gift_owner"),
+        ]
+
+
 class PromoStoryView(models.Model):
     """Уникальный просмотр системной промо-истории (например, WYX Premium)."""
     slug = models.CharField(max_length=64, db_index=True)

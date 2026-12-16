@@ -3,9 +3,10 @@ import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { ArrowLeft, Check, ChevronRight, Crown, Gift, Loader2, Shield, X } from "lucide-react";
-import { api, type PetEditionInfo } from "@/api/client";
+import { api, type AppIconEditionInfo, type PetEditionInfo } from "@/api/client";
 import PetSprite from "@/components/pets/PetSprite";
 import PzdCoin from "@/components/PzdCoin";
+import { findAppIconDef } from "@/lib/appIcon";
 import { getLang, t } from "@/lib/i18n";
 import { loadPack, type PetPack } from "@/lib/pets";
 import { readCache, writeCache } from "@/lib/session-cache";
@@ -17,8 +18,12 @@ interface GiftSheetProps {
   onClose: () => void;
 }
 
+type SelectedGift =
+  | { kind: "pet"; item: PetEditionInfo }
+  | { kind: "icon"; item: AppIconEditionInfo };
+
 /**
- * Единое окно «Подарки» для собеседника: WYX Premium и лимитированные питомцы за PZD.
+ * Единое окно «Подарки» для собеседника: WYX Premium, лимитированные питомцы и иконки приложения.
  * Используется из меню чата (ChatWindow) и карточки профиля (UserProfileModal).
  */
 export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
@@ -28,9 +33,10 @@ export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
   const [balance, setBalance] = useState<number>(cached?.pzd_balance ?? 0);
   const [isAdmin, setIsAdmin] = useState<boolean>(cached?.role === "admin");
   const [editions, setEditions] = useState<PetEditionInfo[]>([]);
+  const [iconEditions, setIconEditions] = useState<AppIconEditionInfo[]>([]);
   const [packs, setPacks] = useState<Record<string, PetPack>>({});
   const [loading, setLoading] = useState(true);
-  const [selected, setSelected] = useState<PetEditionInfo | null>(null);
+  const [selected, setSelected] = useState<SelectedGift | null>(null);
   const [note, setNote] = useState("");
   const [sending, setSending] = useState(false);
   const allowed = canSeePurchases() || isAdmin;
@@ -40,16 +46,19 @@ export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
     let alive = true;
     Promise.all([
       api.listPetGifts(peer.id).catch(() => ({ gifts: [], editions: [] as PetEditionInfo[], is_admin: false })),
+      api.listIconGifts({ targetId: peer.id }).catch(() => ({ gifts: [], editions: [] as AppIconEditionInfo[], is_admin: false })),
       api.getPzdWallet().catch(() => null),
-    ]).then(([petsRes, wallet]) => {
+    ]).then(([petsRes, iconsRes, wallet]) => {
       if (!alive) return;
-      const admin = Boolean(petsRes.is_admin || cached?.role === "admin");
+      const admin = Boolean(petsRes.is_admin || iconsRes.is_admin || cached?.role === "admin");
       setIsAdmin(admin);
       const list = (petsRes.editions || []).filter((e) => !e.species.startsWith("acc:") && (admin || (e.price_pzd || 0) > 0));
       setEditions(list);
       for (const e of list) {
         loadPack(e.species).then((p) => { if (alive) setPacks((m) => ({ ...m, [e.species]: p })); }).catch(() => {});
       }
+      const icons = (iconsRes.editions || []).filter((e) => admin || (e.price_pzd || 0) > 0);
+      setIconEditions(icons);
       if (wallet) {
         setBalance(wallet.balance);
         const cur = readCache<Record<string, unknown>>("user");
@@ -64,32 +73,56 @@ export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
     return p?.name?.[lang] || p?.name?.ru || species;
   };
 
-  const sendPetGift = async () => {
+  const iconTitle = (ed: AppIconEditionInfo) => {
+    const def = findAppIconDef(ed.icon_id);
+    return t(def?.label || ed.title || ed.icon_id);
+  };
+
+  const selectedPrice = !selected || isAdmin ? 0 : (selected.item.price_pzd || 0);
+
+  const sendSelectedGift = async () => {
     if (!selected || sending) return;
-    const price = isAdmin ? 0 : (selected.price_pzd || 0);
-    if (!isAdmin && balance < price) {
+    if (!isAdmin && balance < selectedPrice) {
       onClose();
       navigate("/profile/pzd");
       return;
     }
     setSending(true);
     try {
-      const res = await api.buyPetEdition({
-        species: selected.species,
-        target_id: peer.id,
-        chat_id: chatId || undefined,
-        note: note.trim() || undefined,
-        admin_grant: isAdmin || undefined,
-      });
-      setBalance(res.balance);
-      const cur = readCache<Record<string, unknown>>("user");
-      if (cur) writeCache("user", { ...cur, pzd_balance: res.balance });
-      const title = petTitle(selected.species);
-      toast.success(t("Подарок «{name}» №{n} отправлен @{user}", {
-        name: title,
-        n: res.gift.serial,
-        user: peer.username,
-      }));
+      if (selected.kind === "pet") {
+        const res = await api.buyPetEdition({
+          species: selected.item.species,
+          target_id: peer.id,
+          chat_id: chatId || undefined,
+          note: note.trim() || undefined,
+          admin_grant: isAdmin || undefined,
+        });
+        setBalance(res.balance);
+        const cur = readCache<Record<string, unknown>>("user");
+        if (cur) writeCache("user", { ...cur, pzd_balance: res.balance });
+        const title = petTitle(selected.item.species);
+        toast.success(t("Подарок «{name}» №{n} отправлен @{user}", {
+          name: title,
+          n: res.gift.serial,
+          user: peer.username,
+        }));
+      } else {
+        const res = await api.sendIconGift({
+          icon_id: selected.item.icon_id,
+          target_id: peer.id,
+          chat_id: chatId || undefined,
+          note: note.trim() || undefined,
+          admin_grant: isAdmin || undefined,
+        });
+        setBalance(res.balance);
+        const cur = readCache<Record<string, unknown>>("user");
+        if (cur) writeCache("user", { ...cur, pzd_balance: res.balance });
+        const title = iconTitle(selected.item);
+        toast.success(t("Иконка «{name}» отправлена @{user}", {
+          name: title,
+          user: peer.username,
+        }));
+      }
       onClose();
     } catch (e: any) {
       if (e?.code === "insufficient_pzd") {
@@ -147,22 +180,36 @@ export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
         </div>
 
         {selected ? (
-          /* Подтверждение подарка питомца */
+          /* Подтверждение подарка питомца или иконки */
           <div className="space-y-3">
             <div className="rounded-2xl bg-surface-2 p-4 flex flex-col items-center text-center relative overflow-hidden">
               <span aria-hidden className="absolute inset-x-0 top-0 h-2/3 bg-[radial-gradient(circle_at_50%_55%,hsl(var(--primary)/0.18),transparent_70%)] pointer-events-none" />
               <div className="relative h-[132px] flex items-center justify-center">
-                <PetSprite species={selected.species} pose="purr" scale={0.56} />
+                {selected.kind === "pet" ? (
+                  <PetSprite species={selected.item.species} pose="purr" scale={0.56} />
+                ) : (
+                  <img
+                    src={findAppIconDef(selected.item.icon_id)?.preview || `/app-icons/${selected.item.icon_id}.png`}
+                    alt={iconTitle(selected.item)}
+                    className="w-24 h-24 rounded-[22%] object-cover shadow-xl border border-white/10"
+                  />
+                )}
               </div>
-              <p className="relative text-h2 font-semibold">{petTitle(selected.species)}</p>
-              {selected.edition_size > 0 && (
+              <p className="relative text-h2 font-semibold">
+                {selected.kind === "pet" ? petTitle(selected.item.species) : iconTitle(selected.item)}
+              </p>
+              {selected.item.edition_size > 0 ? (
                 <p className="relative text-caption text-subtle mt-0.5">
                   {t("Лимитка · осталось {n} из {total}", {
-                    n: Math.max(0, selected.edition_size - selected.issued),
-                    total: selected.edition_size,
+                    n: Math.max(0, selected.item.edition_size - selected.item.issued),
+                    total: selected.item.edition_size,
                   })}
                 </p>
-              )}
+              ) : selected.kind === "icon" ? (
+                <p className="relative text-caption text-subtle mt-0.5">
+                  {t("Иконка приложения · остаётся навсегда")}
+                </p>
+              ) : null}
             </div>
 
             <div className="space-y-1.5">
@@ -172,7 +219,7 @@ export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
                 maxLength={140}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                placeholder={t("Например: йоу, держи кореша!")}
+                placeholder={selected.kind === "icon" ? t("Например: с наступающим!") : t("Например: йоу, держи кореша!")}
                 className="w-full h-11 px-3.5 rounded-xl bg-surface-2 text-body text-foreground placeholder:text-subtle outline-none focus:ring-2 focus:ring-primary/50"
               />
             </div>
@@ -187,16 +234,16 @@ export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
               ) : (
                 <span className="font-bold text-amber-400 tabular-nums inline-flex items-center gap-1.5">
                   <PzdCoin size={16} />
-                  {selected.price_pzd} PZD
+                  {selected.item.price_pzd} PZD
                 </span>
               )}
             </div>
 
-            {!isAdmin && balance < (selected.price_pzd || 0) ? (
+            {!isAdmin && balance < selectedPrice ? (
               <div className="space-y-2">
                 <p className="text-caption text-center text-amber-400">
                   {t("Не хватает ещё {n} PZD — пополните кошелёк или накопите вайбом", {
-                    n: (selected.price_pzd || 0) - balance,
+                    n: selectedPrice - balance,
                   })}
                 </p>
                 <button
@@ -212,7 +259,7 @@ export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
               <button
                 type="button"
                 disabled={sending}
-                onClick={() => void sendPetGift()}
+                onClick={() => void sendSelectedGift()}
                 className="w-full h-12 rounded-xl bg-primary text-primary-foreground font-semibold flex items-center justify-center gap-2 disabled:opacity-60 active:opacity-90"
               >
                 {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Gift className="w-4 h-4" />}
@@ -220,12 +267,12 @@ export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
                   ? t("Отправляем…")
                   : isAdmin
                     ? t("Подарить бесплатно")
-                    : t("Подарить за {n} PZD", { n: selected.price_pzd || 0 })}
+                    : t("Подарить за {n} PZD", { n: selectedPrice })}
               </button>
             )}
           </div>
         ) : (
-          /* Список подарков: WYX Premium + Питомцы за PZD */
+          /* Список подарков: WYX Premium + Питомцы + Иконки приложения */
           <div className="space-y-3">
             <button
               type="button"
@@ -269,7 +316,7 @@ export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
                       key={ed.species}
                       type="button"
                       disabled={disabled}
-                      onClick={() => setSelected(ed)}
+                      onClick={() => setSelected({ kind: "pet", item: ed })}
                       className="w-full rounded-xl bg-surface-2 p-3 flex items-center gap-3 text-left active:scale-[0.99] transition-transform disabled:opacity-60 disabled:cursor-not-allowed"
                     >
                       <div className="w-14 h-14 rounded-xl bg-surface-3/70 flex items-center justify-center shrink-0 overflow-hidden">
@@ -312,6 +359,71 @@ export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
                 })
               )}
             </div>
+
+            {!loading && iconEditions.length > 0 && (
+              <div className="space-y-2 pt-1">
+                <div className="flex items-center justify-between px-0.5">
+                  <span className="text-caption font-semibold uppercase tracking-wide text-subtle">
+                    {isAdmin ? t("Иконки приложения (админ)") : t("Иконки приложения")}
+                  </span>
+                </div>
+                {iconEditions.map((ed) => {
+                  const def = findAppIconDef(ed.icon_id);
+                  const soldOut = ed.edition_size > 0 && ed.issued >= ed.edition_size;
+                  const disabled = Boolean(ed.target_owned || soldOut);
+                  const left = ed.edition_size > 0 ? Math.max(0, ed.edition_size - ed.issued) : null;
+                  return (
+                    <button
+                      key={ed.icon_id}
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => setSelected({ kind: "icon", item: ed })}
+                      className="w-full rounded-xl bg-surface-2 p-3 flex items-center gap-3 text-left active:scale-[0.99] transition-transform disabled:opacity-60 disabled:cursor-not-allowed"
+                    >
+                      <img
+                        src={def?.preview || `/app-icons/${ed.icon_id}.png`}
+                        alt={iconTitle(ed)}
+                        className="w-13 h-13 rounded-[22%] object-cover bg-surface-3 border border-border shrink-0"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-body font-semibold truncate">{iconTitle(ed)}</span>
+                          {ed.edition_size > 0 && (
+                            <span className="px-1.5 h-4 rounded-full bg-[linear-gradient(90deg,#f5c842,#f07c8e)] text-[#2a2230] text-[9px] font-bold leading-4 shrink-0">
+                              {t("Лимитка")}
+                            </span>
+                          )}
+                        </div>
+                        <span className="block text-caption text-subtle mt-0.5">
+                          {ed.target_owned
+                            ? t("У @{name} уже есть", { name: peer.username })
+                            : soldOut
+                              ? t("Тираж закончился")
+                              : left !== null
+                                ? t("Осталось {n} из {total}", { n: left, total: ed.edition_size })
+                                : t("Подарочная иконка WYX")}
+                        </span>
+                      </div>
+                      {ed.target_owned ? (
+                        <span className="px-2 py-1 rounded-full bg-surface-3 text-caption font-medium text-subtle inline-flex items-center gap-1 shrink-0">
+                          <Check className="w-3.5 h-3.5" />
+                        </span>
+                      ) : isAdmin ? (
+                        <span className="px-2.5 h-8 rounded-full bg-primary/15 text-primary text-caption font-bold inline-flex items-center gap-1 shrink-0">
+                          <Shield className="w-3.5 h-3.5" />
+                          {t("Админ")}
+                        </span>
+                      ) : (
+                        <span className="px-2.5 h-8 rounded-full bg-amber-500/15 text-amber-400 text-small font-bold tabular-nums inline-flex items-center gap-1 shrink-0">
+                          <PzdCoin size={14} />
+                          {ed.price_pzd}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </div>

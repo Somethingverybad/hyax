@@ -48,6 +48,21 @@ def notify_aura_gift(profile: Profile, style: str, note: str = "") -> None:
     )
 
 
+def notify_icon_gift(profile: Profile, icon_id: str, title: str = "", serial: int = 0, note: str = "") -> None:
+    """Отправить пуш о подаренной иконке приложения."""
+    extra = {"kind": "gift", "gift_kind": "icon", "icon_id": icon_id}
+    if serial:
+        extra["serial"] = str(serial)
+    name = title or icon_id
+    _send_gift_push(
+        profile,
+        title="🎁 Новая иконка в подарок",
+        body=f"Тебе подарили иконку приложения «{name}»",
+        extra=extra,
+        note=note,
+    )
+
+
 def notify_pet_gift(profile: Profile, species: str, serial: int = 0, note: str = "") -> None:
     """Отправить пуш о подаренном лимитированном питомце или украшении (acc:*)."""
     extra = {"kind": "gift", "gift_kind": "pet", "species": species}

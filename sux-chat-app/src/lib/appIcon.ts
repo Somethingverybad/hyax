@@ -10,18 +10,56 @@ export interface AppIconDef {
   iosName: string | null;
   /** Имя activity-alias в AndroidManifest.xml (без точки); "" — стандартная MainActivity. */
   androidAlias: string;
+  /** Доступна всем по умолчанию без подарка. */
+  baseFree?: boolean;
 }
 
 /** Каталог иконок приложения. Чтобы добавить новую, достаточно вписать запись
  *  сюда, положить PNG в public/app-icons/ и добавить набор в iOS/Android сборку. */
 export const APP_ICONS: AppIconDef[] = [
-  { id: "default", label: "Классическая", preview: "/app-icons/default.png", iosName: null, androidAlias: "" },
+  { id: "default", label: "Классическая", preview: "/app-icons/default.png", iosName: null, androidAlias: "", baseFree: true },
   { id: "dark-glass", label: "Тёмное стекло", preview: "/app-icons/dark-glass.png", iosName: "DarkGlass", androidAlias: "MainActivityDarkGlass" },
   { id: "new-year", label: "Новогодняя", preview: "/app-icons/new-year.png", iosName: "NewYear", androidAlias: "MainActivityNewYear" },
 ];
 
+export const findAppIconDef = (id: string): AppIconDef | undefined => APP_ICONS.find((x) => x.id === id);
+
 const STORAGE_KEY = "wyx_app_icon";
+const OWNED_STORAGE_KEY = "wyx_owned_app_icons";
 const subs = new Set<() => void>();
+const ownedSubs = new Set<() => void>();
+
+let ownedIds: string[] = (() => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(OWNED_STORAGE_KEY) || "[]");
+    return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+})();
+
+export const getOwnedAppIcons = (): string[] => ownedIds;
+
+export function rememberOwnedAppIcons(ids: string[]): void {
+  const next = Array.from(new Set(ids.filter((x) => typeof x === "string" && x.length > 0))).sort();
+  if (next.length === ownedIds.length && next.every((v, i) => v === ownedIds[i])) return;
+  ownedIds = next;
+  try { localStorage.setItem(OWNED_STORAGE_KEY, JSON.stringify(next)); } catch { /* недоступно */ }
+  ownedSubs.forEach((cb) => cb());
+}
+
+export function addOwnedAppIcon(id: string): void {
+  if (!id || ownedIds.includes(id)) return;
+  rememberOwnedAppIcons([...ownedIds, id]);
+}
+
+export function useOwnedAppIcons(): string[] {
+  return useSyncExternalStore(
+    (cb) => { ownedSubs.add(cb); return () => { ownedSubs.delete(cb); }; },
+    () => ownedIds,
+    () => [],
+  );
+}
 let currentId: string = (() => {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -99,6 +137,33 @@ export function initAppIcon(): void {
 
 let iosSwitchInFlight = false;
 let lastIosSwitchAt = 0;
+
+/** Проверяет, поддерживает ли текущая нативная сборка конкретную иконку (чтобы не показывать
+ *  модалку подарка раньше, чем пользователь обновил само приложение из App Store / APK). */
+export async function isAppIconSupportedOnDevice(id: string): Promise<boolean> {
+  const icon = findAppIconDef(id);
+  if (!icon) return false;
+  const platform = Capacitor.getPlatform();
+  if (platform === "ios") {
+    if (!Capacitor.isPluginAvailable("NativeAppIcon")) return false;
+    try {
+      const info = await NativeAppIcon.isSupported();
+      if (!info?.value) return false;
+      if (icon.iosName === null) return true;
+      return !Array.isArray(info.declared) || info.declared.length === 0 || info.declared.includes(icon.iosName);
+    } catch {
+      return false;
+    }
+  }
+  if (platform === "android") {
+    return Capacitor.isPluginAvailable("AndroidAppIcon");
+  }
+  return true;
+}
+
+export async function canDeviceSwitchAlternateIcons(): Promise<boolean> {
+  return isAppIconSupportedOnDevice("dark-glass");
+}
 
 export async function setAppIcon(id: string): Promise<{ ok: boolean; needsNativeUpdate?: boolean; error?: string }> {
   const icon = APP_ICONS.find((x) => x.id === id);

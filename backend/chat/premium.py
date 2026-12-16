@@ -598,3 +598,9 @@ def _premium_pet_gifts(profile_id):
         auto_issue_cards(Profile.objects.get(pk=profile_id))
     except Exception:
         logger.exception("premium: выдача коллекционных карточек упала")
+    # Иконки приложения для WYX Premium (выдаются только если у издания auto="premium").
+    try:
+        from .icon_gifts import auto_give_icons
+        auto_give_icons(Profile.objects.get(pk=profile_id))
+    except Exception:
+        logger.exception("premium: выдача иконок-подарков упала")

@@ -8,7 +8,7 @@ from django.utils.html import format_html, format_html_join
 from django.db.models import Count, Q
 
 from .models import (
-    ChatAction,
+    AppIconEdition, AppIconGift, ChatAction,
     Block, BugReport, Channel, Chat, ChatParticipant, Friendship, Message, NotificationSound,
     PremiumOrder, Profile, Report, SoundPack, StickerPack, TgLeave, Theme,
 )
@@ -446,3 +446,19 @@ class PremiumOrderAdmin(admin.ModelAdmin):
     raw_id_fields = ("profile",)
     readonly_fields = ("contract_id", "parent_contract_id", "applied_events", "raw_webhook", "created_at", "updated_at", "paid_at")
     date_hierarchy = "created_at"
+
+
+@admin.register(AppIconEdition)
+class AppIconEditionAdmin(admin.ModelAdmin):
+    list_display = ("icon_id", "title", "auto", "price_pzd", "issued_count", "edition_size", "active", "created_at")
+    list_editable = ("title", "auto", "price_pzd", "edition_size", "active")
+    search_fields = ("icon_id", "title")
+
+
+@admin.register(AppIconGift)
+class AppIconGiftAdmin(admin.ModelAdmin):
+    list_display = ("issued_at", "owner", "edition", "serial", "source", "gifted_by", "seen_at", "note")
+    list_filter = ("edition", "source")
+    search_fields = ("owner__username", "gifted_by__username", "note")
+    raw_id_fields = ("owner", "gifted_by")
+    date_hierarchy = "issued_at"

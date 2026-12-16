@@ -2729,5 +2729,18 @@ const en: Record<string, string> = {
   "Подарить бесплатно": "Gift for free",
   "Питомцы (админ)": "Pets (admin)",
   "Админ": "Admin",
+  "Новая иконка в подарок": "New app icon gift",
+  "Иконка для WYX Premium — остаётся навсегда": "App icon for WYX Premium — yours forever",
+  "Тебе подарили иконку приложения — она остаётся навсегда": "You received an app icon gift — yours forever",
+  "Установить иконку": "Set app icon",
+  "Оставить текущую": "Keep current",
+  "Иконки приложения (админ)": "App icons (admin)",
+  "Иконки приложения": "App icons",
+  "Подарочная иконка WYX": "Giftable WYX app icon",
+  "Иконка приложения · остаётся навсегда": "App icon · yours forever",
+  "Иконка «{name}» отправлена @{user}": "App icon “{name}” sent to @{user}",
+  "Новогодняя": "New Year",
+  "Тёмное стекло": "Dark Glass",
+  "Классическая": "Classic",
 };
 export default en;
