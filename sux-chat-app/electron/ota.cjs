@@ -198,16 +198,17 @@ function check() {
   const promise = (async () => {
     try {
       const [main, test] = await Promise.all([manifestAt(false), state.test === true ? manifestAt(true) : null]);
-      const m = test && (!main || test.build > main.build) ? test : main;
+      const pickedTest = !!(test && (!main || test.build >= main.build));
+      const m = pickedTest ? test : main;
       if (!m || revision !== channelRevision) return done(false);
       const cur = state.current;
-      if (sameBundle(cur, m) || (!cur && `${builtin.version}-${builtin.build}` === m.version)) return done(true);
+      if (sameBundle(cur, m) || (!cur && !pickedTest && `${builtin.version}-${builtin.build}` === m.version)) return done(true);
       if (state.failed.includes(bundleKey(m)) || state.failed.includes(m.version)) return done(true);
       if ((m.min_native && m.min_native.desktop || 0) > builtin.build) {
         log("ota: бандлу нужна сборка", m.min_native.desktop);
         return done(true);
       }
-      if (m.build <= builtin.build) {
+      if (m.build < builtin.build || (m.build === builtin.build && !pickedTest)) {
         if (cur && cur.build >= m.build && !state.pending?.builtin) {
           state.pending = { builtin: true, version: `${builtin.version}-${builtin.build}`, build: builtin.build, dir: DIST };
           save();

@@ -67,7 +67,7 @@ interface Manifest {
 
 /** Скачан и ждёт запуска: build — по нему узнаём, что переключились (у
  *  встроенного бандла id «builtin»), tried — уже пробовали переключиться. */
-interface Pending { id: string; version: string; build: number; tried?: boolean }
+interface Pending { id: string; version: string; build: number; sha256?: string; channel?: string; tried?: boolean }
 
 /** Читает ли устройство тестовый канал. Решает флажок, если его трогали:
  *  бандлы тестового канала собраны с зашитым «test», и без этого телефон,
@@ -151,7 +151,7 @@ export async function otaBoot(): Promise<boolean> {
   window.addEventListener("hyax:ready", () => { void CapacitorUpdater.notifyAppReady().catch(() => {}); }, { once: true });
   const pending = read<Pending>(PENDING_KEY);
   if (!pending) return false;
-  if (pending.build === (parseInt(APP_BUILD, 10) || 0)) {
+  if (pending.build === (parseInt(APP_BUILD, 10) || 0) && (pending.channel === undefined || pending.channel === BUILT_CHANNEL)) {
     write(PENDING_KEY, null);
     applog.info(`ota: работает ${BUNDLE_VERSION}`);
     return false;
@@ -202,11 +202,15 @@ async function builtinBuild(native: number): Promise<number> {
 
 /** Манифест канала устройства. Тестовый канал берёт более новый из тестового
  *  и общего: в тестовом мог остаться старый бандл, а общий уже ушёл дальше. */
-async function fetchManifest(): Promise<Manifest | null> {
-  if (!otaTestChannel()) return fetchManifestAt(manifestUrl(""));
+async function fetchManifest(): Promise<{ manifest: Manifest; channel: "" | "test" } | null> {
+  if (!otaTestChannel()) {
+    const main = await fetchManifestAt(manifestUrl(""));
+    return main ? { manifest: main, channel: "" } : null;
+  }
   const [test, main] = await Promise.all([fetchManifestAt(manifestUrl("test")), fetchManifestAt(manifestUrl(""))]);
-  if (test && main) return test.build > main.build ? test : main;
-  return test || main;
+  if (test && main) return test.build >= main.build ? { manifest: test, channel: "test" } : { manifest: main, channel: "" };
+  if (test) return { manifest: test, channel: "test" };
+  return main ? { manifest: main, channel: "" } : null;
 }
 
 async function fetchManifestAt(url: string): Promise<Manifest | null> {
@@ -239,9 +243,11 @@ export function otaCheck(force = false): Promise<boolean> {
   const result = (async () => {
     try {
       write(CHECKED_KEY, Date.now());
-      const m = await fetchManifest();
-      if (!m || revision !== mobileChannelRevision) return false;
-      if (m.version === BUNDLE_VERSION || (read<string[]>(FAILED_KEY) || []).includes(m.version)) return true;
+      const picked = await fetchManifest();
+      if (!picked || revision !== mobileChannelRevision) return false;
+      const { manifest: m, channel: targetChannel } = picked;
+      const channelMismatch = targetChannel !== BUILT_CHANNEL;
+      if ((!channelMismatch && m.version === BUNDLE_VERSION) || (read<string[]>(FAILED_KEY) || []).includes(m.version)) return true;
       const platform = Capacitor.getPlatform() as "ios" | "android";
       const native = await nativeBuild();
       const need = m.min_native?.[platform] || 0;
@@ -251,7 +257,7 @@ export function otaCheck(force = false): Promise<boolean> {
       }
       const builtin = await builtinBuild(native);
       if (revision !== mobileChannelRevision) return false;
-      if (m.build <= builtin) {
+      if (m.build < builtin || (m.build === builtin && !channelMismatch)) {
         const running = parseInt(APP_BUILD, 10) || 0;
         if (running > builtin && running > m.build && read<Pending>(PENDING_KEY)?.id !== "builtin") {
           write(PENDING_KEY, { id: "builtin", version: m.version, build: builtin });
@@ -260,13 +266,14 @@ export function otaCheck(force = false): Promise<boolean> {
         }
         return true;
       }
-      if (read<Pending>(PENDING_KEY)?.version === m.version) return true;
+      const prevPending = read<Pending>(PENDING_KEY);
+      if (prevPending?.version === m.version && (!prevPending.sha256 || prevPending.sha256 === m.sha256)) return true;
       const have = (await CapacitorUpdater.list().catch(() => ({ bundles: [] }))).bundles
         .find((b) => b.version === m.version && b.checksum === m.sha256 && b.status !== "error" && b.status !== "deleted");
       if (revision !== mobileChannelRevision) return false;
       const bundle = have || await CapacitorUpdater.download({ url: m.url, version: m.version, checksum: m.sha256 });
       if (revision !== mobileChannelRevision) return false;
-      write(PENDING_KEY, { id: bundle.id, version: m.version, build: m.build });
+      write(PENDING_KEY, { id: bundle.id, version: m.version, build: m.build, sha256: m.sha256, channel: targetChannel });
       applog.info(`ota: скачан ${m.version}`);
       window.dispatchEvent(new Event("hyax:ota-pending"));
       return true;
