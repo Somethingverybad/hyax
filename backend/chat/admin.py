@@ -10,7 +10,7 @@ from django.db.models import Count, Q
 from .models import (
     AppIconEdition, AppIconGift, ChatAction,
     Block, BugReport, Channel, Chat, ChatParticipant, Friendship, Message, NotificationSound,
-    PremiumOrder, Profile, Report, SoundPack, StickerPack, TgLeave, Theme,
+    PremiumOrder, Profile, Referral, ReferralClick, Report, SoundPack, StickerPack, TgLeave, Theme,
 )
 
 
@@ -462,3 +462,21 @@ class AppIconGiftAdmin(admin.ModelAdmin):
     search_fields = ("owner__username", "gifted_by__username", "note")
     raw_id_fields = ("owner", "gifted_by")
     date_hierarchy = "issued_at"
+
+
+@admin.register(Referral)
+class ReferralAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "inviter", "invitee", "points", "source", "ip")
+    list_filter = ("source",)
+    search_fields = ("inviter__username", "invitee__username", "ip")
+    raw_id_fields = ("inviter", "invitee")
+    date_hierarchy = "created_at"
+
+
+@admin.register(ReferralClick)
+class ReferralClickAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "inviter", "ip", "os_family", "expires_at", "consumed_at", "consumed_by")
+    list_filter = ("os_family",)
+    search_fields = ("inviter__username", "ip", "ua_hint")
+    raw_id_fields = ("inviter", "consumed_by")
+    date_hierarchy = "created_at"

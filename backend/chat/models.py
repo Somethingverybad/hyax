@@ -47,6 +47,11 @@ class Profile(models.Model):
     # «Больше не показывать» у предложения привязать почту (после входа, у кого
     # её нет): настройка аккаунта — не всплывёт и на другом устройстве.
     email_prompt_off = models.BooleanField(default=False, db_default=False)
+    # Онбординг показывается один раз сразу после регистрации (у всех уже
+    # существующих аккаунтов True, у новых в register_user ставится False).
+    onboarding_done = models.BooleanField(default=True, db_default=True)
+    # Короткий персональный реферальный код (ссылки работают и по коду, и по @username).
+    referral_code = models.CharField(max_length=16, unique=True, null=True, blank=True, db_index=True)
     # Быстрая реакция (двойной тап по сообщению) — тоже настройка аккаунта:
     # {"key": "🔥"} или свой эмодзи {"key": "ce:<id>", "emoji": "…", "custom": {"url": …}}.
     # None — сердце по умолчанию (клиент: lib/reactions).
@@ -2057,6 +2062,36 @@ class AppIconGift(models.Model):
         constraints = [
             models.UniqueConstraint(fields=("edition", "owner"), name="unique_app_icon_gift_owner"),
         ]
+
+
+class ReferralClick(models.Model):
+    """Клик по реферальной ссылке wyx.su/r/<ref> для Deferred Deep Link (сопоставление IP + семейство ОС)."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    inviter = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="referral_clicks")
+    ip = models.CharField(max_length=64, db_index=True)
+    os_family = models.CharField(max_length=16, db_index=True, default="")
+    ua_hint = models.CharField(max_length=200, blank=True, default="")
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+    expires_at = models.DateTimeField(db_index=True)
+    consumed_at = models.DateTimeField(null=True, blank=True)
+    consumed_by = models.ForeignKey(Profile, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+
+    class Meta:
+        ordering = ("-created_at",)
+
+
+class Referral(models.Model):
+    """Приглашённый пользователь и начисленный пригласившему бонус вайба (+500)."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    inviter = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="referrals_sent")
+    invitee = models.OneToOneField(Profile, on_delete=models.CASCADE, related_name="referral_received")
+    source = models.CharField(max_length=16, default="link")
+    points = models.PositiveIntegerField(default=500)
+    ip = models.CharField(max_length=64, blank=True, default="")
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ("-created_at",)
 
 
 class PromoStoryView(models.Model):

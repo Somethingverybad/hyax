@@ -207,9 +207,9 @@ class OwnProfileSerializer(ProfileSerializer):
         return is_premium_profile(obj)
 
     class Meta(ProfileSerializer.Meta):
-        fields = ProfileSerializer.Meta.fields + ['is_admin', 'is_premium', 'premium_until', 'aura_presets', 'aura_anim', 'quick_reaction', 'identity_updated_at', 'email', 'email_verified', 'translate_in_default', 'translate_out_default', 'allow_adult', 'wall_enabled', 'ringtone', 'terms_accepted_at', 'active_theme', 'hide_online', 'saved_visibility', 'show_last_seen', 'confirm_chats', 'ideabox_enabled', 'hide_from_search', 'notify_wall', 'notify_pet', 'nav_tabs', 'email_prompt_off']
+        fields = ProfileSerializer.Meta.fields + ['is_admin', 'is_premium', 'premium_until', 'aura_presets', 'aura_anim', 'quick_reaction', 'identity_updated_at', 'email', 'email_verified', 'translate_in_default', 'translate_out_default', 'allow_adult', 'wall_enabled', 'ringtone', 'terms_accepted_at', 'active_theme', 'hide_online', 'saved_visibility', 'show_last_seen', 'confirm_chats', 'ideabox_enabled', 'hide_from_search', 'notify_wall', 'notify_pet', 'nav_tabs', 'email_prompt_off', 'onboarding_done', 'referral_code']
         # terms_accepted_at ставит только сервер (регистрация, AcceptTermsView).
-        read_only_fields = ProfileSerializer.Meta.read_only_fields + ['terms_accepted_at', 'identity_updated_at', 'email', 'email_verified', 'premium_until']
+        read_only_fields = ProfileSerializer.Meta.read_only_fields + ['terms_accepted_at', 'identity_updated_at', 'email', 'email_verified', 'premium_until', 'referral_code']
 
     def update(self, instance, validated_data):
         was_hidden = instance.hide_online

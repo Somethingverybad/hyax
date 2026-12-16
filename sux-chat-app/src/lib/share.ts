@@ -22,6 +22,8 @@ export const PUBLIC_ORIGIN = "https://huyax.e-tree.su";
 export const LINK_ORIGIN = "https://wyx.su";
 
 export const profileLink = (username: string) => `${LINK_ORIGIN}/u/${encodeURIComponent(username)}`;
+/** Реферальная ссылка приглашения друга (+500 вайба): https://wyx.su/r/<ник_или_код>. */
+export const referralLink = (usernameOrCode: string) => `${LINK_ORIGIN}/r/${encodeURIComponent(usernameOrCode)}`;
 /** Мини-приложение бота: https://wyx.su/u/<бот>?app. */
 export const miniAppLink = (username: string) => `${LINK_ORIGIN}/u/${encodeURIComponent(username)}?app`;
 /** Ссылка на тему оформления — /t/<id>, как у паков. */
@@ -131,3 +133,6 @@ export async function shareProfile(username: string): Promise<ShareResult> {
     return "error";
   }
 }
+
+export const shareReferral = (usernameOrCode: string) =>
+  shareUrl("WYX", t("Заходи ко мне в WYX"), referralLink(usernameOrCode));

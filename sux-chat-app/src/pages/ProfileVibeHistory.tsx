@@ -48,6 +48,7 @@ const ProfileVibeHistory = () => {
       case "idea_vote": return t("Вы проголосовали за идею");
       case "report": return t("Жалоба на вас");
       case "playlist_like": return name ? t("{name} лайкнул(а) ваш плейлист", { name }) : t("Лайк вашего плейлиста");
+      case "referral": return name ? t("@{name} зарегистрировался по вашему приглашению", { name }) : t("Друг присоединился по вашему приглашению");
       case "admin": return e.reason || (e.points > 0 ? t("Начисление от команды WYX") : t("Снятие баллов командой WYX"));
       case "pet_care": {
         const pet = e.pet || t("питомца");

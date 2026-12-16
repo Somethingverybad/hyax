@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Check } from "lucide-react";
+import { Check, Gift } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Aura, AURA_SWATCHES, DEFAULT_AURA } from "@/components/Aura";
 import Identicon from "@/components/Identicon";
 import { BUILTIN_THEMES, setTheme, useTheme } from "@/lib/theme";
 import { getLang, setLang, LANGS, LANG_NAMES, useT } from "@/lib/i18n";
-import { applyPendingAura, markOnboarded, setPendingAura } from "@/lib/onboarding";
+import { applyPendingAura, markOnboardedOnServer, setPendingAura } from "@/lib/onboarding";
 import { emailPromptOff, emailPromptWanted, markEmailPromptShown } from "@/lib/emailPrompt";
 import EmailBindForm from "@/components/EmailBindForm";
 import { api, type Profile } from "@/api/client";
@@ -14,11 +16,9 @@ import { readCache } from "@/lib/session-cache";
 import logo from "@/assets/logo.png";
 
 /**
- * Онбординг — сразу после первого входа или регистрации на устройстве (раньше
- * был до входа): язык → тема → аура → почта для восстановления пароля (если её
- * нет и не отказались насовсем, lib/emailPrompt). Каждый шаг можно пропустить.
- * Язык и тема применяются сразу, аура уходит в профиль по «Готово».
- * Показывается один раз на устройстве.
+ * Онбординг показывается один раз сразу после регистрации нового аккаунта.
+ * Флаг прохождения сохраняется на сервере (Profile.onboarding_done) и локально,
+ * поэтому при последующих входах на любом устройстве онбординг больше не всплывает.
  */
 const Onboarding = () => {
   const navigate = useNavigate();
@@ -27,21 +27,60 @@ const Onboarding = () => {
   const [params] = useSearchParams();
   const nextRaw = params.get("next") || "";
   const after = nextRaw.startsWith("/") && !nextRaw.startsWith("//") ? nextRaw : "/chat";
+  const initialInvitedBy = (params.get("invited_by") || "").trim();
+
   const [step, setStep] = useState(0);
   const [aura, setAura] = useState<string>("");
-  // Шаг почты — только тем, у кого её нет (профиль свежий — с сервера).
   const [me, setMe] = useState<Profile | null>(() => readCache<Profile>("user"));
+  const [invitedBy, setInvitedBy] = useState<string>(initialInvitedBy);
+  const [refInput, setRefInput] = useState("");
+  const [claimingRef, setClaimingRef] = useState(false);
+
   useEffect(() => {
     if (!localStorage.getItem("access_token")) { navigate("/auth", { replace: true }); return; }
-    void api.getProfile().then((p) => setMe(p)).catch(() => {});
+    // Сразу фиксируем на сервере, что онбординг был показан этому аккаунту,
+    // чтобы даже при закрытии приложения он повторно не открывался.
+    void api.getProfile().then((p) => {
+      setMe(p);
+      void markOnboardedOnServer(p.id);
+    }).catch(() => {
+      void markOnboardedOnServer();
+    });
+    if (!initialInvitedBy) {
+      api.myReferrals().then((r) => {
+        if (r.invited_by?.username) setInvitedBy(r.invited_by.username);
+      }).catch(() => {});
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
   const withEmail = emailPromptWanted(me) || step === 3;
   const last = withEmail ? 3 : 2;
   useEffect(() => { if (step === 3) markEmailPromptShown(); }, [step]);
 
-  const finish = () => { markOnboarded(); void applyPendingAura(); navigate(after, { replace: true }); };
+  const finish = () => {
+    void markOnboardedOnServer(me?.id);
+    void applyPendingAura();
+    navigate(after, { replace: true });
+  };
   const next = () => { if (step >= last) finish(); else setStep(step + 1); };
+
+  const submitManualRef = async () => {
+    const val = refInput.trim();
+    if (!val || claimingRef) return;
+    setClaimingRef(true);
+    try {
+      const res = await api.claimReferral(val);
+      if (res.inviter?.username) {
+        setInvitedBy(res.inviter.username);
+        toast.success(t("Приглашение от @{name} учтено!", { name: res.inviter.username }));
+      }
+    } catch (e: any) {
+      toast.error(e?.message || t("Не удалось привязать приглашение"));
+    } finally {
+      setClaimingRef(false);
+    }
+  };
 
   const titles = [t("Выберите язык"), t("Выберите тему"), t("Выберите ауру"), t("Почта для восстановления")];
   const hints = [
@@ -51,10 +90,6 @@ const Onboarding = () => {
     t("Если забудете пароль, код для входа придёт на эту почту. Это необязательно — привязать её можно и позже: Профиль → Конфиденциальность → Почта для восстановления."),
   ];
 
-  // Над клавиатурой поднимается только нижняя полоса с кнопками (pad-safe-bottom,
-  // как панель ввода в чате), а не вся страница: на iPhone подъём целой страницы
-  // уводил заголовок и поле почты под строку состояния, а между полем и кнопками
-  // оставалась пустота высотой с клавиатуру.
   return (
     <div className="h-screen flex flex-col bg-background pad-safe-top">
       <div className="flex items-center justify-between px-4 pt-3">
@@ -67,13 +102,52 @@ const Onboarding = () => {
         <p className="text-small text-subtle text-center mt-2 mb-6">{hints[step]}</p>
 
         {step === 0 && (
-          <div className="space-y-2">
-            {LANGS.map((l) => (
-              <button key={l} type="button" onClick={() => setLang(l)}
-                className={`w-full h-14 rounded-lg border text-body flex items-center justify-between px-4 ${getLang() === l ? "border-primary bg-primary/10" : "border-border bg-surface-2"}`}>
-                <span>{LANG_NAMES[l]}</span>{getLang() === l && <Check className="w-5 h-5 text-primary" />}
-              </button>
-            ))}
+          <div className="space-y-4">
+            <div className="space-y-2">
+              {LANGS.map((l) => (
+                <button key={l} type="button" onClick={() => setLang(l)}
+                  className={`w-full h-14 rounded-lg border text-body flex items-center justify-between px-4 ${getLang() === l ? "border-primary bg-primary/10" : "border-border bg-surface-2"}`}>
+                  <span>{LANG_NAMES[l]}</span>{getLang() === l && <Check className="w-5 h-5 text-primary" />}
+                </button>
+              ))}
+            </div>
+
+            {invitedBy ? (
+              <div className="rounded-lg bg-primary/10 border border-primary/25 px-3.5 py-2.5 flex items-center gap-2 text-small">
+                <Gift className="w-4 h-4 text-primary shrink-0" />
+                <span>
+                  {t("Тебя пригласил")} <strong className="text-primary">@{invitedBy}</strong>
+                </span>
+              </div>
+            ) : (
+              <div className="rounded-lg border border-border bg-surface-2 p-3 space-y-2">
+                <div className="flex items-center gap-1.5 text-caption text-subtle">
+                  <Gift className="w-3.5 h-3.5 text-primary shrink-0" />
+                  <span>{t("Пригласил друг? Укажите его @ник — ему начислится +500 вайба")}</span>
+                </div>
+                <div className="flex gap-2">
+                  <Input
+                    type="text"
+                    placeholder="@username"
+                    value={refInput}
+                    onChange={(e) => setRefInput(e.target.value)}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    className="h-10 bg-background text-small flex-1"
+                  />
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={!refInput.trim() || claimingRef}
+                    onClick={() => void submitManualRef()}
+                    className="h-10 px-3.5 shrink-0"
+                  >
+                    {claimingRef ? "…" : t("Ок")}
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -112,7 +186,6 @@ const Onboarding = () => {
         )}
       </div>
       {step === 3 ? (
-        // Как в окне EmailPrompt: главная кнопка одна — «Отправить код», эти — текстом.
         <div className="pad-safe-bottom relative z-10 bg-background">
           <div className="px-5 pb-4 max-w-md w-full mx-auto flex gap-2">
             <Button type="button" variant="ghost" className="flex-1 h-11 font-medium" onClick={finish}>{t("Позже")}</Button>

@@ -66,6 +66,8 @@ const DeferredCallHost = () => {
 const ProfilePage = lazy(() => import("./pages/Profile"));
 const ProfilePremium = lazy(() => import("./pages/ProfilePremium"));
 const ProfilePzd = lazy(() => import("./pages/ProfilePzd"));
+const ProfileReferrals = lazy(() => import("./pages/ProfileReferrals"));
+const ReferralLinkRoute = lazy(() => import("./pages/ProfileReferrals").then((m) => ({ default: m.ReferralLinkRoute })));
 const ProfileEdit = lazy(() => import("./pages/ProfileEdit"));
 const ProfileNotifications = lazy(() => import("./pages/ProfileNotifications"));
 const ProfilePrivacy = lazy(() => import("./pages/ProfilePrivacy"));
@@ -416,10 +418,10 @@ const DeepLinks = () => {
         if (u.protocol === "whoyax:") {
           if (u.host === "share") { window.dispatchEvent(new CustomEvent("hyax:share-inbox")); return; }
           // whoyax://u/<ник>[?app], whoyax://stp/<id>… — кнопка «Открыть в WYX» на карточке wyx.su.
-          if (["u", "c", "pl", "t", "sp", "stp", "room", "air"].includes(u.host)) navRef.current(`/${u.host}${u.pathname}${u.search}`);
+          if (["u", "r", "c", "pl", "t", "sp", "stp", "room", "air"].includes(u.host)) navRef.current(`/${u.host}${u.pathname}${u.search}`);
           return;
         }
-        if (["/u/", "/c/", "/t/", "/sp/", "/stp/", "/kt/", "/pl/", "/room/", "/air/"].some((pre) => u.pathname.startsWith(pre))) navRef.current(u.pathname + u.search + u.hash);
+        if (["/u/", "/r/", "/c/", "/t/", "/sp/", "/stp/", "/kt/", "/pl/", "/room/", "/air/"].some((pre) => u.pathname.startsWith(pre))) navRef.current(u.pathname + u.search + u.hash);
       } catch { /* не URL — игнорируем */ }
     };
     CapApp.getLaunchUrl().then((r) => toPath(r?.url)).catch(() => {});
@@ -630,6 +632,7 @@ const App = () => {
                 <Route path="/profile/language" element={<ProfileLanguage />} />
                 <Route path="/profile/microphone" element={<ProfileMicrophone />} />
                 <Route path="/profile/vibe" element={<ProfileVibeHistory />} />
+                <Route path="/profile/referrals" element={<ProfileReferrals />} />
                 <Route path="/kt/:id" element={<ProfileSecretTransfer />} />
                 {/* Редактор темы: новая или своя по id. */}
                 <Route path="/profile/themes/:id" element={<ThemeEditor />} />
@@ -647,6 +650,8 @@ const App = () => {
               <Route path="/stp/:id" element={<StickerPackPage />} />
               {/* Карточка по ссылке «Поделиться профилем». */}
               <Route path="/u/:username" element={<PublicProfile />} />
+              {/* Реферальная ссылка приглашения друга. */}
+              <Route path="/r/:ref" element={<ReferralLinkRoute />} />
               {/* Канал по ссылке «Поделиться каналом». */}
               <Route path="/c/:handle" element={<PublicChannel />} />
               <Route path="*" element={<NotFound />} />

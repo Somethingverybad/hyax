@@ -2514,6 +2514,7 @@ def register_user(request):
         new_profile = Profile.objects.create(
             user=user, username=username,
             terms_accepted_at=timezone.now() if accepted else None,
+            onboarding_done=False,
         )
         # «Долгий ящик» — у каждого с первого входа (chat/ideabox.py).
         try:
@@ -2521,10 +2522,32 @@ def register_user(request):
             user_chat(new_profile)
         except Exception:
             logger.exception("ideabox: не создан чат для %s", username)
-        
+
+        # Реферальная система: прямая ссылка / ручной @ник (request.data['ref'])
+        # либо серверный Deferred Deep Link (свежий клик с того же IP + семейства ОС).
+        invited_by_username = None
+        try:
+            from .referrals import apply_referral, client_ip, ensure_referral_code, match_pending_inviter
+            ensure_referral_code(new_profile)
+            raw_ref = request.data.get('ref')
+            if raw_ref is None:
+                inviter, ref_source, click = match_pending_inviter(request, explicit_ref="")
+            elif str(raw_ref).strip():
+                inviter, ref_source, click = match_pending_inviter(request, explicit_ref=str(raw_ref).strip())
+            else:
+                # Пользователь явно очистил автоматически подставленного пригласившего ('ref': '').
+                inviter, ref_source, click = None, "", None
+            if inviter and inviter.id != new_profile.id:
+                applied = apply_referral(new_profile, inviter, source=ref_source or "link", ip=client_ip(request), click=click)
+                if applied:
+                    invited_by_username = inviter.username
+        except Exception:
+            logger.exception("referral: ошибка привязки при регистрации %s", username)
+
         return Response({
             'message': 'Пользователь создан',
-            'user_id': user.id
+            'user_id': user.id,
+            'invited_by': invited_by_username,
         }, status=status.HTTP_201_CREATED)
     
     except Exception as e:

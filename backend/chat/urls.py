@@ -2,6 +2,7 @@ from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from .aura_gifts import AuraGiftsView, AuraGiftAcceptView, AuraGiftGrantView
 from .icon_gifts import AppIconGiftsView, AppIconGiftAcceptView, AppIconGiftGrantView, AppIconGiftSendView
+from .referrals import MyReferralsView, ReferralClaimView, ReferralDetectView, wyx_referral_page
 from .views import *
 from .scheduled import ScheduledItemView, ScheduledListView, ScheduledSendView
 from .radio import StationsView, StationView, StationControlView, StationListenView
@@ -112,6 +113,11 @@ urlpatterns = [
     path('icons/gifts/grant/', AppIconGiftGrantView.as_view(), name='icon-gift-grant'),
     path('icons/gifts/send/', AppIconGiftSendView.as_view(), name='icon-gift-send'),
     path('icons/gifts/<uuid:pk>/accept/', AppIconGiftAcceptView.as_view(), name='icon-gift-accept'),
+    path('referrals/detect/', ReferralDetectView.as_view(), name='referral-detect'),
+    path('referrals/claim/', ReferralClaimView.as_view(), name='referral-claim'),
+    path('referrals/mine/', MyReferralsView.as_view(), name='referrals-mine'),
+    path('wyx/r/<str:ref>', wyx_referral_page, name='wyx-referral-page'),
+    path('wyx/r/<str:ref>/', wyx_referral_page),
     path('pets/gifts/grant/', PetGiftGrantView.as_view(), name='pet-gift-grant'),
     path('pets/gifts/<uuid:pk>/accept/', PetGiftAcceptView.as_view(), name='pet-gift-accept'),
     path('pets/of/<uuid:profile_id>/', PetOfView.as_view(), name='pet-of'),

@@ -6,38 +6,66 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card } from "@/components/ui/card";
 import { toast } from "sonner";
-import { ArrowLeft, ArrowRight, Eye, EyeOff, User as UserIcon, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Eye, EyeOff, Gift, User as UserIcon, X } from "lucide-react";
 import logo from "@/assets/logo.png";
-import { api } from "@/api/client";
+import { api, type ReferralInviterBrief } from "@/api/client";
+import Identicon from "@/components/Identicon";
 import { LegalView, type LegalKind } from "./Legal";
 import AuthQuote from "@/components/AuthQuote";
 import SuprematistBackdrop from "@/components/SuprematistBackdrop";
 import ForgotPassword from "@/components/ForgotPassword";
-import { onboardingDone, applyPendingAura } from "@/lib/onboarding";
+import {
+  applyPendingAura,
+  clearPendingReferral,
+  getPendingReferral,
+  markOnboarded,
+  setPendingReferral,
+} from "@/lib/onboarding";
 import { resetEmailPromptForLogin } from "@/lib/emailPrompt";
 import { activateSignedInAccount, activeAccountId, canAddAccount, listAccounts } from "@/lib/accounts";
 
 const Auth = () => {
-  const [isLogin, setIsLogin] = useState(true);
+  const [params] = useSearchParams();
+  const urlRef = (params.get("ref") || "").trim();
+  const urlRegister = params.get("mode") === "register" || Boolean(urlRef);
+
+  const [isLogin, setIsLogin] = useState(!urlRegister);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  // Согласие с правилами и политикой — обязательное условие регистрации
-  // (App Store, гайдлайн 1.2: пользовательский контент).
-  // При входе галочки нет: кто правила ещё не принимал, после входа видит
-  // TermsGate и без согласия дальше не попадает.
   const [agreed, setAgreed] = useState(false);
-  // Правила открываются поверх формы: переход на /terms размонтировал бы
-  // экран и стёр уже введённые логин с паролем.
   const [legal, setLegal] = useState<LegalKind | null>(null);
   const [forgot, setForgot] = useState(false);
-  // Двухшаговый вход, как в мессенджерах: сначала логин, потом пароль.
-  // Одно поле на экране — клавиатура ничего не перекрывает, а панели
-  // скользят transform-ом (его считает композитор, перехода без рывков).
   const [step, setStep] = useState<0 | 1>(0);
   const usernameRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
+
+  // Реферальное приглашение (прямая ссылка, серверный Deferred Deep Link или ручной ввод @ника).
+  const [detectedInviter, setDetectedInviter] = useState<ReferralInviterBrief | null>(null);
+  const [manualRefOpen, setManualRefOpen] = useState(false);
+  const [manualRef, setManualRef] = useState("");
+  const [clearedAutoRef, setClearedAutoRef] = useState(false);
+
+  useEffect(() => {
+    if (urlRef) setPendingReferral(urlRef);
+  }, [urlRef]);
+
+  useEffect(() => {
+    if (isLogin) return;
+    let alive = true;
+    const hint = urlRef || getPendingReferral();
+    api.detectReferral(hint || undefined).then((res) => {
+      if (!alive) return;
+      if (res.inviter && !clearedAutoRef) {
+        setDetectedInviter(res.inviter);
+      } else if (hint && !manualRef) {
+        setManualRef(hint);
+        setManualRefOpen(true);
+      }
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [isLogin, urlRef, clearedAutoRef]);
 
   const goToPassword = () => {
     if (!username.trim()) {
@@ -45,7 +73,6 @@ const Auth = () => {
       return;
     }
     setStep(1);
-    // Фокус после того, как панель доехала — иначе клавиатура дёрнет анимацию.
     setTimeout(() => passwordRef.current?.focus(), 260);
   };
 
@@ -55,14 +82,7 @@ const Auth = () => {
   };
   const navigate = useNavigate();
 
-  // Пришли по ссылке на профиль (/u/<ник>) без сессии — после входа
-  // возвращаем туда же, а не в общий список чатов. Только свои пути.
-  const [params] = useSearchParams();
-  // Режим добавления дополнительного аккаунта (из переключателя или Профиля):
-  // доступен только при наличии Premium; не уводим автоматически в /chat, пока активный токен на месте.
   const isAddMode = params.get("add") === "1" && listAccounts().length > 0 && canAddAccount();
-  // Пока токен есть (в обычном режиме), форму не показываем: иначе она успевала
-  // мелькнуть до того, как проверка сессии уведёт в чат, и вход выглядел не бесшовным.
   const [checking, setChecking] = useState(!isAddMode && !!localStorage.getItem("access_token"));
   const nextRaw = params.get("next") || "";
   const next = nextRaw.startsWith("/") && !nextRaw.startsWith("//") ? nextRaw : "/chat";
@@ -73,18 +93,18 @@ const Auth = () => {
       try {
         const profile = await api.getProfile();
         if (profile?.id) {
+          markOnboarded();
           navigate(next, { replace: true });
           return;
         }
       } catch {
-        // Сессия недействительна — чистим и показываем форму.
         localStorage.removeItem("access_token");
         localStorage.removeItem("refresh_token");
       }
       setChecking(false);
     };
     checkAuth();
-  }, [checking, navigate]);
+  }, [checking, navigate, next]);
 
   if (checking) {
     return <div className="min-h-screen bg-background" />;
@@ -97,14 +117,26 @@ const Auth = () => {
     try {
       const name = username.trim();
       let tokens: { access: string; refresh: string };
+      let invitedBy: string | null = null;
       if (isLogin) {
         tokens = await api.loginRaw(name, password);
       } else {
-        const reg = await api.register(name, password, agreed);
+        let refArg: string | undefined;
+        if (manualRef.trim()) {
+          refArg = manualRef.trim();
+        } else if (detectedInviter?.username) {
+          refArg = detectedInviter.username;
+        } else if (clearedAutoRef) {
+          refArg = "";
+        } else {
+          const pending = urlRef || getPendingReferral();
+          refArg = pending || undefined;
+        }
+        const reg = await api.register(name, password, agreed, refArg);
         const failed = (reg as { error?: string }).error;
         if (failed) throw new Error(failed);
-        // Регистрация возвращает только id созданного пользователя, без токенов —
-        // поэтому сразу входим теми же данными.
+        invitedBy = reg.invited_by || null;
+        clearPendingReferral();
         tokens = await api.loginRaw(name, password);
       }
 
@@ -113,7 +145,6 @@ const Auth = () => {
       try {
         profile = await api.getCurrentUserWithToken(tokens.access);
       } catch {
-        // Редкий случай сбоя сети сразу после выдачи токена — сохраняем напрямую.
         if (!isAddMode) {
           localStorage.setItem("access_token", tokens.access);
           localStorage.setItem("refresh_token", tokens.refresh);
@@ -125,15 +156,15 @@ const Auth = () => {
       if (profile?.id) {
         const { alreadyExisted } = await activateSignedInAccount(profile, tokens);
         if (isAddMode) {
+          if (isLogin) markOnboarded();
           toast.success(
             alreadyExisted
               ? t("Переключено на {name}", { name: profile.username })
               : t("Аккаунт {name} добавлен", { name: profile.username }),
           );
           resetEmailPromptForLogin();
-          // Если переключились с другого аккаунта — App.tsx уже перемонтирует дерево на /chat.
           if (prevActive === profile.id) {
-            navigate("/chat", { replace: true });
+            navigate(isLogin ? "/chat" : `/onboarding?next=${encodeURIComponent("/chat")}${invitedBy ? `&invited_by=${encodeURIComponent(invitedBy)}` : ""}`, { replace: true });
           }
           return;
         }
@@ -141,12 +172,19 @@ const Auth = () => {
 
       toast.success(t("Ого! Заработало"));
       await applyPendingAura();
-      // Новый вход — предложение привязать почту можно показать снова.
       resetEmailPromptForLogin();
-      // Первый вход на устройстве — сначала онбординг (язык, тема, аура, почта).
-      navigate(onboardingDone() ? next : `/onboarding?next=${encodeURIComponent(next)}`, { replace: true });
+
+      // Онбординг показывается ТОЛЬКО один раз сразу после регистрации нового аккаунта.
+      // При обычном входе существующего пользователя никогда повторно его не показываем.
+      if (isLogin) {
+        markOnboarded();
+        navigate(next, { replace: true });
+      } else {
+        const q = new URLSearchParams({ next });
+        if (invitedBy) q.set("invited_by", invitedBy);
+        navigate(`/onboarding?${q.toString()}`, { replace: true });
+      }
     } catch (error: any) {
-      // Сервер отвечает подробностями в теле — показываем их, а не «Login failed 401».
       let text = error?.message || t("Произошла ошибка");
       try {
         const body = JSON.parse(error?.fullResponse || "{}");
@@ -154,12 +192,71 @@ const Auth = () => {
       } catch {
         // тело не JSON — оставляем исходное сообщение
       }
-      // Тело ответа сервера не проходит через LError — переводим по словарю здесь.
       toast.error(t(String(text)));
     } finally {
       setLoading(false);
     }
   };
+
+  const referralControls = !isLogin && (
+    <div className="pt-0.5">
+      {detectedInviter && !manualRefOpen ? (
+        <div className="rounded-lg bg-primary/10 border border-primary/25 px-3 py-2 flex items-center gap-2.5 text-small">
+          <Identicon id={detectedInviter.id} avatarUrl={detectedInviter.avatar_url} className="w-6 h-6 rounded-full shrink-0" />
+          <span className="flex-1 min-w-0 truncate text-foreground">
+            {t("Тебя пригласил")} <strong className="text-primary">@{detectedInviter.username}</strong>
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setDetectedInviter(null);
+              setClearedAutoRef(true);
+              clearPendingReferral();
+            }}
+            className="p-1 text-subtle hover:text-foreground shrink-0"
+            aria-label={t("Убрать приглашение")}
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      ) : manualRefOpen ? (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between">
+            <Label htmlFor="ref-input" className="text-caption text-subtle">
+              {t("Кто пригласил (@ник или код, необязательно)")}
+            </Label>
+            <button
+              type="button"
+              onClick={() => { setManualRef(""); setManualRefOpen(false); }}
+              className="text-caption text-subtle hover:text-foreground"
+            >
+              {t("Скрыть")}
+            </button>
+          </div>
+          <Input
+            id="ref-input"
+            type="text"
+            placeholder="@username"
+            value={manualRef}
+            onChange={(e) => setManualRef(e.target.value)}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            className="h-10 bg-surface-1 rounded-md text-small placeholder:text-subtle"
+          />
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setManualRefOpen(true)}
+          className="inline-flex items-center gap-1.5 text-caption text-subtle hover:text-primary transition-colors"
+        >
+          <Gift className="w-3.5 h-3.5 text-primary" />
+          <span>{t("Пригласил друг? Указать @ник")}</span>
+        </button>
+      )}
+    </div>
+  );
 
   return (
     <div
@@ -168,8 +265,6 @@ const Auth = () => {
     >
       <Card className="auth-card relative w-full max-w-md p-5 md:p-7 overflow-hidden rounded-[18px]">
         <SuprematistBackdrop />
-        {/* Девиз в углу, как на макете: три слова столбиком и черта под ними.
-            В режиме добавления аккаунта слева — кнопка отмены, возвращающая к текущему аккаунту. */}
         <div className="relative flex items-start justify-between">
           {isAddMode ? (
             <button
@@ -213,7 +308,6 @@ const Auth = () => {
         </div>
 
         <form onSubmit={handleAuth} className="relative">
-          {/* Слайдер шагов: две панели в ряд, сдвиг transform-ом. */}
           <div className="overflow-hidden">
             <div
               className="flex transition-transform duration-300 ease-out"
@@ -235,7 +329,6 @@ const Auth = () => {
                       value={username}
                       onChange={(e) => setUsername(e.target.value)}
                       autoComplete="username"
-                      // Без автозамены: подсказка клавиатуры iPhone дописывала пробел к нику.
                       autoCapitalize="none"
                       autoCorrect="off"
                       spellCheck={false}
@@ -261,6 +354,7 @@ const Auth = () => {
                     )}
                   </div>
                 </div>
+                {referralControls}
                 <Button
                   type="button"
                   onClick={goToPassword}
@@ -285,25 +379,25 @@ const Auth = () => {
                 <div className="space-y-2">
                   <Label htmlFor="password" className="text-small font-normal text-subtle">{t("Пароль")}</Label>
                   <div className="relative">
-                  <Input
-                    id="password"
-                    ref={passwordRef}
-                    type={showPassword ? "text" : "password"}
-                    placeholder="••••••••"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    autoComplete={isLogin ? "current-password" : "new-password"}
-                    tabIndex={step === 1 ? 0 : -1}
-                    className="h-12 pr-11 bg-surface-2 border-transparent rounded-md text-body placeholder:text-subtle focus:border-amber focus-visible:ring-0 transition-colors"
-                  />
-                  {/* Показать пароль: глаз справа в поле — опечатку видно сразу. */}
-                  <button type="button" onClick={() => setShowPassword((v) => !v)} tabIndex={step === 1 ? 0 : -1}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 w-9 h-9 flex items-center justify-center text-subtle active:text-foreground"
-                    aria-label={showPassword ? t("Скрыть пароль") : t("Показать пароль")}>
-                    {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                  </button>
+                    <Input
+                      id="password"
+                      ref={passwordRef}
+                      type={showPassword ? "text" : "password"}
+                      placeholder="••••••••"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      autoComplete={isLogin ? "current-password" : "new-password"}
+                      tabIndex={step === 1 ? 0 : -1}
+                      className="h-12 pr-11 bg-surface-2 border-transparent rounded-md text-body placeholder:text-subtle focus:border-amber focus-visible:ring-0 transition-colors"
+                    />
+                    <button type="button" onClick={() => setShowPassword((v) => !v)} tabIndex={step === 1 ? 0 : -1}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 w-9 h-9 flex items-center justify-center text-subtle active:text-foreground"
+                      aria-label={showPassword ? t("Скрыть пароль") : t("Показать пароль")}>
+                      {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                    </button>
                   </div>
                 </div>
+                {referralControls}
                 {!isLogin && (
                   <label className="flex items-start gap-2.5 text-small text-subtle">
                     <input
@@ -366,8 +460,6 @@ const Auth = () => {
         />
       )}
       {legal && (
-        // Плотная подложка у самого окна: в «стекле» и «мягкой» экраны прозрачны,
-        // и сквозь правила просвечивала форма входа.
         <div className="fixed inset-0 z-50 bg-background" role="dialog" aria-modal="true">
           <LegalView kind={legal} onClose={() => setLegal(null)} />
         </div>

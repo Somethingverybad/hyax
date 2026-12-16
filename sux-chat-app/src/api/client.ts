@@ -666,6 +666,33 @@ export interface AppIconGift {
   issued_at: string;
   seen: boolean;
 }
+export interface ReferralInviterBrief {
+  id: string;
+  username: string;
+  avatar_url?: string | null;
+}
+
+export interface ReferralItem {
+  id: string;
+  username: string;
+  avatar_url?: string | null;
+  points: number;
+  source: string;
+  created_at: string;
+}
+
+export interface MyReferralsInfo {
+  code: string;
+  username: string;
+  link: string;
+  code_link: string;
+  reward_vibe: number;
+  invited_count: number;
+  total_vibe: number;
+  invited_by: ReferralInviterBrief | null;
+  items: ReferralItem[];
+}
+
 export interface AppIconEditionInfo {
   icon_id: string;
   title: string;
@@ -681,7 +708,7 @@ export interface PetEditionInfo { species: string; edition_size: number; issued:
 export interface PzdPack { id: string; pzd: number; rub: number; usd?: number; eur?: number; badge: string; enabled: boolean }
 
 export interface VibeEvent {
-  kind: "profile" | "saved" | "idea_like" | "idea_vote" | "report" | "playlist_like" | "admin" | "pet_care";
+  kind: "profile" | "saved" | "idea_like" | "idea_vote" | "report" | "playlist_like" | "admin" | "pet_care" | "referral";
   points: number;
   at: string;
   /** admin: за что админ начислил или снял баллы. */
@@ -1875,11 +1902,13 @@ export const api = {
     if (!res.ok) throw new LError("Не удалось удалить комментарий");
   },
   // ===== AUTH =====
-  register: async (username: string, password: string, acceptTerms = false): Promise<AuthResponse> => {
+  register: async (username: string, password: string, acceptTerms = false, ref?: string | null): Promise<AuthResponse & { invited_by?: string | null }> => {
+    const payload: Record<string, unknown> = { username, password, accept_terms: acceptTerms };
+    if (ref !== undefined && ref !== null) payload.ref = ref;
     const res = await fetchWithAuth(`${API_URL}/auth/register/`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, password, accept_terms: acceptTerms }),
+      body: JSON.stringify(payload),
     });
 
     if (!res.ok) {
@@ -3115,6 +3144,31 @@ export const api = {
     if (!res.ok) throw new LError(body?.error || "Не удалось выдать иконку");
     return body;
   },
+  /** Определить пригласившего до регистрации (по коду/нику или серверному Deferred Deep Link). */
+  detectReferral: async (ref?: string): Promise<{ inviter: ReferralInviterBrief | null; source: string; explicit_valid?: boolean | null }> => {
+    const qs = ref ? `?ref=${encodeURIComponent(ref)}` : "";
+    const res = await fetch(`${API_URL}/referrals/detect/${qs}`, { method: "GET" });
+    if (!res.ok) return { inviter: null, source: "" };
+    return await res.json();
+  },
+  /** Привязать пригласившего вручную на онбординге (в первые 24ч после регистрации). */
+  claimReferral: async (ref: string): Promise<{ ok: boolean; inviter: ReferralInviterBrief | null; points?: number }> => {
+    const res = await fetchWithAuth(`${API_URL}/referrals/claim/`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ ref }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(body?.error || "Не удалось привязать приглашение");
+    return body;
+  },
+  /** Моя реферальная ссылка и список приглашённых друзей. */
+  myReferrals: async (): Promise<MyReferralsInfo> => {
+    const res = await fetchWithAuth(`${API_URL}/referrals/mine/`, { method: "GET", headers: authHeaders() });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(body?.error || `HTTP ${res.status}`);
+    return body;
+  },
   /** Питомцы во всех моих чатах (у каждого — chat_id): кот в ленте и лапка в списке чатов. */
   getPetsHere: async (): Promise<PetBrief[]> => {
     const res = await fetchWithAuth(`${API_URL}/pets/here/`, { method: "GET", headers: authHeaders() });
@@ -4090,7 +4144,7 @@ export const api = {
   },
 
   // ===== ПРОФИЛЬ =====
-  updateProfile: async (profileId: string, data: { username?: string; bio?: string; push_preview?: boolean; notify_silent?: boolean; notify_wall?: boolean; notify_pet?: boolean; rov_enabled?: boolean; allow_adult?: boolean; ringtone?: string; hide_online?: boolean; show_last_seen?: boolean; confirm_chats?: boolean; hide_from_search?: boolean; wall_enabled?: boolean; ideabox_enabled?: boolean; saved_visibility?: "all" | "selected" | "none"; notify_sound_id?: string | null; aura_color?: string; aura_text?: string; aura_style?: "classic" | "neon" | "pixel_fire" | "garland"; aura_presets?: { color: string; text: string }[]; aura_anim?: boolean; quick_reaction?: { key: string; emoji?: string; custom?: { url: string; repaint?: boolean } } | null; language?: string; translate_in_default?: boolean; translate_out_default?: boolean; nav_tabs?: string[] | null; email_prompt_off?: boolean }): Promise<any> => {
+  updateProfile: async (profileId: string, data: { username?: string; bio?: string; push_preview?: boolean; notify_silent?: boolean; notify_wall?: boolean; notify_pet?: boolean; rov_enabled?: boolean; allow_adult?: boolean; ringtone?: string; hide_online?: boolean; show_last_seen?: boolean; confirm_chats?: boolean; hide_from_search?: boolean; wall_enabled?: boolean; ideabox_enabled?: boolean; saved_visibility?: "all" | "selected" | "none"; notify_sound_id?: string | null; aura_color?: string; aura_text?: string; aura_style?: "classic" | "neon" | "pixel_fire" | "garland"; aura_presets?: { color: string; text: string }[]; aura_anim?: boolean; quick_reaction?: { key: string; emoji?: string; custom?: { url: string; repaint?: boolean } } | null; language?: string; translate_in_default?: boolean; translate_out_default?: boolean; nav_tabs?: string[] | null; email_prompt_off?: boolean; onboarding_done?: boolean }): Promise<any> => {
     const res = await fetchWithAuth(`${API_URL}/profiles/${profileId}/`, {
       method: "PATCH",
       headers: authHeaders(),

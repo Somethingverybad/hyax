@@ -672,6 +672,12 @@ const ProfilePage = () => {
 
           <SettingsCard>
             <SettingsRow
+              icon={UserPlus}
+              label={t("Пригласить друзей")}
+              hint={t("+500 вайба за каждого друга")}
+              onClick={() => navigate("/profile/referrals")}
+            />
+            <SettingsRow
               icon={Images}
               label={t("Сохранёнки")}
               hint={t("Видят: {who}", { who: t(SAVED_ACCESS[profile?.saved_visibility || "all"]) })}
