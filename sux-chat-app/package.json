@@ -186,6 +186,7 @@
       ],
       "icon": "assets/icon.icns",
       "darkModeSupport": true,
+      "x64ArchFiles": "Contents/Resources/bin/nearby-mpc",
       "extraResources": [
         {
           "from": "electron/macos/nearby-mpc",
