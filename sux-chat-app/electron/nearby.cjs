@@ -64,8 +64,12 @@ function createNearbyBridge(getMainWindow) {
 
   function startMpcHelper({ peerId, name }) {
     if (process.platform !== 'darwin') return;
-    const binPath = path.join(__dirname, 'macos', 'nearby-mpc');
-    if (!fs.existsSync(binPath)) return;
+    const candidates = [
+      process.resourcesPath ? path.join(process.resourcesPath, 'bin', 'nearby-mpc') : null,
+      path.join(__dirname, 'macos', 'nearby-mpc'),
+    ].filter(Boolean);
+    const binPath = candidates.find((p) => fs.existsSync(p));
+    if (!binPath) return;
 
     try {
       mpcProc = spawn(binPath, [peerId || 'mac', name || 'Mac'], {

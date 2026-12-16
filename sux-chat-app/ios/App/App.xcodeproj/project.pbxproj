@@ -26,6 +26,7 @@
 		7B3C1E9A2F4D5A6B8C9D0E1F /* KeyboardSyncPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B3C1E9A2F4D5A6B8C9D0E20 /* KeyboardSyncPlugin.swift */; };
 		A1B2C3D4E5F60718293A4B51 /* NativeSocketPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B52 /* NativeSocketPlugin.swift */; };
 		A1B2C3D4E5F60718293A4B61 /* NearbyTransportPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B62 /* NearbyTransportPlugin.swift */; };
+		A1B2C3D4E5F60718293A4B71 /* NativeAppIconPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B72 /* NativeAppIconPlugin.swift */; };
 		822C8275AB840634EA2B1E30 /* MusicUploadPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0C7D44678A04F6988C44FFC /* MusicUploadPlugin.swift */; };
 		94680289572F917D80031A2A /* AppLang.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46C9F112EC6F883378FB33E9 /* AppLang.swift */; };
 		A084ECDBA7D38E1E42DFC39D /* Pods_App.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AF277DCFFFF123FFC6DF26C7 /* Pods_App.framework */; };
@@ -105,6 +106,7 @@
 		7B3C1E9A2F4D5A6B8C9D0E20 /* KeyboardSyncPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KeyboardSyncPlugin.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B52 /* NativeSocketPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeSocketPlugin.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B62 /* NearbyTransportPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NearbyTransportPlugin.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B72 /* NativeAppIconPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeAppIconPlugin.swift; sourceTree = "<group>"; };
 		97D2444EC471EED9B418509C /* ScreenAwakePlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ScreenAwakePlugin.swift; sourceTree = "<group>"; };
 		EF4630670C2388F6A35F42E0 /* WebDiagPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WebDiagPlugin.swift; sourceTree = "<group>"; };
 		9A77330A3DA33D0913557776 /* PushSecretPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PushSecretPlugin.swift; sourceTree = "<group>"; };
@@ -218,6 +220,7 @@
 				7B3C1E9A2F4D5A6B8C9D0E20 /* KeyboardSyncPlugin.swift */,
 				A1B2C3D4E5F60718293A4B52 /* NativeSocketPlugin.swift */,
 				A1B2C3D4E5F60718293A4B62 /* NearbyTransportPlugin.swift */,
+				A1B2C3D4E5F60718293A4B72 /* NativeAppIconPlugin.swift */,
 				20D7B0E9196B806A74AE5E71 /* RovHapticsPlugin.swift */,
 				ED379667670D792A0A0F21B7 /* ShareInboxPlugin.swift */,
 				245D956CC6E7AE4974F982D3 /* InfoPlist.strings */,
@@ -447,6 +450,7 @@
 				7B3C1E9A2F4D5A6B8C9D0E1F /* KeyboardSyncPlugin.swift in Sources */,
 				A1B2C3D4E5F60718293A4B51 /* NativeSocketPlugin.swift in Sources */,
 				A1B2C3D4E5F60718293A4B61 /* NearbyTransportPlugin.swift in Sources */,
+				A1B2C3D4E5F60718293A4B71 /* NativeAppIconPlugin.swift in Sources */,
 				FA16F02EBAD904FA7EBA2ABE /* RovHapticsPlugin.swift in Sources */,
 				E608F6A9ABD29907EA528372 /* ShareInboxPlugin.swift in Sources */,
 				2D93DAB165ECA15AF0D852D8 /* AppLang.swift in Sources */,

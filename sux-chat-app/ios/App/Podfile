@@ -35,4 +35,12 @@ end
 
 post_install do |installer|
   assertDeploymentTarget(installer)
+  installer.pods_project.targets.each do |target|
+    target.build_configurations.each do |config|
+      cur = config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'].to_f
+      if cur > 0 && cur < 15.0
+        config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
+      end
+    end
+  end
 end

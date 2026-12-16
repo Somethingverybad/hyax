@@ -35,6 +35,13 @@ interface AndroidAppIconPlugin {
 }
 const AndroidAppIcon = registerPlugin<AndroidAppIconPlugin>("AndroidAppIcon");
 
+interface NativeAppIconPlugin {
+  isSupported(): Promise<{ value: boolean; declared?: string[]; current?: string | null }>;
+  getName(): Promise<{ value?: string | null }>;
+  setIcon(opts: { name: string | null }): Promise<{ value?: string | null }>;
+}
+const NativeAppIcon = registerPlugin<NativeAppIconPlugin>("NativeAppIcon");
+
 export const getAppIconId = () => currentId;
 
 export function useAppIcon(): string {
@@ -59,8 +66,30 @@ function saveId(id: string) {
 }
 
 /** Применяет сохранённую иконку при запуске (веб-фавикон и Electron Dock/окно);
- *  iOS не дёргаем при старте, чтобы не показывать системное окно смены иконки. */
+ *  на iOS тихо синхронизирует текущую системную иконку без всплывающего окна. */
 export function initAppIcon(): void {
+  if (Capacitor.getPlatform() === "ios") {
+    void (async () => {
+      try {
+        let name: string | null | undefined;
+        if (Capacitor.isPluginAvailable("NativeAppIcon")) {
+          const r = await NativeAppIcon.getName();
+          name = r?.value ?? null;
+        } else if (Capacitor.isPluginAvailable("AppIcon")) {
+          const { AppIcon } = await import("@capacitor-community/app-icon");
+          const r = await AppIcon.getName();
+          name = r?.value ?? null;
+        } else {
+          return;
+        }
+        const matched = APP_ICONS.find((x) => (x.iosName ?? null) === (name || null));
+        if (matched && matched.id !== currentId) saveId(matched.id);
+      } catch {
+        /* игнорируем при старте */
+      }
+    })();
+    return;
+  }
   const icon = APP_ICONS.find((x) => x.id === currentId);
   if (!icon || icon.id === "default") return;
   applyWebFavicon(icon.preview);
@@ -73,34 +102,64 @@ export async function setAppIcon(id: string): Promise<{ ok: boolean; needsNative
 
   const platform = Capacitor.getPlatform();
   if (platform === "ios") {
-    const { AppIcon } = await import("@capacitor-community/app-icon");
+    const nativeAvail = Capacitor.isPluginAvailable("NativeAppIcon");
+    const pluginAvail = Capacitor.isPluginAvailable("AppIcon");
     try {
-      if (icon.iosName === null) {
-        await AppIcon.reset({ suppressNotification: false });
+      if (nativeAvail) {
+        await NativeAppIcon.setIcon({ name: icon.iosName });
       } else {
-        await AppIcon.change({ name: icon.iosName, suppressNotification: false });
+        const { AppIcon } = await import("@capacitor-community/app-icon");
+        if (icon.iosName === null) {
+          await AppIcon.reset({ suppressNotification: false });
+        } else {
+          await AppIcon.change({ name: icon.iosName, suppressNotification: false });
+        }
       }
       saveId(icon.id);
       return { ok: true };
     } catch (err) {
-      const avail = Capacitor.isPluginAvailable("AppIcon");
       let sup = "?";
-      try {
-        const r = await AppIcon.isSupported();
-        sup = String(r?.value);
-      } catch (e: any) {
-        sup = `err:${e?.message || e}`;
-      }
+      let declared: string[] | undefined;
       let cur = "?";
-      try {
-        const r = await AppIcon.getName();
-        cur = String(r?.value ?? "null");
-      } catch (e: any) {
-        cur = `err:${e?.message || e}`;
+      if (nativeAvail) {
+        try {
+          const r = await NativeAppIcon.isSupported();
+          sup = String(r?.value);
+          if (Array.isArray(r?.declared)) declared = r.declared;
+          if (r?.current !== undefined) cur = String(r.current ?? "null");
+        } catch (e: any) {
+          sup = `err:${e?.message || e}`;
+        }
+      } else if (pluginAvail) {
+        const { AppIcon } = await import("@capacitor-community/app-icon");
+        try {
+          const r = await AppIcon.isSupported();
+          sup = String(r?.value);
+        } catch (e: any) {
+          sup = `err:${e?.message || e}`;
+        }
+        try {
+          const r = await AppIcon.getName();
+          cur = String(r?.value ?? "null");
+        } catch (e: any) {
+          cur = `err:${e?.message || e}`;
+        }
       }
       const msg = err instanceof Error ? err.message : String(err || "unknown");
-      applog.warn(`appIcon ios fail: target=${icon.iosName ?? "default"} avail=${avail} sup=${sup} cur=${cur} err=${msg}`);
-      return { ok: false, needsNativeUpdate: true, error: `${msg} (avail=${avail}, sup=${sup})` };
+      const declaredStr = declared ? declared.join(",") : "?";
+      applog.warn(
+        `appIcon ios fail: target=${icon.iosName ?? "default"} native=${nativeAvail} plugin=${pluginAvail} sup=${sup} declared=[${declaredStr}] cur=${cur} err=${msg}`,
+      );
+      const missingInBundle =
+        (!nativeAvail && !pluginAvail) ||
+        sup === "false" ||
+        (!!declared && icon.iosName !== null && !declared.includes(icon.iosName)) ||
+        /not implemented|doesn't exist|no such|file not found/i.test(msg);
+      return {
+        ok: false,
+        needsNativeUpdate: missingInBundle,
+        error: `${msg} (native=${nativeAvail}, plugin=${pluginAvail}, sup=${sup}, decl=${declaredStr})`,
+      };
     }
   }
 

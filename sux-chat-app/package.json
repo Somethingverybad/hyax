@@ -145,6 +145,7 @@
     "files": [
       "dist/**/*",
       "electron/**/*",
+      "!electron/macos/**",
       "assets/icons/**/*",
       "!node_modules/**/*",
       "node_modules/argparse/**/*",
@@ -185,11 +186,22 @@
       ],
       "icon": "assets/icon.icns",
       "darkModeSupport": true,
+      "extraResources": [
+        {
+          "from": "electron/macos/nearby-mpc",
+          "to": "bin/nearby-mpc"
+        }
+      ],
       "extendInfo": {
         "NSMicrophoneUsageDescription": "Микрофон нужен для звонков и голосовых сообщений.",
         "NSCameraUsageDescription": "Камера нужна для видеозвонков.",
         "NSLocationUsageDescription": "Геопозиция нужна, чтобы отправить её в чат, — только когда вы сами выбираете «Геопозиция».",
-        "NSLocationWhenInUseUsageDescription": "Геопозиция нужна, чтобы отправить её в чат, — только когда вы сами выбираете «Геопозиция»."
+        "NSLocationWhenInUseUsageDescription": "Геопозиция нужна, чтобы отправить её в чат, — только когда вы сами выбираете «Геопозиция».",
+        "NSLocalNetworkUsageDescription": "WYX использует локальную сеть, чтобы находить устройства рядом и общаться без интернета.",
+        "NSBonjourServices": [
+          "_wyx-nearby._tcp",
+          "_wyx-nearby._udp"
+        ]
       },
       "hardenedRuntime": true,
       "gatekeeperAssess": false,
