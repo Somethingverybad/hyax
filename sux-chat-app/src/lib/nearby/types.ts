@@ -13,6 +13,7 @@ export interface NearbyCapabilities {
 export interface NearbyPeer {
   id: string;
   name: string;
+  avatar?: string;
   platform: NearbyPlatform;
   capabilities: NearbyCapabilities;
   /** Best common transport negotiated with this peer */
@@ -22,6 +23,15 @@ export interface NearbyPeer {
   connected: boolean;
   wsUrl?: string;
   httpBase?: string;
+}
+
+export interface NearbyContact {
+  id: string;
+  name: string;
+  avatar?: string;
+  platform?: NearbyPlatform;
+  lastTransport?: ActiveTransport;
+  lastSeen: number;
 }
 
 export type NearbyMessageKind = 'text' | 'image' | 'video' | 'voice' | 'file';
@@ -34,6 +44,7 @@ export interface NearbyMessage {
   chatId: string;
   senderId: string;
   senderName: string;
+  senderAvatar?: string;
   kind: NearbyMessageKind;
   text?: string;
   /** Data URL or object URL for local media / files */
@@ -87,9 +98,23 @@ export type NearbyPacket =
       type: 'hello';
       peerId: string;
       name: string;
+      avatar?: string;
       platform: NearbyPlatform;
       capabilities: NearbyCapabilities;
       httpBase?: string;
+    }
+  | {
+      type: 'profile';
+      peerId: string;
+      name: string;
+      avatar?: string;
+    }
+  | {
+      type: 'typing';
+      peerId: string;
+      name: string;
+      chatId: string;
+      active: boolean;
     }
   | {
       type: 'message';

@@ -1,47 +1,87 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ClipboardEvent,
+  type DragEvent,
+} from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Capacitor } from '@capacitor/core';
 import { toast } from 'sonner';
 import {
+  ArrowDown,
   ArrowLeft,
   Bluetooth,
-  Wifi,
-  Radio,
-  Sparkles,
-  Send,
-  Image as ImageIcon,
-  Paperclip,
+  Check,
+  CheckCheck,
   Download,
   FileText,
   Film,
-  Trash2,
-  Plug,
-  Users,
-  Smartphone,
-  Laptop,
   HelpCircle,
+  Image as ImageIcon,
+  Laptop,
+  Loader2,
+  Mic,
+  MoreVertical,
+  Music2,
+  Paperclip,
+  Pause,
+  Play,
+  Plug,
+  Plus,
+  Radio,
+  Search,
+  Send,
+  Smile,
+  Smartphone,
+  Sparkles,
+  Square,
+  Trash2,
+  Users,
+  Wifi,
   X,
-  UploadCloud,
 } from 'lucide-react';
+import AnchoredMenu from '@/components/AnchoredMenu';
+import BottomNav from '@/components/BottomNav';
 import Identicon from '@/components/Identicon';
+import { LiquidIsland, LiquidText } from '@/components/LiquidIsland';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { appOnScreen } from '@/lib/onScreen';
+import { mediaUrl } from '@/api/client';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { ensureNotifyPermission, showDesktopNotification } from '@/lib/desktopNotify';
-import { playSfx } from '@/lib/sfx';
-import { readCache } from '@/lib/session-cache';
-import { NearbyTransportManager } from '@/lib/nearby/transport';
+import { t as tr } from '@/lib/i18n';
 import {
+  captureAvatarToDataUrl,
   clearNearbyMessages,
+  loadGuestNickname,
+  loadLocalAvatarDataUrl,
   loadNearbyBlob,
+  loadNearbyContacts,
   loadNearbyMessages,
+  loadNearbyReadMap,
+  saveLocalAvatarDataUrl,
   saveNearbyMessages,
+  saveNearbyReadMap,
+  upsertNearbyContact,
 } from '@/lib/nearby/storage';
+import { NearbyTransportManager } from '@/lib/nearby/transport';
 import type {
+  ActiveTransport,
+  NearbyContact,
   NearbyMessage,
   NearbyPeer,
   NearbyTransportKind,
 } from '@/lib/nearby/types';
+import { appOnScreen } from '@/lib/onScreen';
+import { readCache } from '@/lib/session-cache';
+import { playSfx } from '@/lib/sfx';
+import { cn } from '@/lib/utils';
+import { MintIcon, useMint } from '@/themes/mint';
+import { useGlassHeight } from '@/themes/mint/glass';
 
 const TRANSPORT_OPTIONS: Array<{
   id: NearbyTransportKind;
@@ -62,43 +102,51 @@ const GUIDE_TABS: Array<{ id: GuideTab; label: string; steps: string[] }> = [
     label: 'iPhone ↔ iPhone',
     steps: [
       'Включите Wi-Fi и Bluetooth на обоих iPhone (подключаться к роутеру или интернету не нужно).',
-      'Откройте этот экран на обоих телефонах в режиме «Авто» или «P2P».',
+      'Откройте «Чаты рядом» на обоих телефонах в режиме «Авто» или «P2P».',
       'Разрешите доступ к локальной сети при первом запросе iOS.',
-      'Собеседник появится в списке сверху — можно слать текст, фото, видео и файлы любого размера (потоковая передача как в AirDrop).',
+      'Собеседник появится в списке чатов — можно слать текст, голосовые, фото, видео и файлы любого размера (потоковая передача как в AirDrop).',
     ],
   },
   {
     id: 'mac',
     label: 'Mac ↔ iPhone',
     steps: [
-      'Подключите Mac и iPhone к одной Wi-Fi сети (интернет не обязателен) или включите Bluetooth/Wi-Fi для P2P.',
-      'Откройте «Настройки → Чат рядом» на Mac и на iPhone в режиме «Авто».',
-      'Устройства найдут друг друга автоматически и выберут быстрый канал (Wi-Fi или P2P).',
-      'Можно обмениваться сообщениями, фотографиями, видео и файлами любого размера напрямую с диска без ограничений по памяти.',
+      'Подключите Mac и iPhone к одной Wi-Fi сети (интернет не обязателен) или включите Bluetooth и Wi-Fi для P2P.',
+      'Откройте «Чаты рядом» на Mac и на iPhone в режиме «Авто».',
+      'Устройства найдут друг друга автоматически и обменяются профилями и аватарками.',
+      'Файлы и видео передаются напрямую с диска на диск без ограничений по размеру.',
     ],
   },
   {
     id: 'hotspot',
     label: 'Точка доступа',
     steps: [
-      'Если нет Wi-Fi роутера: включите «Режим модема» (точку доступа) на одном устройстве.',
-      'Подключите второе устройство к этой Wi-Fi сети.',
-      'В режиме «Авто» или «Wi-Fi» устройства найдут друг друга сами.',
-      'Для подключения к локальному ретранслятору (или ESP32) нажмите иконку штекера в шапке и введите адрес ws://…',
+      'Если рядом нет роутера: включите «Режим модема» на одном из устройств.',
+      'Подключите остальные устройства к этой точке доступа.',
+      'В режиме «Авто» или «Wi-Fi» все участники появятся в списке чатов автоматически.',
+      'При необходимости можно подключить внешний ретранслятор (ws://…) через кнопку «+» в шапке.',
     ],
   },
   {
     id: 'ble',
-    label: 'Bluetooth',
+    label: 'Bluetooth (BLE)',
     steps: [
-      'Резервный канал, когда нельзя использовать Wi-Fi или P2P.',
-      'Включите Bluetooth и выберите режим «BLE» на обоих устройствах.',
-      'По Bluetooth передаются только текстовые сообщения (для фото и файлов переключитесь на «Авто», «P2P» или «Wi-Fi»).',
+      'Используется для коротких текстовых сообщений, когда Wi-Fi полностью выключен.',
+      'Включите Bluetooth на обоих телефонах и выберите фильтр «BLE» или «Авто».',
+      'Для быстрой передачи фото, голосовых и больших видео включите также Wi-Fi (интернет не нужен).',
     ],
   },
 ];
 
-const GROUP_GAP_MS = 3 * 60 * 1000;
+const QUICK_EMOJIS = [
+  '😀', '😂', '🥹', '😍', '🤩', '😎', '🤝', '❤️',
+  '🔥', '✨', '👍', '👎', '🙏', '🎉', '👀', '💯',
+  '🫡', '🤔', '😭', '🤯', '🥳', '❄️', '🎄', '🎁',
+];
+
+const isTouchDevice = () =>
+  typeof window !== 'undefined' &&
+  ('ontouchstart' in window || navigator.maxTouchPoints > 0);
 
 function formatBytes(bytes?: number): string {
   if (!bytes || bytes <= 0) return '0 Б';
@@ -108,839 +156,2013 @@ function formatBytes(bytes?: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} ГБ`;
 }
 
-function formatTime(ts: number): string {
-  const d = new Date(ts);
-  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+function formatSpeed(bps?: number): string {
+  if (!bps || bps <= 0) return '';
+  return `${formatBytes(bps)}/с`;
 }
 
-function resolveAccountName(): string {
-  const user = readCache<any>('user');
+function formatTime(ts: number): string {
+  try {
+    return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return '';
+  }
+}
+
+function formatDayLabel(ts: number): string {
+  const d = new Date(ts);
+  const now = new Date();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  if (sameDay) return tr('Сегодня');
+  const yest = new Date(now);
+  yest.setDate(now.getDate() - 1);
+  if (
+    d.getFullYear() === yest.getFullYear() &&
+    d.getMonth() === yest.getMonth() &&
+    d.getDate() === yest.getDate()
+  ) {
+    return tr('Вчера');
+  }
+  return d.toLocaleDateString([], { day: 'numeric', month: 'long' });
+}
+
+function formatDuration(sec?: number): string {
+  const s = Math.max(0, Math.round(sec || 0));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${rem < 10 ? '0' : ''}${rem}`;
+}
+
+function transportLabel(t?: ActiveTransport): string {
+  if (t === 'p2p') return 'P2P';
+  if (t === 'wifi') return 'Wi-Fi';
+  if (t === 'ble') return 'BLE';
+  return 'LAN';
+}
+
+function messagePreviewText(m?: NearbyMessage): string {
+  if (!m) return tr('Нет сообщений');
+  const prefix = m.isMine ? `${tr('Вы')}: ` : m.chatId === 'room' ? `${m.senderName}: ` : '';
+  if (m.kind === 'image') return `${prefix}📷 ${tr('Фото')}`;
+  if (m.kind === 'video') return `${prefix}🎬 ${tr('Видео')}`;
+  if (m.kind === 'voice') return `${prefix}🎤 ${tr('Голосовое сообщение')}`;
+  if (m.kind === 'file') {
+    const isAudio = (m.mimeType || '').startsWith('audio/');
+    return `${prefix}${isAudio ? '🎵' : '📎'} ${m.fileName || tr('Файл')}`;
+  }
+  return `${prefix}${m.text || ''}`;
+}
+
+/** Компактный плеер голосового сообщения в пузыре (как в обычном чате). */
+function VoiceBubblePlayer({ src, durationSec, isOwn }: { src?: string; durationSec?: number; isOwn: boolean }) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [cur, setCur] = useState(0);
+  const [dur, setDur] = useState(durationSec || 0);
+
+  const toggle = () => {
+    const el = audioRef.current;
+    if (!el || !src) return;
+    if (playing) {
+      el.pause();
+    } else {
+      void el.play().catch(() => {});
+    }
+  };
+
+  const pct = dur > 0 ? Math.min(100, (cur / dur) * 100) : 0;
+
   return (
-    user?.display_name ||
-    user?.first_name ||
-    user?.username ||
-    'Пользователь'
+    <div className="flex items-center gap-2.5 min-w-[180px] max-w-[260px] py-1">
+      {src && (
+        <audio
+          ref={audioRef}
+          src={src}
+          preload="metadata"
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          onEnded={() => {
+            setPlaying(false);
+            setCur(0);
+          }}
+          onLoadedMetadata={(e) => {
+            const d = e.currentTarget.duration;
+            if (Number.isFinite(d) && d > 0) setDur(d);
+          }}
+          onTimeUpdate={(e) => setCur(e.currentTarget.currentTime)}
+        />
+      )}
+      <button
+        type="button"
+        onClick={toggle}
+        disabled={!src}
+        className={cn(
+          'w-9 h-9 rounded-full shrink-0 flex items-center justify-center transition-opacity active:opacity-80 disabled:opacity-40',
+          isOwn ? 'bg-black/20 text-current' : 'bg-primary text-primary-foreground',
+        )}
+        aria-label={playing ? tr('Пауза') : tr('Воспроизвести')}
+      >
+        {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+      </button>
+      <div className="flex-1 min-w-0">
+        <div className="h-1.5 rounded-full bg-current/20 overflow-hidden">
+          <div
+            className="h-full rounded-full bg-current transition-[width] duration-100"
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+        <div className="mt-1 text-[11px] opacity-75 leading-none">
+          {formatDuration(playing || cur > 0 ? cur : dur || durationSec)}
+        </div>
+      </div>
+    </div>
   );
 }
 
-function messagePreview(m: NearbyMessage): string {
-  if (m.kind === 'text') return m.text || 'Сообщение';
-  if (m.kind === 'image') return `🖼 ${m.fileName || 'Фото'}`;
-  if (m.kind === 'video') return `🎬 ${m.fileName || 'Видео'}`;
-  return `📎 ${m.fileName || 'Файл'}`;
+interface ChatRowItem {
+  id: string;
+  isRoom: boolean;
+  title: string;
+  avatar?: string;
+  online: boolean;
+  transport?: ActiveTransport;
+  platform?: string;
+  lastMsg?: NearbyMessage;
+  unread: number;
+  typingName?: string;
 }
 
 export default function Nearby() {
   const navigate = useNavigate();
-  const accountName = useMemo(() => resolveAccountName(), []);
-  const [mode, setMode] = useState<NearbyTransportKind>('auto');
-  const [peers, setPeers] = useState<NearbyPeer[]>([]);
-  const [messages, setMessages] = useState<NearbyMessage[]>(() => loadNearbyMessages());
-  const [activeChatId, setActiveChatId] = useState<string>('room');
-  const [unreadByChat, setUnreadByChat] = useState<Record<string, number>>({});
-  const [text, setText] = useState('');
-  const [showRelayBar, setShowRelayBar] = useState(false);
-  const [showGuide, setShowGuide] = useState(false);
-  const [guideTab, setGuideTab] = useState<GuideTab>(() =>
-    Capacitor.getPlatform() === 'ios' ? 'iphone' : 'mac',
+  const isMobile = useIsMobile();
+  const mint = useMint();
+  const mintM = mint && isMobile;
+  const mintDesktop = mint && !isMobile;
+
+  const cachedMe = useMemo(() => readCache<any>('user'), []);
+  const myPeerId = useMemo(() => {
+    if (cachedMe?.id) return `u_${cachedMe.id}`;
+    const key = 'wyx_nearby_device_id';
+    let saved = '';
+    try {
+      saved = localStorage.getItem(key) || '';
+      if (!saved) {
+        saved = `dev_${Math.random().toString(36).slice(2, 10)}`;
+        localStorage.setItem(key, saved);
+      }
+    } catch {
+      saved = `dev_${Math.random().toString(36).slice(2, 10)}`;
+    }
+    return saved;
+  }, [cachedMe]);
+
+  const myName = useMemo(() => {
+    if (cachedMe?.username) return String(cachedMe.username);
+    return loadGuestNickname() || 'Гость';
+  }, [cachedMe]);
+
+  const [myAvatar, setMyAvatar] = useState<string | undefined>(() =>
+    loadLocalAvatarDataUrl(String(cachedMe?.id || '')),
   );
-  const [relayUrl, setRelayUrl] = useState('ws://192.168.4.1:8765');
-  const [relayConnected, setRelayConnected] = useState(false);
-  const [statusError, setStatusError] = useState<string | undefined>();
-  const [resolvedBlobUrls, setResolvedBlobUrls] = useState<Record<string, string>>({});
-  const [dragOver, setDragOver] = useState(false);
 
   const managerRef = useRef<NearbyTransportManager | null>(null);
-  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  if (!managerRef.current) {
+    const m = new NearbyTransportManager(myPeerId);
+    m.setLocalName(myName);
+    if (myAvatar) m.setLocalAvatar(myAvatar);
+    managerRef.current = m;
+  }
+
+  const [mode, setMode] = useState<NearbyTransportKind>('auto');
+  const [peers, setPeers] = useState<NearbyPeer[]>([]);
+  const [contacts, setContacts] = useState<Record<string, NearbyContact>>(() => loadNearbyContacts());
+  const [messages, setMessages] = useState<NearbyMessage[]>(() => loadNearbyMessages());
+  const [readMap, setReadMap] = useState<Record<string, number>>(() => loadNearbyReadMap());
+  // На телефоне сначала список чатов (как в основном экране «Чаты»), на десктопе — сразу открыт чат справа.
+  const [selectedChatId, setSelectedChatId] = useState<string | null>(() => (isMobile ? null : 'room'));
+  const selectedChatRef = useRef<string | null>(selectedChatId);
+  selectedChatRef.current = selectedChatId;
+
+  const [listFilter, setListFilter] = useState('');
+  const [status, setStatus] = useState<{ scanning: boolean; relayConnected: boolean; error?: string }>({
+    scanning: false,
+    relayConnected: false,
+  });
+  const [typingByChat, setTypingByChat] = useState<Record<string, { name: string; until: number }>>({});
+
+  // Поле ввода (как в ChatWindow.tsx)
+  const [hasDraft, setHasDraft] = useState(false);
+  const draftRef = useRef('');
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const touchSentRef = useRef(0);
+  const typingSentAtRef = useRef(0);
+
+  // Меню скрепки, стикеров/эмодзи и шапки
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const attachWrapRef = useRef<HTMLDivElement | null>(null);
+  const attachMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreBtnRef = useRef<HTMLDivElement | null>(null);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const [emojisOpen, setEmojisOpen] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const [awayFromBottom, setAwayFromBottom] = useState(false);
+
+  // Модалки: ретранслятор, инструкция, просмотр фото
+  const [relayModalOpen, setRelayModalOpen] = useState(false);
+  const [relayInput, setRelayInput] = useState('ws://192.168.4.1:8765');
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [guideTab, setGuideTab] = useState<GuideTab>('iphone');
+  const [zoomImage, setZoomImage] = useState<{ src: string; name?: string } | null>(null);
+
+  // Запись голосового сообщения
+  const [recording, setRecording] = useState(false);
+  const [recSec, setRecSec] = useState(0);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recChunksRef = useRef<Blob[]>([]);
+  const recTimerRef = useRef<number>(0);
+  const recStartedAtRef = useRef<number>(0);
+  const recCancelRef = useRef(false);
+
+  // Скрытые input'ы для вложений
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
+  const audioInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const bottomRef = useRef<HTMLDivElement | null>(null);
-  const modeInitializedRef = useRef(false);
-  const activeChatIdRef = useRef(activeChatId);
-  activeChatIdRef.current = activeChatId;
-  const notifiedIdsRef = useRef<Set<string>>(new Set());
-  const blobUrlsRef = useRef<Record<string, string>>({});
-  const dragDepthRef = useRef(0);
 
-  useEffect(() => {
-    void ensureNotifyPermission();
-  }, []);
+  // Ссылки на шапки и скролл для стеклянного размытия Mint
+  const sidebarTopRef = useRef<HTMLDivElement | null>(null);
+  const chatHeaderRef = useRef<HTMLDivElement | null>(null);
+  const composeBarRef = useRef<HTMLDivElement | null>(null);
+  const feedScrollRef = useRef<HTMLDivElement | null>(null);
+  const blobUrlsRef = useRef<Map<string, string>>(new Map());
+  const [composeH, setComposeH] = useState(74);
 
-  // Load persisted IndexedDB blobs for offline media cards
+  useGlassHeight(sidebarTopRef, mint && (!isMobile || selectedChatId === null), [isMobile, selectedChatId]);
+  useGlassHeight(chatHeaderRef, mintM && selectedChatId !== null, [selectedChatId]);
+
+  // Захват и кэширование собственной аватарки в компактный dataURL для офлайн-обмена
   useEffect(() => {
+    const rawUrl = cachedMe?.avatar_url ? mediaUrl(cachedMe.avatar_url) : '';
+    if (!rawUrl) return;
     let alive = true;
-    const missingKeys = messages
-      .map((m) => m.blobKey)
-      .filter((k): k is string => !!k && !blobUrlsRef.current[k]);
-    if (missingKeys.length === 0) return;
-
-    for (const key of missingKeys) {
-      void loadNearbyBlob(key).then((blob) => {
-        if (!alive || !blob || blobUrlsRef.current[key]) return;
-        const url = URL.createObjectURL(blob);
-        blobUrlsRef.current[key] = url;
-        setResolvedBlobUrls((prev) => ({ ...prev, [key]: url }));
-      });
-    }
+    void captureAvatarToDataUrl(rawUrl).then((dataUrl) => {
+      if (!alive || !dataUrl) return;
+      saveLocalAvatarDataUrl(dataUrl, String(cachedMe?.id || ''));
+      setMyAvatar(dataUrl);
+      managerRef.current?.setLocalAvatar(dataUrl);
+    });
     return () => {
       alive = false;
+    };
+  }, [cachedMe?.avatar_url, cachedMe?.id]);
+
+  // Восстановление blob URL из IndexedDB для полученных/отправленных медиа
+  useEffect(() => {
+    let cancelled = false;
+    const missing = messages.filter((m) => m.blobKey && !m.mediaData && !m.httpUrl);
+    if (missing.length === 0) return;
+    void (async () => {
+      const updates = new Map<string, string>();
+      for (const m of missing) {
+        if (!m.blobKey) continue;
+        const existing = blobUrlsRef.current.get(m.blobKey);
+        if (existing) {
+          updates.set(m.id, existing);
+          continue;
+        }
+        const blob = await loadNearbyBlob(m.blobKey);
+        if (blob && !cancelled) {
+          const url = URL.createObjectURL(blob);
+          blobUrlsRef.current.set(m.blobKey, url);
+          updates.set(m.id, url);
+        }
+      }
+      if (!cancelled && updates.size > 0) {
+        setMessages((prev) =>
+          prev.map((m) => (updates.has(m.id) ? { ...m, mediaData: updates.get(m.id) } : m)),
+        );
+      }
+    })();
+    return () => {
+      cancelled = true;
     };
   }, [messages]);
 
   useEffect(() => {
+    const map = blobUrlsRef.current;
     return () => {
-      for (const url of Object.values(blobUrlsRef.current)) {
-        try {
-          URL.revokeObjectURL(url);
-        } catch {}
-      }
-      blobUrlsRef.current = {};
+      for (const url of map.values()) URL.revokeObjectURL(url);
+      map.clear();
     };
   }, []);
 
-  // Clear unread badge when switching chats
+  // Измерение высоты острова ввода на телефоне
   useEffect(() => {
-    setUnreadByChat((prev) => {
-      if (!prev[activeChatId]) return prev;
-      const next = { ...prev };
-      delete next[activeChatId];
+    const el = composeBarRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      setComposeH(Math.max(64, el.offsetHeight));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [selectedChatId, emojisOpen, recording]);
+
+  // Закрытие выпадающих меню кликом снаружи
+  useEffect(() => {
+    if (!attachMenuOpen && !moreMenuOpen) return;
+    const onDown = (e: MouseEvent | TouchEvent) => {
+      const t = e.target as Node | null;
+      if (
+        attachMenuOpen &&
+        t &&
+        !attachWrapRef.current?.contains(t) &&
+        !attachMenuRef.current?.contains(t)
+      ) {
+        setAttachMenuOpen(false);
+      }
+      if (
+        moreMenuOpen &&
+        t &&
+        !moreBtnRef.current?.contains(t) &&
+        !moreMenuRef.current?.contains(t)
+      ) {
+        setMoreMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('touchstart', onDown);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('touchstart', onDown);
+    };
+  }, [attachMenuOpen, moreMenuOpen]);
+
+  // Очистка просроченных индикаторов «печатает…»
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setTypingByChat((prev) => {
+        let changed = false;
+        const next: typeof prev = {};
+        for (const [k, v] of Object.entries(prev)) {
+          if (v.until > now) next[k] = v;
+          else changed = true;
+        }
+        return changed ? next : prev;
+      });
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const markChatRead = useCallback((chatId: string | null) => {
+    if (!chatId) return;
+    setReadMap((prev) => {
+      const next = { ...prev, [chatId]: Date.now() };
+      saveNearbyReadMap(next);
       return next;
     });
-  }, [activeChatId]);
-
-  const notifyForIncoming = (msg: NearbyMessage) => {
-    if (msg.isMine) return;
-    const dedupeKey = msg.transferId || msg.id;
-    if (notifiedIdsRef.current.has(dedupeKey)) return;
-    notifiedIdsRef.current.add(dedupeKey);
-    if (notifiedIdsRef.current.size > 500) {
-      const oldest = notifiedIdsRef.current.values().next().value;
-      if (oldest) notifiedIdsRef.current.delete(oldest);
-    }
-
-    void playSfx('/sounds/receive.mp3', { volume: 0.6 });
-    const preview = messagePreview(msg);
-    const sameOpenChat = msg.chatId === activeChatIdRef.current;
-
-    if (!sameOpenChat) {
-      setUnreadByChat((prev) => ({
-        ...prev,
-        [msg.chatId]: (prev[msg.chatId] || 0) + 1,
-      }));
-    }
-
-    if (!appOnScreen()) {
-      showDesktopNotification({
-        title: msg.senderName,
-        body: preview,
-        tag: `nearby:${msg.chatId}`,
-        silent: true,
-        onClick: () => setActiveChatId(msg.chatId),
-      });
-    } else if (!sameOpenChat) {
-      toast(msg.senderName, {
-        description: preview,
-        action: {
-          label: 'Открыть',
-          onClick: () => setActiveChatId(msg.chatId),
-        },
-      });
-    }
-  };
+  }, []);
 
   useEffect(() => {
-    const mgr = new NearbyTransportManager();
-    mgr.setLocalName(accountName);
-    mgr.setListeners({
-      onPeersChange: (nextPeers) => setPeers(nextPeers),
+    if (selectedChatId) markChatRead(selectedChatId);
+  }, [selectedChatId, markChatRead]);
+
+  // Запуск транспорта и подписка на события
+  useEffect(() => {
+    const manager = managerRef.current!;
+    manager.setLocalName(myName);
+    if (myAvatar) manager.setLocalAvatar(myAvatar);
+    void ensureNotifyPermission();
+
+    manager.setListeners({
+      onPeersChange: (list) => setPeers([...list]),
+      onContactsChange: (nextContacts) => setContacts({ ...nextContacts }),
+      onTyping: ({ chatId, name, active }) => {
+        setTypingByChat((prev) => {
+          const next = { ...prev };
+          if (active) next[chatId] = { name, until: Date.now() + 4500 };
+          else delete next[chatId];
+          return next;
+        });
+      },
       onMessage: (msg) => {
+        if (!msg.isMine && msg.senderId) {
+          const updatedContacts = upsertNearbyContact({
+            id: msg.senderId,
+            name: msg.senderName,
+            avatar: msg.senderAvatar,
+            lastTransport: msg.transport,
+            lastSeen: msg.timestamp,
+          });
+          setContacts({ ...updatedContacts });
+        }
+
+        setTypingByChat((prev) => {
+          if (!prev[msg.chatId]) return prev;
+          const next = { ...prev };
+          delete next[msg.chatId];
+          return next;
+        });
+
         setMessages((prev) => {
-          const existsIdx = msg.transferId
-            ? prev.findIndex((x) => x.transferId === msg.transferId)
-            : prev.findIndex((x) => x.id === msg.id);
+          const idx = prev.findIndex(
+            (x) => x.id === msg.id || (msg.transferId && x.transferId === msg.transferId),
+          );
           const next =
-            existsIdx >= 0
-              ? prev.map((x, idx) => (idx === existsIdx ? { ...x, ...msg } : x))
+            idx >= 0
+              ? prev.map((x, i) => (i === idx ? { ...x, ...msg } : x))
               : [...prev, msg];
           saveNearbyMessages(next);
           return next;
         });
-        if (!msg.isMine && (!msg.transferStatus || msg.transferStatus === 'done')) {
-          notifyForIncoming(msg);
+
+        const activeChat = selectedChatRef.current;
+        if (activeChat === msg.chatId && appOnScreen()) {
+          markChatRead(msg.chatId);
+        }
+
+        if (!msg.isMine) {
+          playSfx('in');
+          const preview =
+            msg.kind === 'text'
+              ? msg.text || tr('Сообщение')
+              : msg.kind === 'image'
+                ? `📷 ${tr('Фото')}`
+                : msg.kind === 'video'
+                  ? `🎬 ${tr('Видео')}`
+                  : msg.kind === 'voice'
+                    ? `🎤 ${tr('Голосовое сообщение')}`
+                    : `📎 ${msg.fileName || tr('Файл')}`;
+          if (!appOnScreen() || activeChat !== msg.chatId) {
+            showDesktopNotification({
+              title: msg.chatId === 'room' ? `${msg.senderName} · ${tr('Общая комната')}` : msg.senderName,
+              body: preview,
+              tag: `nearby:${msg.chatId}`,
+              onClick: () => setSelectedChatId(msg.chatId),
+            });
+          }
         }
       },
       onMessageUpdate: (transferId, patch) => {
-        let completedIncoming: NearbyMessage | null = null;
         setMessages((prev) => {
-          let found = false;
+          let changed = false;
           const next = prev.map((m) => {
-            if (m.transferId !== transferId) return m;
-            found = true;
-            const merged = { ...m, ...patch };
-            if (!merged.isMine && m.transferStatus !== 'done' && merged.transferStatus === 'done') {
-              completedIncoming = merged;
-            }
-            return merged;
+            if (m.transferId !== transferId && m.id !== `msg_${transferId}`) return m;
+            changed = true;
+            return { ...m, ...patch };
           });
-          if (!found && patch.id) {
-            const full = patch as NearbyMessage;
-            next.push(full);
-            if (!full.isMine && full.transferStatus === 'done') {
-              completedIncoming = full;
-            }
-          }
+          if (changed) saveNearbyMessages(next);
+          return changed ? next : prev;
+        });
+      },
+      onStatusChange: (st) => setStatus(st),
+    });
+
+    void manager.start(mode);
+    return () => {
+      void manager.stop();
+    };
+  }, [mode, myName, myAvatar, markChatRead]);
+
+  // Автопрокрутка ленты вниз при новых сообщениях / открытии чата
+  const activeMessages = useMemo(
+    () => (selectedChatId ? messages.filter((m) => m.chatId === selectedChatId) : []),
+    [messages, selectedChatId],
+  );
+
+  const scrollToBottom = useCallback((smooth = false) => {
+    const el = feedScrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+  }, []);
+
+  useEffect(() => {
+    if (!selectedChatId) return;
+    const raf = requestAnimationFrame(() => scrollToBottom(false));
+    return () => cancelAnimationFrame(raf);
+  }, [selectedChatId, activeMessages.length, scrollToBottom]);
+
+  // Построение списка чатов (Общая комната + все пиры рядом + сохранённые контакты с перепиской)
+  const chatRows = useMemo<ChatRowItem[]>(() => {
+    const lastByChat = new Map<string, NearbyMessage>();
+    const unreadByChat = new Map<string, number>();
+
+    for (const m of messages) {
+      const prev = lastByChat.get(m.chatId);
+      if (!prev || m.timestamp >= prev.timestamp) {
+        lastByChat.set(m.chatId, m);
+      }
+      if (!m.isMine) {
+        const readAt = readMap[m.chatId] || 0;
+        if (m.timestamp > readAt && m.chatId !== selectedChatId) {
+          unreadByChat.set(m.chatId, (unreadByChat.get(m.chatId) || 0) + 1);
+        }
+      }
+    }
+
+    const peerMap = new Map<string, NearbyPeer>();
+    for (const p of peers) peerMap.set(p.id, p);
+
+    const allPeerIds = new Set<string>([
+      ...peerMap.keys(),
+      ...Object.keys(contacts),
+      ...Array.from(lastByChat.keys()).filter((id) => id !== 'room'),
+    ]);
+    allPeerIds.delete(myPeerId);
+
+    const roomRow: ChatRowItem = {
+      id: 'room',
+      isRoom: true,
+      title: tr('Общая комната'),
+      online: peers.length > 0,
+      lastMsg: lastByChat.get('room'),
+      unread: unreadByChat.get('room') || 0,
+      typingName: typingByChat['room']?.name,
+    };
+
+    const peerRows: ChatRowItem[] = Array.from(allPeerIds).map((id) => {
+      const live = peerMap.get(id);
+      const saved = contacts[id];
+      const lastMsg = lastByChat.get(id);
+      return {
+        id,
+        isRoom: false,
+        title: live?.name || saved?.name || lastMsg?.senderName || tr('Собеседник'),
+        avatar: live?.avatar || saved?.avatar || lastMsg?.senderAvatar,
+        online: !!live,
+        transport: live?.activeTransport || saved?.lastTransport,
+        platform: live?.platform || saved?.platform,
+        lastMsg,
+        unread: unreadByChat.get(id) || 0,
+        typingName: typingByChat[id]?.name,
+      };
+    });
+
+    peerRows.sort((a, b) => {
+      if (a.online !== b.online) return a.online ? -1 : 1;
+      const ta = a.lastMsg?.timestamp || contacts[a.id]?.lastSeen || 0;
+      const tb = b.lastMsg?.timestamp || contacts[b.id]?.lastSeen || 0;
+      return tb - ta;
+    });
+
+    const q = listFilter.trim().toLowerCase();
+    const combined = [roomRow, ...peerRows];
+    if (!q) return combined;
+    return combined.filter(
+      (r) =>
+        r.title.toLowerCase().includes(q) ||
+        (r.lastMsg?.text || '').toLowerCase().includes(q) ||
+        (r.lastMsg?.fileName || '').toLowerCase().includes(q),
+    );
+  }, [messages, peers, contacts, readMap, selectedChatId, typingByChat, listFilter, myPeerId]);
+
+  const otherUnreadCount = useMemo(
+    () =>
+      chatRows
+        .filter((r) => r.id !== selectedChatId)
+        .reduce((acc, r) => acc + r.unread, 0),
+    [chatRows, selectedChatId],
+  );
+
+  const activeRow = useMemo(
+    () => chatRows.find((r) => r.id === selectedChatId) || null,
+    [chatRows, selectedChatId],
+  );
+
+  const resolveSenderAvatar = useCallback(
+    (msg: NearbyMessage): string | undefined => {
+      if (msg.isMine) return myAvatar;
+      return (
+        msg.senderAvatar ||
+        peers.find((p) => p.id === msg.senderId)?.avatar ||
+        contacts[msg.senderId]?.avatar
+      );
+    },
+    [myAvatar, peers, contacts],
+  );
+
+  // Автоподгонка высоты textarea до 4 строк (как в ChatWindow.tsx)
+  const fitTextarea = useCallback(() => {
+    const ta = textareaRef.current;
+    if (!ta) return;
+    ta.style.height = '39px';
+    const next = Math.min(104, Math.max(39, ta.scrollHeight));
+    ta.style.height = `${next}px`;
+  }, []);
+
+  const sendTextMessage = useCallback(async () => {
+    const chatId = selectedChatRef.current;
+    const text = draftRef.current.trim();
+    if (!chatId || !text) return;
+
+    draftRef.current = '';
+    if (textareaRef.current) {
+      textareaRef.current.value = '';
+      textareaRef.current.style.height = '39px';
+    }
+    setHasDraft(false);
+    managerRef.current?.sendTyping(chatId, false);
+
+    try {
+      const sent = await managerRef.current!.sendMessage(chatId, {
+        kind: 'text',
+        text,
+      });
+      const enriched: NearbyMessage = { ...sent, senderAvatar: myAvatar };
+      playSfx('out');
+      setMessages((prev) => {
+        const next = [...prev, enriched];
+        saveNearbyMessages(next);
+        return next;
+      });
+      requestAnimationFrame(() => scrollToBottom(true));
+    } catch (err: any) {
+      toast.error(err?.message || tr('Не удалось отправить сообщение'));
+    }
+  }, [myAvatar, scrollToBottom]);
+
+  const streamSingleFile = useCallback(
+    async (
+      input: Parameters<NearbyTransportManager['sendFileStream']>[1],
+      targetChatId?: string,
+    ) => {
+      const chatId = targetChatId || selectedChatRef.current;
+      if (!chatId) return;
+      try {
+        const msg = await managerRef.current!.sendFileStream(chatId, input);
+        playSfx('out');
+        setMessages((prev) => {
+          const exists = prev.some((x) => x.id === msg.id);
+          const next = exists ? prev.map((x) => (x.id === msg.id ? { ...x, ...msg } : x)) : [...prev, msg];
           saveNearbyMessages(next);
           return next;
         });
-        if (completedIncoming) {
-          notifyForIncoming(completedIncoming);
-        }
-      },
-      onStatusChange: (st) => {
-        setRelayConnected(st.relayConnected);
-        setStatusError(st.error);
-      },
-    });
-    managerRef.current = mgr;
-    void mgr.start(mode);
-
-    return () => {
-      void mgr.stop();
-      managerRef.current = null;
-    };
-  }, [accountName]);
-
-  useEffect(() => {
-    if (!modeInitializedRef.current) {
-      modeInitializedRef.current = true;
-      return;
-    }
-    if (!managerRef.current) return;
-    setStatusError(undefined);
-    void managerRef.current.stop().then(() => managerRef.current?.start(mode));
-  }, [mode]);
-
-  const chatMessages = useMemo(
-    () => messages.filter((m) => m.chatId === activeChatId),
-    [messages, activeChatId],
+        requestAnimationFrame(() => scrollToBottom(true));
+      } catch (err: any) {
+        toast.error(err?.message || tr('Ошибка отправки файла'));
+      }
+    },
+    [scrollToBottom],
   );
 
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [chatMessages.length, activeChatId]);
-
-  const activePeer = peers.find((p) => p.id === activeChatId);
-  const activeGuide = GUIDE_TABS.find((g) => g.id === guideTab) || GUIDE_TABS[0];
-
-  const handleSendText = async () => {
-    const trimmed = text.trim();
-    if (!trimmed || !managerRef.current) return;
-    setStatusError(undefined);
-    try {
-      const sent = await managerRef.current.sendMessage(activeChatId, {
-        kind: 'text',
-        text: trimmed,
-      });
-      void playSfx('/sounds/send.mp3', { volume: 0.3 });
-      setMessages((prev) => {
-        const next = [...prev, sent];
-        saveNearbyMessages(next);
-        return next;
-      });
-      setText('');
-    } catch (err: any) {
-      setStatusError(err?.message || 'Ошибка отправки');
-    }
-  };
-
-  const handleStreamFile = async (input: {
-    file?: File;
-    nativeFile?: Awaited<ReturnType<NearbyTransportManager['pickNativeFile']>>;
-  }) => {
-    if (!managerRef.current) return;
-    setStatusError(undefined);
-    try {
-      const sent = await managerRef.current.sendFileStream(activeChatId, {
-        file: input.file,
-        nativeFile: input.nativeFile || undefined,
-      });
-      void playSfx('/sounds/send.mp3', { volume: 0.3 });
-      setMessages((prev) => {
-        const next = [...prev, sent];
-        saveNearbyMessages(next);
-        return next;
-      });
-    } catch (err: any) {
-      setStatusError(err?.message || 'Не удалось отправить файл');
-    }
-  };
-
-  const triggerPick = async (kind: 'media' | 'file') => {
-    const mgr = managerRef.current;
-    if (mgr?.supportsNativeMediaPicker()) {
-      try {
-        const picked = await mgr.pickNativeFile(kind);
-        if (picked) await handleStreamFile({ nativeFile: picked });
-      } catch (err: any) {
-        setStatusError(err?.message || 'Не удалось выбрать файл');
+  const handleFileInput = useCallback(
+    async (e: ChangeEvent<HTMLInputElement>, forcedKind?: NearbyMessage['kind']) => {
+      const files = Array.from(e.target.files || []);
+      e.target.value = '';
+      for (const file of files) {
+        await streamSingleFile({ file, kind: forcedKind });
       }
+    },
+    [streamSingleFile],
+  );
+
+  const handlePickNativeOrInput = useCallback(
+    async (kind: 'photo' | 'video' | 'audio' | 'file') => {
+      setAttachMenuOpen(false);
+      const manager = managerRef.current!;
+      // Для больших видео и произвольных файлов на iOS/macOS используем нативный пикер с прямым путём на диске (стрим как AirDrop без лимита ОЗУ)
+      if ((kind === 'file' || kind === 'video') && manager.supportsNativeMediaPicker()) {
+        try {
+          const picked = await manager.pickNativeFile(kind === 'video' ? 'media' : 'file');
+          if (picked) {
+            await streamSingleFile({ nativeFile: picked });
+          }
+          return;
+        } catch {
+          // Фолбэк на стандартный input ниже
+        }
+      }
+      if (kind === 'photo') photoInputRef.current?.click();
+      else if (kind === 'video') videoInputRef.current?.click();
+      else if (kind === 'audio') audioInputRef.current?.click();
+      else fileInputRef.current?.click();
+    },
+    [streamSingleFile],
+  );
+
+  const handlePasteFile = useCallback(
+    (e: ClipboardEvent<HTMLTextAreaElement>) => {
+      const files = Array.from(e.clipboardData?.files || []);
+      if (files.length === 0) return;
+      e.preventDefault();
+      for (const file of files) {
+        void streamSingleFile({ file });
+      }
+    },
+    [streamSingleFile],
+  );
+
+  // Запись голосового сообщения
+  const stopVoiceTimer = () => {
+    if (recTimerRef.current) {
+      window.clearInterval(recTimerRef.current);
+      recTimerRef.current = 0;
+    }
+  };
+
+  const startVoiceRecording = async () => {
+    if (recording || !selectedChatRef.current) return;
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      toast.error(tr('Запись голосовых недоступна на этом устройстве'));
       return;
     }
-    if (kind === 'media') imageInputRef.current?.click();
-    else fileInputRef.current?.click();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeCandidates = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg'];
+      const chosenMime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+      const recorder = chosenMime ? new MediaRecorder(stream, { mimeType: chosenMime }) : new MediaRecorder(stream);
+      recChunksRef.current = [];
+      recCancelRef.current = false;
+      recStartedAtRef.current = Date.now();
+      setRecSec(0);
+      setRecording(true);
+      setEmojisOpen(false);
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) recChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        stopVoiceTimer();
+        stream.getTracks().forEach((t) => t.stop());
+        setRecording(false);
+        if (recCancelRef.current) {
+          recChunksRef.current = [];
+          return;
+        }
+        const durationSec = Math.max(1, Math.round((Date.now() - recStartedAtRef.current) / 1000));
+        const finalMime = recorder.mimeType || chosenMime || 'audio/webm';
+        const ext = finalMime.includes('mp4') ? 'm4a' : finalMime.includes('ogg') ? 'ogg' : 'webm';
+        const blob = new Blob(recChunksRef.current, { type: finalMime });
+        recChunksRef.current = [];
+        if (blob.size < 200) return;
+        const file = new File([blob], `voice-${Date.now()}.${ext}`, { type: finalMime });
+        void streamSingleFile({ file, kind: 'voice', durationSec });
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start(200);
+      recTimerRef.current = window.setInterval(() => {
+        setRecSec(Math.floor((Date.now() - recStartedAtRef.current) / 1000));
+      }, 250);
+    } catch {
+      toast.error(tr('Нет доступа к микрофону'));
+    }
   };
 
-  const handleSaveOrOpen = async (m: NearbyMessage, src?: string) => {
-    const mgr = managerRef.current;
-    if (m.localPath && mgr) {
-      try {
-        const ok = await mgr.shareNativeFile(m.localPath, m.fileName);
-        if (ok) return;
-      } catch {}
+  const finishVoiceRecording = (cancel = false) => {
+    recCancelRef.current = cancel;
+    const rec = mediaRecorderRef.current;
+    mediaRecorderRef.current = null;
+    stopVoiceTimer();
+    if (rec && rec.state !== 'inactive') {
+      rec.stop();
+    } else {
+      setRecording(false);
     }
-    if (!src) return;
-    const href = m.httpUrl ? `${m.httpUrl}${m.httpUrl.includes('?') ? '&' : '?'}download=1` : src;
+  };
+
+  const insertEmoji = (emoji: string) => {
+    const ta = textareaRef.current;
+    if (!ta) return;
+    const start = ta.selectionStart ?? ta.value.length;
+    const end = ta.selectionEnd ?? ta.value.length;
+    const next = ta.value.slice(0, start) + emoji + ta.value.slice(end);
+    ta.value = next;
+    draftRef.current = next;
+    setHasDraft(!!next.trim());
+    const caret = start + emoji.length;
+    ta.setSelectionRange(caret, caret);
+    fitTextarea();
+    if (!isTouchDevice()) ta.focus();
+  };
+
+  const handleSaveOrShare = async (msg: NearbyMessage) => {
+    if (msg.localPath) {
+      const ok = await managerRef.current!.shareNativeFile(msg.localPath, msg.fileName);
+      if (ok) return;
+    }
+    const url = msg.mediaData || msg.httpUrl;
+    if (!url) return;
     const a = document.createElement('a');
-    a.href = href;
-    a.download = m.fileName || 'file';
+    a.href = url;
+    a.download = msg.fileName || 'file';
     document.body.appendChild(a);
     a.click();
     a.remove();
   };
 
-  const onDragEnter = (e: DragEvent) => {
-    if (!e.dataTransfer?.types?.includes('Files')) return;
+  const onDragOver = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
-    dragDepthRef.current++;
-    setDragOver(true);
+    if (!dragOver) setDragOver(true);
   };
-  const onDragLeave = (e: DragEvent) => {
-    if (!e.dataTransfer?.types?.includes('Files')) return;
-    e.preventDefault();
-    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-    if (dragDepthRef.current === 0) setDragOver(false);
+  const onDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    setDragOver(false);
   };
-  const onDragOver = (e: DragEvent) => {
-    if (!e.dataTransfer?.types?.includes('Files')) return;
+  const onDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
-  };
-  const onDrop = (e: DragEvent) => {
-    e.preventDefault();
-    dragDepthRef.current = 0;
     setDragOver(false);
     const files = Array.from(e.dataTransfer?.files || []);
     for (const file of files) {
-      void handleStreamFile({ file });
+      void streamSingleFile({ file });
     }
   };
 
-  const renderMessageContent = (m: NearbyMessage, src?: string) => {
-    const inFlight = m.transferStatus === 'sending' || m.transferStatus === 'receiving';
-    if (inFlight && m.kind !== 'text') {
-      const pct = Math.round((m.progress || 0) * 100);
-      const total = m.fileSize || 0;
-      const loaded = total > 0 ? Math.round(total * (m.progress || 0)) : 0;
-      return (
-        <div className="min-w-[210px] max-w-[260px] space-y-1.5 py-0.5">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-background/20 flex items-center justify-center shrink-0">
-              {m.kind === 'video' ? (
-                <Film className="w-4 h-4" />
-              ) : m.kind === 'image' ? (
-                <ImageIcon className="w-4 h-4" />
-              ) : (
-                <FileText className="w-4 h-4" />
-              )}
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="text-xs font-medium truncate">{m.fileName || 'Файл'}</div>
-              <div className="text-[11px] opacity-80">
-                {total > 0 ? `${formatBytes(loaded)} / ${formatBytes(total)}` : `${pct}%`}
-                {m.speedBps && m.speedBps > 1024 ? ` · ${formatBytes(m.speedBps)}/с` : ''}
-              </div>
-            </div>
-            {m.transferId && (
-              <button
-                type="button"
-                onClick={() => managerRef.current?.cancelTransfer(m.transferId!)}
-                className="p-1 rounded-full hover:bg-background/20 transition shrink-0"
-                title="Отменить передачу"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-          <div className="h-1.5 w-full rounded-full bg-background/25 overflow-hidden">
-            <div
-              className="h-full rounded-full bg-current transition-all duration-150"
-              style={{ width: `${Math.max(4, pct)}%` }}
-            />
-          </div>
-        </div>
-      );
+  const activeSubtitle = useMemo(() => {
+    if (!selectedChatId) return '';
+    const typing = typingByChat[selectedChatId];
+    if (typing) return `${typing.name} ${tr('печатает…')}`;
+    if (selectedChatId === 'room') {
+      return peers.length > 0
+        ? `${peers.length} ${tr('рядом')} · ${mode === 'auto' ? tr('Авто') : mode.toUpperCase()}`
+        : tr('поиск устройств рядом…');
     }
-
-    if (m.transferStatus === 'cancelled') {
-      return (
-        <div className="flex items-center gap-2 text-xs opacity-75 py-0.5">
-          <X className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">{m.fileName ? `${m.fileName} — отменено` : 'Передача отменена'}</span>
-        </div>
-      );
+    if (activeRow?.online) {
+      return `${tr('рядом')} · ${transportLabel(activeRow.transport)}`;
     }
+    return tr('не рядом · история сохранена');
+  }, [selectedChatId, typingByChat, peers.length, mode, activeRow]);
 
-    if (m.transferStatus === 'error') {
-      return (
-        <div className="text-xs text-destructive py-0.5">
-          {m.fileName ? `${m.fileName}: ` : ''}
-          {m.errorText || 'Ошибка передачи'}
-        </div>
-      );
-    }
-
-    if (m.kind === 'image' && src) {
-      return (
-        <div className="space-y-1">
-          <img
-            src={src}
-            alt={m.fileName || 'фото'}
-            className="max-w-[260px] max-h-[300px] rounded-xl object-cover cursor-pointer"
-            onClick={() => void handleSaveOrOpen(m, src)}
-          />
-          {m.fileName && (
-            <div className="flex items-center justify-between gap-2 text-[11px] opacity-80">
-              <span className="truncate max-w-[170px]">{m.fileName}</span>
-              <button
-                type="button"
-                onClick={() => void handleSaveOrOpen(m, src)}
-                className="underline underline-offset-2 shrink-0"
-              >
-                Сохранить
-              </button>
-            </div>
-          )}
-        </div>
-      );
-    }
-
-    if (m.kind === 'video' && src) {
-      return (
-        <div className="space-y-1.5">
-          <video
-            src={src}
-            controls
-            playsInline
-            preload="metadata"
-            className="max-w-[260px] max-h-[300px] rounded-xl bg-black"
-          />
-          <div className="flex items-center justify-between gap-2 text-[11px] opacity-80">
-            <span className="truncate max-w-[165px]">
-              {m.fileName || 'Видео'} {m.fileSize ? `· ${formatBytes(m.fileSize)}` : ''}
-            </span>
-            <button
-              type="button"
-              onClick={() => void handleSaveOrOpen(m, src)}
-              className="inline-flex items-center gap-1 underline underline-offset-2 shrink-0"
-            >
-              <Download className="w-3 h-3" />
-              Сохранить
-            </button>
-          </div>
-        </div>
-      );
-    }
-
-    if (m.kind === 'file') {
-      return (
-        <button
-          type="button"
-          onClick={() => void handleSaveOrOpen(m, src)}
-          className="flex items-center gap-2.5 py-0.5 text-left hover:opacity-85 transition w-full max-w-[260px]"
-        >
-          <div className="w-9 h-9 rounded-xl bg-background/20 flex items-center justify-center shrink-0">
-            <FileText className="w-4 h-4" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="text-xs font-medium truncate">{m.fileName || 'Файл'}</div>
-            <div className="text-[11px] opacity-75">{formatBytes(m.fileSize)}</div>
-          </div>
-          <Download className="w-4 h-4 shrink-0 opacity-80" />
-        </button>
-      );
-    }
-
-    return <p className="whitespace-pre-wrap break-words leading-snug">{m.text}</p>;
-  };
-
-  return (
+  // ── Левая колонка / мобильный экран списка чатов (1-в-1 как ChatSidebar) ──
+  const renderSidebar = () => (
     <div
-      className="h-screen flex flex-col bg-background text-foreground nav-rail-pad relative overflow-hidden"
-      onDragEnter={onDragEnter}
-      onDragLeave={onDragLeave}
-      onDragOver={onDragOver}
-      onDrop={onDrop}
-    >
-      {dragOver && (
-        <div className="fixed inset-0 z-50 bg-background/80 backdrop-blur-md flex items-center justify-center p-6 pointer-events-none">
-          <div className="border-2 border-dashed border-primary rounded-2xl bg-surface-1 px-8 py-10 text-center space-y-2 shadow-xl">
-            <UploadCloud className="w-10 h-10 text-primary mx-auto" />
-            <p className="text-body font-semibold">Отпустите файл, чтобы отправить без интернета</p>
-            <p className="text-small text-subtle">Фото, видео или файл любого размера уйдёт потоком по P2P / Wi-Fi</p>
-          </div>
-        </div>
+      className={cn(
+        'flex flex-col bg-background min-h-0',
+        isMobile ? 'flex-1 w-full' : 'w-[320px] shrink-0 border-r border-border wyx-desktop-sidebar',
       )}
+    >
+      <div
+        ref={sidebarTopRef}
+        className={cn(
+          mint ? 'mint-glass mint-glass-over px-[17px] pt-[12px] pb-[12px]' : 'px-4 pt-3 pb-2 border-b border-border',
+          'shrink-0 pad-safe-top',
+        )}
+      >
+        {/* Верхняя строка шапки списка, как в «Чатах»: [Назад] [Чаты рядом] [+] */}
+        <div className="flex items-center justify-between gap-2 min-h-[36px]">
+          <button
+            type="button"
+            onClick={() => navigate('/profile')}
+            className={
+              mint
+                ? 'mint-pill mint-btn mint-ink'
+                : 'h-9 px-3 rounded-full bg-surface-1 text-small font-medium inline-flex items-center gap-1.5'
+            }
+          >
+            {mint ? <MintIcon name="back" size={[7, 13]} /> : <ArrowLeft className="w-4 h-4" />}
+            <span>{tr('Назад')}</span>
+          </button>
 
-      {/* Top Header (WYX style) */}
-      <header className="px-3 pad-safe-top pb-2.5 border-b border-border bg-surface-1 shrink-0 space-y-2">
-        <div className="flex items-center justify-between gap-2 pt-2">
           <div className="flex items-center gap-2 min-w-0">
+            <span
+              className={cn(
+                'w-2 h-2 rounded-full shrink-0',
+                peers.length > 0
+                  ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]'
+                  : status.scanning
+                    ? 'bg-amber-400 animate-pulse'
+                    : 'bg-muted-foreground/50',
+              )}
+            />
+            <span
+              className="text-[18px] font-semibold truncate"
+              style={mint ? { color: 'var(--mint-title)' } : undefined}
+            >
+              {tr('Чаты рядом')}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setRelayModalOpen(true)}
+            aria-label={tr('Подключение и ретранслятор')}
+            title={tr('Подключение и ретранслятор')}
+            className={
+              mint
+                ? 'mint-lime w-[56px] h-[33px] flex items-center justify-center text-[26px] font-light leading-none pb-0.5'
+                : 'w-9 h-9 rounded-full bg-primary text-primary-foreground flex items-center justify-center'
+            }
+          >
+            +
+          </button>
+        </div>
+
+        {/* Поиск чатов, как в ChatSidebar */}
+        <label
+          className={
+            mint
+              ? 'mint-pill mt-[11px] flex items-center gap-[12px] h-[42px] px-[14px] mint-muted'
+              : 'ui-search mt-2 flex items-center gap-2 h-10 px-3 rounded-md bg-surface-1 border border-border text-subtle'
+          }
+        >
+          {mint ? <MintIcon name="search" size={[15, 16]} /> : <Search className="w-4 h-4 shrink-0" />}
+          <input
+            value={listFilter}
+            onChange={(e) => setListFilter(e.target.value)}
+            placeholder={mintDesktop ? tr('Поиск чатов') : tr('Поиск чатов, людей и сообщений')}
+            className={
+              mint
+                ? 'flex-1 min-w-0 bg-transparent outline-none text-[14.3px] text-foreground placeholder:text-[var(--mint-muted)]'
+                : 'flex-1 min-w-0 bg-transparent outline-none text-small text-foreground placeholder:text-subtle'
+            }
+          />
+          {listFilter && (
             <button
               type="button"
-              onClick={() => navigate('/profile')}
-              className="w-9 h-9 -ml-1 rounded-full flex items-center justify-center hover:bg-surface-2 active:opacity-60 shrink-0"
-              aria-label="Назад в настройки"
+              onClick={() => setListFilter('')}
+              className="p-1 -mr-1 text-subtle active:text-foreground"
+              aria-label={tr('Очистить')}
             >
-              <ArrowLeft className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-                <h1 className="text-sm font-semibold truncate">Чат рядом</h1>
-                <span className="text-[11px] text-subtle font-normal truncate hidden sm:inline">
-                  · без интернета
-                </span>
-              </div>
-              <p className="text-[11px] text-subtle truncate">
-                {peers.length > 0
-                  ? `${peers.length} рядом · поток как в AirDrop`
-                  : 'Поиск устройств поблизости…'}
-              </p>
-            </div>
-          </div>
+          )}
+        </label>
 
-          <div className="flex items-center gap-1 shrink-0">
-            <Button
-              type="button"
-              size="icon"
-              variant={showGuide ? 'secondary' : 'ghost'}
-              className="h-8 w-8 rounded-full"
-              onClick={() => setShowGuide((v) => !v)}
-              title="Инструкция по подключению"
-            >
-              <HelpCircle className="w-4 h-4" />
-            </Button>
-            <Button
-              type="button"
-              size="icon"
-              variant={relayConnected || showRelayBar ? 'secondary' : 'ghost'}
-              className="h-8 w-8 rounded-full"
-              onClick={() => setShowRelayBar((v) => !v)}
-              title="Wi-Fi ретранслятор"
-            >
-              <Plug className="w-4 h-4" />
-            </Button>
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              className="h-8 w-8 rounded-full text-subtle hover:text-destructive"
-              onClick={() => setMessages(clearNearbyMessages(activeChatId))}
-              title="Очистить этот чат"
-            >
-              <Trash2 className="w-4 h-4" />
-            </Button>
-          </div>
-        </div>
-
-        {/* Transport Selector Pills */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+        {/* Полоса режимов связи — в той же карточке вкладок, что «Все / Непрочитанные / Каналы» */}
+        <div
+          className={
+            mint
+              ? 'mint-card mt-[11px] h-[47px] flex items-center gap-2 px-[10px] overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
+              : 'mt-2.5 flex gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden pb-1'
+          }
+        >
           {TRANSPORT_OPTIONS.map((opt) => {
-            const Icon = opt.icon;
             const active = mode === opt.id;
             return (
               <button
                 key={opt.id}
                 type="button"
                 onClick={() => setMode(opt.id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium shrink-0 transition ${
-                  active
-                    ? 'bg-primary text-primary-foreground shadow-sm'
-                    : 'bg-surface-2 text-subtle hover:text-foreground'
-                }`}
+                aria-pressed={active}
+                className={
+                  mint
+                    ? `shrink-0 h-[26px] px-[13px] text-[12.7px] inline-flex items-center gap-1.5 ${
+                        active ? 'mint-lime' : 'mint-pill mint-ink'
+                      }`
+                    : `ui-chip shrink-0 h-8 px-3 rounded-full text-small font-medium inline-flex items-center gap-1.5 ${
+                        active ? 'bg-primary text-primary-foreground' : 'bg-surface-1 text-muted-foreground'
+                      }`
+                }
               >
-                <Icon className="w-3.5 h-3.5" />
                 {opt.label}
               </button>
             );
           })}
-        </div>
-
-        {/* Optional Local Wi-Fi Relay Bar */}
-        {showRelayBar && (
-          <div className="flex items-center gap-2 pt-1">
-            <Input
-              value={relayUrl}
-              onChange={(e) => setRelayUrl(e.target.value)}
-              placeholder="ws://192.168.4.1:8765"
-              className="h-8 text-xs font-mono bg-surface-2"
-            />
-            <Button
-              type="button"
-              size="sm"
-              className="h-8 text-xs shrink-0"
-              onClick={() =>
-                relayConnected
-                  ? managerRef.current?.disconnectRelay()
-                  : managerRef.current?.connectRelay(relayUrl)
-              }
-            >
-              {relayConnected ? 'Откл.' : 'Подкл.'}
-            </Button>
-          </div>
-        )}
-      </header>
-
-      {/* Instruction Drawer */}
-      {showGuide && (
-        <section className="px-3 py-2.5 border-b border-border bg-surface-2/70 shrink-0 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
-              {GUIDE_TABS.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setGuideTab(t.id)}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium shrink-0 transition ${
-                    guideTab === t.id
-                      ? 'bg-primary text-primary-foreground'
-                      : 'bg-surface-3 text-subtle hover:text-foreground'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowGuide(false)}
-              className="p-1 text-subtle hover:text-foreground shrink-0"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <ol className="text-xs text-subtle space-y-1 list-decimal list-inside pl-0.5">
-            {activeGuide.steps.map((step, idx) => (
-              <li key={idx}>{step}</li>
-            ))}
-          </ol>
-        </section>
-      )}
-
-      {statusError && (
-        <div className="px-4 py-2 bg-destructive/15 text-destructive text-xs border-b border-destructive/20 shrink-0 flex items-center justify-between gap-2">
-          <span className="truncate">{statusError}</span>
-          <button type="button" onClick={() => setStatusError(undefined)} className="shrink-0">
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-
-      {/* Main Split: Peers Sidebar + Chat Window */}
-      <div className="flex flex-1 min-h-0 flex-col md:flex-row">
-        <aside className="md:w-64 border-b md:border-b-0 md:border-r border-border p-2 flex md:flex-col gap-1.5 overflow-x-auto md:overflow-y-auto shrink-0 bg-surface-1/60">
           <button
             type="button"
-            onClick={() => setActiveChatId('room')}
-            className={`flex items-center gap-2.5 px-3 py-2 rounded-xl text-left text-xs shrink-0 transition ${
-              activeChatId === 'room'
-                ? 'bg-primary/15 text-foreground ring-1 ring-primary/35'
-                : 'hover:bg-surface-2 text-foreground'
-            }`}
+            onClick={() => setGuideOpen(true)}
+            aria-label={tr('Как подключиться')}
+            title={tr('Как подключиться')}
+            className={
+              mint
+                ? 'shrink-0 h-[26px] px-2.5 text-[12.7px] inline-flex items-center gap-1 mint-pill mint-ink ml-auto'
+                : 'ui-chip shrink-0 h-8 px-2.5 rounded-full text-small inline-flex items-center gap-1 bg-surface-1 text-muted-foreground ml-auto'
+            }
           >
-            <div className="w-8 h-8 rounded-full bg-primary/15 text-primary flex items-center justify-center shrink-0">
-              <Users className="w-4 h-4" />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="font-semibold truncate">Общая комната</div>
-              <div className="text-[11px] text-subtle">Все рядом</div>
-            </div>
-            {(unreadByChat.room || 0) > 0 && (
-              <span className="bg-primary text-primary-foreground rounded-full text-[10px] font-semibold px-1.5 min-w-[18px] h-[18px] inline-flex items-center justify-center shrink-0">
-                {unreadByChat.room}
-              </span>
-            )}
+            <HelpCircle className="w-3.5 h-3.5" />
           </button>
+        </div>
+      </div>
 
-          {peers.map((peer) => {
-            const DeviceIcon = peer.platform === 'macos' ? Laptop : Smartphone;
-            const active = activeChatId === peer.id;
-            const unread = unreadByChat[peer.id] || 0;
+      {/* Вертикальный список чатов рядом */}
+      <div
+        className="flex-1 overflow-y-auto overscroll-contain pb-24 md:pb-3"
+        style={mint ? { marginTop: 'calc(-1 * var(--glass-h, 0px))' } : undefined}
+      >
+        <div
+          className={mint ? 'ui-chat-list' : undefined}
+          style={mint ? { paddingTop: 'var(--glass-h, 0px)' } : undefined}
+        >
+          {chatRows.map((row, idx) => {
+            const selected = !isMobile && selectedChatId === row.id;
+            const last = row.lastMsg;
             return (
-              <button
-                key={peer.id}
-                type="button"
-                onClick={() => setActiveChatId(peer.id)}
-                className={`flex items-center gap-2.5 px-3 py-2 rounded-xl text-left text-xs shrink-0 transition ${
-                  active
-                    ? 'bg-primary/15 text-foreground ring-1 ring-primary/35'
-                    : 'hover:bg-surface-2 text-foreground'
-                }`}
-              >
-                <Identicon id={peer.id} className="w-8 h-8 rounded-full shrink-0" />
-                <div className="min-w-0 flex-1">
-                  <div className="font-semibold truncate max-w-[130px]">{peer.name}</div>
-                  <div className="text-[11px] text-subtle flex items-center gap-1 uppercase">
-                    <DeviceIcon className="w-3 h-3 shrink-0" />
-                    <span>{peer.activeTransport}</span>
+              <div key={row.id} className="chat-row relative overflow-hidden">
+                {idx < chatRows.length - 1 && (
+                  <div className="chat-row-divider absolute bottom-0 left-4 right-4 h-px bg-border pointer-events-none z-10 md:hidden" />
+                )}
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => {
+                    setSelectedChatId(row.id);
+                    markChatRead(row.id);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedChatId(row.id);
+                      markChatRead(row.id);
+                    }
+                  }}
+                  className={cn(
+                    'chat-row-card group relative pl-3 pr-4 py-3 md:py-2.5 md:mr-1 md:rounded-r-lg flex items-center gap-3.5 md:gap-3 transition-colors border-l-4 select-none cursor-pointer',
+                    selected
+                      ? 'bg-surface-3 border-primary'
+                      : 'bg-background border-transparent active:bg-surface-2 md:hover:bg-surface-2',
+                  )}
+                >
+                  <div className="relative shrink-0">
+                    {row.isRoom ? (
+                      <div className="ui-avatar w-[46px] h-[46px] md:w-9 md:h-9 rounded-full bg-primary/15 text-primary flex items-center justify-center">
+                        <Users className="w-5 h-5" />
+                      </div>
+                    ) : (
+                      <Identicon
+                        id={row.id}
+                        avatarUrl={row.avatar}
+                        className="ui-avatar w-[46px] h-[46px] md:w-9 md:h-9 rounded-full object-cover"
+                      />
+                    )}
+                    {row.online && (
+                      <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-400 ring-2 ring-background" />
+                    )}
+                  </div>
+
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-h2 md:text-[15px] font-semibold truncate">{row.title}</span>
+                        {!row.isRoom && row.transport && (
+                          <span className="shrink-0 px-1.5 py-0.5 rounded text-[10px] font-medium bg-surface-2 text-subtle">
+                            {transportLabel(row.transport)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {last?.isMine && (
+                          <span className="text-primary inline-flex items-center">
+                            {last.transferStatus === 'sending' ? (
+                              <Check className="w-3.5 h-3.5" />
+                            ) : mint ? (
+                              <MintIcon name="checks" size={[14, 9]} />
+                            ) : (
+                              <CheckCheck className="w-3.5 h-3.5" />
+                            )}
+                          </span>
+                        )}
+                        {last && (
+                          <span className="text-caption text-subtle">
+                            {formatTime(last.timestamp)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 mt-0.5">
+                      <p
+                        className={cn(
+                          'text-small truncate',
+                          row.typingName ? 'text-primary font-medium' : 'text-subtle',
+                        )}
+                      >
+                        {row.typingName
+                          ? `${row.typingName} ${tr('печатает…')}`
+                          : last
+                            ? messagePreviewText(last)
+                            : row.isRoom
+                              ? peers.length > 0
+                                ? `${tr('Все устройства рядом')} · ${peers.length}`
+                                : tr('Общий эфир для устройств поблизости')
+                              : row.online
+                                ? tr('Устройство рядом — нажмите, чтобы написать')
+                                : tr('Не в радиусе действия')}
+                      </p>
+                      {row.unread > 0 && (
+                        <span className="shrink-0 min-w-[20px] h-5 px-1.5 rounded-full bg-primary text-primary-foreground text-[11px] font-semibold inline-flex items-center justify-center">
+                          {row.unread > 99 ? '99+' : row.unread}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
-                {unread > 0 && (
-                  <span className="bg-primary text-primary-foreground rounded-full text-[10px] font-semibold px-1.5 min-w-[18px] h-[18px] inline-flex items-center justify-center shrink-0">
-                    {unread}
+              </div>
+            );
+          })}
+
+          {peers.length === 0 && (
+            <div className="mx-4 mt-4 rounded-2xl bg-surface-1/70 border border-border p-4 text-center space-y-2">
+              <p className="text-small font-medium text-foreground">
+                {tr('Ищем устройства с открытым WYX поблизости…')}
+              </p>
+              <p className="text-xs text-subtle">
+                {tr('Откройте «Чаты рядом» на втором телефоне или компьютере. Интернет не требуется.')}
+              </p>
+              <button
+                type="button"
+                onClick={() => setGuideOpen(true)}
+                className={
+                  mint
+                    ? 'mint-pill mint-btn mint-ink mx-auto'
+                    : 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-2 text-xs font-medium'
+                }
+              >
+                <HelpCircle className="w-3.5 h-3.5" />
+                <span>{tr('Как подключиться')}</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {isMobile && <BottomNav />}
+    </div>
+  );
+
+  // ── Правая колонка / полноэкранное окно переписки (1-в-1 как ChatWindow) ──
+  const renderChatPane = () => {
+    if (!selectedChatId) {
+      return (
+        <div className="flex-1 flex items-center justify-center text-subtle text-small">
+          {tr('Выберите чат слева')}
+        </div>
+      );
+    }
+    const isRoom = selectedChatId === 'room';
+    const chatTitle = isRoom ? tr('Общая комната') : activeRow?.title || tr('Собеседник');
+    const chatAvatar = isRoom ? undefined : activeRow?.avatar;
+
+    return (
+      <div
+        className={cn(
+          'flex-1 flex flex-col bg-background min-w-0 min-h-0 relative',
+          mintDesktop && 'wyx-desktop-chat',
+        )}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
+        onDrop={onDrop}
+      >
+        {dragOver && (
+          <div className="absolute inset-2 z-40 rounded-xl border-2 border-dashed border-primary bg-background/80 flex items-center justify-center pointer-events-none">
+            <div className="text-center">
+              <Paperclip className="w-8 h-8 mx-auto text-primary" />
+              <p className="mt-2 text-body font-semibold">{tr('Отпусти — отправлю напрямую')}</p>
+              <p className="text-small text-subtle">{tr('потоковая передача без ограничений по размеру')}</p>
+            </div>
+          </div>
+        )}
+
+        {/* Шапка диалога (Mint телефон / десктоп) */}
+        {mintM ? (
+          <div
+            ref={chatHeaderRef}
+            className="mint-glass mint-glass-over mint-glass-flat relative z-[21] shrink-0 pad-safe-top"
+            style={{ marginBottom: 'calc(-1 * var(--glass-h, 0px))' }}
+          >
+            <div className="mint-head mint-head-between !pb-[11px] !pt-[19px]">
+              <button
+                type="button"
+                onClick={() => setSelectedChatId(null)}
+                aria-label={tr('Назад')}
+                className="mint-pill h-[43px] px-[13px] inline-flex items-center gap-[8px] mint-muted"
+              >
+                <MintIcon name="back" size={[7, 13]} />
+                {otherUnreadCount > 0 && (
+                  <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--mint-pill-dark)] text-[color:var(--mint-pill-dark-fg)] text-[10.7px] leading-[18px] text-center">
+                    {otherUnreadCount > 99 ? '99+' : otherUnreadCount}
                   </span>
                 )}
               </button>
-            );
-          })}
-        </aside>
 
-        {/* Chat Messages + WYX Composer */}
-        <main className="flex-1 flex flex-col min-h-0">
-          <div className="flex-1 overflow-y-auto px-3 md:px-5 py-3 space-y-1.5">
-            {chatMessages.length === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center text-center px-6 gap-2.5 text-subtle">
-                <Radio className="w-8 h-8 opacity-30" />
-                <p className="text-xs max-w-[280px]">
-                  {activeChatId === 'room'
-                    ? 'Общая комната для всех устройств поблизости. Отправьте сообщение, фото, видео или любой файл потоком.'
-                    : `Личный чат с ${activePeer?.name || 'собеседником'}.`}
-                </p>
-                {!showGuide && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    className="h-7 text-xs rounded-full gap-1.5"
-                    onClick={() => setShowGuide(true)}
-                  >
-                    <HelpCircle className="w-3.5 h-3.5" />
-                    Как подключиться
-                  </Button>
+              <LiquidIsland
+                onClick={() => setGuideOpen(true)}
+                className="mint-pill"
+                minHeight={43}
+                padY={4.5}
+                growDown
+              >
+                <span
+                  className="max-w-full truncate text-[16.3px] font-semibold leading-[18px] flex items-center gap-1.5"
+                  style={{ color: 'var(--mint-title)' }}
+                >
+                  <LiquidText className="min-w-0" text={chatTitle} />
+                </span>
+                <span
+                  className={cn(
+                    'liquid-color max-w-full text-[11.7px] leading-[16px]',
+                    typingByChat[selectedChatId] ? 'text-primary font-medium' : 'mint-muted',
+                  )}
+                >
+                  <LiquidText wrap text={activeSubtitle} />
+                </span>
+              </LiquidIsland>
+
+              <div ref={moreBtnRef} className="relative shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setMoreMenuOpen((v) => !v)}
+                  aria-label={tr('Меню чата')}
+                  className="relative w-[43px] h-[43px] rounded-full overflow-hidden mint-pill flex items-center justify-center"
+                >
+                  {isRoom ? (
+                    <MintIcon name="actMore" size={18} />
+                  ) : (
+                    <Identicon id={selectedChatId} avatarUrl={chatAvatar} className="w-[43px] h-[43px] rounded-full object-cover" />
+                  )}
+                </button>
+                {moreMenuOpen && (
+                  <AnchoredMenu ref={moreMenuRef} anchor={moreBtnRef} align="right" className="w-56">
+                    <button
+                      type="button"
+                      className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary hover:bg-secondary/60"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        setGuideOpen(true);
+                      }}
+                    >
+                      <HelpCircle className="w-4 h-4 text-primary" /> {tr('Как подключиться')}
+                    </button>
+                    <button
+                      type="button"
+                      className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary hover:bg-secondary/60"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        setRelayModalOpen(true);
+                      }}
+                    >
+                      <Plug className="w-4 h-4 text-primary" /> {tr('Ретранслятор ws://…')}
+                    </button>
+                    <button
+                      type="button"
+                      className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left text-destructive active:bg-secondary hover:bg-secondary/60"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        setMessages(clearNearbyMessages(selectedChatId));
+                        toast.success(tr('Переписка очищена'));
+                      }}
+                    >
+                      <Trash2 className="w-4 h-4" /> {tr('Очистить переписку')}
+                    </button>
+                  </AnchoredMenu>
                 )}
               </div>
-            ) : (
-              chatMessages.map((m, idx) => {
-                const prev = idx > 0 ? chatMessages[idx - 1] : null;
-                const next = idx + 1 < chatMessages.length ? chatMessages[idx + 1] : null;
-                const firstInGroup =
-                  !prev || prev.senderId !== m.senderId || m.timestamp - prev.timestamp > GROUP_GAP_MS;
+            </div>
+          </div>
+        ) : (
+          <div className="shrink-0 px-4 py-2.5 border-b border-border flex items-center justify-between gap-3 bg-background/85 backdrop-blur-md z-20 pad-safe-top">
+            <div className="flex items-center gap-3 min-w-0">
+              {isMobile && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedChatId(null)}
+                  className="p-1.5 -ml-1.5 rounded-full hover:bg-surface-2"
+                  aria-label={tr('Назад')}
+                >
+                  <ArrowLeft className="w-5 h-5" />
+                </button>
+              )}
+              {isRoom ? (
+                <div className="w-9 h-9 rounded-full bg-primary/15 text-primary flex items-center justify-center shrink-0">
+                  <Users className="w-4 h-4" />
+                </div>
+              ) : (
+                <Identicon id={selectedChatId} avatarUrl={chatAvatar} className="w-9 h-9 rounded-full shrink-0" />
+              )}
+              <div className="min-w-0">
+                <p className="text-[15px] font-semibold truncate">{chatTitle}</p>
+                <p
+                  className={cn(
+                    'text-xs truncate',
+                    typingByChat[selectedChatId] ? 'text-primary font-medium' : 'text-subtle',
+                  )}
+                >
+                  {activeSubtitle}
+                </p>
+              </div>
+            </div>
+
+            <div ref={moreBtnRef} className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setMoreMenuOpen((v) => !v)}
+                className="w-9 h-9 rounded-full hover:bg-surface-2 flex items-center justify-center text-muted-foreground"
+                aria-label={tr('Меню чата')}
+              >
+                <MoreVertical className="w-4 h-4" />
+              </button>
+              {moreMenuOpen && (
+                <AnchoredMenu ref={moreMenuRef} anchor={moreBtnRef} align="right" className="w-56">
+                  <button
+                    type="button"
+                    className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left hover:bg-secondary/60"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setGuideOpen(true);
+                    }}
+                  >
+                    <HelpCircle className="w-4 h-4 text-primary" /> {tr('Как подключиться')}
+                  </button>
+                  <button
+                    type="button"
+                    className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left hover:bg-secondary/60"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setRelayModalOpen(true);
+                    }}
+                  >
+                    <Plug className="w-4 h-4 text-primary" /> {tr('Ретранслятор ws://…')}
+                  </button>
+                  <button
+                    type="button"
+                    className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left text-destructive hover:bg-secondary/60"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setMessages(clearNearbyMessages(selectedChatId));
+                      toast.success(tr('Переписка очищена'));
+                    }}
+                  >
+                    <Trash2 className="w-4 h-4" /> {tr('Очистить переписку')}
+                  </button>
+                </AnchoredMenu>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Лента сообщений */}
+        <div
+          ref={feedScrollRef}
+          onScroll={(e) => {
+            const n = e.currentTarget;
+            setAwayFromBottom(n.scrollHeight - n.scrollTop - n.clientHeight > 140);
+          }}
+          className="flex-1 overflow-y-auto overscroll-contain px-3 sm:px-4"
+          style={{
+            paddingTop: mintM ? 'calc(var(--glass-h, 76px) + 12px)' : '14px',
+            paddingBottom: mintM ? `${composeH + 18}px` : '16px',
+          }}
+        >
+          {activeMessages.length === 0 ? (
+            <div className="h-full flex flex-col items-center justify-center text-center px-6 py-10">
+              <div className="w-14 h-14 rounded-full bg-surface-1 flex items-center justify-center mb-3 text-primary">
+                {isRoom ? <Users className="w-6 h-6" /> : <Radio className="w-6 h-6" />}
+              </div>
+              <p className="text-body font-semibold">
+                {isRoom ? tr('Общая комната рядом') : `${tr('Личный чат с')} ${chatTitle}`}
+              </p>
+              <p className="text-small text-subtle mt-1 max-w-xs">
+                {tr('Сообщения, голосовые, фотографии и большие видео передаются напрямую между устройствами без интернета.')}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              {activeMessages.map((msg, i) => {
+                const prev = activeMessages[i - 1];
+                const next = activeMessages[i + 1];
+                const prevDay = prev ? new Date(prev.timestamp).toDateString() : '';
+                const curDay = new Date(msg.timestamp).toDateString();
+                const showDay = curDay !== prevDay;
+                const sameAuthorPrev =
+                  !showDay &&
+                  !!prev &&
+                  prev.senderId === msg.senderId &&
+                  msg.timestamp - prev.timestamp < 5 * 60_000;
                 const lastInGroup =
-                  !next || next.senderId !== m.senderId || next.timestamp - m.timestamp > GROUP_GAP_MS;
-                const src = (m.blobKey && resolvedBlobUrls[m.blobKey]) || m.mediaData || m.httpUrl;
+                  !next ||
+                  next.senderId !== msg.senderId ||
+                  new Date(next.timestamp).toDateString() !== curDay ||
+                  next.timestamp - msg.timestamp >= 5 * 60_000;
+                const isOwn = msg.isMine;
+                const senderAv = resolveSenderAvatar(msg);
+                const mediaSrc = msg.mediaData || msg.httpUrl;
+                const isStreaming =
+                  msg.transferStatus === 'sending' || msg.transferStatus === 'receiving';
+                const isAudioFile =
+                  msg.kind === 'file' && (msg.mimeType || '').startsWith('audio/');
 
                 return (
-                  <div
-                    key={m.id}
-                    className={`flex items-end gap-2 max-w-[84%] md:max-w-[72%] ${
-                      m.isMine ? 'ml-auto justify-end' : 'mr-auto justify-start'
-                    } ${firstInGroup ? 'mt-2' : ''}`}
-                  >
-                    {!m.isMine && (
-                      <div className="w-7 shrink-0">
-                        {lastInGroup && <Identicon id={m.senderId || m.senderName} className="w-7 h-7 rounded-full" />}
+                  <div key={msg.id}>
+                    {showDay && (
+                      <div className="flex justify-center my-3">
+                        <span className="px-3 py-0.5 rounded-full text-[11.5px] bg-surface-1/85 text-subtle">
+                          {formatDayLabel(msg.timestamp)}
+                        </span>
                       </div>
                     )}
-                    <div
-                      className={`px-3 pt-1.5 pb-[5px] text-sm shadow-sm ${
-                        m.isMine
-                          ? `msg-bubble msg-own ${lastInGroup ? 'bubble-own' : ''}`
-                          : `msg-bubble msg-peer ${lastInGroup ? 'bubble-in' : ''}`
-                      }`}
-                    >
-                      {!m.isMine && firstInGroup && (
-                        <div className="text-[11px] font-medium opacity-75 mb-0.5">{m.senderName}</div>
+
+                    <div className={cn('relative flex gap-2.5 items-end', isOwn && 'flex-row-reverse')}>
+                      {!isOwn && (!mintM || isRoom) && (
+                        <div className="w-9 shrink-0">
+                          {lastInGroup && (
+                            <Identicon
+                              id={msg.senderId || '?'}
+                              avatarUrl={senderAv}
+                              className="w-9 h-9 rounded-full object-cover"
+                            />
+                          )}
+                        </div>
                       )}
-                      {renderMessageContent(m, src)}
-                      <div className="flex items-center justify-end gap-1 mt-1 text-[10px] opacity-65 select-none">
-                        <span>{m.transport.toUpperCase()}</span>
-                        <span>·</span>
-                        <span>{formatTime(m.timestamp)}</span>
+
+                      <div
+                        className={cn(
+                          'flex flex-col',
+                          msg.kind === 'voice' || isAudioFile
+                            ? 'max-w-[88%] sm:max-w-[68%] md:max-w-[55%]'
+                            : 'max-w-[75%] sm:max-w-[65%] md:max-w-[55%]',
+                          isOwn ? 'items-end' : 'items-start',
+                        )}
+                      >
+                        {!isOwn && isRoom && !sameAuthorPrev && (
+                          <span className="text-xs font-semibold text-primary mb-0.5 px-1">
+                            {msg.senderName}
+                          </span>
+                        )}
+
+                        <div
+                          data-bubble
+                          className={cn(
+                            'relative px-3 pt-1.5 pb-[5px] break-words',
+                            isOwn
+                              ? cn('msg-bubble msg-own', lastInGroup && 'bubble-own')
+                              : cn('msg-bubble msg-peer', lastInGroup && 'bubble-in'),
+                          )}
+                        >
+                          {/* Фото */}
+                          {msg.kind === 'image' && (
+                            <div className="-mx-1.5 -mt-0.5 mb-1 overflow-hidden rounded-xl">
+                              {mediaSrc ? (
+                                <img
+                                  src={mediaSrc}
+                                  alt={msg.fileName || tr('Фото')}
+                                  onClick={() => setZoomImage({ src: mediaSrc, name: msg.fileName })}
+                                  className="max-h-[320px] w-auto max-w-full object-cover cursor-pointer active:opacity-90"
+                                />
+                              ) : (
+                                <div className="w-52 h-36 bg-black/15 flex items-center justify-center text-xs opacity-75">
+                                  {isStreaming ? tr('Получение фото…') : msg.fileName || tr('Фото')}
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Видео */}
+                          {msg.kind === 'video' && (
+                            <div className="-mx-1.5 -mt-0.5 mb-1 overflow-hidden rounded-xl bg-black/30">
+                              {mediaSrc && (!isStreaming || msg.isMine) ? (
+                                <video
+                                  src={mediaSrc}
+                                  controls
+                                  playsInline
+                                  preload="metadata"
+                                  className="max-h-[320px] max-w-full rounded-xl"
+                                />
+                              ) : (
+                                <div className="w-56 h-36 flex flex-col items-center justify-center gap-1.5 px-3 text-center text-xs">
+                                  <Film className="w-6 h-6 opacity-80" />
+                                  <span className="truncate max-w-full">{msg.fileName || tr('Видео')}</span>
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Голосовое сообщение */}
+                          {msg.kind === 'voice' && (
+                            <VoiceBubblePlayer
+                              src={mediaSrc}
+                              durationSec={msg.durationSec}
+                              isOwn={isOwn}
+                            />
+                          )}
+
+                          {/* Музыкальный файл */}
+                          {isAudioFile && mediaSrc && (
+                            <div className="py-1 min-w-[210px]">
+                              <div className="text-xs font-medium truncate mb-1">{msg.fileName}</div>
+                              <audio src={mediaSrc} controls preload="metadata" className="w-full h-8" />
+                            </div>
+                          )}
+
+                          {/* Обычный файл */}
+                          {msg.kind === 'file' && !isAudioFile && (
+                            <div className="flex items-center gap-2.5 py-1 min-w-[190px]">
+                              <div
+                                className={cn(
+                                  'w-10 h-10 rounded-xl shrink-0 flex items-center justify-center',
+                                  isOwn ? 'bg-black/15' : 'bg-primary/15 text-primary',
+                                )}
+                              >
+                                <FileText className="w-5 h-5" />
+                              </div>
+                              <div className="flex-1 min-w-0">
+                                <p className="text-small font-medium truncate">{msg.fileName || tr('Файл')}</p>
+                                <p className="text-[11px] opacity-75">
+                                  {formatBytes(msg.fileSize)}
+                                </p>
+                              </div>
+                              {msg.transferStatus === 'done' && (mediaSrc || msg.localPath) && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleSaveOrShare(msg)}
+                                  className="w-8 h-8 rounded-full bg-black/15 flex items-center justify-center shrink-0 active:opacity-75"
+                                  aria-label={tr('Сохранить')}
+                                  title={tr('Сохранить')}
+                                >
+                                  <Download className="w-4 h-4" />
+                                </button>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Прогресс потоковой передачи (как в AirDrop) */}
+                          {isStreaming && (
+                            <div className="mt-1 mb-1 min-w-[190px] space-y-1">
+                              <div className="flex items-center justify-between text-[11px] opacity-85 gap-2">
+                                <span>
+                                  {msg.transferStatus === 'sending' ? tr('Отправка') : tr('Приём')}{' '}
+                                  {Math.round((msg.progress || 0) * 100)}%
+                                  {msg.speedBps ? ` · ${formatSpeed(msg.speedBps)}` : ''}
+                                </span>
+                                {msg.transferId && (
+                                  <button
+                                    type="button"
+                                    onClick={() => managerRef.current?.cancelTransfer(msg.transferId!)}
+                                    className="p-0.5 rounded-full hover:bg-black/15"
+                                    aria-label={tr('Отменить')}
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                              <div className="h-1.5 rounded-full bg-black/20 overflow-hidden">
+                                <div
+                                  className="h-full rounded-full bg-current transition-[width] duration-150"
+                                  style={{ width: `${Math.max(4, Math.round((msg.progress || 0) * 100))}%` }}
+                                />
+                              </div>
+                            </div>
+                          )}
+
+                          {msg.transferStatus === 'error' && (
+                            <p className="text-[11px] text-destructive mt-0.5">
+                              {msg.errorText || tr('Ошибка передачи')}
+                            </p>
+                          )}
+                          {msg.transferStatus === 'cancelled' && (
+                            <p className="text-[11px] opacity-70 mt-0.5">{tr('Передача отменена')}</p>
+                          )}
+
+                          {/* Кнопка сохранения для полученных фото/видео */}
+                          {(msg.kind === 'image' || msg.kind === 'video') &&
+                            msg.transferStatus === 'done' &&
+                            (msg.localPath || mediaSrc) && (
+                              <button
+                                type="button"
+                                onClick={() => void handleSaveOrShare(msg)}
+                                className="mt-0.5 inline-flex items-center gap-1 text-[11.5px] opacity-80 hover:opacity-100"
+                              >
+                                <Download className="w-3 h-3" />
+                                <span>{tr('Сохранить')}</span>
+                                {msg.fileSize ? <span>({formatBytes(msg.fileSize)})</span> : null}
+                              </button>
+                            )}
+
+                          {/* Текст + время и галочки в одной строке, как в ChatWindow */}
+                          {msg.text && (
+                            <span className="whitespace-pre-wrap text-[15px] leading-[20px]">
+                              {msg.text}
+                            </span>
+                          )}
+
+                          <span className="float-right ml-2 mt-1 inline-flex items-center gap-1 text-[10.5px] opacity-70 select-none leading-none">
+                            <span>{formatTime(msg.timestamp)}</span>
+                            {isOwn && (
+                              <span className="inline-flex items-center">
+                                {isStreaming ? (
+                                  <Check className="w-3 h-3" />
+                                ) : mint ? (
+                                  <MintIcon name="checks" size={[13, 9]} />
+                                ) : (
+                                  <CheckCheck className="w-3.5 h-3.5" />
+                                )}
+                              </span>
+                            )}
+                          </span>
+                        </div>
                       </div>
                     </div>
                   </div>
                 );
-              })
-            )}
-            <div ref={bottomRef} />
-          </div>
+              })}
+            </div>
+          )}
+        </div>
 
-          {/* WYX Composer */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void handleSendText();
-            }}
-            className="chat-compose px-3 py-2 pad-safe-bottom bg-surface-2 md:bg-transparent border-t border-border md:border-t-0 shrink-0"
+        {/* Кнопка прокрутки вниз */}
+        {awayFromBottom && (
+          <button
+            type="button"
+            onClick={() => scrollToBottom(true)}
+            style={{ bottom: mintM ? `${composeH + 14}px` : '76px' }}
+            className="absolute right-4 z-20 w-10 h-10 rounded-full mint-pill bg-surface-1 border border-border shadow-md flex items-center justify-center text-foreground active:scale-95"
+            aria-label={tr('Вниз')}
           >
-            <input
-              ref={imageInputRef}
-              type="file"
-              accept="image/*,video/*"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                e.target.value = '';
-                if (file) void handleStreamFile({ file });
-              }}
-            />
-            <input
-              ref={fileInputRef}
-              type="file"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                e.target.value = '';
-                if (file) void handleStreamFile({ file });
-              }}
-            />
-            <div className="flex items-center gap-1.5 bg-surface-1 border border-border rounded-full px-1.5 py-1 shadow-sm">
+            <ArrowDown className="w-4 h-4" />
+          </button>
+        )}
+
+        {/* Панель ввода (1-в-1 как в ChatWindow.tsx: [стикеры/эмодзи] [поле со скрепкой внутри] [микрофон / отправка]) */}
+        <div
+          ref={composeBarRef}
+          className={cn(
+            'chat-compose px-3 sm:px-4 pt-2 pad-safe-bottom pb-2.5',
+            mintM ? 'mint-compose-island' : 'shrink-0 border-t border-border bg-background',
+          )}
+        >
+          {/* Быстрая панель эмодзи (работает полностью офлайн) */}
+          {emojisOpen && (
+            <div
+              className={cn(
+                'mb-2 p-2.5 rounded-2xl border border-border bg-card shadow-lg',
+                mintM && 'mint-sheet',
+              )}
+            >
+              <div className="grid grid-cols-8 gap-1">
+                {QUICK_EMOJIS.map((em) => (
+                  <button
+                    key={em}
+                    type="button"
+                    onClick={() => insertEmoji(em)}
+                    className="h-9 rounded-lg text-xl flex items-center justify-center hover:bg-surface-2 active:scale-90 transition-transform"
+                  >
+                    {em}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <input
+            ref={photoInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            className="hidden"
+            onChange={(e) => void handleFileInput(e, 'image')}
+          />
+          <input
+            ref={videoInputRef}
+            type="file"
+            accept="video/*"
+            multiple
+            className="hidden"
+            onChange={(e) => void handleFileInput(e, 'video')}
+          />
+          <input
+            ref={audioInputRef}
+            type="file"
+            accept="audio/*,.mp3,.m4a,.aac,.ogg,.oga,.opus,.wav,.flac"
+            multiple
+            className="hidden"
+            onChange={(e) => void handleFileInput(e, 'file')}
+          />
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={(e) => void handleFileInput(e)}
+          />
+
+          {recording ? (
+            <div className="flex items-center gap-2.5 h-[42px] px-3 rounded-full bg-surface-1 border border-border shadow-sm">
+              <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse shrink-0" />
+              <span className="text-small font-medium tabular-nums">{formatDuration(recSec)}</span>
+              <span className="text-xs text-subtle truncate flex-1">{tr('Запись голосового…')}</span>
+              <button
+                type="button"
+                onClick={() => finishVoiceRecording(true)}
+                className="px-2.5 py-1 rounded-full text-xs text-destructive hover:bg-destructive/10 font-medium"
+              >
+                {tr('Отмена')}
+              </button>
+              <button
+                type="button"
+                onClick={() => finishVoiceRecording(false)}
+                aria-label={tr('Отправить голосовое')}
+                className="w-9 h-9 rounded-full bg-primary text-primary-foreground flex items-center justify-center shrink-0 active:scale-95"
+              >
+                {mint ? <MintIcon name="send" size={[10, 18]} className="ml-[2px]" /> : <Send className="w-4 h-4" />}
+              </button>
+            </div>
+          ) : (
+            <div className={cn('flex gap-2 items-end', (mintM || mintDesktop) && 'mint-compose')}>
+              {/* Скрепка внутри поля справа (в Mint позиционируется через .mint-compose > .mint-attach-wrap) */}
+              <div ref={attachWrapRef} className="mint-attach-wrap relative shrink-0">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  onClick={() => setAttachMenuOpen((v) => !v)}
+                  className="ui-compose-btn h-11 w-11 rounded-md bg-surface-2 md:bg-transparent border border-border text-foreground hover:bg-surface-3"
+                  aria-label={tr('Прикрепить')}
+                >
+                  {mintM || mintDesktop ? (
+                    <MintIcon name="attach" size={[19, 18]} />
+                  ) : (
+                    <Paperclip className="w-5 h-5" />
+                  )}
+                </Button>
+                {attachMenuOpen && (
+                  <AnchoredMenu
+                    ref={attachMenuRef}
+                    anchor={attachWrapRef}
+                    align={mintM || mintDesktop ? 'right' : 'left'}
+                    className="w-56"
+                  >
+                    <button
+                      type="button"
+                      className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary hover:bg-secondary/60"
+                      onClick={() => void handlePickNativeOrInput('photo')}
+                    >
+                      <ImageIcon className="w-4 h-4 text-primary" /> {tr('Фото')}
+                    </button>
+                    <button
+                      type="button"
+                      className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary hover:bg-secondary/60"
+                      onClick={() => void handlePickNativeOrInput('video')}
+                    >
+                      <Film className="w-4 h-4 text-primary" /> {tr('Видео')}
+                    </button>
+                    <button
+                      type="button"
+                      className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary hover:bg-secondary/60"
+                      onClick={() => void handlePickNativeOrInput('audio')}
+                    >
+                      <Music2 className="w-4 h-4 text-primary" /> {tr('Музыка с устройства')}
+                    </button>
+                    <button
+                      type="button"
+                      className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left active:bg-secondary hover:bg-secondary/60"
+                      onClick={() => void handlePickNativeOrInput('file')}
+                    >
+                      <FileText className="w-4 h-4 text-primary" /> {tr('Файл')}
+                    </button>
+                  </AnchoredMenu>
+                )}
+              </div>
+
+              {/* Кнопка эмодзи/стикеров слева, как в ChatWindow */}
               <Button
                 type="button"
+                variant="outline"
                 size="icon"
-                variant="ghost"
-                className="h-8 w-8 rounded-full shrink-0 text-subtle hover:text-foreground"
-                onClick={() => void triggerPick('file')}
-                title="Отправить файл потоком (Wi-Fi / P2P)"
+                onClick={() => setEmojisOpen((v) => !v)}
+                className="mint-stk ui-compose-btn h-11 w-11 shrink-0 rounded-md bg-surface-2 md:bg-transparent border border-border text-foreground hover:bg-surface-3"
+                aria-label={tr('Эмодзи')}
               >
-                <Paperclip className="w-4 h-4" />
+                {mintM || mintDesktop ? (
+                  <MintIcon name="sticker" size={[18, 20]} className="mint-ink" />
+                ) : (
+                  <Smile className="w-5 h-5" />
+                )}
               </Button>
+
+              {/* Растущее поле сообщения */}
+              <div className="mint-field-wrap flex-1 relative min-w-0">
+                <textarea
+                  ref={textareaRef}
+                  placeholder={tr('Сообщение')}
+                  defaultValue=""
+                  rows={1}
+                  autoCorrect="on"
+                  autoCapitalize="sentences"
+                  spellCheck={!/Android/i.test(navigator.userAgent)}
+                  enterKeyHint={isTouchDevice() ? 'enter' : 'send'}
+                  onPaste={handlePasteFile}
+                  onFocus={() => setEmojisOpen(false)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    draftRef.current = val;
+                    const nonEmpty = !!val.trim();
+                    setHasDraft(nonEmpty);
+                    fitTextarea();
+                    const now = Date.now();
+                    if (selectedChatId && nonEmpty && now - typingSentAtRef.current > 2200) {
+                      typingSentAtRef.current = now;
+                      managerRef.current?.sendTyping(selectedChatId, true);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                    if (e.key === 'Enter' && !e.shiftKey && !isTouchDevice()) {
+                      e.preventDefault();
+                      void sendTextMessage();
+                    }
+                  }}
+                  className="ui-compose-field w-full resize-none overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden bg-surface-2 md:bg-background border border-border rounded-md px-3.5 py-[11px] text-body focus:outline-none focus:border-amber placeholder:text-muted-foreground"
+                  style={{ maxHeight: '6.5rem' }}
+                />
+              </div>
+
+              {/* Правая кнопка: отправка (без потери фокуса клавиатуры на iOS) или запись голосового */}
+              {hasDraft ? (
+                <Button
+                  type="button"
+                  size="icon"
+                  aria-label={tr('Отправить')}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onTouchStart={(e) => e.preventDefault()}
+                  onTouchEnd={(e) => {
+                    e.preventDefault();
+                    touchSentRef.current = Date.now();
+                    void sendTextMessage();
+                  }}
+                  onClick={() => {
+                    if (Date.now() - touchSentRef.current > 500) void sendTextMessage();
+                  }}
+                  className="ui-compose-send h-11 w-11 p-0 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 shrink-0"
+                >
+                  {mintM || mintDesktop ? (
+                    <MintIcon name="send" size={[10, 18]} className="ml-[2px]" />
+                  ) : (
+                    <Send className="w-4 h-4" />
+                  )}
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  onClick={() => void startVoiceRecording()}
+                  aria-label={tr('Записать голосовое')}
+                  title={tr('Записать голосовое')}
+                  className="ui-compose-btn h-11 w-11 shrink-0 rounded-md bg-primary md:bg-primary-deep text-primary-foreground"
+                >
+                  {mintM || mintDesktop ? (
+                    <MintIcon name="mic" size={[14, 19]} />
+                  ) : (
+                    <Mic className="w-5 h-5" />
+                  )}
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="fixed inset-0 flex bg-background text-foreground overflow-hidden">
+      {isMobile ? (
+        selectedChatId === null ? (
+          renderSidebar()
+        ) : (
+          renderChatPane()
+        )
+      ) : (
+        <>
+          {renderSidebar()}
+          {renderChatPane()}
+        </>
+      )}
+
+      {/* Полноэкранный просмотр фото */}
+      {zoomImage && (
+        <div
+          className="fixed inset-0 z-50 bg-black/90 flex flex-col items-center justify-center p-4"
+          onClick={() => setZoomImage(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setZoomImage(null)}
+            className="absolute top-4 right-4 pad-safe-top w-10 h-10 rounded-full bg-white/15 text-white flex items-center justify-center"
+            aria-label={tr('Закрыть')}
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={zoomImage.src}
+            alt={zoomImage.name || ''}
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-full max-h-[88vh] object-contain rounded-lg"
+          />
+        </div>
+      )}
+
+      {/* Модалка подключения к локальному ретранслятору */}
+      {relayModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-4"
+          onClick={() => setRelayModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-card border border-border p-5 space-y-4 pad-safe-bottom"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-body font-semibold">{tr('Локальный ретранслятор')}</h3>
+              <button
+                type="button"
+                onClick={() => setRelayModalOpen(false)}
+                className="p-1 text-subtle hover:text-foreground"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-small text-subtle">
+              {tr('Устройства на iOS и macOS находят друг друга сами. Адрес ws:// нужен только для ручного подключения к внешнему узлу или ESP32.')}
+            </p>
+            <Input
+              value={relayInput}
+              onChange={(e) => setRelayInput(e.target.value)}
+              placeholder="ws://192.168.4.1:8765"
+            />
+            <div className="flex gap-2">
+              {status.relayConnected && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="flex-1"
+                  onClick={() => {
+                    managerRef.current?.disconnectRelay();
+                    setRelayModalOpen(false);
+                  }}
+                >
+                  {tr('Отключить')}
+                </Button>
+              )}
               <Button
                 type="button"
-                size="icon"
-                variant="ghost"
-                className="h-8 w-8 rounded-full shrink-0 text-subtle hover:text-foreground"
-                onClick={() => void triggerPick('media')}
-                title="Отправить фото или видео потоком (Wi-Fi / P2P)"
+                className="flex-1"
+                onClick={() => {
+                  const url = relayInput.trim();
+                  if (!url) return;
+                  managerRef.current?.connectRelay(url);
+                  setRelayModalOpen(false);
+                  toast.info(`${tr('Подключение к')} ${url}…`);
+                }}
               >
-                <ImageIcon className="w-4 h-4" />
-              </Button>
-              <input
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                placeholder="Сообщение…"
-                className="flex-1 min-w-0 bg-transparent px-2 py-1 text-sm text-foreground placeholder:text-subtle focus:outline-none"
-              />
-              <Button
-                type="submit"
-                size="icon"
-                className="h-8 w-8 rounded-full shrink-0"
-                disabled={!text.trim()}
-              >
-                <Send className="w-4 h-4" />
+                {tr('Подключить')}
               </Button>
             </div>
-          </form>
-        </main>
-      </div>
+          </div>
+        </div>
+      )}
+
+      {/* Инструкция «Как подключиться» */}
+      {guideOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-4"
+          onClick={() => setGuideOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-card border border-border p-5 space-y-4 pad-safe-bottom"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Smartphone className="w-4 h-4 text-primary" />
+                <Laptop className="w-4 h-4 text-primary" />
+                <h3 className="text-body font-semibold">{tr('Как общаться без интернета')}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGuideOpen(false)}
+                className="p-1 text-subtle hover:text-foreground"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {GUIDE_TABS.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setGuideTab(tab.id)}
+                  className={cn(
+                    'shrink-0 px-3 py-1.5 rounded-full text-xs font-medium transition-colors',
+                    guideTab === tab.id
+                      ? 'bg-primary text-primary-foreground'
+                      : 'bg-surface-2 text-muted-foreground',
+                  )}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <ol className="space-y-2.5 text-small text-foreground/90 list-decimal list-inside">
+              {GUIDE_TABS.find((t) => t.id === guideTab)?.steps.map((s, idx) => (
+                <li key={idx} className="leading-snug">
+                  {s}
+                </li>
+              ))}
+            </ol>
+
+            <Button type="button" className="w-full" onClick={() => setGuideOpen(false)}>
+              {tr('Понятно')}
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

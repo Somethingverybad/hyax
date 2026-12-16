@@ -102,17 +102,54 @@ export default function CollectibleGiftHost() {
     });
   }, []);
 
-  const dismissCard = (card: CollectibleCardInfo, openCollection = false) => {
-    void api.markCollectibleSeen(card.id).catch(() => {});
-    if (ownerId) {
-      const key = `hyax:collectibles:seen:${ownerId}`;
-      try {
-        const seen = JSON.parse(localStorage.getItem(key) || "[]") as string[];
-        localStorage.setItem(key, JSON.stringify([...new Set([...seen, seenId(card)])].slice(-500)));
-      } catch { /* Показ подарка не должен зависеть от хранилища */ }
+  const rememberCardSeenLocal = (card: CollectibleCardInfo) => {
+    if (!ownerId) return;
+    const key = `hyax:collectibles:seen:${ownerId}`;
+    try {
+      const seen = JSON.parse(localStorage.getItem(key) || "[]") as string[];
+      localStorage.setItem(key, JSON.stringify([...new Set([...seen, seenId(card)])].slice(-500)));
+    } catch { /* Показ подарка не должен зависеть от хранилища */ }
+  };
+
+  const dismissCard = async (card: CollectibleCardInfo, openCollection = false) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await api.markCollectibleSeen(card.id);
+      rememberCardSeenLocal(card);
+    } catch {
+      rememberCardSeenLocal(card);
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
     }
-    setQueue((items) => openCollection ? [] : items.slice(1));
-    if (openCollection) navigate("/profile/cards");
+    setQueue((items) => items.slice(1));
+    if (openCollection && queue.length <= 1) navigate("/profile/cards");
+  };
+
+  /** Принять сразу всю очередь подарков одним нажатием (если накопилось несколько). */
+  const dismissAll = async () => {
+    if (busyRef.current || queue.length === 0) return;
+    busyRef.current = true;
+    setBusy(true);
+    const snapshot = [...queue];
+    try {
+      await Promise.allSettled(
+        snapshot.map((item) => {
+          if (item.kind === "card") {
+            rememberCardSeenLocal(item.card);
+            return api.markCollectibleSeen(item.card.id);
+          }
+          if (item.kind === "pet") return api.acceptPetGift(item.gift.id, false);
+          return api.acceptAuraGift(item.gift.id, false);
+        }),
+      );
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+    setQueue([]);
   };
 
   /** Питомец: «Принять и выбрать» делает его текущим питомцем, «Оставить в коллекции» и крестик — только принимают подарок. */
@@ -169,7 +206,7 @@ export default function CollectibleGiftHost() {
   const lang = getLang();
   const pack = present.kind === "pet" ? packs[present.gift.species] : undefined;
   const petName = pack ? pack.name[lang] || pack.name.ru : "";
-  const close = () => (present.kind === "card" ? dismissCard(present.card)
+  const close = () => (present.kind === "card" ? void dismissCard(present.card)
     : present.kind === "pet" ? void dismissPet(present.gift, false) : void dismissAura(present.gift, false));
   const label = present.kind === "card" ? t("Новая карточка в подарок") : present.kind === "pet" ? t("Новый питомец в подарок") : t("Новая аура в подарок");
 
@@ -188,7 +225,14 @@ export default function CollectibleGiftHost() {
         <h2>{t("Новая карточка в подарок")}</h2>
         <p>{t("Тебе выдали коллекционную карточку")}</p>
         <div className="cc-gift-reveal"><CollectibleCard card={present.card} /></div>
-        <button type="button" className="cc-gift-action" {...tapProps(() => { void activateCardMotion().finally(() => dismissCard(present.card, true)); })}>{t("Принять подарок")}</button>
+        <div className="cc-gift-actions">
+          <button type="button" className="cc-gift-action" disabled={busy} {...tapProps(() => { void activateCardMotion().finally(() => void dismissCard(present.card, true)); })}>{busy ? `${t("Принять подарок")}…` : t("Принять подарок")}</button>
+          {queue.length > 1 && (
+            <button type="button" className="cc-gift-action cc-gift-action--secondary" disabled={busy} {...tapProps(() => void dismissAll())}>
+              {t("Принять все ({n})", { n: queue.length })}
+            </button>
+          )}
+        </div>
       </> : present.kind === "aura" ? <>
         <h2>{t("Новая аура в подарок")}</h2>
         <p>{present.gift.source === "premium" && canSeePurchases() ? t("Аура для WYX Premium — остаётся навсегда") : t("Тебе подарили ауру — она остаётся навсегда")}</p>
@@ -201,7 +245,14 @@ export default function CollectibleGiftHost() {
           <div className="cc-gift-pet-name">{t(AURA_STYLE_NAMES[present.gift.style])}</div>
           {present.gift.note && <div className="cc-gift-pet-note">{present.gift.note}</div>}
         </div>
-        <button type="button" className="cc-gift-action" disabled={busy} {...tapProps(() => void dismissAura(present.gift, true))}>{busy ? `${t("Надеть ауру")}…` : t("Надеть ауру")}</button>
+        <div className="cc-gift-actions">
+          <button type="button" className="cc-gift-action" disabled={busy} {...tapProps(() => void dismissAura(present.gift, true))}>{busy ? `${t("Надеть ауру")}…` : t("Надеть ауру")}</button>
+          {queue.length > 1 && (
+            <button type="button" className="cc-gift-action cc-gift-action--secondary" disabled={busy} {...tapProps(() => void dismissAll())}>
+              {t("Принять все ({n})", { n: queue.length })}
+            </button>
+          )}
+        </div>
       </> : <>
         <h2>{t("Новый питомец в подарок")}</h2>
         <p>{present.gift.source === "premium" && canSeePurchases() ? t("Лимитированный питомец для WYX Premium") : t("Тебе подарили лимитированного питомца")}</p>
@@ -216,6 +267,11 @@ export default function CollectibleGiftHost() {
         <div className="cc-gift-actions">
           <button type="button" className="cc-gift-action" disabled={busy} {...tapProps(() => void dismissPet(present.gift, true))}>{busy && busyAction === "apply" ? `${t("Принять и выбрать")}…` : t("Принять и выбрать")}</button>
           <button type="button" className="cc-gift-action cc-gift-action--secondary" disabled={busy} {...tapProps(() => void dismissPet(present.gift, false))}>{busy && busyAction === "keep" ? `${t("Оставить в коллекции")}…` : t("Оставить в коллекции")}</button>
+          {queue.length > 1 && (
+            <button type="button" className="cc-gift-action cc-gift-action--secondary" disabled={busy} {...tapProps(() => void dismissAll())}>
+              {t("Принять все ({n})", { n: queue.length })}
+            </button>
+          )}
         </div>
       </>}
     </div>

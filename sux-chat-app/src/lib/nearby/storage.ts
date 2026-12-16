@@ -1,7 +1,10 @@
-import type { NearbyMessage } from './types';
+import type { ActiveTransport, NearbyContact, NearbyMessage, NearbyPlatform } from './types';
 
 const MESSAGES_KEY = 'wyx_nearby_messages_v1';
 const NICKNAME_KEY = 'wyx_nearby_nickname_v1';
+const CONTACTS_KEY = 'wyx_nearby_contacts_v1';
+const MY_AVATAR_KEY = 'wyx_nearby_my_avatar_v1';
+const READ_MAP_KEY = 'wyx_nearby_read_v1';
 const MAX_STORED_MESSAGES = 500;
 
 const DB_NAME = 'wyx_nearby_files';
@@ -123,5 +126,133 @@ export function saveGuestNickname(name: string): void {
     localStorage.setItem(NICKNAME_KEY, name);
   } catch {
     // Ignore
+  }
+}
+
+export function loadNearbyContacts(): Record<string, NearbyContact> {
+  try {
+    const raw = localStorage.getItem(CONTACTS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, NearbyContact>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveNearbyContacts(contacts: Record<string, NearbyContact>): void {
+  try {
+    localStorage.setItem(CONTACTS_KEY, JSON.stringify(contacts));
+  } catch {
+    // Ignore
+  }
+}
+
+export function upsertNearbyContact(input: {
+  id: string;
+  name?: string;
+  avatar?: string;
+  platform?: NearbyPlatform;
+  lastTransport?: ActiveTransport;
+  lastSeen?: number;
+}): Record<string, NearbyContact> {
+  const all = loadNearbyContacts();
+  if (!input.id || input.id === 'room') return all;
+  const prev = all[input.id];
+  const next: NearbyContact = {
+    id: input.id,
+    name: (input.name && input.name.trim()) || prev?.name || 'Собеседник',
+    avatar: input.avatar || prev?.avatar,
+    platform: input.platform || prev?.platform,
+    lastTransport: input.lastTransport || prev?.lastTransport,
+    lastSeen: input.lastSeen ?? prev?.lastSeen ?? Date.now(),
+  };
+  const updated = { ...all, [input.id]: next };
+  saveNearbyContacts(updated);
+  return updated;
+}
+
+export function loadNearbyReadMap(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(READ_MAP_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveNearbyReadMap(map: Record<string, number>): void {
+  try {
+    localStorage.setItem(READ_MAP_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadLocalAvatarDataUrl(userKey?: string): string | undefined {
+  try {
+    const raw = localStorage.getItem(MY_AVATAR_KEY);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as { key?: string; dataUrl?: string };
+    if (userKey && parsed.key && parsed.key !== userKey) return undefined;
+    return typeof parsed.dataUrl === 'string' && parsed.dataUrl.startsWith('data:image/')
+      ? parsed.dataUrl
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function saveLocalAvatarDataUrl(dataUrl: string, userKey?: string): void {
+  try {
+    localStorage.setItem(MY_AVATAR_KEY, JSON.stringify({ key: userKey || '', dataUrl }));
+  } catch {
+    // Ignore
+  }
+}
+
+/**
+ * Сжимает аватар пользователя в компактный JPEG dataURL (88×88, ~2.5–5 КБ),
+ * чтобы он мгновенно передавался по локальной сети/P2P/BLE и хранился офлайн.
+ */
+export async function captureAvatarToDataUrl(srcUrl: string): Promise<string | undefined> {
+  if (!srcUrl || typeof document === 'undefined') return undefined;
+  if (srcUrl.startsWith('data:image/') && srcUrl.length <= 12000) return srcUrl;
+  try {
+    let objectUrl: string | null = null;
+    let loadSrc = srcUrl;
+    try {
+      const resp = await fetch(srcUrl, { mode: 'cors', credentials: 'omit', cache: 'force-cache' });
+      if (resp.ok) {
+        const blob = await resp.blob();
+        objectUrl = URL.createObjectURL(blob);
+        loadSrc = objectUrl;
+      }
+    } catch {
+      // Fallback to direct Image loading
+    }
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.crossOrigin = 'anonymous';
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('avatar load failed'));
+      el.src = loadSrc;
+    });
+    const size = 88;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    if (!ctx) return undefined;
+    const minSide = Math.min(img.naturalWidth || size, img.naturalHeight || size);
+    const sx = ((img.naturalWidth || size) - minSide) / 2;
+    const sy = ((img.naturalHeight || size) - minSide) / 2;
+    ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.76);
+    return dataUrl.startsWith('data:image/') ? dataUrl : undefined;
+  } catch {
+    return undefined;
   }
 }

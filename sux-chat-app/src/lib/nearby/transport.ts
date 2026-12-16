@@ -1,8 +1,9 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import { saveNearbyBlob } from './storage';
+import { loadNearbyContacts, saveNearbyBlob, upsertNearbyContact } from './storage';
 import {
   ActiveTransport,
   NearbyCapabilities,
+  NearbyContact,
   NearbyMessage,
   NearbyMessageKind,
   NearbyPacket,
@@ -68,8 +69,10 @@ const NativeNearby = registerPlugin<NearbyNativePlugin>('NearbyTransport');
 
 export type NearbyEventListener = {
   onPeersChange?: (peers: NearbyPeer[]) => void;
+  onContactsChange?: (contacts: Record<string, NearbyContact>) => void;
   onMessage?: (msg: NearbyMessage) => void;
   onMessageUpdate?: (transferId: string, patch: Partial<NearbyMessage>) => void;
+  onTyping?: (info: { peerId: string; name: string; chatId: string; active: boolean }) => void;
   onStatusChange?: (status: { scanning: boolean; relayConnected: boolean; error?: string }) => void;
 };
 
@@ -163,6 +166,8 @@ export class NearbyTransportManager {
   private scanning = false;
   private mode: NearbyTransportKind = 'auto';
   private localName = 'Гость';
+  private localAvatar?: string;
+  private profileSentTo = new Set<string>();
   private listeners: NearbyEventListener = {};
   private nativeCleanups: Array<() => void> = [];
   private activeTransfers = new Map<string, ActiveTransfer>();
@@ -180,6 +185,43 @@ export class NearbyTransportManager {
 
   setLocalName(name: string): void {
     this.localName = name.trim() || 'Гость';
+  }
+
+  setLocalAvatar(avatar?: string): void {
+    const next = avatar && avatar.length <= 24000 ? avatar : undefined;
+    const changed = next !== this.localAvatar;
+    this.localAvatar = next;
+    if (changed && this.scanning) {
+      this.profileSentTo.clear();
+      void this.broadcastProfile('room');
+    }
+  }
+
+  async broadcastProfile(targetPeerId = 'room'): Promise<void> {
+    if (!this.localName && !this.localAvatar) return;
+    await this.dispatchPacket(
+      {
+        type: 'profile',
+        peerId: this.peerId,
+        name: this.localName,
+        avatar: this.localAvatar,
+      },
+      targetPeerId,
+    );
+  }
+
+  sendTyping(chatId: string, active: boolean): void {
+    if (!this.scanning) return;
+    void this.dispatchPacket(
+      {
+        type: 'typing',
+        peerId: this.peerId,
+        name: this.localName,
+        chatId,
+        active,
+      },
+      chatId,
+    );
   }
 
   getPeers(): NearbyPeer[] {
@@ -446,7 +488,7 @@ export class NearbyTransportManager {
 
   async sendFileStream(
     chatId: string,
-    input: { file?: File; nativeFile?: NativePickedFile },
+    input: { file?: File; nativeFile?: NativePickedFile; kind?: NearbyMessageKind; durationSec?: number },
   ): Promise<NearbyMessage> {
     const transport = this.resolveTransport(chatId);
     if (transport === 'ble') {
@@ -472,7 +514,7 @@ export class NearbyTransportManager {
           fileName: file.name,
           fileSize: file.size,
           mimeType: mime,
-          kind: kindFromMime(mime, file.name),
+          kind: input.kind || kindFromMime(mime, file.name),
         };
       }
     }
@@ -480,7 +522,7 @@ export class NearbyTransportManager {
     const fileName = nativeFile?.fileName || file?.name || 'file';
     const mimeType = nativeFile?.mimeType || file?.type || 'application/octet-stream';
     const fileSize = nativeFile?.fileSize ?? file?.size ?? 0;
-    const kind = nativeFile?.kind || kindFromMime(mimeType, fileName);
+    const kind = input.kind || nativeFile?.kind || kindFromMime(mimeType, fileName);
 
     const blobKey = file ? `blob_${transferId}` : undefined;
     let previewUrl: string | undefined;
@@ -496,10 +538,12 @@ export class NearbyTransportManager {
       chatId,
       senderId: this.peerId,
       senderName: this.localName,
+      senderAvatar: this.localAvatar,
       kind,
       fileName,
       mimeType,
       fileSize,
+      durationSec: input.durationSec,
       mediaData: previewUrl,
       localPath: nativeFile?.localPath,
       blobKey,
@@ -809,6 +853,7 @@ export class NearbyTransportManager {
       type: 'hello',
       peerId: this.peerId,
       name: this.localName,
+      avatar: this.localAvatar,
       platform: this.platform,
       capabilities: this.capabilities,
     };
@@ -827,9 +872,12 @@ export class NearbyTransportManager {
               platform: packet.platform,
               capabilities: packet.capabilities,
             });
+      const prev = this.peers.get(packet.peerId);
+      const savedAvatar = packet.avatar || prev?.avatar || loadNearbyContacts()[packet.peerId]?.avatar;
       const peer: NearbyPeer = {
         id: packet.peerId,
         name: packet.name,
+        avatar: savedAvatar,
         platform: packet.platform,
         capabilities: packet.capabilities,
         activeTransport,
@@ -838,7 +886,56 @@ export class NearbyTransportManager {
         connected: true,
       };
       this.peers.set(peer.id, peer);
+      const contacts = upsertNearbyContact({
+        id: peer.id,
+        name: peer.name,
+        avatar: savedAvatar,
+        platform: peer.platform,
+        lastTransport: activeTransport,
+        lastSeen: peer.lastSeen,
+      });
+      this.listeners.onContactsChange?.(contacts);
       this.listeners.onPeersChange?.(this.getPeers());
+      if (!this.profileSentTo.has(peer.id)) {
+        this.profileSentTo.add(peer.id);
+        void this.broadcastProfile(peer.id);
+      }
+      return;
+    }
+
+    if (packet.type === 'profile') {
+      if (packet.peerId === this.peerId) return;
+      const prev = this.peers.get(packet.peerId);
+      if (prev) {
+        const updatedPeer: NearbyPeer = {
+          ...prev,
+          name: packet.name || prev.name,
+          avatar: packet.avatar || prev.avatar,
+          lastSeen: Date.now(),
+        };
+        this.peers.set(packet.peerId, updatedPeer);
+        this.listeners.onPeersChange?.(this.getPeers());
+      }
+      const contacts = upsertNearbyContact({
+        id: packet.peerId,
+        name: packet.name,
+        avatar: packet.avatar,
+        lastTransport: via,
+        lastSeen: Date.now(),
+      });
+      this.listeners.onContactsChange?.(contacts);
+      return;
+    }
+
+    if (packet.type === 'typing') {
+      if (packet.peerId === this.peerId) return;
+      const normalizedChatId = packet.chatId === 'room' ? 'room' : packet.peerId;
+      this.listeners.onTyping?.({
+        peerId: packet.peerId,
+        name: packet.name,
+        chatId: normalizedChatId,
+        active: packet.active,
+      });
       return;
     }
 
@@ -1157,7 +1254,18 @@ export class NearbyTransportManager {
 
   private async attachNativeListeners(): Promise<void> {
     const h1 = await NativeNearby.addListener('peerFound', (peer: NearbyPeer & { wsUrl?: string; httpBase?: string }) => {
-      this.peers.set(peer.id, peer);
+      const savedAvatar = peer.avatar || this.peers.get(peer.id)?.avatar || loadNearbyContacts()[peer.id]?.avatar;
+      const enriched: NearbyPeer = { ...peer, avatar: savedAvatar };
+      this.peers.set(peer.id, enriched);
+      const contacts = upsertNearbyContact({
+        id: peer.id,
+        name: peer.name,
+        avatar: savedAvatar,
+        platform: peer.platform,
+        lastTransport: peer.activeTransport,
+        lastSeen: Date.now(),
+      });
+      this.listeners.onContactsChange?.(contacts);
       this.listeners.onPeersChange?.(this.getPeers());
       if (peer.httpBase && !this.httpRelayBase) {
         this.httpRelayBase = peer.httpBase;
@@ -1165,8 +1273,15 @@ export class NearbyTransportManager {
       if (peer.wsUrl && (!this.ws || this.ws.readyState !== WebSocket.OPEN)) {
         this.connectRelay(peer.wsUrl);
       }
+      if (!this.profileSentTo.has(peer.id)) {
+        this.profileSentTo.add(peer.id);
+        setTimeout(() => {
+          void this.broadcastProfile(peer.id);
+        }, 220);
+      }
     });
     const h2 = await NativeNearby.addListener('peerLost', ({ peerId }: { peerId: string }) => {
+      this.profileSentTo.delete(peerId);
       this.peers.delete(peerId);
       this.listeners.onPeersChange?.(this.getPeers());
     });

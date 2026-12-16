@@ -163,10 +163,13 @@ export async function setAppIcon(id: string): Promise<{ ok: boolean; needsNative
         sup === "false" ||
         (!!declared && icon.iosName !== null && !declared.includes(icon.iosName)) ||
         /not implemented|doesn't exist|no such|file not found/i.test(msg);
+      const isIosIconDaemonBusy = /NSPOSIXErrorDomain:35|LSIconAlertManager|temporarily unavailable|временно недоступен/i.test(msg);
       return {
         ok: false,
         needsNativeUpdate: missingInBundle,
-        error: `${msg} (native=${nativeAvail}, plugin=${pluginAvail}, sup=${sup}, decl=${declaredStr})`,
+        error: isIosIconDaemonBusy
+          ? "Системный сервис иконок iOS временно занят — откройте WYX с рабочего стола (не из TestFlight) или перезагрузите iPhone"
+          : `${msg} (native=${nativeAvail}, plugin=${pluginAvail}, sup=${sup}, decl=${declaredStr})`,
       };
     }
   }

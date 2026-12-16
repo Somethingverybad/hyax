@@ -42,7 +42,7 @@ const PROBE_KEY = "hyax:perf:probe";
 const EFFECTS_KEY = "hyax:perf:effects";
 const PROMPTED_KEY = "hyax:perf:prompted";
 const MOTION_KEY = "hyax:motion";
-const PROBE_VERSION = 1;
+const PROBE_VERSION = 2;
 
 const WEAK_GPU_RE =
   /PowerVR\s*(GE8|Rogue|SGX)|Mali-(400|450|T\d+|G31|G51|G52|G57\s*MC1)|Adreno\s*\(TM\)\s*(3\d\d|4\d\d|50\d|51\d|530|610|612)|SwiftShader|llvmpipe|Software/i;
@@ -92,7 +92,8 @@ export function getEffectivePerfTier(): PerfTier {
   const mode = getPerfMode();
   if (mode === "high" || mode === "medium" || mode === "low") return mode;
   const probe = getPerfProbe();
-  return probe?.tier ?? "high";
+  if (!probe || probe.version !== PROBE_VERSION) return "high";
+  return probe.tier;
 }
 
 export function getPerfEffects(): PerfEffects {
@@ -244,6 +245,19 @@ function cpuCores(): number | null {
 }
 
 export function initPerf() {
+  const existing = getPerfProbe();
+  if (getPerfMode() === "auto" && existing && existing.version !== PROBE_VERSION) {
+    // Сбрасываем ошибочное авто-понижение старой версии пробы (например, iOS в энергосбережении 30fps).
+    writeJson(EFFECTS_KEY, PERF_PRESETS.high);
+    if (!reducedMotion()) setAnimationsOn(true);
+    setSetting("wallpaper_anim", true);
+    try {
+      localStorage.removeItem(PROBE_KEY);
+      localStorage.removeItem(PROMPTED_KEY);
+    } catch {
+      /* приватный режим */
+    }
+  }
   applyPerfAttrs();
   if (typeof document === "undefined") return;
   if (getPerfMode() !== "auto" || getPerfProbe()) return;
@@ -350,45 +364,64 @@ export async function runPerfProbe(options?: { force?: boolean; apply?: boolean 
     let score = 100;
     const reasons: string[] = [];
 
-    if (memoryGb !== null && memoryGb <= 2) {
-      score -= 55;
-      reasons.push(`RAM ${memoryGb} ГБ`);
-    } else if (memoryGb !== null && memoryGb <= 3) {
-      score -= 35;
-      reasons.push(`RAM ${memoryGb} ГБ`);
-    } else if (memoryGb !== null && memoryGb <= 4 && android) {
-      score -= 15;
-      reasons.push(`RAM ${memoryGb} ГБ`);
-    }
+    if (ios) {
+      // На iOS WebKit всегда маскирует hardwareConcurrency под 4 ядра, а режим
+      // энергосбережения ограничивает requestAnimationFrame до 30 fps (~33.3 мс)
+      // даже на iPhone 16. Поэтому на iPhone понижаем графику только на реально
+      // старом/перегруженном CPU или при системном «Уменьшении движения».
+      if (cpuMs > 110) {
+        score -= 65;
+        reasons.push(`CPU ${Math.round(cpuMs)} мс`);
+      } else if (cpuMs > 80 && frameMs > 45) {
+        score -= 50;
+        reasons.push(`CPU ${Math.round(cpuMs)} мс`);
+      }
+      if (reducedMotion()) {
+        score -= 50;
+        reasons.push("Уменьшение движения");
+      }
+    } else {
+      if (memoryGb !== null && memoryGb <= 2) {
+        score -= 60;
+        reasons.push(`RAM ${memoryGb} ГБ`);
+      } else if (memoryGb !== null && memoryGb <= 3) {
+        score -= 40;
+        reasons.push(`RAM ${memoryGb} ГБ`);
+      } else if (memoryGb !== null && memoryGb <= 4 && android) {
+        score -= 10;
+      }
 
-    if (cores !== null && cores <= 4 && mobile) {
-      score -= 20;
-      reasons.push(`${cores} ядер CPU`);
-    }
+      if (android && cores !== null && cores <= 4) {
+        score -= 15;
+        reasons.push(`${cores} ядер CPU`);
+      }
 
-    if (WEAK_GPU_RE.test(gpu)) {
-      score -= 40;
-      reasons.push(`GPU ${gpu}`);
-    } else if (MID_GPU_RE.test(gpu) && android) {
-      score -= 15;
-    }
+      if (WEAK_GPU_RE.test(gpu)) {
+        score -= 45;
+        reasons.push(`GPU ${gpu}`);
+      } else if (MID_GPU_RE.test(gpu) && android) {
+        score -= 10;
+      }
 
-    if (cpuMs > 55) {
-      score -= 30;
-      reasons.push(`CPU ${Math.round(cpuMs)} мс`);
-    } else if (cpuMs > 30) {
-      score -= 15;
-    }
+      if (cpuMs > 65) {
+        score -= 30;
+        reasons.push(`CPU ${Math.round(cpuMs)} мс`);
+      } else if (cpuMs > 40) {
+        score -= 15;
+      }
 
-    if (frameMs > 28) {
-      score -= 35;
-      reasons.push(`кадр ${Math.round(frameMs)} мс`);
-    } else if (frameMs > 21) {
-      score -= 15;
-    }
+      // 33.3 мс — потолок 30 fps в режиме энергосбережения; без медленного CPU
+      // сам по себе он не означает слабое железо.
+      if (frameMs > 38) {
+        score -= 30;
+        reasons.push(`кадр ${Math.round(frameMs)} мс`);
+      } else if (frameMs > 26 && cpuMs > 35) {
+        score -= 15;
+      }
 
-    if (reducedMotion()) {
-      score -= 40;
+      if (reducedMotion()) {
+        score -= 40;
+      }
     }
 
     score = Math.max(0, Math.min(100, score));
@@ -484,7 +517,7 @@ export function schedulePerfProbe() {
 
   window.setTimeout(() => {
     const w = window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number };
-    if (w.requestIdleCallback) w.requestIdleCallback(trigger, { timeout: 1500 });
+    if (w.requestIdleCallback) w.requestIdleCallback(trigger, { timeout: 2000 });
     else trigger();
-  }, 1200);
+  }, 2800);
 }
