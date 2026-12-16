@@ -319,8 +319,21 @@ class MySeriesView(APIView):
         rows = CollectibleSeries.objects.all().select_related('creator')
         if not is_admin_profile(request.user.profile):
             rows = rows.filter(creator=request.user.profile)
-        rows = rows[:100]
-        return Response({'series': [series_data(s, request.user.profile) for s in rows]})
+        rows = list(rows[:100])
+        target_id = (request.query_params.get('target_id') or '').strip()
+        target_have: set | None = None
+        if target_id:
+            try:
+                target_have = set(CollectibleCard.objects.filter(owner_id=target_id).values_list('series_id', flat=True))
+            except Exception:
+                target_have = set()
+        out = []
+        for s in rows:
+            item = series_data(s, request.user.profile)
+            if target_have is not None:
+                item['target_owned'] = s.id in target_have
+            out.append(item)
+        return Response({'series': out})
 
     def post(self, request):
         if not is_admin_profile(request.user.profile):
@@ -379,35 +392,104 @@ class SeriesDetailView(APIView):
         return Response(status=204)
 
 
+def _push_card_gift_ws(profile_id, payload: dict) -> None:
+    try:
+        from asgiref.sync import async_to_sync
+        from channels.layers import get_channel_layer
+        layer = get_channel_layer()
+        if layer:
+            async_to_sync(layer.group_send)(
+                f'user_{profile_id}',
+                {'type': 'notification', 'data': {'type': 'card_gift', 'card': payload}},
+            )
+    except Exception:
+        logger.exception('card gift ws push failed for user=%s', profile_id)
+
+
+def _post_card_gift_chat_message(request, sender: Profile, target: Profile, series: CollectibleSeries, serial: int, clean_note: str, chat_id: str = ''):
+    """Отправляет в чат сообщение о подаренной коллекционной карточке."""
+    from .models import Chat, ChatParticipant, Message
+    from .views import _notify_new_message
+
+    chat = None
+    if chat_id:
+        try:
+            cand = Chat.objects.filter(id=chat_id, kind__in=('direct', 'group')).first()
+            if cand and ChatParticipant.objects.filter(chat=cand, user=sender).exists():
+                chat = cand
+        except Exception:
+            chat = None
+    if not chat:
+        sender_chats = ChatParticipant.objects.filter(user=sender, chat__kind='direct').values_list('chat_id', flat=True)
+        chat = (
+            Chat.objects.filter(id__in=sender_chats, kind='direct', participants=target)
+            .order_by('-updated_at')
+            .first()
+        )
+    if not chat:
+        return None
+
+    serial_part = f' №{serial}' if (series.edition_size and serial) else ''
+    text = f'🎁 @{sender.username} подарил(а) карточку «{series.title}»{serial_part}'
+    if clean_note:
+        text = f'{text}\n«{clean_note}»'
+    msg = Message.objects.create(chat=chat, sender=sender, content=text)
+    Chat.objects.filter(id=chat.id).update(updated_at=timezone.now())
+    try:
+        _notify_new_message(msg, sender, request)
+    except Exception:
+        logger.exception('card gift chat notify failed msg=%s', msg.id)
+    return msg
+
+
 class IssueCardView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, pk):
-        if not is_admin_profile(request.user.profile):
+        sender = request.user.profile
+        if not is_admin_profile(sender):
             return Response({'error': 'Выдавать карточки может только администратор'}, status=403)
+        profile_id = str(request.data.get('profile_id') or '').strip()
         username = str(request.data.get('username') or '').strip().lstrip('@')
-        note = str(request.data.get('note') or '').strip()[:500]
-        recipient = Profile.objects.filter(username__iexact=username, user__is_active=True).first()
+        clean_note = ' '.join(str(request.data.get('note') or '').split())[:500]
+        chat_id = str(request.data.get('chat_id') or '').strip()
+        from_gift_sheet = bool(request.data.get('from_gift_sheet') or chat_id)
+        if profile_id:
+            recipient = Profile.objects.filter(id=profile_id, is_bot=False, user__is_active=True).first()
+        else:
+            recipient = Profile.objects.filter(username__iexact=username, user__is_active=True).first()
         if not recipient:
             return Response({'error': 'Пользователь не найден'}, status=404)
+        is_other = recipient.id != sender.id
         with transaction.atomic():
             series = (CollectibleSeries.objects.select_for_update(of=('self',))
                       .filter(pk=pk).select_related('creator').first())
             if not series:
                 return Response({'error': 'Карточка не найдена'}, status=404)
+            if from_gift_sheet and CollectibleCard.objects.filter(series=series, owner=recipient).exists():
+                msg = f'У @{recipient.username} уже есть эта карточка' if is_other else 'У вас уже есть эта карточка'
+                return Response({'error': msg, 'code': 'already_owned'}, status=409)
             if series.edition_size and series.issued_count >= series.edition_size:
-                return Response({'error': 'Тираж закончился'}, status=409)
+                return Response({'error': 'Тираж закончился', 'code': 'sold_out'}, status=409)
             if series.issue_until and timezone.now() > series.issue_until:
-                return Response({'error': 'Выпуск завершён'}, status=409)
+                return Response({'error': 'Выпуск завершён', 'code': 'expired'}, status=409)
+            if from_gift_sheet and is_other and not clean_note.startswith('От @'):
+                card_note = f'От @{sender.username}: {clean_note}' if clean_note else f'От @{sender.username}'
+            else:
+                card_note = clean_note
             card = CollectibleCard.objects.create(
-                series=series, owner=recipient, gifted_by=request.user.profile,
-                serial=series.issued_count + 1, note=note,
+                series=series, owner=recipient, gifted_by=sender,
+                serial=series.issued_count + 1, note=card_note[:500],
             )
             series.issued_count += 1
             series.save(update_fields=['issued_count'])
+        payload = card_data(card)
         from .gift_notify import notify_card_gift
-        notify_card_gift(recipient, series.title, card.serial, note)
-        return Response(card_data(card), status=201)
+        notify_card_gift(recipient, series.title, card.serial if series.edition_size else 0, card.note)
+        _push_card_gift_ws(recipient.id, payload)
+        if from_gift_sheet and is_other:
+            _post_card_gift_chat_message(request, sender, recipient, series, card.serial, clean_note, chat_id)
+        return Response(payload, status=201)
 
 
 def auto_issue_cards(profile: Profile) -> list[CollectibleCard]:

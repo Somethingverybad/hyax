@@ -7110,7 +7110,11 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       })()}
 
       {showPurchases && giftsOpen && peer && (
-        <GiftSheet peer={{ id: peer.id, username: peer.username }} chatId={chatId} onClose={() => setGiftsOpen(false)} />
+        <GiftSheet
+          peer={{ id: peer.id, username: peer.username, avatar_url: peer.avatar_url, aura_color: peer.aura_color }}
+          chatId={chatId}
+          onClose={() => setGiftsOpen(false)}
+        />
       )}
       {mySoundOpen && chatId && (
         <SoundPicker

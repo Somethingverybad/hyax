@@ -16,7 +16,9 @@
 """
 from __future__ import annotations
 
+from datetime import datetime
 import logging
+from zoneinfo import ZoneInfo
 
 from django.db import IntegrityError, transaction
 from django.db.models import F
@@ -39,11 +41,41 @@ PET_DISPLAY_NAMES = {
     "tree": "Ёлка",
     "worm": "Червяк",
 }
+ACC_DISPLAY_NAMES = {
+    "santa_hat": "Новогодняя шапка",
+    "bow_head": "Бантик",
+    "flower": "Цветок",
+    "crown": "Корона",
+    "hat": "Шляпа",
+    "headband": "Повязка",
+    "top_hat": "Цилиндр",
+    "star": "Звезда",
+    "cap": "Кепка",
+    "headphones": "Наушники",
+    "bandana": "Бандана",
+}
 HEAD_ACCESSORIES = {
     "bow_head", "flower", "crown", "hat", "headband",
     "top_hat", "star", "cap", "headphones", "bandana", "santa_hat",
 }
 SANTA_HAT_UNSUPPORTED = {"worm"}
+
+# До 1 января 2027 00:00 МСК всем, кто успел зарегистрироваться до конца декабря,
+# автоматически выдаём новогоднюю шапку, ауру «Гирлянда», ёлку и снеговика.
+# С наступлением 1 января автовыдача прекращается автоматически.
+NEW_YEAR_CUTOFF_MSK = datetime(2027, 1, 1, 0, 0, 0, tzinfo=ZoneInfo("Europe/Moscow"))
+DECEMBER_HOLIDAY_PET_SPECIES = ("acc:santa_hat", "tree", "snowman")
+DECEMBER_HOLIDAY_AURA_STYLES = ("garland",)
+DECEMBER_HOLIDAY_NOTE = "Новогодний подарок WYX 🎄"
+
+
+def is_december_holiday_eligible(profile: Profile | None, now=None) -> bool:
+    if not profile or profile.is_bot or profile.deactivated_at is not None:
+        return False
+    cur = now or timezone.now()
+    if cur >= NEW_YEAR_CUTOFF_MSK:
+        return False
+    return profile.created_at < NEW_YEAR_CUTOFF_MSK
 
 
 class SoldOut(Exception):
@@ -77,13 +109,13 @@ def issue(edition: PetEdition, profile: Profile, source: str = "grant", note: st
     logger.info("pet edition: %s №%s → %s (%s)", ed.species, unlock.serial, profile.username, source)
     if notify:
         from .gift_notify import notify_pet_gift
-        notify_pet_gift(profile, ed.species, unlock.serial, unlock.note)
+        notify_pet_gift(profile, ed.species, unlock.serial if ed.edition_size else 0, unlock.note)
     return unlock
 
 
 def auto_issue(profile: Profile, notify: bool = False) -> list[PetUnlock]:
     """Выдать всё, что положено человеку сейчас: виды «всем» и «премиум» (если подписка
-    активна), которых у него нет и тираж не кончился. Ошибки не роняют вызывающего."""
+    активна), а также новогодние подарки для зарегистрировавшихся до 1 января."""
     if not profile or profile.is_bot:
         return []
     from .serializers import is_premium_profile
@@ -94,11 +126,29 @@ def auto_issue(profile: Profile, notify: bool = False) -> list[PetUnlock]:
         if ed.edition_size and ed.issued_count >= ed.edition_size:
             continue
         try:
-            out.append(issue(ed, profile, source=ed.auto, notify=notify))
+            u = issue(ed, profile, source=ed.auto, notify=notify)
+            out.append(u)
+            have.add(ed.species)
         except SoldOut:
             continue
         except Exception:
             logger.exception("pet edition: автовыдача %s упала", ed.species)
+
+    if is_december_holiday_eligible(profile):
+        for sp in DECEMBER_HOLIDAY_PET_SPECIES:
+            if sp in have:
+                continue
+            ed = PetEdition.objects.filter(active=True, species=sp).first()
+            if not ed or (ed.edition_size and ed.issued_count >= ed.edition_size):
+                continue
+            try:
+                u = issue(ed, profile, source="all", note=DECEMBER_HOLIDAY_NOTE, notify=notify)
+                out.append(u)
+                have.add(sp)
+            except SoldOut:
+                continue
+            except Exception:
+                logger.exception("pet edition: новогодняя автовыдача %s упала", sp)
     return out
 
 
@@ -223,11 +273,15 @@ class PetGiftGrantView(APIView):
         ed = PetEdition.objects.filter(species=request.data.get("species")).first()
         if not target or target.is_bot or not ed:
             return Response({"error": "Нет такого человека или питомца"}, status=400)
+        existed = PetUnlock.objects.filter(edition=ed, owner=target).exists()
         try:
             u = issue(ed, target, source="grant", note=str(request.data.get("note") or ""), gifted_by=me)
         except SoldOut:
             return Response({"error": "Тираж закончился"}, status=409)
-        return Response({"gift": unlock_json(u)})
+        payload = unlock_json(u)
+        if not existed:
+            _push_pet_gift_ws(target.id, payload)
+        return Response({"gift": payload})
 
 
 def _push_pet_gift_ws(profile_id, gift_data: dict) -> None:
@@ -268,9 +322,15 @@ def _post_gift_chat_message(request, sender: Profile, target: Profile, species: 
     if not chat:
         return None
 
-    pet_name = PET_DISPLAY_NAMES.get(species, species)
-    serial_part = f" №{serial}" if serial else ""
-    text = f"🎁 @{sender.username} подарил(а) питомца «{pet_name}»{serial_part}"
+    if species.startswith("acc:"):
+        acc_id = species[4:]
+        acc_name = ACC_DISPLAY_NAMES.get(acc_id, acc_id)
+        text = f"🎁 @{sender.username} подарил(а) украшение «{acc_name}»"
+    else:
+        pet_name = PET_DISPLAY_NAMES.get(species, species)
+        ed_obj = PetEdition.objects.filter(species=species).only("edition_size").first()
+        serial_part = f" №{serial}" if (serial and (not ed_obj or ed_obj.edition_size > 0)) else ""
+        text = f"🎁 @{sender.username} подарил(а) питомца «{pet_name}»{serial_part}"
     if clean_note:
         text = f"{text}\n«{clean_note}»"
     msg = Message.objects.create(chat=chat, sender=sender, content=text)
@@ -309,7 +369,7 @@ class PetEditionBuyView(APIView):
         clean_note = " ".join(str(request.data.get("note") or "").split())[:200]
         apply_self = bool(request.data.get("apply", True))
         is_gift = bool(target_id and target_id != str(me.id))
-        admin_gift = bool(is_gift and is_admin and request.data.get("admin_grant"))
+        admin_gift = bool(is_admin and request.data.get("admin_grant"))
 
         # Досинхронизируем PZD за вайб перед проверкой баланса.
         if not admin_gift:
@@ -339,13 +399,17 @@ class PetEditionBuyView(APIView):
         with transaction.atomic():
             buyer = Profile.objects.select_for_update().get(pk=me.pk)
             ed = PetEdition.objects.select_for_update().filter(species=species, active=True).first()
-            if not ed or ed.species.startswith("acc:"):
-                return Response({"error": "Такого питомца нет в продаже"}, status=400)
+            if not ed or (ed.species.startswith("acc:") and not admin_gift and ed.price_pzd <= 0):
+                return Response({"error": "Такого предмета нет в продаже"}, status=400)
             if not admin_gift and ed.price_pzd <= 0:
-                return Response({"error": "Этого питомца нельзя купить за PZD"}, status=400)
+                return Response({"error": "Этот предмет нельзя купить за PZD"}, status=400)
 
             if PetUnlock.objects.filter(edition=ed, owner=target).exists():
-                msg = f"У @{target.username} уже есть этот питомец" if is_gift else "У вас уже есть этот питомец"
+                is_acc = ed.species.startswith("acc:")
+                if is_acc:
+                    msg = f"У @{target.username} уже есть это украшение" if is_gift else "У вас уже есть это украшение"
+                else:
+                    msg = f"У @{target.username} уже есть этот питомец" if is_gift else "У вас уже есть этот питомец"
                 return Response({"error": msg, "code": "already_owned"}, status=409)
 
             if ed.edition_size and ed.issued_count >= ed.edition_size:
@@ -393,7 +457,17 @@ class PetEditionBuyView(APIView):
 
             if not is_gift and apply_self:
                 pet_obj = Pet.objects.filter(owner=buyer).first()
-                if not pet_obj:
+                if ed.species.startswith("acc:"):
+                    acc_id = ed.species[4:]
+                    if pet_obj and acc_id and not (acc_id == "santa_hat" and pet_obj.species in SANTA_HAT_UNSUPPORTED):
+                        current = list(pet_obj.accessories) if isinstance(pet_obj.accessories, list) else []
+                        if acc_id in HEAD_ACCESSORIES:
+                            current = [a for a in current if a not in HEAD_ACCESSORIES]
+                        if acc_id not in current:
+                            current.append(acc_id)
+                        pet_obj.accessories = current
+                        pet_obj.save(update_fields=["accessories"])
+                elif not pet_obj:
                     pet_obj = Pet.objects.create(owner=buyer, species=ed.species)
                 elif pet_obj.species != ed.species:
                     pet_obj.species = ed.species
@@ -410,7 +484,7 @@ class PetEditionBuyView(APIView):
 
         chat_msg = None
         if is_gift:
-            notify_pet_gift(target, ed.species, unlock.serial, unlock.note)
+            notify_pet_gift(target, ed.species, unlock.serial if ed.edition_size else 0, unlock.note)
             _push_pet_gift_ws(target.id, gift_payload)
             chat_msg = _post_gift_chat_message(request, me, target, ed.species, unlock.serial, clean_note, chat_id)
 

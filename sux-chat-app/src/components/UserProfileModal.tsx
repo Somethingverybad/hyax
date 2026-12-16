@@ -119,8 +119,8 @@ const UserProfileModal = ({
   // Профиль собеседника можно переслать прямо в хуяксе, не уходя наружу.
   const [shareOpen, setShareOpen] = useState(false);
   const [giftsOpen, setGiftsOpen] = useState(false);
-  const showPurchases = canSeePurchases();
-  const me = readCache<{ id?: string }>("user");
+  const me = readCache<{ id?: string; role?: string }>("user");
+  const showPurchases = canSeePurchases() || me?.role === "admin";
   const [reportOpen, setReportOpen] = useState(false);
   // Заблокирован ли этот человек мной — кнопка переключается между
   // «Заблокировать» и «Разблокировать».
@@ -197,7 +197,11 @@ const UserProfileModal = ({
           onClose={() => setMediaTab(null)} onJump={(id) => { setMediaTab(null); onClose(); onJump?.(id); }} />
       )}
       {showPurchases && giftsOpen && profile && (
-        <GiftSheet peer={{ id: profile.id, username: profile.username }} chatId={chatId} onClose={() => setGiftsOpen(false)} />
+        <GiftSheet
+          peer={{ id: profile.id, username: profile.username, avatar_url: profile.avatar_url, aura_color: profile.aura_color }}
+          chatId={chatId}
+          onClose={() => setGiftsOpen(false)}
+        />
       )}
     </div>
   );

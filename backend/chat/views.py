@@ -2523,6 +2523,17 @@ def register_user(request):
         except Exception:
             logger.exception("ideabox: не создан чат для %s", username)
 
+        # Новогодний набор для всех, кто успел зарегистрироваться до 1 января:
+        # шапка, аура «Гирлянда», ёлка и снеговик выдаются сразу при регистрации.
+        try:
+            from .aura_gifts import auto_give
+            from .pet_editions import auto_issue, is_december_holiday_eligible
+            if is_december_holiday_eligible(new_profile):
+                auto_issue(new_profile, notify=False)
+                auto_give(new_profile, notify=False)
+        except Exception:
+            logger.exception("holiday gifts: не удалось выдать при регистрации %s", username)
+
         # Реферальная система: прямая ссылка / ручной @ник (request.data['ref'])
         # либо серверный Deferred Deep Link (свежий клик с того же IP + семейства ОС).
         invited_by_username = None

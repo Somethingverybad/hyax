@@ -124,17 +124,28 @@ export default function CollectibleGiftHost() {
     return () => window.removeEventListener("hyax:collectible-gift-preview", preview);
   }, []);
 
-  // Мгновенный показ подаренного питомца или иконки по WebSocket (без ожидания 45с опроса).
+  // Мгновенный показ подаренного предмета по WebSocket (без ожидания 45с опроса).
   useEffect(() => {
     return onUserMessage((msg) => {
       const payload = (msg?.data && typeof msg.data === "object" ? msg.data : msg) as {
         type?: string;
-        gift?: PetGift | AppIconGift;
+        gift?: PetGift | AppIconGift | AuraGift;
+        card?: CollectibleCardInfo;
       } | undefined;
       if (payload?.type === "pet_gift" && payload.gift?.id) {
         const g = payload.gift as PetGift;
         if (!isAccGift(g.species)) loadPack(g.species).then((p) => setPacks((m) => ({ ...m, [g.species]: p }))).catch(() => {});
         setQueue((prev) => (prev.some((x) => x.kind === "pet" && x.gift.id === g.id) ? prev : [{ kind: "pet", gift: g }, ...prev]));
+        return;
+      }
+      if (payload?.type === "aura_gift" && payload.gift?.id) {
+        const g = payload.gift as AuraGift;
+        setQueue((prev) => (prev.some((x) => x.kind === "aura" && x.gift.id === g.id) ? prev : [{ kind: "aura", gift: g }, ...prev]));
+        return;
+      }
+      if (payload?.type === "card_gift" && payload.card?.id) {
+        const c = payload.card;
+        setQueue((prev) => (prev.some((x) => x.kind === "card" && x.card.id === c.id) ? prev : [{ kind: "card", card: c }, ...prev]));
         return;
       }
       if (payload?.type === "icon_gift" && payload.gift?.id) {

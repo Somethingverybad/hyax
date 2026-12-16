@@ -553,6 +553,8 @@ export interface CollectibleSeriesInfo {
   accent: string;
   edition_size: number;
   issued_count: number;
+  auto?: "premium" | "all" | "manual";
+  target_owned?: boolean;
   issue_until?: string | null;
   holo_watermark?: boolean;
   design?: CollectibleDesign | null;
@@ -699,6 +701,13 @@ export interface AppIconEditionInfo {
   edition_size: number;
   issued: number;
   price_pzd?: number;
+  auto: "premium" | "all" | "manual";
+  owned: boolean;
+  target_owned?: boolean;
+}
+export interface AuraCatalogItem {
+  style: "neon" | "pixel_fire" | "garland";
+  title: string;
   auto: "premium" | "all" | "manual";
   owned: boolean;
   target_owned?: boolean;
@@ -3089,6 +3098,29 @@ export const api = {
     if (!res.ok) throw new LError(`HTTP ${res.status}`);
     return (await res.json()).gifts ?? [];
   },
+  /** Каталог подарочных стилей аур для окна «Подарки» (с пометкой target_owned у получателя). */
+  listAuraGiftCatalog: async (targetId?: string): Promise<{ gifts: AuraGift[]; catalog: AuraCatalogItem[]; is_admin: boolean }> => {
+    const qs = targetId ? `?target_id=${encodeURIComponent(targetId)}` : "";
+    const res = await fetchWithAuth(`${API_URL}/auras/gifts/${qs}`, { method: "GET", headers: authHeaders() });
+    if (!res.ok) throw new LError(`HTTP ${res.status}`);
+    const d = await res.json();
+    return { gifts: d.gifts ?? [], catalog: d.catalog ?? [], is_admin: Boolean(d.is_admin) };
+  },
+  /** Выдать подарочную ауру от имени админа. */
+  grantAuraGift: async (data: { profile_id: string; style: string; note?: string; chat_id?: string; from_gift_sheet?: boolean }): Promise<{ gift: AuraGift; message_id: string | null }> => {
+    const res = await fetchWithAuth(`${API_URL}/auras/gifts/grant/`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(data),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err: any = new LError(body?.error || "Не удалось выдать ауру");
+      err.code = body?.code;
+      throw err;
+    }
+    return body;
+  },
   /** Подарок показан; apply — надеть эту ауру. Возвращает текущий стиль ауры. */
   acceptAuraGift: async (id: string, apply = true): Promise<string> => {
     const res = await fetchWithAuth(`${API_URL}/auras/gifts/${id}/accept/`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ apply }) });
@@ -4661,6 +4693,28 @@ export const api = {
   markCollectibleSeen: async (id: string): Promise<void> => {
     const res = await fetchWithAuth(`${API_URL}/collectibles/${id}/seen/`, { method: "POST", headers: authHeaders() });
     if (!res.ok) throw new LError("Не удалось отметить подарок");
+  },
+  /** Список всех серий коллекционных карточек (только для администратора). */
+  listCollectibleSeries: async (targetId?: string): Promise<CollectibleSeriesInfo[]> => {
+    const qs = targetId ? `?target_id=${encodeURIComponent(targetId)}` : "";
+    const res = await fetchWithAuth(`${API_URL}/collectibles/series/${qs}`, { method: "GET", headers: authHeaders() });
+    if (!res.ok) throw new LError("Не удалось загрузить серии карточек");
+    return (await res.json()).series || [];
+  },
+  /** Выдать экземпляр коллекционной карточки пользователю (только для администратора). */
+  issueCollectibleCard: async (seriesId: string, data: { profile_id?: string; username?: string; note?: string; chat_id?: string; from_gift_sheet?: boolean }): Promise<CollectibleCardInfo> => {
+    const res = await fetchWithAuth(`${API_URL}/collectibles/series/${seriesId}/issue/`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(data),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err: any = new LError(body?.error || "Не удалось выдать карточку");
+      err.code = body?.code;
+      throw err;
+    }
+    return body;
   },
 
   /** Баг-репорт: multipart с описанием, скриншотом, логом и meta. */
