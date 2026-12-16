@@ -142,8 +142,10 @@ class PetGiftsView(APIView):
             except Exception:
                 target_have = set()
         # Витрина: сколько осталось, цена в PZD и кому положено.
+        from .compat import COMPAT_MIN_BUILDS, client_supports
         from .serializers import is_admin_profile
         is_admin = is_admin_profile(me)
+        supports_acc_gift = client_supports(request, COMPAT_MIN_BUILDS["pet_acc_gift"])
         show_purchases = bool(me.allow_adult) or is_admin
         editions = []
         for e in PetEdition.objects.filter(active=True).exclude(species__startswith="acc:"):
@@ -158,7 +160,16 @@ class PetGiftsView(APIView):
             if target_have is not None:
                 item["target_owned"] = e.species in target_have
             editions.append(item)
-        return Response({"gifts": [unlock_json(u) for u in unlocks], "editions": editions, "is_admin": is_admin})
+        gifts_payload = []
+        for u in unlocks:
+            item = unlock_json(u)
+            # Старые клиенты (< 1460) не умеют рисовать подарки-украшения acc:* в окне подарка
+            # (показывают пустой квадрат) — скрываем модалку до обновления, оставляя сам предмет
+            # доступным в гардеробе питомца.
+            if u.edition.species.startswith("acc:") and not supports_acc_gift:
+                item["seen"] = True
+            gifts_payload.append(item)
+        return Response({"gifts": gifts_payload, "editions": editions, "is_admin": is_admin})
 
 
 class PetGiftAcceptView(APIView):

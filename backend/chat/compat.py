@@ -22,6 +22,7 @@ MANIFEST_CACHE_TTL = 60
 COMPAT_MIN_BUILDS = {
     "vibe_title": 1415,
     "device_ping": 1416,
+    "pet_acc_gift": 1460,
 }
 
 _manifest_lock = threading.Lock()

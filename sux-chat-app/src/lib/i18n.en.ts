@@ -2717,5 +2717,17 @@ const en: Record<string, string> = {
   "Оставить питомца здесь": "Leave pet here",
   "Питомец останется в этом чате": "Pet will stay in this chat",
   "В этом чате не нашлось места для питомца": "No room for your pet in this chat",
+  "Новогодняя шапка в подарок": "Santa hat gift",
+  "Новое украшение в подарок": "New accessory gift",
+  "Украшение для твоего питомца — остаётся навсегда": "An accessory for your pet — yours forever",
+  "Новогодняя шапка": "Santa hat",
+  "Надеть на питомца": "Put on pet",
+  "Оставить в гардеробе": "Keep in wardrobe",
+  "Принять и выбрать": "Accept and select",
+  "Оставить в коллекции": "Keep in collection",
+  "Бесплатно (админ)": "Free (admin)",
+  "Подарить бесплатно": "Gift for free",
+  "Питомцы (админ)": "Pets (admin)",
+  "Админ": "Admin",
 };
 export default en;
