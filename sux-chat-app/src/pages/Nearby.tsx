@@ -8,6 +8,7 @@ import {
   type ClipboardEvent,
   type DragEvent,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { Capacitor } from '@capacitor/core';
 import { toast } from 'sonner';
@@ -18,12 +19,13 @@ import {
   Check,
   CheckCheck,
   Download,
+  Eraser,
+  Eye,
   FileText,
   Film,
   HelpCircle,
   Image as ImageIcon,
   Laptop,
-  Loader2,
   Mic,
   MoreVertical,
   Music2,
@@ -31,14 +33,12 @@ import {
   Pause,
   Play,
   Plug,
-  Plus,
   Radio,
   Search,
   Send,
   Smile,
   Smartphone,
   Sparkles,
-  Square,
   Trash2,
   Users,
   Wifi,
@@ -46,26 +46,33 @@ import {
 } from 'lucide-react';
 import AnchoredMenu from '@/components/AnchoredMenu';
 import BottomNav from '@/components/BottomNav';
+import ChatRowMenu from '@/components/chat/ChatRowMenu';
+import OfflineEmojiPicker from '@/components/chat/OfflineEmojiPicker';
 import Identicon from '@/components/Identicon';
 import { LiquidIsland, LiquidText } from '@/components/LiquidIsland';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { mediaUrl } from '@/api/client';
 import { useIsMobile } from '@/hooks/use-mobile';
+import { confirmDialog } from '@/lib/confirm';
 import { ensureNotifyPermission, showDesktopNotification } from '@/lib/desktopNotify';
 import { t as tr } from '@/lib/i18n';
 import {
   captureAvatarToDataUrl,
   clearNearbyMessages,
+  deleteNearbyChatData,
   loadGuestNickname,
+  loadHiddenNearbyPeers,
   loadLocalAvatarDataUrl,
   loadNearbyBlob,
   loadNearbyContacts,
   loadNearbyMessages,
   loadNearbyReadMap,
+  saveHiddenNearbyPeers,
   saveLocalAvatarDataUrl,
   saveNearbyMessages,
   saveNearbyReadMap,
+  unhideNearbyPeer,
   upsertNearbyContact,
 } from '@/lib/nearby/storage';
 import { NearbyTransportManager } from '@/lib/nearby/transport';
@@ -138,11 +145,7 @@ const GUIDE_TABS: Array<{ id: GuideTab; label: string; steps: string[] }> = [
   },
 ];
 
-const QUICK_EMOJIS = [
-  '😀', '😂', '🥹', '😍', '🤩', '😎', '🤝', '❤️',
-  '🔥', '✨', '👍', '👎', '🙏', '🎉', '👀', '💯',
-  '🫡', '🤔', '😭', '🤯', '🥳', '❄️', '🎄', '🎁',
-];
+const SWIPE_LOCK_MS = 320;
 
 const isTouchDevice = () =>
   typeof window !== 'undefined' &&
@@ -343,10 +346,32 @@ export default function Nearby() {
   const [contacts, setContacts] = useState<Record<string, NearbyContact>>(() => loadNearbyContacts());
   const [messages, setMessages] = useState<NearbyMessage[]>(() => loadNearbyMessages());
   const [readMap, setReadMap] = useState<Record<string, number>>(() => loadNearbyReadMap());
+  const [hiddenPeers, setHiddenPeers] = useState<string[]>(() => loadHiddenNearbyPeers());
   // На телефоне сначала список чатов (как в основном экране «Чаты»), на десктопе — сразу открыт чат справа.
   const [selectedChatId, setSelectedChatId] = useState<string | null>(() => (isMobile ? null : 'room'));
   const selectedChatRef = useRef<string | null>(selectedChatId);
   selectedChatRef.current = selectedChatId;
+
+  // Контекстное меню и свайп удаления чата (как в ChatSidebar)
+  const [chatMenu, setChatMenu] = useState<{
+    x: number;
+    y: number;
+    chatId: string;
+    title: string;
+    isRoom: boolean;
+    anchor?: HTMLElement;
+  } | null>(null);
+  const [swipedChatId, setSwipedChatId] = useState<string | null>(null);
+  const swipeStartRef = useRef<{ x: number; y: number; id: string } | null>(null);
+  const pressTimerRef = useRef<number>(0);
+  const swipeLockRef = useRef<number>(0);
+
+  const cancelRowPress = useCallback(() => {
+    if (pressTimerRef.current) {
+      window.clearTimeout(pressTimerRef.current);
+      pressTimerRef.current = 0;
+    }
+  }, []);
 
   const [listFilter, setListFilter] = useState('');
   const [status, setStatus] = useState<{ scanning: boolean; relayConnected: boolean; error?: string }>({
@@ -372,6 +397,8 @@ export default function Nearby() {
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
 
   const [emojisOpen, setEmojisOpen] = useState(false);
+  const emojiBtnRef = useRef<HTMLButtonElement | null>(null);
+  const emojiPanelRef = useRef<HTMLDivElement | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [awayFromBottom, setAwayFromBottom] = useState(false);
 
@@ -475,9 +502,9 @@ export default function Nearby() {
     return () => ro.disconnect();
   }, [selectedChatId, emojisOpen, recording]);
 
-  // Закрытие выпадающих меню кликом снаружи
+  // Закрытие выпадающих меню и панели эмодзи кликом снаружи / клавишей Escape
   useEffect(() => {
-    if (!attachMenuOpen && !moreMenuOpen) return;
+    if (!attachMenuOpen && !moreMenuOpen && !emojisOpen) return;
     const onDown = (e: MouseEvent | TouchEvent) => {
       const t = e.target as Node | null;
       if (
@@ -496,14 +523,31 @@ export default function Nearby() {
       ) {
         setMoreMenuOpen(false);
       }
+      if (
+        emojisOpen &&
+        t &&
+        !emojiPanelRef.current?.contains(t) &&
+        !emojiBtnRef.current?.contains(t)
+      ) {
+        setEmojisOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setAttachMenuOpen(false);
+        setMoreMenuOpen(false);
+        setEmojisOpen(false);
+      }
     };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('touchstart', onDown);
+    document.addEventListener('keydown', onKey);
     return () => {
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('touchstart', onDown);
+      document.removeEventListener('keydown', onKey);
     };
-  }, [attachMenuOpen, moreMenuOpen]);
+  }, [attachMenuOpen, moreMenuOpen, emojisOpen]);
 
   // Очистка просроченных индикаторов «печатает…»
   useEffect(() => {
@@ -564,6 +608,7 @@ export default function Nearby() {
       },
       onMessage: (msg) => {
         if (!msg.isMine && msg.senderId) {
+          setHiddenPeers(unhideNearbyPeer(msg.senderId));
           const updatedContacts = upsertNearbyContact({
             id: msg.senderId,
             name: msg.senderName,
@@ -678,13 +723,16 @@ export default function Nearby() {
       }
     }
 
+    const hiddenSet = new Set(hiddenPeers);
     const peerMap = new Map<string, NearbyPeer>();
-    for (const p of peers) peerMap.set(p.id, p);
+    for (const p of peers) {
+      if (!hiddenSet.has(p.id)) peerMap.set(p.id, p);
+    }
 
     const allPeerIds = new Set<string>([
       ...peerMap.keys(),
-      ...Object.keys(contacts),
-      ...Array.from(lastByChat.keys()).filter((id) => id !== 'room'),
+      ...Object.keys(contacts).filter((id) => !hiddenSet.has(id)),
+      ...Array.from(lastByChat.keys()).filter((id) => id !== 'room' && !hiddenSet.has(id)),
     ]);
     allPeerIds.delete(myPeerId);
 
@@ -750,7 +798,58 @@ export default function Nearby() {
         (r.lastMsg?.text || '').toLowerCase().includes(q) ||
         (r.lastMsg?.fileName || '').toLowerCase().includes(q),
     );
-  }, [messages, peers, contacts, readMap, selectedChatId, typingByChat, listFilter, myPeerId]);
+  }, [messages, peers, contacts, hiddenPeers, readMap, selectedChatId, typingByChat, listFilter, myPeerId, myName]);
+
+  const hiddenOnlineCount = useMemo(() => {
+    if (!hiddenPeers.length) return 0;
+    const set = new Set(hiddenPeers);
+    return peers.filter((p) => p.id !== myPeerId && set.has(p.id)).length;
+  }, [peers, hiddenPeers, myPeerId]);
+
+  const restoreHiddenPeers = useCallback(() => {
+    saveHiddenNearbyPeers([]);
+    setHiddenPeers([]);
+  }, []);
+
+  const handleClearChat = useCallback(async (chatId: string, title: string) => {
+    setChatMenu(null);
+    setMoreMenuOpen(false);
+    setSwipedChatId(null);
+    const ok = await confirmDialog(
+      tr('Очистить переписку в «{title}»?', { title }),
+      { ok: tr('Очистить') },
+    );
+    if (!ok) return;
+    setMessages(clearNearbyMessages(chatId));
+    toast.success(tr('Переписка очищена'));
+  }, []);
+
+  const handleDeleteChat = useCallback(
+    async (chatId: string, title: string) => {
+      setChatMenu(null);
+      setMoreMenuOpen(false);
+      setSwipedChatId(null);
+      if (chatId === 'room') {
+        await handleClearChat(chatId, title);
+        return;
+      }
+      const ok = await confirmDialog(
+        tr('Удалить чат «{title}»?', { title }),
+        { ok: tr('Удалить') },
+      );
+      if (!ok) return;
+      const res = deleteNearbyChatData(chatId);
+      setMessages(res.messages);
+      setContacts({ ...res.contacts });
+      setReadMap({ ...res.readMap });
+      setHiddenPeers([...res.hiddenPeers]);
+      if (selectedChatRef.current === chatId) {
+        setSelectedChatId(isMobile ? null : 'room');
+      }
+      toast.success(tr('Чат удален'));
+    },
+    [handleClearChat, isMobile],
+  );
 
   const otherUnreadCount = useMemo(
     () =>
@@ -1172,15 +1271,101 @@ export default function Nearby() {
           {chatRows.map((row, idx) => {
             const selected = !isMobile && selectedChatId === row.id;
             const last = row.lastMsg;
+            const swiped = !row.isRoom && swipedChatId === row.id;
             return (
               <div key={row.id} className="chat-row relative overflow-hidden">
                 {idx < chatRows.length - 1 && (
                   <div className="chat-row-divider absolute bottom-0 left-4 right-4 h-px bg-border pointer-events-none z-10 md:hidden" />
                 )}
+                {!row.isRoom && (
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteChat(row.id, row.title)}
+                    className="absolute inset-y-0 right-0 w-20 bg-destructive text-white flex items-center justify-center md:hidden"
+                    tabIndex={swiped ? 0 : -1}
+                    aria-label={tr('Удалить чат')}
+                  >
+                    <Trash2 className="w-5 h-5" />
+                  </button>
+                )}
                 <div
                   role="button"
                   tabIndex={0}
+                  style={{ transform: swiped ? 'translateX(-80px)' : 'translateX(0)' }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setChatMenu({
+                      x: e.clientX,
+                      y: e.clientY,
+                      chatId: row.id,
+                      title: row.title,
+                      isRoom: row.isRoom,
+                    });
+                  }}
+                  onTouchStart={(e) => {
+                    const touch = e.touches[0];
+                    if (!touch) return;
+                    const x = touch.clientX;
+                    const y = touch.clientY;
+                    const rowEl = e.currentTarget as HTMLElement;
+                    swipeStartRef.current = { x, y, id: row.id };
+                    cancelRowPress();
+                    if (e.touches.length !== 1) return;
+                    pressTimerRef.current = window.setTimeout(() => {
+                      pressTimerRef.current = 0;
+                      swipeStartRef.current = null;
+                      swipeLockRef.current = Date.now() + 800;
+                      if (Capacitor.isNativePlatform()) {
+                        void import('@capacitor/haptics')
+                          .then(({ Haptics, ImpactStyle }) => Haptics.impact({ style: ImpactStyle.Light }))
+                          .catch(() => {});
+                      }
+                      setChatMenu({
+                        x,
+                        y,
+                        chatId: row.id,
+                        title: row.title,
+                        isRoom: row.isRoom,
+                        anchor: rowEl,
+                      });
+                    }, 450);
+                  }}
+                  onTouchMove={(e) => {
+                    const s = swipeStartRef.current;
+                    const touch = e.touches[0];
+                    if (
+                      pressTimerRef.current &&
+                      (!s || !touch || Math.abs(touch.clientX - s.x) > 10 || Math.abs(touch.clientY - s.y) > 10)
+                    ) {
+                      cancelRowPress();
+                    }
+                  }}
+                  onTouchCancel={cancelRowPress}
+                  onTouchEnd={(e) => {
+                    cancelRowPress();
+                    const s = swipeStartRef.current;
+                    swipeStartRef.current = null;
+                    if (!s || s.id !== row.id || row.isRoom) return;
+                    const touch = e.changedTouches[0];
+                    if (!touch) return;
+                    const dx = touch.clientX - s.x;
+                    const dy = touch.clientY - s.y;
+                    if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
+                      swipeLockRef.current = Date.now() + SWIPE_LOCK_MS;
+                    }
+                    if (Math.abs(dx) > Math.abs(dy) * 1.5) {
+                      if (dx < -45) setSwipedChatId(row.id);
+                      else if (dx > 25) setSwipedChatId(null);
+                    }
+                  }}
                   onClick={() => {
+                    if (Date.now() < swipeLockRef.current) return;
+                    if (swipedChatId === row.id) {
+                      setSwipedChatId(null);
+                      swipeLockRef.current = Date.now() + SWIPE_LOCK_MS;
+                      return;
+                    }
+                    setSwipedChatId(null);
                     setSelectedChatId(row.id);
                     markChatRead(row.id);
                   }}
@@ -1192,7 +1377,7 @@ export default function Nearby() {
                     }
                   }}
                   className={cn(
-                    'chat-row-card group relative pl-3 pr-4 py-3 md:py-2.5 md:mr-1 md:rounded-r-lg flex items-center gap-3.5 md:gap-3 transition-colors border-l-4 select-none cursor-pointer',
+                    'chat-row-card group relative pl-3 pr-4 py-3 md:py-2.5 md:mr-1 md:rounded-r-lg flex items-center gap-3.5 md:gap-3 transition-[transform,background-color] border-l-4 select-none [-webkit-touch-callout:none] cursor-pointer',
                     selected
                       ? 'bg-surface-3 border-primary'
                       : 'bg-background border-transparent active:bg-surface-2 md:hover:bg-surface-2',
@@ -1275,6 +1460,25 @@ export default function Nearby() {
               </div>
             );
           })}
+
+          {hiddenOnlineCount > 0 && (
+            <div className="mx-4 mt-3 flex justify-center">
+              <button
+                type="button"
+                onClick={restoreHiddenPeers}
+                className={
+                  mint
+                    ? 'mint-pill mint-btn mint-ink inline-flex items-center gap-1.5 text-xs'
+                    : 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-2 text-xs text-subtle hover:text-foreground'
+                }
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span>
+                  {tr('Скрытые устройства рядом')}: {hiddenOnlineCount} · {tr('Показать')}
+                </span>
+              </button>
+            </div>
+          )}
 
           {peers.length === 0 && (
             <div className="mx-4 mt-4 rounded-2xl bg-surface-1/70 border border-border p-4 text-center space-y-2">
@@ -1421,14 +1625,19 @@ export default function Nearby() {
                     <button
                       type="button"
                       className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left text-destructive active:bg-secondary hover:bg-secondary/60"
-                      onClick={() => {
-                        setMoreMenuOpen(false);
-                        setMessages(clearNearbyMessages(selectedChatId));
-                        toast.success(tr('Переписка очищена'));
-                      }}
+                      onClick={() => void handleClearChat(selectedChatId, chatTitle)}
                     >
-                      <Trash2 className="w-4 h-4" /> {tr('Очистить переписку')}
+                      <Eraser className="w-4 h-4" /> {tr('Очистить переписку')}
                     </button>
+                    {!isRoom && (
+                      <button
+                        type="button"
+                        className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left text-destructive active:bg-secondary hover:bg-secondary/60"
+                        onClick={() => void handleDeleteChat(selectedChatId, chatTitle)}
+                      >
+                        <Trash2 className="w-4 h-4" /> {tr('Удалить чат')}
+                      </button>
+                    )}
                   </AnchoredMenu>
                 )}
               </div>
@@ -1501,14 +1710,19 @@ export default function Nearby() {
                   <button
                     type="button"
                     className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left text-destructive hover:bg-secondary/60"
-                    onClick={() => {
-                      setMoreMenuOpen(false);
-                      setMessages(clearNearbyMessages(selectedChatId));
-                      toast.success(tr('Переписка очищена'));
-                    }}
+                    onClick={() => void handleClearChat(selectedChatId, chatTitle)}
                   >
-                    <Trash2 className="w-4 h-4" /> {tr('Очистить переписку')}
+                    <Eraser className="w-4 h-4" /> {tr('Очистить переписку')}
                   </button>
+                  {!isRoom && (
+                    <button
+                      type="button"
+                      className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left text-destructive hover:bg-secondary/60"
+                      onClick={() => void handleDeleteChat(selectedChatId, chatTitle)}
+                    >
+                      <Trash2 className="w-4 h-4" /> {tr('Удалить чат')}
+                    </button>
+                  )}
                 </AnchoredMenu>
               )}
             </div>
@@ -1804,26 +2018,16 @@ export default function Nearby() {
             mintM ? 'mint-compose-island' : 'shrink-0 border-t border-border bg-background',
           )}
         >
-          {/* Быстрая панель эмодзи (работает полностью офлайн) */}
+          {/* Полная офлайн-панель всех эмодзи с разделами и поиском */}
           {emojisOpen && (
             <div
+              ref={emojiPanelRef}
               className={cn(
-                'mb-2 p-2.5 rounded-2xl border border-border bg-card shadow-lg',
+                'mb-2 rounded-2xl border border-border bg-card shadow-lg overflow-hidden',
                 mintM && 'mint-sheet',
               )}
             >
-              <div className="grid grid-cols-8 gap-1">
-                {QUICK_EMOJIS.map((em) => (
-                  <button
-                    key={em}
-                    type="button"
-                    onClick={() => insertEmoji(em)}
-                    className="h-9 rounded-lg text-xl flex items-center justify-center hover:bg-surface-2 active:scale-90 transition-transform"
-                  >
-                    {em}
-                  </button>
-                ))}
-              </div>
+              <OfflineEmojiPicker onPick={insertEmoji} />
             </div>
           )}
 
@@ -1939,6 +2143,7 @@ export default function Nearby() {
 
               {/* Кнопка эмодзи/стикеров слева, как в ChatWindow */}
               <Button
+                ref={emojiBtnRef}
                 type="button"
                 variant="outline"
                 size="icon"
@@ -1965,7 +2170,9 @@ export default function Nearby() {
                   spellCheck={!/Android/i.test(navigator.userAgent)}
                   enterKeyHint={isTouchDevice() ? 'enter' : 'send'}
                   onPaste={handlePasteFile}
-                  onFocus={() => setEmojisOpen(false)}
+                  onFocus={() => {
+                    if (isTouchDevice()) setEmojisOpen(false);
+                  }}
                   onChange={(e) => {
                     const val = e.target.value;
                     draftRef.current = val;
@@ -2052,6 +2259,84 @@ export default function Nearby() {
           {renderChatPane()}
         </>
       )}
+
+      {/* Контекстное меню строки чата (долгое нажатие на телефоне или правый клик на компьютере) */}
+      {chatMenu && (() => {
+        if (chatMenu.anchor) {
+          return (
+            <ChatRowMenu
+              anchor={chatMenu.anchor}
+              onClose={() => setChatMenu(null)}
+              onOpen={() => {
+                const id = chatMenu.chatId;
+                setChatMenu(null);
+                setSelectedChatId(id);
+                markChatRead(id);
+              }}
+              items={[
+                {
+                  label: tr('Очистить переписку'),
+                  icon: <Eraser className="w-5 h-5" />,
+                  danger: true,
+                  onClick: () => void handleClearChat(chatMenu.chatId, chatMenu.title),
+                },
+                ...(!chatMenu.isRoom
+                  ? [
+                      {
+                        label: tr('Удалить чат'),
+                        icon: <Trash2 className="w-5 h-5" />,
+                        danger: true,
+                        onClick: () => void handleDeleteChat(chatMenu.chatId, chatMenu.title),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+          );
+        }
+        const rows = chatMenu.isRoom ? 1 : 2;
+        const itemCls =
+          'w-full px-3.5 py-2 text-small text-left flex items-center gap-2.5 hover:bg-surface-2 active:bg-surface-3';
+        return createPortal(
+          <div
+            className="fixed inset-0 z-[90]"
+            onClick={() => setChatMenu(null)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setChatMenu(null);
+            }}
+          >
+            <div
+              className="fixed min-w-[200px] rounded-xl bg-card border border-border shadow-xl py-1"
+              style={{
+                left: Math.max(8, Math.min(chatMenu.x, window.innerWidth - 216)),
+                top: Math.max(8, Math.min(chatMenu.y, window.innerHeight - rows * 42 - 16)),
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={() => void handleClearChat(chatMenu.chatId, chatMenu.title)}
+                className={`${itemCls} text-destructive`}
+              >
+                <Eraser className="w-4 h-4" />
+                {tr('Очистить переписку')}
+              </button>
+              {!chatMenu.isRoom && (
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteChat(chatMenu.chatId, chatMenu.title)}
+                  className={`${itemCls} text-destructive`}
+                >
+                  <Trash2 className="w-4 h-4" />
+                  {tr('Удалить чат')}
+                </button>
+              )}
+            </div>
+          </div>,
+          document.body,
+        );
+      })()}
 
       {/* Полноэкранный просмотр фото */}
       {zoomImage && (

@@ -2788,5 +2788,8 @@ const en: Record<string, string> = {
   "Украшение": "Accessory",
   "Карточка": "Card",
   "Открыть ауру": "Open aura",
+  "Очистить переписку в «{title}»?": "Clear chat history in “{title}”?",
+  "Удалить чат «{title}»?": "Delete chat “{title}”?",
+  "Скрытые устройства рядом": "Hidden nearby devices",
 };
 export default en;

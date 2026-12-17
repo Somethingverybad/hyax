@@ -5,6 +5,7 @@ const NICKNAME_KEY = 'wyx_nearby_nickname_v1';
 const CONTACTS_KEY = 'wyx_nearby_contacts_v1';
 const MY_AVATAR_KEY = 'wyx_nearby_my_avatar_v1';
 const READ_MAP_KEY = 'wyx_nearby_read_v1';
+const HIDDEN_PEERS_KEY = 'wyx_nearby_hidden_peers_v1';
 const MAX_STORED_MESSAGES = 500;
 
 const DB_NAME = 'wyx_nearby_files';
@@ -61,6 +62,24 @@ export async function loadNearbyBlob(key: string): Promise<Blob | null> {
   }
 }
 
+export async function deleteNearbyBlobs(keys: string[]): Promise<void> {
+  if (!keys.length) return;
+  try {
+    const db = await openBlobDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      for (const k of keys) {
+        if (k) store.delete(k);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {
+    // Ignore
+  }
+}
+
 export async function clearNearbyBlobs(): Promise<void> {
   try {
     const db = await openBlobDb();
@@ -108,9 +127,71 @@ export function clearNearbyMessages(chatId?: string): NearbyMessage[] {
     void clearNearbyBlobs();
     return [];
   }
-  const filtered = loadNearbyMessages().filter((m) => m.chatId !== chatId);
+  const all = loadNearbyMessages();
+  const removedBlobs = all
+    .filter((m) => m.chatId === chatId && m.blobKey)
+    .map((m) => m.blobKey!);
+  if (removedBlobs.length) void deleteNearbyBlobs(removedBlobs);
+  const filtered = all.filter((m) => m.chatId !== chatId);
   saveNearbyMessages(filtered);
   return filtered;
+}
+
+export function deleteNearbyContact(peerId: string): Record<string, NearbyContact> {
+  const all = loadNearbyContacts();
+  if (!peerId || !(peerId in all)) return all;
+  const next = { ...all };
+  delete next[peerId];
+  saveNearbyContacts(next);
+  return next;
+}
+
+export function loadHiddenNearbyPeers(): string[] {
+  try {
+    const raw = localStorage.getItem(HIDDEN_PEERS_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveHiddenNearbyPeers(ids: string[]): void {
+  try {
+    localStorage.setItem(HIDDEN_PEERS_KEY, JSON.stringify(Array.from(new Set(ids))));
+  } catch {
+    // Ignore
+  }
+}
+
+export function hideNearbyPeer(peerId: string): string[] {
+  if (!peerId || peerId === 'room') return loadHiddenNearbyPeers();
+  const next = Array.from(new Set([...loadHiddenNearbyPeers(), peerId]));
+  saveHiddenNearbyPeers(next);
+  return next;
+}
+
+export function unhideNearbyPeer(peerId: string): string[] {
+  const next = loadHiddenNearbyPeers().filter((id) => id !== peerId);
+  saveHiddenNearbyPeers(next);
+  return next;
+}
+
+export function deleteNearbyChatData(chatId: string): {
+  messages: NearbyMessage[];
+  contacts: Record<string, NearbyContact>;
+  readMap: Record<string, number>;
+  hiddenPeers: string[];
+} {
+  const messages = clearNearbyMessages(chatId);
+  const contacts = chatId !== 'room' ? deleteNearbyContact(chatId) : loadNearbyContacts();
+  const readMap = loadNearbyReadMap();
+  if (chatId in readMap) {
+    delete readMap[chatId];
+    saveNearbyReadMap(readMap);
+  }
+  const hiddenPeers = chatId !== 'room' ? hideNearbyPeer(chatId) : loadHiddenNearbyPeers();
+  return { messages, contacts, readMap, hiddenPeers };
 }
 
 export function loadGuestNickname(): string {
