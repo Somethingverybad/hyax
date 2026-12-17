@@ -3214,7 +3214,7 @@ class StickerPackViewSet(viewsets.ModelViewSet):
                 # Пак пометили 18+ уже после того, как человек его сохранил, —
                 # из пикера он пропадает, подписка остаётся и вернётся с настройкой.
                 user_packs = user_packs.exclude(models.Q(pack__is_adult=True) & ~models.Q(pack__author=profile))
-            serializer = UserStickerPackSerializer(user_packs, many=True, context={'request': request})
+            serializer = UserStickerPackSerializer(user_packs, many=True, context={'request': request, 'all_saved': True})
             return Response(serializer.data)
         except Profile.DoesNotExist:
             return Response({"error": "Profile not found"}, status=400)
@@ -3347,6 +3347,7 @@ class StickerViewSet(viewsets.ModelViewSet):
                 raise PermissionDenied("Добавлять стикеры может только автор набора")
             
             serializer.save(keyword=_clean_keyword(self.request.data.get('keyword')))
+            StickerPack.objects.filter(pk=pack.id).update(updated_at=timezone.now())
         except StickerPack.DoesNotExist:
             raise ValidationError("Sticker pack not found")
         except Profile.DoesNotExist:
@@ -3367,10 +3368,14 @@ class StickerViewSet(viewsets.ModelViewSet):
             serializer.validated_data.pop(k, None)
         kw = self.request.data.get('keyword')
         serializer.save(**({'keyword': _clean_keyword(kw)} if kw is not None else {}))
+        StickerPack.objects.filter(pk=serializer.instance.pack_id).update(updated_at=timezone.now())
 
     def perform_destroy(self, instance):
         self._own(instance)
+        pid = instance.pack_id
         instance.delete()
+        if pid:
+            StickerPack.objects.filter(pk=pid).update(updated_at=timezone.now())
 
 
 # Загрузка стикеров

@@ -94,7 +94,7 @@ const CustomEmoji = ({ url, alt, pack, repaint, loop = true, className, style }:
     const mask = `url("${cachedSrc}") center / contain no-repeat`;
     return <span {...common} style={{ ...style, backgroundColor: "currentColor", WebkitMask: mask, mask }} />;
   }
-  return <img src={cachedSrc} alt={alt} draggable={false} {...common} style={style} />;
+  return <img src={cachedSrc} alt={alt} decoding="sync" draggable={false} {...common} style={style} />;
 };
 
 export default CustomEmoji;

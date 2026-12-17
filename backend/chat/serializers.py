@@ -566,9 +566,13 @@ class StickerPackSerializer(serializers.ModelSerializer):
         return not me.allow_adult and obj.author_id != me.id
     
     def get_stickers_count(self, obj):
+        if 'stickers' in getattr(obj, '_prefetched_objects_cache', {}):
+            return len(obj.stickers.all())
         return obj.stickers.count()
     
     def get_is_saved(self, obj):
+        if self.context.get('all_saved'):
+            return True
         request = self.context.get('request')
         if request and request.user.is_authenticated:
             try:

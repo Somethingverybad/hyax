@@ -1,6 +1,7 @@
 import { api, mediaUrl, type StickerPackInfo } from "@/api/client";
 import { isTgs } from "@/components/chat/StickerView";
 import { ACCOUNT_CHANGED_EVENT } from "@/lib/accounts";
+import { animVideo } from "@/lib/animMedia";
 import { applog } from "@/lib/applog";
 import { getCachedImageBlob, hasCachedImage, putCachedImageBlob } from "@/lib/imageCache";
 import { readCache } from "@/lib/session-cache";
@@ -28,6 +29,10 @@ export interface OfflinePackRecord {
   is_adult?: boolean;
   adult_locked?: boolean;
   stickers_count: number;
+  /** Первые стикеры набора — для миниатюр полосы наборов в панели стикеров. */
+  preview?: string[];
+  /** Метка updated_at набора на сервере для точечной инкрементальной синхронизации. */
+  serverUpdatedAt?: string;
   items: OfflinePackItem[];
   /** Список userId (или 'guest'), у которых набор сохранён в «Моих наборах» */
   savedScopes: string[];
@@ -51,7 +56,8 @@ export const REQUEST_NEARBY_PACK_EVENT = "hyax:request-nearby-pack";
 
 const DB_NAME = "wyx_offline_packs_v1";
 const STORE_PACKS = "packs";
-const SYNC_TTL_MS = 5 * 60_000; // 5 минут без повторных запросов при открытии панелей
+const SYNC_TTL_MS = 6 * 60 * 60_000; // 6 часов: наборы меняются редко, храним постоянно в кэше
+const SYNC_AT_PREFIX = "hyax:packs-sync-at:";
 
 const memPacks = new Map<string, OfflinePackRecord>();
 let hydrated = false;
@@ -59,7 +65,41 @@ let hydratePromise: Promise<void> | null = null;
 const lastSyncByScope = new Map<string, number>();
 let syncInflight: Promise<OfflinePackRecord[]> | null = null;
 let prefetchRunning = false;
+const pendingPrefetchQueue: OfflinePackRecord[] = [];
 let listenerInstalled = false;
+
+function readLastSyncAt(scope: string): number {
+  const memVal = lastSyncByScope.get(scope);
+  if (memVal) return memVal;
+  try {
+    const raw = Number(localStorage.getItem(`${SYNC_AT_PREFIX}${scope}`) || "0");
+    if (Number.isFinite(raw) && raw > 0) {
+      lastSyncByScope.set(scope, raw);
+      return raw;
+    }
+  } catch {
+    /* ignore */
+  }
+  return 0;
+}
+
+function writeLastSyncAt(scope: string, ts: number): void {
+  lastSyncByScope.set(scope, ts);
+  try {
+    localStorage.setItem(`${SYNC_AT_PREFIX}${scope}`, String(ts));
+  } catch {
+    /* ignore */
+  }
+}
+
+function clearLastSyncAt(scope: string): void {
+  lastSyncByScope.delete(scope);
+  try {
+    localStorage.removeItem(`${SYNC_AT_PREFIX}${scope}`);
+  } catch {
+    /* ignore */
+  }
+}
 
 export function currentPackScope(): string {
   const uid = readCache<{ id?: string }>("user")?.id;
@@ -191,17 +231,20 @@ export async function getSavedOfflinePacks(
 ): Promise<OfflinePackRecord[]> {
   await ensureOfflinePacksHydrated();
   const scope = currentPackScope();
-  const lastAt = lastSyncByScope.get(scope) || 0;
+  const lastAt = readLastSyncAt(scope);
   const online = typeof navigator === "undefined" || navigator.onLine !== false;
   const hasToken = typeof localStorage !== "undefined" && !!localStorage.getItem("access_token");
 
-  if (!opts?.skipBackgroundSync && online && hasToken && Date.now() - lastAt > SYNC_TTL_MS) {
+  const savedForUser = Array.from(memPacks.values()).filter(
+    (p) => p.kind === kind && isPackSavedForCurrentUser(p),
+  );
+  const hasAnySavedAnyKind = Array.from(memPacks.values()).some((p) => isPackSavedForCurrentUser(p));
+
+  if (!opts?.skipBackgroundSync && online && hasToken && (!hasAnySavedAnyKind || Date.now() - lastAt > SYNC_TTL_MS)) {
     void syncMyPacksWithServer();
   }
 
-  return Array.from(memPacks.values()).filter(
-    (p) => p.kind === kind && isPackSavedForCurrentUser(p),
-  );
+  return savedForUser;
 }
 
 export async function getOfflinePack(packId: string): Promise<OfflinePackRecord | null> {
@@ -218,7 +261,7 @@ export async function removeDeletedPackFromOfflineCache(packId: string): Promise
 }
 
 export function invalidatePacksSync(): void {
-  lastSyncByScope.delete(currentPackScope());
+  clearLastSyncAt(currentPackScope());
 }
 
 // ── Единые бинарные хелперы (картинки / .webm / .tgs) для офлайн-кэша и P2P ──
@@ -290,6 +333,16 @@ function normalizeItems(packId: string, packName: string, rawItems: any[]): Offl
     }));
 }
 
+function buildPackPreview(items: OfflinePackItem[], explicit?: unknown, fallback?: string[]): string[] {
+  if (Array.isArray(explicit) && explicit.length > 0) {
+    return explicit.filter((u): u is string => typeof u === "string" && u.length > 0).slice(0, 4);
+  }
+  if (items.length > 0) {
+    return items.slice(0, 4).map((x) => x.file_url);
+  }
+  return fallback?.length ? fallback.slice(0, 4) : [];
+}
+
 /** Сохранить метаданные набора, полученные с сервера (например, при открытии StickerPackSheet). */
 export async function cachePackFromServer(
   packInfo: StickerPackInfo,
@@ -317,6 +370,8 @@ export async function cachePackFromServer(
     is_adult: packInfo.is_adult ?? prev?.is_adult,
     adult_locked: packInfo.adult_locked ?? false,
     stickers_count: packInfo.stickers_count ?? items.length,
+    preview: buildPackPreview(items, (packInfo as { preview?: string[] }).preview, prev?.preview),
+    serverUpdatedAt: packInfo.updated_at ? String(packInfo.updated_at) : prev?.serverUpdatedAt,
     items,
     savedScopes: Array.from(savedSet),
     pendingSaveScopes: prev?.pendingSaveScopes,
@@ -351,6 +406,8 @@ export async function upsertOfflinePackFromP2P(meta: {
     is_adult: prev?.is_adult,
     adult_locked: false,
     stickers_count: items.length || prev?.stickers_count || 0,
+    preview: buildPackPreview(items, undefined, prev?.preview),
+    serverUpdatedAt: prev?.serverUpdatedAt,
     items,
     savedScopes: prev?.savedScopes || [],
     pendingSaveScopes: prev?.pendingSaveScopes,
@@ -409,6 +466,8 @@ export async function savePackForCurrentUser(
     is_adult: prev?.is_adult,
     adult_locked: false,
     stickers_count: items.length || prev?.stickers_count || 0,
+    preview: buildPackPreview(items, undefined, prev?.preview),
+    serverUpdatedAt: prev?.serverUpdatedAt,
     items,
     savedScopes: Array.from(savedSet),
     pendingSaveScopes: Array.from(pendingSave),
@@ -428,9 +487,11 @@ export async function savePackForCurrentUser(
         if (!list?.length) return;
         const cur = memPacks.get(packId);
         if (!cur) return;
+        const norm = normalizeItems(packId, cur.name, list);
         const enriched: OfflinePackRecord = {
           ...cur,
-          items: normalizeItems(packId, cur.name, list),
+          items: norm,
+          preview: buildPackPreview(norm, undefined, cur.preview),
           stickers_count: list.length,
           updatedAt: Date.now(),
         };
@@ -487,6 +548,16 @@ export async function unsavePackForCurrentUser(packId: string): Promise<void> {
   emitPacksUpdated();
 }
 
+function hasPendingOpsForScope(scope: string): boolean {
+  if (!scope || scope === "guest") return false;
+  for (const pack of memPacks.values()) {
+    if ((pack.pendingSaveScopes || []).includes(scope) || (pack.pendingUnsaveScopes || []).includes(scope)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 async function flushPendingServerOps(scope: string): Promise<void> {
   if (!scope || scope === "guest") return;
   for (const pack of Array.from(memPacks.values())) {
@@ -511,44 +582,74 @@ async function flushPendingServerOps(scope: string): Promise<void> {
   }
 }
 
+/** Фоновая предзагрузка произвольных медиа-адресов стикеров/эмодзи (включая .mp4 у анимированных) в IndexedDB. */
+export async function prefetchMediaUrls(rawUrls: string[]): Promise<void> {
+  if (!rawUrls.length) return;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+  const urls: string[] = [];
+  const seen = new Set<string>();
+  const pushCandidate = async (u?: string | null) => {
+    if (!u || seen.has(u)) return;
+    seen.add(u);
+    if (!(await hasOfflineMedia(u))) {
+      urls.push(u);
+    }
+  };
+  for (const u of rawUrls) {
+    await pushCandidate(u);
+    const mp4 = animVideo(u);
+    if (mp4) {
+      await pushCandidate(mp4);
+    }
+  }
+  if (!urls.length) return;
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < urls.length) {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) break;
+      const url = urls[cursor++];
+      await getOfflineMediaBlob(url);
+      await new Promise((r) => setTimeout(r, 8));
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+}
+
 /** Фоновая предзагрузка файлов сохранённых наборов в IndexedDB, чтобы в офлайне и на десктопе всё было готово заранее. */
 async function prefetchPackListBinaries(packs: OfflinePackRecord[]): Promise<void> {
+  if (!packs.length) return;
+  pendingPrefetchQueue.push(...packs);
   if (prefetchRunning) return;
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    pendingPrefetchQueue.length = 0;
+    return;
+  }
   prefetchRunning = true;
   try {
-    const urls: string[] = [];
-    const seen = new Set<string>();
-    for (const p of packs) {
-      for (const it of p.items) {
-        if (!it.file_url || seen.has(it.file_url)) continue;
-        seen.add(it.file_url);
-        if (!(await hasOfflineMedia(it.file_url))) {
-          urls.push(it.file_url);
+    while (pendingPrefetchQueue.length > 0) {
+      const batch = pendingPrefetchQueue.splice(0, pendingPrefetchQueue.length);
+      const rawUrls: string[] = [];
+      for (const p of batch) {
+        if (p.preview?.length) rawUrls.push(...p.preview);
+        for (const it of p.items) {
+          if (it.file_url) rawUrls.push(it.file_url);
         }
       }
+      await prefetchMediaUrls(rawUrls);
     }
-    if (!urls.length) return;
-    applog.info(`offline packs prefetch start: ${urls.length} files`);
-    let cursor = 0;
-    const worker = async () => {
-      while (cursor < urls.length) {
-        if (typeof navigator !== "undefined" && navigator.onLine === false) break;
-        const url = urls[cursor++];
-        await getOfflineMediaBlob(url);
-        await new Promise((r) => setTimeout(r, 12));
-      }
-    };
-    await Promise.all([worker(), worker()]);
   } finally {
     prefetchRunning = false;
   }
 }
 
 /**
- * Синхронизация сохранённых стикерпаков и наборов эмодзи с сервером (с дедупликацией и TTL 5 минут).
+ * Синхронизация сохранённых стикерпаков и наборов эмодзи с сервером.
+ * Перекачивает элементы только новых или реально изменившихся наборов (по stickers_count / updated_at / onlyPackId).
  */
-export async function syncMyPacksWithServer(opts?: { force?: boolean }): Promise<OfflinePackRecord[]> {
+export async function syncMyPacksWithServer(opts?: {
+  force?: boolean;
+  onlyPackId?: string;
+}): Promise<OfflinePackRecord[]> {
   await ensureOfflinePacksHydrated();
   const scope = currentPackScope();
   const online = typeof navigator === "undefined" || navigator.onLine !== false;
@@ -558,14 +659,15 @@ export async function syncMyPacksWithServer(opts?: { force?: boolean }): Promise
     return Array.from(memPacks.values()).filter((p) => isPackSavedForCurrentUser(p));
   }
 
-  const lastAt = lastSyncByScope.get(scope) || 0;
-  if (!opts?.force && Date.now() - lastAt < SYNC_TTL_MS) {
+  const lastAt = readLastSyncAt(scope);
+  const hasAnySaved = Array.from(memPacks.values()).some((p) => isPackSavedForCurrentUser(p));
+  if (!opts?.force && !opts?.onlyPackId && hasAnySaved && Date.now() - lastAt < SYNC_TTL_MS) {
     return Array.from(memPacks.values()).filter((p) => isPackSavedForCurrentUser(p));
   }
 
-  if (syncInflight) return syncInflight;
+  if (syncInflight && !opts?.onlyPackId) return syncInflight;
 
-  syncInflight = (async () => {
+  const job = (async () => {
     try {
       await flushPendingServerOps(scope);
       const rows = (await api.getMyStickerPacks()) || [];
@@ -577,9 +679,16 @@ export async function syncMyPacksWithServer(opts?: { force?: boolean }): Promise
         const packId = String(p.id);
         const prev = memPacks.get(packId);
         const expectedCount = Number(p.stickers_count) || 0;
-        // Перезапрашиваем элементы пака только если force=true или изменилось число элементов / кэш пуст
+        const serverUpdatedAt = p.updated_at ? String(p.updated_at) : undefined;
+        const serverTimestampChanged = Boolean(
+          prev?.serverUpdatedAt && serverUpdatedAt && prev.serverUpdatedAt !== serverUpdatedAt,
+        );
+        const targetedRefresh = opts?.onlyPackId ? opts.onlyPackId === packId : false;
+        const countMismatch = !prev || (expectedCount > 0 && prev.items.length !== expectedCount);
+
+        // Запрашиваем список стикеров только для нового или реально изменившегося пака — без 15 запросов подряд!
         let items = prev?.items || [];
-        if (opts?.force || !prev || prev.items.length !== expectedCount) {
+        if (targetedRefresh || countMismatch || serverTimestampChanged) {
           const fetched = await api.getStickers(packId).catch(() => null);
           if (Array.isArray(fetched)) {
             items = normalizeItems(packId, String(p.name || ""), fetched);
@@ -601,6 +710,8 @@ export async function syncMyPacksWithServer(opts?: { force?: boolean }): Promise
           is_adult: Boolean(p.is_adult),
           adult_locked: Boolean(p.adult_locked),
           stickers_count: items.length || expectedCount,
+          preview: buildPackPreview(items, p.preview, prev?.preview),
+          serverUpdatedAt: serverUpdatedAt || prev?.serverUpdatedAt,
           items,
           savedScopes: Array.from(savedSet),
           pendingSaveScopes: prev?.pendingSaveScopes,
@@ -627,31 +738,40 @@ export async function syncMyPacksWithServer(opts?: { force?: boolean }): Promise
         }
       }
 
-      lastSyncByScope.set(scope, Date.now());
+      writeLastSyncAt(scope, Date.now());
       emitPacksUpdated();
       void prefetchPackListBinaries(updatedRecords);
     } catch {
       // При сетевой ошибке отдаём локальный IndexedDB-кэш
     } finally {
-      syncInflight = null;
+      if (syncInflight === job) syncInflight = null;
     }
     return Array.from(memPacks.values()).filter((p) => isPackSavedForCurrentUser(p));
   })();
 
-  return syncInflight;
+  syncInflight = job;
+  return job;
 }
 
 /** Запустить гидратацию кэша наборов и отложенную фоновую синхронизацию при старте приложения. */
 export function initOfflinePacksSync(): void {
-  void ensureOfflinePacksHydrated();
+  void ensureOfflinePacksHydrated().then(() => {
+    const saved = Array.from(memPacks.values()).filter((p) => isPackSavedForCurrentUser(p));
+    if (saved.length > 0 && typeof window !== "undefined") {
+      window.setTimeout(() => {
+        void prefetchPackListBinaries(saved);
+      }, 1800);
+    }
+  });
   if (typeof window === "undefined") return;
   if (!listenerInstalled) {
     listenerInstalled = true;
     window.addEventListener("online", () => {
-      void syncMyPacksWithServer({ force: true });
+      const scope = currentPackScope();
+      void syncMyPacksWithServer({ force: hasPendingOpsForScope(scope) });
     });
     window.addEventListener(ACCOUNT_CHANGED_EVENT, () => {
-      void syncMyPacksWithServer({ force: true });
+      void syncMyPacksWithServer();
     });
   }
   window.setTimeout(() => {

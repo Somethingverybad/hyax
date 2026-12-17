@@ -388,6 +388,10 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   const isMobile = useIsMobile();
   // Панель стикеров: выезжает над полем ввода, как в мессенджерах.
   const [stickersOpen, setStickersOpen] = useState(false);
+  const [stickersWarm, setStickersWarm] = useState(false);
+  useEffect(() => {
+    if (stickersOpen) setStickersWarm(true);
+  }, [stickersOpen]);
   // Граффити: окно с моими рисунками (pick) или сразу холст (draw, кисть в панели стикеров).
   const [graffiti, setGraffiti] = useState<null | "pick" | "draw">(null);
   // Действие из меню сообщения — адресат автор сообщения; из панели в группе —
@@ -6699,8 +6703,8 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
             </div>
           )}
 
-          {stickersOpen && !mintM && (
-            <div ref={panelRef} className="mb-2 rounded-xl border border-border bg-card overflow-hidden">
+          {(stickersOpen || (stickersWarm && active && !isMobile)) && !mintM && (
+            <div ref={panelRef} className={cn("mb-2 rounded-xl border border-border bg-card overflow-hidden", !stickersOpen && "hidden")}>
               <Suspense fallback={null}><StickerPicker
                 onSelect={(sticker, effect) => { setStickersOpen(false); void sendSticker(sticker, effect); }}
                 sounds={sounds}

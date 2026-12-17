@@ -1,5 +1,6 @@
 import type { AnimationItem } from "lottie-web";
 import type { DotLottie } from "@lottiefiles/dotlottie-web";
+import { cachedImage, putCachedImageBlob } from "@/lib/imageCache";
 
 /**
  * Анимированные стикеры и эмодзи .tgs (Lottie в gzip) — не больше, чем
@@ -38,8 +39,10 @@ const loadThor = () => (thorPromise = thorPromise || Promise.all([
 /** null — ещё не пробовали; false — WebAssembly не завёлся, рисуем lottie-web. */
 let thorOk: boolean | null = typeof WebAssembly === "object" ? null : false;
 
-const TGS_CACHE_MAX = 320;
+const PHONE = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+const TGS_CACHE_MAX = PHONE ? 600 : 1600;
 const tgsCache = new Map<string, Promise<string>>();
+const tgsRawMem = new Map<string, ArrayBuffer>();
 const tgsSubs = new Map<string, Set<() => void>>();
 const TGS_DB = "hyax-tgs";
 const TGS_STORE = "tgs";
@@ -52,6 +55,11 @@ export const tgsKeyOf = (url?: string | null): string | null => {
   } catch {
     return url.startsWith("/") && !url.includes("?") ? url : null;
   }
+};
+
+export const tgsPosterKeyOf = (url?: string | null): string | null => {
+  const k = tgsKeyOf(url);
+  return k ? `/__tgs_poster__${k}` : null;
 };
 
 let tgsDbp: Promise<IDBDatabase | null> | null = null;
@@ -70,7 +78,45 @@ function tgsDb(): Promise<IDBDatabase | null> {
   return tgsDbp;
 }
 
+const extractBuf = (v: unknown): ArrayBuffer | null => {
+  if (v instanceof ArrayBuffer && v.byteLength > 0) return v;
+  if (v && typeof v === "object" && (v as { buf?: unknown }).buf instanceof ArrayBuffer) {
+    const b = (v as { buf: ArrayBuffer }).buf;
+    return b.byteLength > 0 ? b : null;
+  }
+  return null;
+};
+
+/** Поднять все сохранённые .tgs из IndexedDB в память одним чтением при старте. */
+export async function warmTgs(): Promise<number> {
+  const d = await tgsDb();
+  if (!d) return 0;
+  return new Promise((res) => {
+    try {
+      const st = d.transaction(TGS_STORE).objectStore(TGS_STORE);
+      const keys = st.getAllKeys();
+      const vals = st.getAll();
+      vals.onsuccess = () => {
+        let n = 0;
+        (keys.result || []).forEach((k, i) => {
+          if (typeof k !== "string" || tgsRawMem.has(k)) return;
+          const buf = extractBuf(vals.result[i]);
+          if (buf) {
+            tgsRawMem.set(k, buf);
+            n++;
+          }
+        });
+        res(n);
+      };
+      vals.onerror = () => res(0);
+    } catch {
+      res(0);
+    }
+  });
+}
+
 async function tgsIdbHas(k: string): Promise<boolean> {
+  if (tgsRawMem.has(k)) return true;
   const d = await tgsDb();
   if (!d) return false;
   return new Promise((res) => {
@@ -85,16 +131,17 @@ async function tgsIdbHas(k: string): Promise<boolean> {
 }
 
 async function tgsIdbGet(k: string): Promise<ArrayBuffer | null> {
+  const memHit = tgsRawMem.get(k);
+  if (memHit && memHit.byteLength > 0) return memHit;
   const d = await tgsDb();
   if (!d) return null;
   return new Promise((res) => {
     try {
       const q = d.transaction(TGS_STORE).objectStore(TGS_STORE).get(k);
       q.onsuccess = () => {
-        const v = q.result;
-        if (v instanceof ArrayBuffer) res(v);
-        else if (v && typeof v === "object" && (v as { buf?: unknown }).buf instanceof ArrayBuffer) res((v as { buf: ArrayBuffer }).buf);
-        else res(null);
+        const buf = extractBuf(q.result);
+        if (buf) tgsRawMem.set(k, buf);
+        res(buf);
       };
       q.onerror = () => res(null);
     } catch {
@@ -104,8 +151,10 @@ async function tgsIdbGet(k: string): Promise<ArrayBuffer | null> {
 }
 
 async function tgsIdbPut(k: string, buf: ArrayBuffer): Promise<void> {
+  if (!buf.byteLength) return;
+  tgsRawMem.set(k, buf);
   const d = await tgsDb();
-  if (!d || !buf.byteLength) return;
+  if (!d) return;
   return new Promise((res) => {
     try {
       const tx = d.transaction(TGS_STORE, "readwrite");
@@ -211,7 +260,6 @@ const loadTgsText = (url: string) => {
 /** Разобранная анимация — для lottie-web. */
 export const loadTgs = (url: string): Promise<object> => loadTgsText(url).then((t) => JSON.parse(t));
 
-const PHONE = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 /** Сумма длин JSON живых анимаций (~15 байт памяти ThorVG на байт): ~150 МБ на
  *  телефоне, ~300 МБ на компьютере. Обычный стикер Telegram — 100–300 КБ JSON. */
 const LIVE_BUDGET = PHONE ? 10_000_000 : 20_000_000;
@@ -222,24 +270,125 @@ const LOTTIE_WEIGHT = 5;
 const dpr = () => Math.min(2, window.devicePixelRatio || 1);
 
 type Poster = { url: string; w: number };
-const POSTER_MAX = 300;
+const POSTER_MAX = PHONE ? 600 : 2000;
 const posters = new Map<string, Poster>();
-const posterFor = (src: string, w: number) => {
-  const p = posters.get(src);
-  // Мельче нужного больше чем на четверть — размыто, нарисуем заново.
-  return p && p.w >= w * 0.75 ? p : null;
+const posterMapKey = (src: string) => tgsKeyOf(src) || src;
+const posterFor = (src: string, w: number): Poster | null => {
+  const k = posterMapKey(src);
+  const p = posters.get(k);
+  if (p && p.w >= w * 0.75) return p;
+  const pk = tgsPosterKeyOf(src);
+  const persisted = pk ? cachedImage(pk) : null;
+  if (persisted) return { url: persisted, w: Math.max(w, 128) };
+  return null;
+};
+const anyPosterUrl = (src: string): string | null => {
+  const p = posters.get(posterMapKey(src));
+  if (p) return p.url;
+  const pk = tgsPosterKeyOf(src);
+  return pk ? cachedImage(pk) : null;
 };
 const keepPoster = (src: string, p: Poster) => {
-  const old = posters.get(src);
+  const k = posterMapKey(src);
+  const old = posters.get(k);
   if (old && old.w > p.w) return;
-  posters.delete(src);
-  posters.set(src, p);
+  posters.delete(k);
+  posters.set(k, p);
   while (posters.size > POSTER_MAX) posters.delete(posters.keys().next().value as string);
 };
+
+function persistCanvasPoster(src: string, c: HTMLCanvasElement) {
+  if (!c || !c.width) return;
+  const k = posterMapKey(src);
+  const pk = tgsPosterKeyOf(src);
+  const existing = posters.get(k);
+  const alreadyPersisted = pk ? !!cachedImage(pk) : false;
+  if (existing && existing.w >= c.width * 0.85 && alreadyPersisted) return;
+  const w = c.width;
+  try {
+    c.toBlob((blob) => {
+      if (!blob || !blob.size) return;
+      if (pk) {
+        void putCachedImageBlob(pk, blob).then((blobUrl) => {
+          if (blobUrl) keepPoster(src, { url: blobUrl, w });
+        });
+      } else {
+        keepPoster(src, { url: URL.createObjectURL(blob), w });
+      }
+    }, "image/png");
+  } catch {
+    /* холст недоступен */
+  }
+}
+
+const inflightPosters = new Map<string, Promise<string | null>>();
+function renderOffscreenPoster(src: string, text: string, minCssPx: number): Promise<string | null> {
+  const k = posterMapKey(src);
+  const running = inflightPosters.get(k);
+  if (running) return running;
+  const size = Math.max(minCssPx, 96);
+  const job = (async (): Promise<string | null> => {
+    const box = document.createElement("div");
+    box.style.cssText = `position:fixed;left:-10000px;top:0;width:${size}px;height:${size}px;pointer-events:none`;
+    document.body.appendChild(box);
+    let canvas: HTMLCanvasElement | null = null;
+    let cleanup: (() => void) | null = null;
+    try {
+      let rendered = false;
+      if (thorOk !== false) {
+        try {
+          const DL = await loadThor();
+          const c = canvasIn(box);
+          canvas = c;
+          const a = new DL(thorConfig(c, text, false, false));
+          cleanup = () => { a.destroy(); };
+          rendered = await new Promise<boolean>((done) => {
+            let over = false;
+            const finish = (ok: boolean) => { if (!over) { over = true; done(ok); } };
+            a.addEventListener("load", () => a.setFrame(0));
+            a.addEventListener("render", () => finish(true));
+            a.addEventListener("loadError", () => finish(false));
+            setTimeout(() => finish(false), 2500);
+          });
+          if (rendered) thorOk = true;
+          else { a.destroy(); c.remove(); canvas = null; cleanup = null; if (thorOk === null) thorOk = false; }
+        } catch {
+          if (thorOk === null) thorOk = false;
+        }
+      }
+      if (!rendered) {
+        const lottie = await loadLottie();
+        const a = lottie.loadAnimation({ container: box, renderer: "canvas", loop: false, autoplay: false, animationData: JSON.parse(text) });
+        cleanup = () => { a.destroy(); };
+        if (a.isLoaded) {
+          a.goToAndStop(0, true);
+          canvas = box.querySelector("canvas");
+        }
+      }
+      if (!canvas || !canvas.width) return null;
+      const w = canvas.width;
+      const blob = await new Promise<Blob | null>((r) => canvas!.toBlob(r, "image/png"));
+      if (!blob || !blob.size) return null;
+      const pk = tgsPosterKeyOf(src);
+      const url = pk ? (await putCachedImageBlob(pk, blob)) || URL.createObjectURL(blob) : URL.createObjectURL(blob);
+      keepPoster(src, { url, w });
+      return url;
+    } catch {
+      return null;
+    } finally {
+      try { cleanup?.(); } catch { /* ignore */ }
+      box.remove();
+    }
+  })();
+  inflightPosters.set(k, job);
+  void job.finally(() => inflightPosters.delete(k));
+  return job;
+}
 
 const live = new Set<Player>();
 let liveWeight = 0;
 const queue: Player[] = [];
+const staticPosterQueue: Player[] = [];
 /** Поставленные на паузу pauseTgs(true) — их и снимет pauseTgs(false). */
 const held = new Set<Player>();
 
@@ -270,16 +419,24 @@ function pump() {
   schedulePosters();
 }
 
-let posterBusy = false;
-/** Застывший кадр ждущим — по одному за раз (на паузе — нет). */
+let posterActive = 0;
+const POSTER_CONCURRENCY = PHONE ? 2 : 4;
+/** Застывший кадр статичным иконкам (loop=false) и ждущим в очереди — с постоянным кэшем в IndexedDB. */
 function schedulePosters() {
-  if (posterBusy || held.size) return;
-  const next = queue.find((p) => p.needsPoster());
-  if (!next) return;
-  posterBusy = true;
-  setTimeout(() => {
-    void next.drawPoster().finally(() => { posterBusy = false; schedulePosters(); });
-  }, 16);
+  if (held.size) return;
+  while (posterActive < POSTER_CONCURRENCY) {
+    const nextStatic = staticPosterQueue.shift();
+    const next = nextStatic || queue.find((p) => p.needsPoster());
+    if (!next) break;
+    next.markPosterStarted();
+    posterActive++;
+    setTimeout(() => {
+      void next.drawPoster().finally(() => {
+        posterActive--;
+        schedulePosters();
+      });
+    }, 4);
+  }
 }
 
 let io: IntersectionObserver | null = null;
@@ -287,7 +444,7 @@ const byEl = new Map<Element, Player>();
 const observe = (el: Element, p: Player) => {
   io = io || new IntersectionObserver((entries) => {
     for (const e of entries) byEl.get(e.target)?.setVisible(e.isIntersecting);
-  }, { rootMargin: "60px" });
+  }, { rootMargin: "80px" });
   byEl.set(el, p);
   io.observe(el);
 };
@@ -325,11 +482,22 @@ class Player {
   private pauser: ((on: boolean) => void) | null = null;
 
   constructor(private el: HTMLElement, private src: string, private loop: boolean, private renderer: Renderer, private onError: () => void) {
+    // Синхронный показ сохранённого постера в 0 мс до первого кадра и без мигания пустотой.
+    const sharp = posterFor(src, this.width());
+    const fallbackUrl = sharp?.url || anyPosterUrl(src);
+    if (fallbackUrl) {
+      this.showPoster(fallbackUrl);
+      if (!loop && sharp) {
+        this.state = "done";
+        return;
+      }
+    }
     observe(el, this);
   }
 
   private thor() { return this.renderer === "canvas" && thorOk !== false; }
-  private width() { return Math.round((this.el.clientWidth || 64) * dpr()); }
+  private cssWidth() { return Math.round(this.el.clientWidth || 64); }
+  private width() { return Math.round(this.cssWidth() * dpr()); }
 
   setVisible(v: boolean) {
     if (this.disposed || this.visible === v) return;
@@ -340,8 +508,16 @@ class Player {
 
   private want() {
     if (this.state !== "idle" || this.loading) return;
-    const cached = this.renderer === "canvas" ? posterFor(this.src, this.width()) : null;
-    if (cached) this.showPoster(cached.url);
+    const sharp = posterFor(this.src, this.width());
+    const fallbackUrl = sharp?.url || anyPosterUrl(this.src);
+    if (fallbackUrl) {
+      this.showPoster(fallbackUrl);
+      if (!this.loop && sharp) {
+        this.state = "done";
+        unobserve(this.el);
+        return;
+      }
+    }
     this.loading = true;
     // Не загрузился сам ThorVG — дальше всё через lottie-web.
     const engine = this.thor()
@@ -351,6 +527,14 @@ class Player {
       this.loading = false;
       if (this.disposed || !this.visible || this.state !== "idle") return;
       this.text = text;
+      if (!this.loop) {
+        // Иконки в панели эмодзи, полосе наборов, поле ввода и сайдбаре (loop=false):
+        // рисуем и сохраняем чёткий кадр в IndexedDB без запуска живого цикла.
+        this.state = "waiting";
+        staticPosterQueue.push(this);
+        schedulePosters();
+        return;
+      }
       this.weight = text.length * (this.thor() ? 1 : LOTTIE_WEIGHT);
       this.enqueue();
     }).catch(() => {
@@ -369,6 +553,8 @@ class Player {
     if (this.state === "waiting") {
       const i = queue.indexOf(this);
       if (i >= 0) queue.splice(i, 1);
+      const si = staticPosterQueue.indexOf(this);
+      if (si >= 0) staticPosterQueue.splice(si, 1);
       this.state = "idle";
     } else if (this.state === "live") {
       this.stopLive(true);
@@ -386,37 +572,30 @@ class Player {
     return true;
   }
 
-  needsPoster() { return this.renderer === "canvas" && !this.posterTried && this.text != null && !posterFor(this.src, this.width()); }
+  markPosterStarted() {
+    this.posterTried = true;
+  }
 
-  /** Первый кадр — временной анимацией: собрать, снять, уничтожить. */
+  needsPoster() {
+    return !this.posterTried && this.text != null && !posterFor(this.src, this.width());
+  }
+
+  /** Первый кадр — во внеэкранном холсте с сохранением PNG в постоянный IndexedDB-кэш. */
   drawPoster(): Promise<void> {
     this.posterTried = true;
-    if (this.state !== "waiting" || this.text == null) return Promise.resolve();
+    if (this.disposed || (this.state !== "waiting" && this.loop) || this.text == null) return Promise.resolve();
     const text = this.text;
-    const job = this.thor()
-      ? loadThor().then((DL) => new Promise<void>((done) => {
-          const c = canvasIn(this.el);
-          const a = new DL(thorConfig(c, text, false, false));
-          let over = false;
-          const finish = (ok: boolean) => {
-            if (over) return;
-            over = true;
-            if (ok) { thorOk = true; this.snapshot(); }
-            a.destroy();
-            c.remove();
-            done();
-          };
-          a.addEventListener("load", () => a.setFrame(0));
-          a.addEventListener("render", () => finish(true));
-          a.addEventListener("loadError", () => finish(false));
-          setTimeout(() => finish(false), 3000);
-        }))
-      : loadLottie().then((lottie) => {
-          const a = lottie.loadAnimation({ container: this.el, renderer: "canvas", loop: false, autoplay: false, animationData: JSON.parse(text) });
-          // Без шрифтов и картинок (как у .tgs) lottie собирается сразу; иначе холст пуст.
-          if (a.isLoaded) { a.goToAndStop(0, true); this.snapshot(); }
-          a.destroy();
-        });
+    const job = renderOffscreenPoster(this.src, text, this.cssWidth()).then((url) => {
+      if (this.disposed || !url) return;
+      if (this.state !== "live") {
+        this.showPoster(url);
+      }
+      if (!this.loop) {
+        this.state = "done";
+        this.text = null;
+        unobserve(this.el);
+      }
+    });
     this.posterJob = job.catch(() => {}).finally(() => { this.posterJob = null; });
     return this.posterJob;
   }
@@ -425,7 +604,6 @@ class Player {
     this.state = "live";
     live.add(this);
     liveWeight += this.weight;
-    // Пока рисуется застывший кадр, его холст ещё в стикере — дождаться.
     const go = () => {
       if (this.state !== "live" || this.text == null) return;
       if (this.thor()) this.startThor(this.text); else this.startLottie(this.text);
@@ -440,8 +618,13 @@ class Player {
       const a = new DL(thorConfig(c, text, this.loop, true));
       this.kill = () => { a.destroy(); c.remove(); };
       this.pauser = (on) => (on ? a.pause() : a.play());
-      // Первый кадр нарисован — застывший больше не нужен (иначе просвечивает).
-      const first = () => { a.removeEventListener("render", first); thorOk = true; this.hidePoster(); };
+      // Первый кадр нарисован — сохраняем постер в постоянный кэш и убираем подложку.
+      const first = () => {
+        a.removeEventListener("render", first);
+        thorOk = true;
+        persistCanvasPoster(this.src, c);
+        this.hidePoster();
+      };
       a.addEventListener("render", first);
       a.addEventListener(this.loop ? "loop" : "complete", () => setTimeout(() => this.cycled(), 0));
       a.addEventListener("loadError", () => setTimeout(() => this.thorFailed(), 0));
@@ -471,7 +654,14 @@ class Player {
       const a: AnimationItem = lottie.loadAnimation({ container: this.el, renderer: this.renderer, loop: this.loop, autoplay: true, animationData: JSON.parse(text) });
       this.kill = () => a.destroy();
       this.pauser = (on) => (on ? a.pause() : a.play());
-      if (a.isLoaded) this.hidePoster(); else a.addEventListener("DOMLoaded", () => this.hidePoster());
+      const onReady = () => {
+        if (this.renderer === "canvas") {
+          const c = this.el.querySelector("canvas");
+          if (c) persistCanvasPoster(this.src, c);
+        }
+        this.hidePoster();
+      };
+      if (a.isLoaded) onReady(); else a.addEventListener("DOMLoaded", onReady);
       a.addEventListener(this.loop ? "loopComplete" : "complete", () => setTimeout(() => this.cycled(), 0));
     }).catch(() => { if (this.state === "live") { this.stopLive(false); this.state = "done"; this.onError(); pump(); } });
   }
@@ -504,6 +694,12 @@ class Player {
     if (this.renderer !== "canvas") return;
     const c = this.el.querySelector("canvas");
     if (!c || !c.width) return;
+    persistCanvasPoster(this.src, c);
+    const existing = anyPosterUrl(this.src);
+    if (existing) {
+      this.showPoster(existing);
+      return;
+    }
     try {
       const p = { url: c.toDataURL("image/png"), w: c.width };
       keepPoster(this.src, p);
@@ -513,21 +709,39 @@ class Player {
 
   private showPoster(url: string) {
     const s = this.el.style;
+    if (this.renderer === "svg") {
+      const mask = `url("${url}") center / contain no-repeat`;
+      s.backgroundColor = "currentColor";
+      s.webkitMask = mask;
+      s.mask = mask;
+      return;
+    }
     s.backgroundImage = `url("${url}")`;
     s.backgroundSize = "contain";
     s.backgroundPosition = "center";
     s.backgroundRepeat = "no-repeat";
   }
 
-  private hidePoster() { this.el.style.backgroundImage = ""; }
+  private hidePoster() {
+    const s = this.el.style;
+    if (this.renderer === "svg") {
+      s.backgroundColor = "";
+      s.webkitMask = "";
+      s.mask = "";
+      return;
+    }
+    s.backgroundImage = "";
+  }
 
   dispose() {
     this.disposed = true;
     unobserve(this.el);
     const i = queue.indexOf(this);
     if (i >= 0) queue.splice(i, 1);
+    const si = staticPosterQueue.indexOf(this);
+    if (si >= 0) staticPosterQueue.splice(si, 1);
     const wasLive = this.state === "live";
-    this.stopLive(false);
+    this.stopLive(wasLive && !anyPosterUrl(this.src));
     this.state = "idle";
     this.text = null;
     if (wasLive || i >= 0) pump();

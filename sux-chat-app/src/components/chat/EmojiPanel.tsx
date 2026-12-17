@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { api } from "@/api/client";
 import CustomEmoji from "@/components/chat/CustomEmoji";
 import { confirmDialog } from "@/lib/confirm";
-import { cachedImage, rememberImage } from "@/lib/imageCache";
+import { cachedImage, preloadImage, rememberImage, subscribeCachedImage } from "@/lib/imageCache";
 import { notoSvgUrl } from "@/lib/notoEmoji";
 import { readCache } from "@/lib/session-cache";
 import {
@@ -23,12 +23,21 @@ import { cn } from "@/lib/utils";
 
 /** Картинка эмодзи панели: показанная раньше — из кэша картинок (lib/imageCache),
  *  сразу и без сети; новая — лениво, по прокрутке, и после загрузки
- *  запоминается. Раньше панель всякий раз шла за каждой картинкой на сервер. */
+ *  запоминается и реактивно переключается на blob: в памяти. */
 const NotoImg = ({ code, alt, className }: { code: string; alt: string; className?: string }) => {
   const url = notoSvgUrl(code);
-  const hit = cachedImage(url);
+  const [hit, setHit] = useState<string | null>(() => cachedImage(url));
+  useEffect(() => {
+    const cur = cachedImage(url);
+    if (cur) {
+      setHit(cur);
+      return;
+    }
+    setHit(null);
+    return subscribeCachedImage(url, (blobUrl) => setHit(blobUrl));
+  }, [url]);
   return hit
-    ? <img src={hit} alt={alt} draggable={false} className={className} />
+    ? <img src={hit} alt={alt} decoding="sync" draggable={false} className={className} />
     // crossOrigin — тот же режим, что у fetch кэша: запрос за байтами после
     // показа берёт ответ из HTTP-кэша, а не идёт на сервер второй раз.
     : <img src={url} alt={alt} loading="lazy" crossOrigin="anonymous" draggable={false} className={className} onLoad={() => rememberImage(url)} />;
@@ -68,6 +77,37 @@ const pushRecent = (code: string) => {
 
 let cache: Group[] | null = null;
 let packsCache: CustomPack[] | null = null;
+let notoPrewarmed = false;
+
+function ensureNotoGroups(): Promise<Group[]> {
+  if (cache) return Promise.resolve(cache);
+  return import("@/lib/notoPickerData").then((m) => {
+    cache = m.NOTO_PICKER.map((g) => ({ ...g, items: g.items.filter((it) => !SKIN.test(it[0])) }));
+    if (!notoPrewarmed && typeof window !== "undefined") {
+      notoPrewarmed = true;
+      // Предзагружаем иконки разделов, недавние и первые видимые смайлики в IndexedDB,
+      // чтобы верхняя часть панели открывалась мгновенно без подгрузки из сети.
+      const codes = new Set<string>([...Object.values(GROUP_ICON), ...readRecent()]);
+      for (const it of cache[0]?.items.slice(0, 56) || []) codes.add(it[0]);
+      let idx = 0;
+      const list = Array.from(codes);
+      const step = () => {
+        for (let k = 0; k < 6 && idx < list.length; k++, idx++) {
+          preloadImage(notoSvgUrl(list[idx]));
+        }
+        if (idx < list.length) window.setTimeout(step, 40);
+      };
+      window.setTimeout(step, 200);
+    }
+    return cache;
+  });
+}
+
+if (typeof window !== "undefined") {
+  window.setTimeout(() => {
+    void ensureNotoGroups().catch(() => {});
+  }, 900);
+}
 
 function mapOfflineToCustomPacks(records: OfflinePackRecord[]): CustomPack[] {
   const me = readCache<{ id: string }>("user")?.id;
@@ -85,11 +125,11 @@ function mapOfflineToCustomPacks(records: OfflinePackRecord[]): CustomPack[] {
 }
 
 /** Мои наборы своих эмодзи (свои и сохранённые) из постоянного IndexedDB-кэша (без лишних сетевых запросов). */
-async function loadCustomPacks(force = false): Promise<CustomPack[]> {
-  if (force) {
-    await syncMyPacksWithServer({ force: true });
+async function loadCustomPacks(force = false, onlyPackId?: string): Promise<CustomPack[]> {
+  if (force || onlyPackId) {
+    await syncMyPacksWithServer({ force, onlyPackId });
   }
-  const records = await getSavedOfflinePacks("emoji", { skipBackgroundSync: force });
+  const records = await getSavedOfflinePacks("emoji", { skipBackgroundSync: force || Boolean(onlyPackId) });
   return mapOfflineToCustomPacks(records);
 }
 
@@ -143,14 +183,11 @@ const EmojiPanel = ({ onPick, standard = true, className }: {
 
   useEffect(() => {
     if (!standard || cache) return;
-    import("@/lib/notoPickerData").then((m) => {
-      cache = m.NOTO_PICKER.map((g) => ({ ...g, items: g.items.filter((it) => !SKIN.test(it[0])) }));
-      setGroups(cache);
-    }).catch(() => setGroups([]));
+    ensureNotoGroups().then((g) => setGroups(g)).catch(() => setGroups([]));
   }, [standard]);
-  const reloadPacks = (force = true) => {
+  const reloadPacks = (force = true, onlyPackId?: string) => {
     if (force) invalidateCustomEmojiIndex();
-    return loadCustomPacks(force)
+    return loadCustomPacks(force, onlyPackId)
       .then((p) => {
         packsCache = p;
         setPacks(p);
@@ -206,7 +243,7 @@ const EmojiPanel = ({ onPick, standard = true, className }: {
   const removeCustom = async (pack: CustomPack, e: PanelEmoji) => {
     if (!pack.mine) return;
     if (!(await confirmDialog(t("Удалить этот эмодзи из набора «{name}»? В отправленных сообщениях он останется.", { name: pack.name })))) return;
-    try { await api.deleteSticker(e.id); void reloadPacks(); }
+    try { await api.deleteSticker(e.id); void reloadPacks(true, pack.id); }
     catch (err: any) { toast.error(err?.message || t("Не получилось")); }
   };
   // Долгое нажатие (телефон) и правый клик — меню своего эмодзи: привязать
@@ -228,8 +265,9 @@ const EmojiPanel = ({ onPick, standard = true, className }: {
     try {
       await api.updateSticker(binding.id, { emoji: v || null });
       toast.success(v ? t("Привязан к {emoji} — наберёте его, и свой всплывёт подсказкой", { emoji: v }) : t("Привязка снята"));
+      const ownerPackId = (packs || []).find((p) => p.items.some((x) => x.id === binding.id))?.id;
       setBinding(null);
-      void reloadPacks();
+      void reloadPacks(true, ownerPackId);
     } catch (err: any) { toast.error(err?.message || t("Не получилось")); }
   };
 
@@ -263,7 +301,7 @@ const EmojiPanel = ({ onPick, standard = true, className }: {
     }
     setUploading(null);
     if (fileRef.current) fileRef.current.value = "";
-    void reloadPacks();
+    void reloadPacks(true, packId);
   };
 
   // Свой набор — удалить у всех (отправленные эмодзи в сообщениях остаются), чужой — убрать из моих.

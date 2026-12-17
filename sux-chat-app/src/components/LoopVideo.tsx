@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { applog } from "@/lib/applog";
 import { directMediaUrl } from "@/api/client";
-import { useCachedImage } from "@/lib/imageCache";
+import { cachedImage, preloadImage, useCachedImage } from "@/lib/imageCache";
 import { usePlayerSlice } from "@/lib/player";
 import { usePerfEffects } from "@/lib/perf";
 
@@ -96,12 +96,25 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
     return () => { alive = false; v.removeEventListener("loadeddata", tryPlay); };
   }, [visible, src, denied, preferWebp, noWebp, blockHiddenOrAudioVideo]);
   const showWebp = !freezePoster && (preferWebp || denied) && !noWebp;
-  // Постер и анимация имеют разные URL. Кэш кадра не сохранял движение;
-  // сам WebP теперь хранится в том же IndexedDB-кэше, пока аватар на экране.
+  // Постер, WebP и короткий .mp4 стикера/аватара кэшируются в IndexedDB (hyax-img):
+  // при повторном открытии панели стикеров или чата отдаются мгновенно из памяти без сети.
+  const cachedPoster = useCachedImage(poster || null);
+  const posterUrl = cachedPoster || poster;
   const cachedWebp = useCachedImage(showWebp && visible ? webpSrc : null);
+  const netVideoUrl = preferWebp ? directMediaUrl(src) ?? src : src;
+  const [videoSrc, setVideoSrc] = useState(() => cachedImage(netVideoUrl) || netVideoUrl);
+  useEffect(() => {
+    const hit = cachedImage(netVideoUrl);
+    if (hit) {
+      setVideoSrc(hit);
+    } else {
+      setVideoSrc(netVideoUrl);
+      if (visible) preloadImage(netVideoUrl);
+    }
+  }, [netVideoUrl, visible]);
   return (
     <span ref={box} className={className} style={{ display: "inline-block", overflow: "hidden", position: "relative" }} aria-label={alt}>
-      {poster && <img src={poster} alt="" draggable={false} className="absolute inset-0 w-full h-full object-cover" style={{ objectFit: "inherit" }} />}
+      {posterUrl && <img src={posterUrl} alt="" decoding="sync" draggable={false} className="absolute inset-0 w-full h-full object-cover" style={{ objectFit: "inherit" }} />}
       {/* В компактном списке сначала используем WebP, затем видео. */}
       {showWebp && visible && (
         <img src={cachedWebp || webpSrc} alt="" draggable={false} onError={() => {
@@ -114,8 +127,8 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
       {visible && !denied && !freezePoster && (!blockHiddenOrAudioVideo || !poster) && (!preferWebp || noWebp) && (
         <video
           ref={video}
-          src={preferWebp ? directMediaUrl(src) ?? src : src}
-          poster={poster}
+          src={videoSrc}
+          poster={posterUrl}
           autoPlay={videoAvatars}
           loop={loop}
           muted

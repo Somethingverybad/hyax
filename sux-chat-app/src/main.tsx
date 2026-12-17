@@ -15,6 +15,7 @@ import { installBugHotkey } from "./lib/bugHotkey";
 import { installCrashGuard } from "./lib/crashGuard";
 import { installNativePaste } from "./lib/nativePaste";
 import { warmImages } from "./lib/imageCache";
+import { warmTgs } from "./lib/tgsPlayer";
 import { initOfflinePacksSync } from "./lib/offlinePacks";
 import { installErrorSound } from "./lib/errorSound";
 import { otaBoot, otaRestoreRoute, startOtaAutoApply, startOtaChecks } from "./lib/ota";
@@ -40,16 +41,19 @@ window.addEventListener("vite:preloadError", (event) => {
 installCrashGuard();
 // Картинки из клавиатуры Android (буфер Gboard) — во вставку поля (lib/nativePaste).
 installNativePaste();
-// Эмодзи Noto, свои эмодзи и стикеры — из IndexedDB в память одним запросом, пока
-// встаёт интерфейс: лента и панель покажут их сразу на первом кадре без сети (lib/imageCache).
+// Эмодзи Noto, свои эмодзи, стикеры и сохранённые кадры .tgs — из IndexedDB в память одним
+// запросом, пока встаёт интерфейс: лента и панель покажут их сразу на первом кадре без сети.
 void warmImages("/media/noto/").then((n) => { if (n) applog.info(`noto warm ${n}`); });
 void warmImages("/media/emoji/").then((n) => { if (n) applog.info(`emoji warm ${n}`); });
 void warmImages("/media/stickers/").then((n) => { if (n) applog.info(`stickers warm ${n}`); });
-initOfflinePacksSync();
+void warmImages("/__tgs_poster__/").then((n) => { if (n) applog.info(`tgs posters warm ${n}`); });
+void warmTgs().then((n) => { if (n) applog.info(`tgs warm ${n}`); });
 // Сообщения об ошибке — с коротким сигналом (lib/errorSound).
 installErrorSound();
 // Подхватываем сохранённые аккаунты и переносим старую одноаккаунтную сессию до чтения кэша.
 initAccounts();
+// Гидратация кэша наборов стикеров/эмодзи — после initAccounts, чтобы знать активный userId.
+initOfflinePacksSync();
 // Тему ставим до первой отрисовки: иначе светлая тема моргнёт тёмным кадром.
 initTheme();
 initAppIcon();

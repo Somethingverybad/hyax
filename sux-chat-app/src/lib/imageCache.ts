@@ -29,8 +29,8 @@ const keyOf = (url: string) => canonicalMediaKey(url);
 
 const isCacheableBlob = (b: Blob, k: string): boolean => {
   if (!b.size || b.size > MAX_BYTES) return false;
-  if (b.type.startsWith("image/") || b.type === "video/webm") return true;
-  return /\.(png|webp|gif|jpe?g|svg|webm)$/i.test(k);
+  if (b.type.startsWith("image/") || b.type === "video/webm" || b.type === "video/mp4") return true;
+  return /\.(png|webp|gif|jpe?g|svg|webm|mp4)$/i.test(k);
 };
 
 const guessMimeFromKey = (k: string): string => {
@@ -41,6 +41,8 @@ const guessMimeFromKey = (k: string): string => {
   if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
   if (lower.endsWith(".svg")) return "image/svg+xml";
   if (lower.endsWith(".webm")) return "video/webm";
+  if (lower.endsWith(".mp4")) return "video/mp4";
+  if (lower.startsWith("/__tgs_poster__/")) return "image/png";
   return "application/octet-stream";
 };
 
@@ -222,6 +224,18 @@ export function rememberImage(url?: string | null) {
   if (url && k && !mem.has(k)) void load(url, k);
 }
 
+/** Подписка на появление картинки в памяти (после фоновой загрузки или warmImages). */
+export function subscribeCachedImage(url: string, fn: (src: string) => void): () => void {
+  const k = keyOf(url);
+  if (!k) return () => {};
+  const existing = mem.get(k);
+  if (existing) {
+    fn(existing);
+    return () => {};
+  }
+  return subscribeKey(k, fn);
+}
+
 /** Поднять из IndexedDB в память всё под префиксом пути одним запросом.
  *  Поштучно (useCachedImage) каждая картинка после запуска приходит своим
  *  чтением, и эмодзи в ленте и панели на миг показывались подложкой —
@@ -238,7 +252,12 @@ export async function warmImages(prefix: string): Promise<number> {
         (keys.result || []).forEach((k, i) => {
           if (typeof k !== "string" || mem.has(k)) return;
           const b = toBlob(vals.result[i], guessMimeFromKey(k));
-          if (b) { mem.set(k, URL.createObjectURL(b)); n++; }
+          if (b) {
+            const o = URL.createObjectURL(b);
+            mem.set(k, o);
+            notifySubscribers(k, o);
+            n++;
+          }
         });
         res(n);
       };

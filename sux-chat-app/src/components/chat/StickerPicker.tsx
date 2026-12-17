@@ -16,9 +16,11 @@ import ImageCropper from "@/components/ImageCropper";
 import { readCache } from "@/lib/session-cache";
 import {
   PACKS_UPDATED_EVENT,
+  currentPackScope,
   getSavedOfflinePacks,
   invalidatePacksSync,
   peekSavedOfflinePacks,
+  prefetchMediaUrls,
   removeDeletedPackFromOfflineCache,
   syncMyPacksWithServer,
   type OfflinePackRecord,
@@ -52,6 +54,8 @@ interface UserStickerPack {
     /** Совместный набор: добавлять могут все, кто его сохранил. */
     open_add?: boolean;
     author?: { id: string } | string | null;
+    /** Первые стикеры набора для миниатюр полосы сверху. */
+    preview?: string[];
   };
 }
 
@@ -114,6 +118,10 @@ function hydratePickerFromOfflineRecords(records: OfflinePackRecord[]): UserStic
     if (mappedItems.length > 0) {
       pickerCache.stickers.set(r.id, mappedItems);
     }
+    const preview =
+      Array.isArray(r.preview) && r.preview.length > 0
+        ? r.preview
+        : mappedItems.slice(0, 4).map((s) => s.file_url);
     return {
       id: r.id,
       pack: {
@@ -122,6 +130,7 @@ function hydratePickerFromOfflineRecords(records: OfflinePackRecord[]): UserStic
         stickers_count: r.stickers_count || mappedItems.length,
         open_add: r.open_add,
         author: r.authorId ? { id: r.authorId } : null,
+        preview,
       },
     };
   });
@@ -131,12 +140,49 @@ function hydratePickerFromOfflineRecords(records: OfflinePackRecord[]): UserStic
 
 /** «Недавние» — первая вкладка полосы наборов: что человек отправляет чаще
  *  всего (сервер считает по его сообщениям, /stickers/recent/). Отправил
- *  стикер — он сразу встаёт первым, не дожидаясь сервера. */
+ *  стикер — он сразу встаёт первым, не дожидаясь сервера, и сохраняется между запусками. */
 const RECENT = "__recent__";
 const RECENT_MAX = 30;
+const RECENT_TTL_MS = 30 * 60_000;
+const RECENT_STORAGE_PREFIX = "hyax:picker-recent-stickers:";
+let recentHydratedScope: string | null = null;
+
+function ensureRecentHydrated() {
+  const scope = currentPackScope();
+  if (recentHydratedScope === scope && pickerCache.stickers.has(RECENT)) return;
+  recentHydratedScope = scope;
+  try {
+    const raw = localStorage.getItem(`${RECENT_STORAGE_PREFIX}${scope}`);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as { at?: number; items?: Sticker[] };
+    if (Array.isArray(parsed?.items) && parsed.items.length > 0) {
+      pickerCache.stickers.set(RECENT, parsed.items.slice(0, RECENT_MAX));
+      pickerCache.recentFetchedAt = Number(parsed.at) || 0;
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+function persistRecentStickers(items: Sticker[], at = Date.now()) {
+  const trimmed = items.slice(0, RECENT_MAX);
+  pickerCache.stickers.set(RECENT, trimmed);
+  pickerCache.recentFetchedAt = at;
+  recentHydratedScope = currentPackScope();
+  try {
+    localStorage.setItem(
+      `${RECENT_STORAGE_PREFIX}${recentHydratedScope}`,
+      JSON.stringify({ at, items: trimmed }),
+    );
+  } catch {
+    /* ignore */
+  }
+}
+
 function bumpRecent(s: Sticker) {
+  ensureRecentHydrated();
   const cur = pickerCache.stickers.get(RECENT) || [];
-  pickerCache.stickers.set(RECENT, [s, ...cur.filter((x) => x.id !== s.id)].slice(0, RECENT_MAX));
+  persistRecentStickers([s, ...cur.filter((x) => x.id !== s.id)], pickerCache.recentFetchedAt || Date.now());
 }
 /** Наборы поменялись не из панели (например, первое граффити завело «Мои
  *  граффити») — при следующем открытии перечитать. */
@@ -151,9 +197,11 @@ export function resetStickerPickerCache() {
   pickerCache.packs = null;
   pickerCache.stickers.clear();
   pickerCache.recentFetchedAt = 0;
+  recentHydratedScope = null;
   invalidatePacksSync();
 }
 const ensureInitialPickerPacks = (): UserStickerPack[] | null => {
+  ensureRecentHydrated();
   if (pickerCache.packs) return pickerCache.packs;
   const peeked = peekSavedOfflinePacks("sticker");
   return peeked ? hydratePickerFromOfflineRecords(peeked) : null;
@@ -185,7 +233,14 @@ const StickerPicker = ({
     // На телефоне во вкладке только свои эмодзи — первыми показываем стикеры.
     return (saved as PickerTab) || (onInsertEmoji && standardEmoji ? "emoji" : "stickers");
   });
-  const setTab = (v: PickerTab) => { setTabState(v); try { localStorage.setItem(TAB_KEY, v); } catch { /* приватный режим */ } };
+  const [emojiMounted, setEmojiMounted] = useState<boolean>(() => Boolean(onInsertEmoji && tab === "emoji"));
+  const [stickersMounted, setStickersMounted] = useState<boolean>(() => tab === "stickers");
+  const setTab = (v: PickerTab) => {
+    if (v === "emoji") setEmojiMounted(true);
+    if (v === "stickers") setStickersMounted(true);
+    setTabState(v);
+    try { localStorage.setItem(TAB_KEY, v); } catch { /* приватный режим */ }
+  };
   // Долгое удержание стикера — меню эффектов (EffectMenu): таймер и флаг,
   // чтобы click после удержания не отправил стикер без эффекта.
   const holdRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -332,7 +387,7 @@ const StickerPicker = ({
     if (addedRef.current) {
       toast.success(t("Добавлено: {n}", { n: addedRef.current }));
       invalidateStickerIndex();
-      void syncMyPacksWithServer({ force: true });
+      void syncMyPacksWithServer({ force: true, onlyPackId: activePackId || undefined });
       if (activePackId) setStickers((await api.getStickers(activePackId)) || []);
     }
   };
@@ -454,6 +509,7 @@ const StickerPicker = ({
       await api.updateSticker(editing.id, { keyword: editKeyword.trim() });
       setStickers((prev) => prev.map((x) => (x.id === editing.id ? { ...x, keyword: editKeyword.trim() } : x)));
       invalidateStickerIndex();
+      void syncMyPacksWithServer({ force: true, onlyPackId: editing.pack || activePackId || undefined });
       setEditing(null);
     } catch (e: any) { toast.error(e?.message || t("Не удалось сохранить")); }
     finally { setBusy(false); }
@@ -465,6 +521,7 @@ const StickerPicker = ({
       await api.deleteSticker(editing.id);
       setStickers((prev) => prev.filter((x) => x.id !== editing.id));
       invalidateStickerIndex();
+      void syncMyPacksWithServer({ force: true, onlyPackId: editing.pack || activePackId || undefined });
       setEditing(null);
       toast.success(t("Стикер удалён"));
     } catch (e: any) { toast.error(e?.message || t("Не удалось удалить")); }
@@ -498,12 +555,14 @@ const StickerPicker = ({
       return;
     }
     let alive = true;
+    ensureRecentHydrated();
     const cachedList = pickerCache.stickers.get(activePackId);
     setStickers(cachedList || []);
     const isRecentFresh =
       activePackId === RECENT &&
       cachedList &&
-      Date.now() - pickerCache.recentFetchedAt < 2 * 60_000;
+      cachedList.length > 0 &&
+      Date.now() - pickerCache.recentFetchedAt < RECENT_TTL_MS;
     const hasPackCached = activePackId !== RECENT && cachedList && cachedList.length > 0;
     if (isRecentFresh || hasPackCached) {
       return () => { alive = false; };
@@ -511,8 +570,12 @@ const StickerPicker = ({
     (async () => {
       try {
         const list = (activePackId === RECENT ? await api.getRecentStickers() : await api.getStickers(activePackId)) || [];
-        pickerCache.stickers.set(activePackId, list);
-        if (activePackId === RECENT) pickerCache.recentFetchedAt = Date.now();
+        if (activePackId === RECENT) {
+          persistRecentStickers(list, Date.now());
+          void prefetchMediaUrls(list.map((x) => x.file_url));
+        } else {
+          pickerCache.stickers.set(activePackId, list);
+        }
         if (alive) setStickers(list);
       } catch {
         if (alive && !pickerCache.stickers.has(activePackId)) setStickers([]);
@@ -599,12 +662,9 @@ const StickerPicker = ({
   );
 
   // Вкладка действий: сетка «эмодзи + название», тап — отправить.
-  const actionsTab = (
-    <div className={cn("flex flex-col relative", mint ? "h-[328px] pb-[52px] mint-sticker-panel" : "h-64")}>
-      {tabs}
-      <div ref={actionsScroll} className="flex-1 overflow-y-auto">
-        <ActionGrid compact onPick={(a) => onSelectAction?.(a)} />
-      </div>
+  const actionsContent = (
+    <div ref={actionsScroll} className="flex-1 overflow-y-auto">
+      <ActionGrid compact onPick={(a) => onSelectAction?.(a)} />
     </div>
   );
 
@@ -665,9 +725,8 @@ const StickerPicker = ({
     );
   };
 
-  const soundsTab = (
-    <div className={cn("flex flex-col relative", mint ? "h-[328px] pb-[52px] mint-sticker-panel" : "h-64")}>
-      {tabs}
+  const soundsContent = (
+    <div className="flex-1 min-h-0 flex flex-col">
       {!inPack ? (
         // Меню выбора пака + глобальный поиск по звукам
         <>
@@ -744,28 +803,6 @@ const StickerPicker = ({
     </div>
   );
 
-  if (tab === "emoji" && onInsertEmoji) {
-    return (
-      <div className={cn("flex flex-col relative", mint ? "h-[328px] pb-[52px] mint-sticker-panel" : "h-72")}>
-        {tabs}
-        <EmojiPanel onPick={onInsertEmoji} standard={standardEmoji} className="flex-1" />
-      </div>
-    );
-  }
-  if (tab === "sounds") return soundsTab;
-  if (tab === "actions" && onSelectAction) return actionsTab;
-
-  if (loading) {
-    return (
-      <div className={cn("flex flex-col relative", mint ? "h-[328px] pb-[52px] mint-sticker-panel" : "h-64")}>
-        {tabs}
-        <div className="flex-1 flex items-center justify-center text-sm text-muted-foreground">
-          {t("Загрузка стикеров…")}
-        </div>
-      </div>
-    );
-  }
-
   const createForm = (
     <div className="flex gap-2 px-3 py-2 border-b border-border shrink-0">
       <input
@@ -793,30 +830,28 @@ const StickerPicker = ({
     </div>
   );
 
-  if (packs.length === 0) {
-    return (
-      <div className={cn("flex flex-col relative", mint ? "h-[328px] pb-[52px] mint-sticker-panel" : "h-64")}>
-        {tabs}
-        {creating ? createForm : null}
-        <div className="flex-1 flex flex-col items-center justify-center gap-3 px-6 text-center">
-          <p className="text-sm text-muted-foreground">{t("Наборов пока нет")}</p>
-          {!creating && (
-            <button
-              type="button"
-              onClick={() => setCreating(true)}
-              className="px-4 py-2 bg-primary text-primary-foreground text-sm font-semibold"
-            >
-              {t("Создать набор")}
-            </button>
-          )}
-        </div>
+  const stickersContent = loading ? (
+    <div className="flex-1 flex items-center justify-center text-sm text-muted-foreground">
+      {t("Загрузка стикеров…")}
+    </div>
+  ) : packs.length === 0 ? (
+    <>
+      {creating ? createForm : null}
+      <div className="flex-1 flex flex-col items-center justify-center gap-3 px-6 text-center">
+        <p className="text-sm text-muted-foreground">{t("Наборов пока нет")}</p>
+        {!creating && (
+          <button
+            type="button"
+            onClick={() => setCreating(true)}
+            className="px-4 py-2 bg-primary text-primary-foreground text-sm font-semibold"
+          >
+            {t("Создать набор")}
+          </button>
+        )}
       </div>
-    );
-  }
-
-  return (
-    <div className={cn("flex flex-col relative", mint ? "h-[328px] pb-[52px] mint-sticker-panel" : "h-64")}>
-      {tabs}
+    </>
+  ) : (
+    <>
       {creating && createForm}
 
       {/* Полоса наборов */}
@@ -889,8 +924,8 @@ const StickerPicker = ({
             )}
           >
             {mint
-              ? ((p.pack as { preview?: string[] }).preview?.[0]
-                  ? <StickerView url={(p.pack as { preview?: string[] }).preview![0]} alt="" className="w-full h-full object-contain" />
+              ? (p.pack.preview?.[0]
+                  ? <StickerView url={p.pack.preview[0]} alt="" loop={false} className="w-full h-full object-contain pointer-events-none" />
                   : (p.pack.name || "?")[0])
               : p.pack.name}
           </button>
@@ -1090,6 +1125,26 @@ const StickerPicker = ({
       {fxFor && (
         <StickerFxMenu url={fxFor.sticker.file_url} onClose={() => setFxFor(null)}
           onPick={(fx) => { const st = fxFor.sticker; applog.info(`sticker effect выбран: ${fx}`); setFxFor(null); bumpRecent(st); onSelect(st, fx); }} />
+      )}
+    </>
+  );
+
+  return (
+    <div className={cn("flex flex-col relative", mint ? "h-[328px] pb-[52px] mint-sticker-panel" : tab === "emoji" ? "h-72" : "h-64")}>
+      {tabs}
+      {onInsertEmoji && emojiMounted && (
+        <EmojiPanel
+          onPick={onInsertEmoji}
+          standard={standardEmoji}
+          className={cn("flex-1", tab !== "emoji" && "hidden")}
+        />
+      )}
+      {tab === "sounds" && soundsContent}
+      {tab === "actions" && onSelectAction && actionsContent}
+      {stickersMounted && (
+        <div className={cn("flex-1 min-h-0 flex flex-col", tab !== "stickers" && "hidden")}>
+          {stickersContent}
+        </div>
       )}
     </div>
   );

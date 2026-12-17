@@ -66,7 +66,7 @@ const CachedWebm = ({ src, alt, className, loop }: { src: string; alt?: string; 
  *  стикеров они на миг пропадали: CDN не даёт браузеру их кэшировать). */
 const CachedImg = ({ src, alt, className }: { src: string; alt: string; className?: string }) => {
   const s = useCachedImage(src);
-  return s ? <img src={s} alt={alt} className={className} draggable={false} /> : <span className={className} aria-hidden />;
+  return s ? <img src={s} alt={alt} decoding="sync" className={className} draggable={false} /> : <span className={className} aria-hidden />;
 };
 
 export default StickerView;
