@@ -110,12 +110,18 @@ async function mixCamera(cam: MediaStream, mirrorFirst: boolean): Promise<Camera
   if (typeof canvas.captureStream !== "function") return null;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
-  // Кадры видео без DOM на iOS не обновляются — держим его в документе невидимым.
+  // Кадры видео без DOM или под перекрытым слоем (z-index:-1, 2x2, opacity:0.01)
+  // iOS WebKit замораживает ровно через 10.0 с (троттлинг невидимого видео).
+  // Держим элемент на верхнем слое с размером >=48px и прозрачностью >0.05,
+  // срезая видимую область clip-path до микроточки в углу.
   const video = document.createElement("video");
   video.muted = true;
+  video.autoplay = true;
   video.playsInline = true;
   video.setAttribute("playsinline", "");
-  video.style.cssText = "position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none;z-index:-1";
+  video.setAttribute("webkit-playsinline", "");
+  video.style.cssText =
+    "position:fixed;right:0;bottom:0;width:48px;height:48px;opacity:0.08;clip-path:inset(0 0 94% 94%);pointer-events:none;z-index:2147483640";
   document.body.appendChild(video);
   const show = async (s: MediaStream) => {
     video.srcObject = new MediaStream(s.getVideoTracks());
@@ -126,11 +132,17 @@ async function mixCamera(cam: MediaStream, mirrorFirst: boolean): Promise<Camera
   const st = cam.getVideoTracks()[0]?.getSettings?.() || {};
   canvas.width = (st.width || video.videoWidth || 360) & ~1;
   canvas.height = (st.height || video.videoHeight || 360) & ~1;
+  const out = canvas.captureStream(24);
+  const canvasTrack = out.getVideoTracks()[0] as (MediaStreamTrack & { requestFrame?: () => void }) | undefined;
   let alive = true;
   let timer = 0;
+  let tick = 0;
   let mirror = mirrorFirst;
   const draw = () => {
     if (!alive) return;
+    if (video.paused && video.srcObject) {
+      void video.play().catch(() => {});
+    }
     const vw = video.videoWidth, vh = video.videoHeight;
     if (vw && vh && video.readyState >= 2) {
       const k = Math.max(canvas.width / vw, canvas.height / vh);
@@ -140,10 +152,15 @@ async function mixCamera(cam: MediaStream, mirrorFirst: boolean): Promise<Camera
       ctx.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, canvas.width, canvas.height);
       ctx.restore();
     }
+    // Поддерживаем непрерывный поток кадров для MediaRecorder (даже во время
+    // переключения камеры или на статичной картинке, чтобы WebKit не рвал таймлайн).
+    tick = (tick + 1) & 1;
+    ctx.fillStyle = tick ? "rgba(0,0,0,0.004)" : "rgba(1,1,1,0.004)";
+    ctx.fillRect(0, 0, 1, 1);
+    canvasTrack?.requestFrame?.();
     timer = window.setTimeout(draw, 1000 / 24);
   };
   draw();
-  const out = canvas.captureStream(24);
   return {
     stream: new MediaStream([...out.getVideoTracks(), ...cam.getAudioTracks()]),
     // Зеркало меняем, когда новая камера уже показывает кадры: до этого холст

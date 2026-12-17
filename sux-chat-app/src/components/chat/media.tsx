@@ -10,6 +10,7 @@ import { saveFileToDevice } from "@/lib/saveFile";
 import VideoJsPlayer from "@/components/VideoJsPlayer";
 import { currentTrack, fmtTime, usePlayer } from "@/lib/player";
 import { fmtNoteTime, inlineNote, noteCurrentTime, openNoteBig, seekNote, startNote, toggleNote, useNoteHost, useVideoNoteSlice } from "@/lib/videoNote";
+import { useCachedVideoNote } from "@/lib/videoNoteCache";
 import { t as tr } from "@/lib/i18n";
 import { videoNoteShape, type VideoNoteShape } from "@/lib/videoNoteShape";
 
@@ -578,7 +579,8 @@ export const VideoNote = ({ id, url, seconds, mirror, flip, parallelogram, poste
   const noteId = id || url;
   const shape = videoNoteShape(flip, parallelogram);
   const [nearRef, near] = useNearView<HTMLVideoElement>();
-  const src = useMediaUrl(near ? url : null);
+  const signedSrc = useMediaUrl(near ? url : null);
+  const src = useCachedVideoNote(near ? url : null, signedSrc);
   const ref = useRef<HTMLVideoElement | null>(null);
   const setVideo = useCallback((el: HTMLVideoElement | null) => { ref.current = el; nearRef(el); }, [nearRef]);
   // С постером кадр есть сразу — скелетон не нужен.
@@ -716,7 +718,25 @@ export const VideoNote = ({ id, url, seconds, mirror, flip, parallelogram, poste
   // увеличенный — пауза/играть (крестик в плашке сверху — остановить).
   const tap = () => {
     if (suppressTap.current) return;
-    if (!active) { if (src) startNote({ id: noteId, src, poster, mirror, flip, parallelogram, seconds, chatId, sender, at }); return; }
+    if (!active) {
+      if (src) {
+        startNote({
+          id: noteId,
+          src,
+          cacheKey: url,
+          remoteSrc: signedSrc || undefined,
+          poster,
+          mirror,
+          flip,
+          parallelogram,
+          seconds,
+          chatId,
+          sender,
+          at,
+        });
+      }
+      return;
+    }
     if (mode === "inline") { openNoteBig(); return; }
     toggleNote();
   };
@@ -724,6 +744,10 @@ export const VideoNote = ({ id, url, seconds, mirror, flip, parallelogram, poste
   const label = active && time >= 0
     ? fmtNoteTime(time)
     : `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+
+  // Пока ролик играет по сетевому URL, снимаем тот же URL с фонового <video>-превью,
+  // чтобы два <video> не делили одну HTTP Range-транзакцию в кэше браузера.
+  const previewVideoSrc = active && src && !src.startsWith("blob:") ? undefined : (src || undefined);
 
   return (
     <div ref={boxRef} className="relative shrink-0" style={{ width: size, height: size, transition: "width .3s cubic-bezier(.2,.8,.2,1), height .3s cubic-bezier(.2,.8,.2,1)", touchAction: big ? "none" : undefined }}
@@ -733,7 +757,7 @@ export const VideoNote = ({ id, url, seconds, mirror, flip, parallelogram, poste
       {/* Превью (первый кадр, без звука); пока играет — его место занимает общий <video>. */}
       <video
         ref={setVideo}
-        src={src || undefined}
+        src={previewVideoSrc}
         poster={poster || undefined}
         playsInline
         muted

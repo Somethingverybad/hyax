@@ -3677,19 +3677,24 @@ def _voice_mono_pan(path):
 
 
 def _process_video_note_audio(full_path, file_extension):
-    """Выравнивает громкость аудио в видео-сообщении до VOICE_LUFS без пересжатия видео."""
+    """Выравнивает громкость аудио в видео-сообщении до VOICE_LUFS и приводит контейнер к MP4 (+faststart)."""
     import subprocess
     pan, picked = _voice_mono_pan(full_path)
     ext = file_extension.lower()
     is_webm = ext == '.webm'
-    out_ext = '.webm' if is_webm else '.mp4'
+    out_ext = '.mp4'
     stem = os.path.splitext(full_path)[0]
     out_full = f"{stem}.n{out_ext}"
-    audio_args = ["-c:a", "libopus", "-b:a", "64k"] if is_webm else ["-ar", "48000", "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart"]
+    video_args = (
+        ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "25", "-pix_fmt", "yuv420p"]
+        if is_webm
+        else ["-c:v", "copy"]
+    )
+    audio_args = ["-ar", "48000", "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart"]
     try:
         subprocess.run(
-            ["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-i", full_path,
-             "-c:v", "copy", "-af", f"{pan}loudnorm=I={VOICE_LUFS}:TP=-1.5:LRA=11", "-ac", "1",
+            ["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-fflags", "+genpts", "-i", full_path,
+             *video_args, "-af", f"{pan}loudnorm=I={VOICE_LUFS}:TP=-1.5:LRA=11", "-ac", "1",
              *audio_args, out_full],
             check=True, timeout=180,
         )
