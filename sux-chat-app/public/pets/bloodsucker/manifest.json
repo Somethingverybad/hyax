@@ -1,0 +1,298 @@
+{
+  "format": 2,
+  "species": "bloodsucker",
+  "rev": 2,
+  "name": {
+    "ru": "Кровосос",
+    "en": "Bloodsucker",
+    "ko": "블러드서커"
+  },
+  "defaultName": {
+    "ru": "Сосик",
+    "en": "Suckie",
+    "ko": "쪽쪽이"
+  },
+  "sexes": [
+    "m",
+    "f"
+  ],
+  "defaultNameBySex": {
+    "f": {
+      "ru": "Сосечка",
+      "en": "Suckie",
+      "ko": "쪽쪽이"
+    }
+  },
+  "accessories": {
+    "collar": {
+      "name": {
+        "ru": "Ошейник",
+        "en": "Collar",
+        "ko": "목줄"
+      },
+      "slot": "neck",
+      "default": true
+    },
+    "santa_hat": {
+      "name": {
+        "ru": "Новогодний колпак",
+        "en": "Santa hat",
+        "ko": "산타 모자"
+      },
+      "slot": "head",
+      "sex": [
+        "m",
+        "f"
+      ],
+      "default": false
+    },
+    "ushanka": {
+      "name": {
+        "ru": "Ушанка",
+        "en": "Ushanka",
+        "ko": "우샨카"
+      },
+      "slot": "head"
+    },
+    "gasmask": {
+      "name": {
+        "ru": "Противогаз",
+        "en": "Gas mask",
+        "ko": "방독면"
+      },
+      "slot": "face"
+    },
+    "stalker": {
+      "name": {
+        "ru": "Куртка сталкера",
+        "en": "Stalker jacket",
+        "ko": "스토커 재킷"
+      },
+      "slot": "body"
+    },
+    "duty": {
+      "name": {
+        "ru": "Броня «Долга»",
+        "en": "Duty armor",
+        "ko": "의무단 갑옷"
+      },
+      "slot": "body"
+    },
+    "freedom": {
+      "name": {
+        "ru": "Комбез «Свободы»",
+        "en": "Freedom suit",
+        "ko": "자유단 슈트"
+      },
+      "slot": "body"
+    },
+    "seva": {
+      "name": {
+        "ru": "Костюм «СЕВА»",
+        "en": "SEVA suit",
+        "ko": "SEVA 슈트"
+      },
+      "slot": "body"
+    },
+    "bandit": {
+      "name": {
+        "ru": "Спортивка бандита",
+        "en": "Bandit tracksuit",
+        "ko": "산적 트레이닝복"
+      },
+      "slot": "body"
+    }
+  },
+  "texts": {
+    "tap": {
+      "ru": "{name} шевелит щупальцами — +1 к вайбу",
+      "en": "{name} wiggles its tentacles — +1 vibe",
+      "ko": "{name}이(가) 촉수를 꿈틀거려요 — 바이브 +1"
+    }
+  },
+  "canvas": [
+    200,
+    240
+  ],
+  "anchor": [
+    100,
+    200
+  ],
+  "scale": 0.3,
+  "author": "WYX",
+  "sounds": {
+    "tap": "tap.mp3"
+  },
+  "palette": {
+    "ink": "#2E2024",
+    "skin": "#E6D3D2",
+    "shade": "#C4A6A8",
+    "spot": "#D6B5B9",
+    "glint": "#FAF2F1",
+    "socket": "#9A7179",
+    "eye": "#24130F",
+    "tent": "#DDB5B9",
+    "mouth": "#5C2A33"
+  },
+  "swatch": [
+    "skin",
+    "socket"
+  ],
+  "defaultCoat": "pale",
+  "coats": {
+    "pale": {
+      "name": {
+        "ru": "Бледный",
+        "en": "Pale",
+        "ko": "창백한"
+      },
+      "colors": {}
+    },
+    "zone": {
+      "name": {
+        "ru": "Зонный",
+        "en": "Zone",
+        "ko": "구역"
+      },
+      "colors": {
+        "skin": "#BDB09F",
+        "shade": "#94877A",
+        "spot": "#A89A88",
+        "glint": "#DED5CA",
+        "socket": "#6E5A4E",
+        "tent": "#B28A82"
+      }
+    },
+    "swamp": {
+      "name": {
+        "ru": "Болотный",
+        "en": "Swamp",
+        "ko": "늪"
+      },
+      "colors": {
+        "skin": "#BCCBA6",
+        "shade": "#8EA27A",
+        "spot": "#A3B78D",
+        "glint": "#E4EED7",
+        "socket": "#5E7052",
+        "tent": "#C99EA0"
+      }
+    },
+    "crimson": {
+      "name": {
+        "ru": "Кровавый",
+        "en": "Crimson",
+        "ko": "진홍"
+      },
+      "colors": {
+        "skin": "#E9B0AD",
+        "shade": "#C27470",
+        "spot": "#D48F8C",
+        "glint": "#F8DCDA",
+        "socket": "#8A3A40",
+        "tent": "#C8606A"
+      }
+    },
+    "ghost": {
+      "name": {
+        "ru": "Призрак",
+        "en": "Ghost",
+        "ko": "유령"
+      },
+      "colors": {
+        "skin": "#D9E7F2",
+        "shade": "#A6BCD0",
+        "spot": "#BCD0E2",
+        "glint": "#F4FAFF",
+        "socket": "#6F82A0",
+        "tent": "#AFC2E6"
+      }
+    },
+    "albino": {
+      "name": {
+        "ru": "Альбинос",
+        "en": "Albino",
+        "ko": "알비노"
+      },
+      "colors": {
+        "skin": "#FFFFFF",
+        "shade": "#D9CED2",
+        "spot": "#EEE4E7",
+        "glint": "#F3EEF0",
+        "socket": "#D88C96",
+        "eye": "#8A1222",
+        "tent": "#F4C2CA"
+      }
+    },
+    "night": {
+      "name": {
+        "ru": "Ночной",
+        "en": "Night",
+        "ko": "밤"
+      },
+      "colors": {
+        "skin": "#4A4752",
+        "shade": "#6B6776",
+        "spot": "#5A5664",
+        "glint": "#7A7686",
+        "socket": "#24202A",
+        "eye": "#E8403A",
+        "tent": "#6E5A66",
+        "ink": "#121015",
+        "mouth": "#2A0D14"
+      }
+    }
+  },
+  "poses": {
+    "sit": {
+      "file": "sit.json",
+      "loop": true
+    },
+    "purr": {
+      "file": "purr.json",
+      "loop": true
+    },
+    "walk": {
+      "file": "walk.json",
+      "loop": true,
+      "speed": 22,
+      "facing": "right"
+    },
+    "lie": {
+      "file": "lie.json",
+      "loop": true
+    },
+    "sleep": {
+      "file": "sleep.json",
+      "loop": true
+    },
+    "belly": {
+      "file": "belly.json",
+      "loop": true
+    },
+    "scratch": {
+      "file": "scratch.json",
+      "loop": true
+    },
+    "bury": {
+      "file": "bury.json",
+      "loop": true
+    },
+    "eat": {
+      "file": "eat.json",
+      "loop": true
+    },
+    "sad": {
+      "file": "sad.json",
+      "loop": true
+    },
+    "sick": {
+      "file": "sick.json",
+      "loop": true
+    },
+    "sulk": {
+      "file": "sulk.json",
+      "loop": true
+    }
+  }
+}

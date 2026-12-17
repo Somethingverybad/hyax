@@ -2854,5 +2854,8 @@ const en: Record<string, string> = {
   "Прямое пополнение": "Direct top-up",
   "Открыть кошелёк PZD": "Open PZD Wallet",
   "Пока никто не посмотрел": "No views yet",
+  "Особый": "Special",
+  "Без лимита тиража": "Unlimited edition",
+  "{name} теперь ваш!": "{name} is now yours!",
 };
 export default en;

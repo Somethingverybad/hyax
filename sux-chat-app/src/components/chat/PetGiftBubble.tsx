@@ -197,6 +197,8 @@ export interface ParsedPetGift {
 }
 
 const NAME_TO_SPECIES: Record<string, string> = {
+  "кровосос": "bloodsucker",
+  "bloodsucker": "bloodsucker",
   "червяк": "worm",
   "worm": "worm",
   "миса-миса": "misa",

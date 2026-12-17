@@ -558,7 +558,14 @@ const PetCatalog = () => {
                 <span aria-hidden className="absolute inset-x-0 top-0 h-2/3 rounded-t-[24px] bg-[radial-gradient(circle_at_50%_60%,hsl(var(--primary)/0.16),transparent_70%)] pointer-events-none" />
                 <div className="relative w-full flex items-center justify-between min-h-5">
                   {isLimited ? (
-                    <span className="px-2 h-5 rounded-full bg-[linear-gradient(90deg,#f5c842,#f07c8e)] text-[#2a2230] text-[10px] font-bold leading-5">{t("Лимитка")}</span>
+                    editions[sp] && editions[sp].edition_size === 0 && (editions[sp].price_pzd || 0) > 0 ? (
+                      <span className="px-2 h-5 rounded-full bg-amber-400/20 text-amber-300 text-[10px] font-bold leading-5 inline-flex items-center gap-1">
+                        <PzdCoin size={11} />
+                        {editions[sp].owned ? t("Особый") : `${editions[sp].price_pzd} PZD`}
+                      </span>
+                    ) : (
+                      <span className="px-2 h-5 rounded-full bg-[linear-gradient(90deg,#f5c842,#f07c8e)] text-[#2a2230] text-[10px] font-bold leading-5">{t("Лимитка")}</span>
+                    )
                   ) : <span />}
                   {isMine && (
                     <span className="px-2 h-5 rounded-full bg-primary text-primary-foreground text-[10px] font-semibold leading-5">{t("Сейчас")}</span>
@@ -665,7 +672,11 @@ const PetCatalog = () => {
                         rememberMyPet(res.pet);
                         if (me?.id) storePetOf(me.id, res.pet, true);
                       }
-                      toast.success(t("{name} №{n} теперь ваш!", { name: title, n: res.gift.serial }));
+                      toast.success(
+                        (edition?.edition_size || 0) > 0
+                          ? t("{name} №{n} теперь ваш!", { name: title, n: res.gift.serial })
+                          : t("{name} теперь ваш!", { name: title }),
+                      );
                     } catch (e: any) {
                       if (e?.code === "insufficient_pzd") {
                         toast.error(e.message || t("Недостаточно PZD"));
@@ -686,7 +697,7 @@ const PetCatalog = () => {
                   <span>
                     {edition && edition.edition_size > 0
                       ? t("Осталось {n} из {total}", { n: edition.edition_size - edition.issued, total: edition.edition_size })
-                      : t("Лимитированный питомец")}
+                      : t("Без лимита тиража")}
                   </span>
                   <button type="button" onClick={() => navigate("/profile/pzd")} className="text-amber-400 font-semibold tabular-nums">
                     {t("Баланс: {n} PZD", { n: pzdBalance })}

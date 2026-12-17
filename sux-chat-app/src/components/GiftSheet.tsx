@@ -555,6 +555,10 @@ export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
                                   <span className="px-1.5 h-4 rounded-full bg-[linear-gradient(90deg,#f5c842,#f07c8e)] text-[#2a2230] text-[9px] font-bold leading-4 shrink-0">
                                     {t("Лимитка")}
                                   </span>
+                                ) : (ed.price_pzd || 0) > 0 ? (
+                                  <span className="px-1.5 h-4 rounded-full bg-amber-400/20 text-amber-300 text-[9px] font-bold leading-4 shrink-0">
+                                    {t("Особый")}
+                                  </span>
                                 ) : (
                                   <span className="px-1.5 h-4 rounded-full bg-emerald-500/15 text-emerald-300 text-[9px] font-bold leading-4 shrink-0">
                                     {t("Событие")}
@@ -568,7 +572,9 @@ export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
                                     ? t("Тираж закончился")
                                     : left !== null
                                       ? t("Осталось {n} из {total}", { n: left, total: ed.edition_size })
-                                      : t("Подарочный питомец")}
+                                      : (ed.price_pzd || 0) > 0
+                                        ? t("Без лимита тиража")
+                                        : t("Подарочный питомец")}
                               </span>
                             </div>
                             {renderRightBadge(ed.target_owned, ed.price_pzd)}
