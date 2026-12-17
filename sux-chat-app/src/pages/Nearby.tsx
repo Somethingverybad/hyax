@@ -303,21 +303,23 @@ export default function Nearby() {
   const mintDesktop = mint && !isMobile;
 
   const cachedMe = useMemo(() => readCache<any>('user'), []);
+  // У каждого физического устройства должен быть свой уникальный peerId (даже если на Mac и iPhone
+  // открыт один и тот же аккаунт WYX), иначе оба устройства отбрасывают пакеты друг друга как self-echo,
+  // а длинный UUID ломает лимит 63 байта у Apple MCPeerID(displayName:).
   const myPeerId = useMemo(() => {
-    if (cachedMe?.id) return `u_${cachedMe.id}`;
     const key = 'wyx_nearby_device_id';
-    let saved = '';
     try {
-      saved = localStorage.getItem(key) || '';
-      if (!saved) {
-        saved = `dev_${Math.random().toString(36).slice(2, 10)}`;
-        localStorage.setItem(key, saved);
-      }
+      const saved = localStorage.getItem(key) || '';
+      if (/^d_[a-z0-9]{8}$/.test(saved)) return saved;
+      const rand = Math.random().toString(36).replace(/[^a-z0-9]/g, '').padEnd(8, '0').slice(0, 8);
+      const next = `d_${rand}`;
+      localStorage.setItem(key, next);
+      return next;
     } catch {
-      saved = `dev_${Math.random().toString(36).slice(2, 10)}`;
+      const rand = Math.random().toString(36).replace(/[^a-z0-9]/g, '').padEnd(8, '0').slice(0, 8);
+      return `d_${rand}`;
     }
-    return saved;
-  }, [cachedMe]);
+  }, []);
 
   const myName = useMemo(() => {
     if (cachedMe?.username) return String(cachedMe.username);
@@ -533,7 +535,16 @@ export default function Nearby() {
     if (selectedChatId) markChatRead(selectedChatId);
   }, [selectedChatId, markChatRead]);
 
-  // Запуск транспорта и подписка на события
+  // Синхронизация имени и аватарки без перезапуска UDP/Multipeer/BLE-сокетов
+  useEffect(() => {
+    managerRef.current?.setLocalName(myName);
+  }, [myName]);
+
+  useEffect(() => {
+    if (myAvatar) managerRef.current?.setLocalAvatar(myAvatar);
+  }, [myAvatar]);
+
+  // Запуск транспорта и подписка на события (перезапускается только при смене режима фильтра mode)
   useEffect(() => {
     const manager = managerRef.current!;
     manager.setLocalName(myName);
@@ -628,7 +639,8 @@ export default function Nearby() {
     return () => {
       void manager.stop();
     };
-  }, [mode, myName, myAvatar, markChatRead]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, markChatRead]);
 
   // Автопрокрутка ленты вниз при новых сообщениях / открытии чата
   const activeMessages = useMemo(
@@ -686,18 +698,36 @@ export default function Nearby() {
       typingName: typingByChat['room']?.name,
     };
 
+    const platformTag = (plat?: string) =>
+      plat === 'ios'
+        ? 'iPhone'
+        : plat === 'macos'
+          ? 'Mac'
+          : plat === 'android'
+            ? 'Android'
+            : plat === 'web'
+              ? 'Web'
+              : '';
+
     const peerRows: ChatRowItem[] = Array.from(allPeerIds).map((id) => {
       const live = peerMap.get(id);
       const saved = contacts[id];
       const lastMsg = lastByChat.get(id);
+      const platform = live?.platform || saved?.platform;
+      const baseTitle = live?.name || saved?.name || lastMsg?.senderName || tr('Собеседник');
+      const pTag = platformTag(platform);
+      const title =
+        baseTitle === myName && pTag
+          ? `${baseTitle} · ${pTag}`
+          : baseTitle;
       return {
         id,
         isRoom: false,
-        title: live?.name || saved?.name || lastMsg?.senderName || tr('Собеседник'),
+        title,
         avatar: live?.avatar || saved?.avatar || lastMsg?.senderAvatar,
         online: !!live,
         transport: live?.activeTransport || saved?.lastTransport,
-        platform: live?.platform || saved?.platform,
+        platform,
         lastMsg,
         unread: unreadByChat.get(id) || 0,
         typingName: typingByChat[id]?.name,

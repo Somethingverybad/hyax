@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { applog } from '@/lib/applog';
 import { loadNearbyContacts, saveNearbyBlob, upsertNearbyContact } from './storage';
 import {
   ActiveTransport,
@@ -105,6 +106,46 @@ function base64ToUint8(b64: string): Uint8Array {
   return out;
 }
 
+/**
+ * Apple MCPeerID(displayName:) падает с Objective-C исключением, если UTF-8 длина
+ * строки "\(name)|\(peerId)" превышает 63 байта (или пуста).
+ * Обрезаем имя по байтам UTF-8 для нативного discovery, сохраняя полное имя в JSON-пакетах.
+ */
+function safeDiscoveryName(rawName: string, peerId: string): string {
+  const cleaned = (rawName || 'WYX').replace(/\|/g, '·').trim() || 'WYX';
+  const enc = new TextEncoder();
+  const peerBytes = enc.encode(peerId).length;
+  const maxNameBytes = Math.max(8, 56 - 1 - peerBytes);
+  if (enc.encode(cleaned).length <= maxNameBytes) return cleaned;
+  let out = '';
+  let used = 0;
+  for (const ch of cleaned) {
+    const b = enc.encode(ch).length;
+    if (used + b > maxNameBytes) break;
+    out += ch;
+    used += b;
+  }
+  return out.trim() || 'WYX';
+}
+
+function isHttpsWebOrigin(): boolean {
+  return typeof window !== 'undefined' && window.location?.protocol === 'https:';
+}
+
+function canOpenUrlFromOrigin(url?: string | null): boolean {
+  if (!url) return false;
+  if (!isHttpsWebOrigin()) return true;
+  // Из https:// WebView (например, iOS Capacitor https://localhost) браузер блокирует
+  // незашифрованные ws:// и http:// на внешние LAN-адреса как Mixed Content.
+  if (url.startsWith('wss://') || url.startsWith('https://')) return true;
+  try {
+    const u = new URL(url);
+    return u.hostname === 'localhost' || u.hostname === '127.0.0.1';
+  } catch {
+    return false;
+  }
+}
+
 export function detectLocalPlatform(): NearbyPlatform {
   const capPlatform = Capacitor.getPlatform();
   if (capPlatform === 'ios') return 'ios';
@@ -172,9 +213,10 @@ export class NearbyTransportManager {
   private nativeCleanups: Array<() => void> = [];
   private activeTransfers = new Map<string, ActiveTransfer>();
   private incomingChunks = new Map<string, IncomingChunkState>();
+  private lifecycleChain: Promise<void> = Promise.resolve();
 
   constructor(peerId?: string) {
-    this.peerId = peerId || `peer_${Math.random().toString(36).slice(2, 10)}`;
+    this.peerId = peerId || `d_${Math.random().toString(36).replace(/[^a-z0-9]/g, '').padEnd(8, '0').slice(0, 8)}`;
     this.platform = detectLocalPlatform();
     this.capabilities = getLocalCapabilities(this.platform);
   }
@@ -184,7 +226,13 @@ export class NearbyTransportManager {
   }
 
   setLocalName(name: string): void {
-    this.localName = name.trim() || 'Гость';
+    const next = name.trim() || 'Гость';
+    const changed = next !== this.localName;
+    this.localName = next;
+    if (changed && this.scanning) {
+      this.profileSentTo.clear();
+      void this.broadcastProfile('room');
+    }
   }
 
   setLocalAvatar(avatar?: string): void {
@@ -296,9 +344,25 @@ export class NearbyTransportManager {
   }
 
   async start(mode: NearbyTransportKind = 'auto'): Promise<void> {
+    const run = async () => {
+      if (this.scanning) {
+        await this.stopInternal();
+      }
+      await this.startInternal(mode);
+    };
+    this.lifecycleChain = this.lifecycleChain.then(run, run);
+    return this.lifecycleChain;
+  }
+
+  private async startInternal(mode: NearbyTransportKind): Promise<void> {
     this.mode = mode;
     this.scanning = true;
+    for (const cleanup of this.nativeCleanups) cleanup();
+    this.nativeCleanups = [];
     this.emitStatus();
+
+    const discoveryName = safeDiscoveryName(this.localName, this.peerId);
+    applog.info(`nearby start peer=${this.peerId} platform=${this.platform} mode=${mode}`);
 
     // 1. Same-device BroadcastChannel
     if (typeof BroadcastChannel !== 'undefined' && !this.bc) {
@@ -315,10 +379,11 @@ export class NearbyTransportManager {
         await this.attachNativeListeners();
         await NativeNearby.startDiscovery({
           peerId: this.peerId,
-          name: this.localName,
+          name: discoveryName,
           mode,
         });
       } catch (err: any) {
+        applog.warn(`nearby native start failed: ${err?.message || err}`);
         this.emitStatus(err?.message || 'Нативный плагин NearbyTransport ещё не подключён');
       }
     }
@@ -330,16 +395,25 @@ export class NearbyTransportManager {
         this.attachElectronListeners(electronNearby);
         await electronNearby.startDiscovery({
           peerId: this.peerId,
-          name: this.localName,
+          name: discoveryName,
           mode,
         });
       } catch (err: any) {
+        applog.warn(`nearby electron start failed: ${err?.message || err}`);
         this.emitStatus(err?.message);
       }
     }
   }
 
   async stop(): Promise<void> {
+    const run = async () => {
+      await this.stopInternal();
+    };
+    this.lifecycleChain = this.lifecycleChain.then(run, run);
+    return this.lifecycleChain;
+  }
+
+  private async stopInternal(): Promise<void> {
     this.scanning = false;
     for (const [id, tr] of this.activeTransfers) {
       tr.cancel();
@@ -556,7 +630,8 @@ export class NearbyTransportManager {
     };
 
     const targetPeer = chatId !== 'room' ? this.peers.get(chatId) : undefined;
-    const peerHttpBase = this.httpRelayBase || targetPeer?.httpBase || null;
+    const rawHttpBase = this.httpRelayBase || targetPeer?.httpBase || null;
+    const peerHttpBase = canOpenUrlFromOrigin(rawHttpBase) ? rawHttpBase : null;
 
     // Priority 1: Electron native disk stream (HTTP Range server + macOS Multipeer sendResource)
     if (nativeFile?.localPath && electronNearby?.sendFile) {
@@ -862,30 +937,44 @@ export class NearbyTransportManager {
   private handleIncomingPacket(packet: NearbyPacket, via: ActiveTransport): void {
     if (packet.type === 'hello') {
       if (packet.peerId === this.peerId) return;
-      if (packet.httpBase && !this.httpRelayBase) {
+      const wsCandidate = (packet as any).wsUrl as string | undefined;
+      if (packet.httpBase && canOpenUrlFromOrigin(packet.httpBase) && !this.httpRelayBase) {
         this.httpRelayBase = packet.httpBase;
       }
+      const prev = this.peers.get(packet.peerId);
+      const applePair =
+        (this.platform === 'ios' || this.platform === 'macos') &&
+        (packet.platform === 'ios' || packet.platform === 'macos');
+      const mergedCaps: NearbyCapabilities = {
+        wifi: Boolean(prev?.capabilities.wifi || packet.capabilities?.wifi),
+        ble: Boolean(prev?.capabilities.ble || packet.capabilities?.ble),
+        p2p: Boolean(prev?.capabilities.p2p || packet.capabilities?.p2p || applePair),
+      };
       const activeTransport =
         this.mode !== 'auto'
           ? this.mode
           : negotiateBestTransport(this.platform, this.capabilities, {
               platform: packet.platform,
-              capabilities: packet.capabilities,
+              capabilities: mergedCaps,
             });
-      const prev = this.peers.get(packet.peerId);
       const savedAvatar = packet.avatar || prev?.avatar || loadNearbyContacts()[packet.peerId]?.avatar;
+      const isNew = !prev;
       const peer: NearbyPeer = {
         id: packet.peerId,
-        name: packet.name,
+        name: packet.name || prev?.name || 'Собеседник',
         avatar: savedAvatar,
         platform: packet.platform,
-        capabilities: packet.capabilities,
+        capabilities: mergedCaps,
         activeTransport,
-        httpBase: packet.httpBase,
+        wsUrl: wsCandidate || prev?.wsUrl,
+        httpBase: packet.httpBase || prev?.httpBase,
         lastSeen: Date.now(),
         connected: true,
       };
       this.peers.set(peer.id, peer);
+      if (isNew) {
+        applog.info(`nearby peer hello id=${peer.id} platform=${peer.platform} transport=${activeTransport}`);
+      }
       const contacts = upsertNearbyContact({
         id: peer.id,
         name: peer.name,
@@ -896,6 +985,9 @@ export class NearbyTransportManager {
       });
       this.listeners.onContactsChange?.(contacts);
       this.listeners.onPeersChange?.(this.getPeers());
+      if (wsCandidate && canOpenUrlFromOrigin(wsCandidate) && activeTransport === 'wifi' && (!this.ws || this.ws.readyState !== WebSocket.OPEN)) {
+        this.connectRelay(wsCandidate);
+      }
       if (!this.profileSentTo.has(peer.id)) {
         this.profileSentTo.add(peer.id);
         void this.broadcastProfile(peer.id);
@@ -1254,26 +1346,70 @@ export class NearbyTransportManager {
 
   private async attachNativeListeners(): Promise<void> {
     const h1 = await NativeNearby.addListener('peerFound', (peer: NearbyPeer & { wsUrl?: string; httpBase?: string }) => {
-      const savedAvatar = peer.avatar || this.peers.get(peer.id)?.avatar || loadNearbyContacts()[peer.id]?.avatar;
-      const enriched: NearbyPeer = { ...peer, avatar: savedAvatar };
+      if (!peer?.id || peer.id === this.peerId) return;
+      const prev = this.peers.get(peer.id);
+      const isNew = !prev;
+      const applePair =
+        (this.platform === 'ios' || this.platform === 'macos') &&
+        (peer.platform === 'ios' || peer.platform === 'macos');
+      const mergedCaps: NearbyCapabilities = {
+        wifi: Boolean(prev?.capabilities.wifi || peer.capabilities?.wifi),
+        ble: Boolean(prev?.capabilities.ble || peer.capabilities?.ble),
+        p2p: Boolean(prev?.capabilities.p2p || peer.capabilities?.p2p || (peer.activeTransport === 'p2p') || applePair),
+      };
+      const negotiatedTransport: ActiveTransport =
+        this.mode !== 'auto'
+          ? this.mode
+          : prev?.activeTransport === 'p2p' || peer.activeTransport === 'p2p'
+            ? 'p2p'
+            : negotiateBestTransport(this.platform, this.capabilities, {
+                platform: peer.platform,
+                capabilities: mergedCaps,
+              });
+      const connected = Boolean(
+        peer.connected ||
+        (prev?.connected && prev.activeTransport === 'p2p') ||
+        peer.activeTransport === 'wifi',
+      );
+      const savedAvatar = peer.avatar || prev?.avatar || loadNearbyContacts()[peer.id]?.avatar;
+      const enriched: NearbyPeer = {
+        ...prev,
+        ...peer,
+        name: peer.name || prev?.name || 'Устройство',
+        avatar: savedAvatar,
+        capabilities: mergedCaps,
+        activeTransport: negotiatedTransport,
+        connected,
+        wsUrl: peer.wsUrl || prev?.wsUrl,
+        httpBase: peer.httpBase || prev?.httpBase,
+        lastSeen: Date.now(),
+      };
       this.peers.set(peer.id, enriched);
+      if (isNew) {
+        applog.info(`nearby native peerFound id=${peer.id} platform=${peer.platform} transport=${negotiatedTransport}`);
+      }
       const contacts = upsertNearbyContact({
         id: peer.id,
-        name: peer.name,
+        name: enriched.name,
         avatar: savedAvatar,
-        platform: peer.platform,
-        lastTransport: peer.activeTransport,
-        lastSeen: Date.now(),
+        platform: enriched.platform,
+        lastTransport: enriched.activeTransport,
+        lastSeen: enriched.lastSeen,
       });
       this.listeners.onContactsChange?.(contacts);
       this.listeners.onPeersChange?.(this.getPeers());
-      if (peer.httpBase && !this.httpRelayBase) {
-        this.httpRelayBase = peer.httpBase;
+      if (enriched.httpBase && canOpenUrlFromOrigin(enriched.httpBase) && !this.httpRelayBase) {
+        this.httpRelayBase = enriched.httpBase;
       }
-      if (peer.wsUrl && (!this.ws || this.ws.readyState !== WebSocket.OPEN)) {
-        this.connectRelay(peer.wsUrl);
+      if (
+        enriched.wsUrl &&
+        canOpenUrlFromOrigin(enriched.wsUrl) &&
+        negotiatedTransport === 'wifi' &&
+        (!this.ws || this.ws.readyState !== WebSocket.OPEN)
+      ) {
+        this.connectRelay(enriched.wsUrl);
       }
-      if (!this.profileSentTo.has(peer.id)) {
+      if (!this.profileSentTo.has(peer.id) && (Boolean(peer.connected) || this.ws?.readyState === WebSocket.OPEN)) {
         this.profileSentTo.add(peer.id);
         setTimeout(() => {
           void this.broadcastProfile(peer.id);

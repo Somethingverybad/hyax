@@ -29,16 +29,59 @@ const MIME_BY_EXT = {
   '.zip': 'application/zip',
 };
 
-function getLocalIPv4() {
+function isVirtualInterfaceName(name) {
+  return /^(utun|tun|tap|ppp|ipsec|gif|stf|awdl|llw|anpi|feth|vmenet|vmnet|vboxnet|bridge|tailscale|wg)/i.test(
+    String(name || ''),
+  );
+}
+
+function isPrivateLanIPv4(ip) {
+  if (/^192\.168\./.test(ip)) return true;
+  if (/^10\./.test(ip)) return true;
+  const m = /^172\.(\d+)\./.exec(ip);
+  if (m) {
+    const second = parseInt(m[1], 10);
+    return second >= 16 && second <= 31;
+  }
+  return false;
+}
+
+function computeBroadcastAddress(address, netmask) {
+  if (!address || !netmask) return null;
+  const ipParts = address.split('.').map(Number);
+  const maskParts = netmask.split('.').map(Number);
+  if (ipParts.length !== 4 || maskParts.length !== 4) return null;
+  if (ipParts.some((n) => Number.isNaN(n)) || maskParts.some((n) => Number.isNaN(n))) return null;
+  return ipParts.map((ip, i) => (ip | (~maskParts[i] & 0xff)) >>> 0).join('.');
+}
+
+function listLanIPv4Interfaces() {
   const ifaces = os.networkInterfaces();
+  const candidates = [];
   for (const name of Object.keys(ifaces)) {
     for (const iface of ifaces[name] || []) {
-      if (iface.family === 'IPv4' && !iface.internal) {
-        return iface.address;
-      }
+      if (iface.family !== 'IPv4' || iface.internal) continue;
+      if (/^198\.1[89]\./.test(iface.address) || /^169\.254\./.test(iface.address)) continue;
+      const virtual = isVirtualInterfaceName(name);
+      const preferredPhysical = /^(en0|en1|eth0|wlan0|wi-fi|ethernet)/i.test(name);
+      const priv = isPrivateLanIPv4(iface.address);
+      const score = (virtual ? 0 : 100) + (preferredPhysical ? 40 : 0) + (priv ? 20 : 0);
+      candidates.push({
+        name,
+        address: iface.address,
+        netmask: iface.netmask,
+        broadcast: computeBroadcastAddress(iface.address, iface.netmask),
+        score,
+      });
     }
   }
-  return '127.0.0.1';
+  candidates.sort((a, b) => b.score - a.score);
+  return candidates;
+}
+
+function getLocalIPv4() {
+  const list = listLanIPv4Interfaces();
+  return list[0]?.address || '127.0.0.1';
 }
 
 function sanitizeFileName(name) {
@@ -454,12 +497,31 @@ function createNearbyBridge(getMainWindow) {
         try {
           udpSocket.setBroadcast(true);
         } catch {}
-        try {
-          udpSocket.addMembership(MULTICAST_ADDR);
-        } catch {}
+        const lanIfaces = listLanIPv4Interfaces();
+        if (lanIfaces.length > 0) {
+          for (const item of lanIfaces) {
+            try {
+              udpSocket.addMembership(MULTICAST_ADDR, item.address);
+            } catch {}
+          }
+          try {
+            udpSocket.setMulticastInterface(lanIfaces[0].address);
+          } catch {}
+        } else {
+          try {
+            udpSocket.addMembership(MULTICAST_ADDR);
+          } catch {}
+        }
         const sendBeacon = () => {
           if (!udpSocket) return;
-          const ip = getLocalIPv4();
+          const activeIfaces = listLanIPv4Interfaces();
+          const primary = activeIfaces[0];
+          const ip = primary?.address || '127.0.0.1';
+          if (primary?.address) {
+            try {
+              udpSocket.setMulticastInterface(primary.address);
+            } catch {}
+          }
           const beacon = JSON.stringify({
             type: 'hello',
             peerId: localPeer.peerId,
@@ -470,6 +532,13 @@ function createNearbyBridge(getMainWindow) {
             httpBase: `http://${ip}:${boundPort}`,
           });
           udpSocket.send(beacon, DISCOVERY_PORT, MULTICAST_ADDR);
+          for (const item of activeIfaces) {
+            if (item.broadcast && item.broadcast !== '255.255.255.255') {
+              try {
+                udpSocket.send(beacon, DISCOVERY_PORT, item.broadcast);
+              } catch {}
+            }
+          }
           try {
             udpSocket.send(beacon, DISCOVERY_PORT, '255.255.255.255');
           } catch {}
