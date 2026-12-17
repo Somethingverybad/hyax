@@ -2805,6 +2805,7 @@ const en: Record<string, string> = {
   "Без бонуса": "No bonus",
   "{n} из {total} чатов": "{n} of {total} chats",
   "НАГРАДА ЗА ПРИГЛАШЁННЫХ ДРУЗЕЙ": "INVITED FRIENDS REWARD",
+  "БОНУС ЗА ДРУЗЕЙ": "FRIENDS BONUS",
   "БОНУС ЗА ДРУГА": "FRIEND INVITE BONUS",
   "Приглашённые друзья активно общаются в WYX": "Your invited friends are actively chatting on WYX",
   "Друг начал активно общаться в 3 чатах WYX": "Your friend started actively chatting in 3 WYX chats",
@@ -2812,6 +2813,7 @@ const en: Record<string, string> = {
   "вайба": "Vibe",
   "Уровень": "Level",
   "НОВЫЙ УРОВЕНЬ!": "LEVEL UP!",
+  "Новый уровень": "Level up",
   "Было": "Before",
   "Забрать вайб!": "Claim Vibe!",
 };

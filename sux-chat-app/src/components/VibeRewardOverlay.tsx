@@ -176,14 +176,10 @@ export default function VibeRewardOverlay({
   const subtitleText = reward.subtitle
     ? t(reward.subtitle)
     : friends.length > 1
-      ? t("НАГРАДА ЗА ПРИГЛАШЁННЫХ ДРУЗЕЙ")
+      ? t("БОНУС ЗА ДРУЗЕЙ")
       : t("БОНУС ЗА ДРУГА");
 
-  const reasonText = reward.reason
-    ? t(reward.reason)
-    : friends.length > 1
-      ? t("Приглашённые друзья активно общаются в WYX")
-      : t("Друг начал активно общаться в 3 чатах WYX");
+  const reasonText = friends.length === 0 && reward.reason ? t(reward.reason) : "";
 
   return createPortal(
     <div
@@ -196,13 +192,14 @@ export default function VibeRewardOverlay({
     >
       <style>{`
         @keyframes wyx-vibe-orb-intro {
-          0% { transform: scale(0.28) rotateX(22deg) rotateY(-180deg); opacity: 0; }
-          50% { opacity: 1; }
-          100% { transform: scale(1) rotateX(10deg) rotateY(360deg); opacity: 1; }
+          0% { transform: scale(0.32) rotateX(24deg) rotateY(-78deg); opacity: 0; }
+          45% { opacity: 1; }
+          72% { transform: scale(1.05) rotateX(-6deg) rotateY(18deg); opacity: 1; }
+          100% { transform: scale(1) rotateX(8deg) rotateY(-14deg); opacity: 1; }
         }
         @keyframes wyx-vibe-orb-float {
-          0%, 100% { transform: translateY(0px) rotateX(10deg) rotateY(0deg); }
-          50% { transform: translateY(-5px) rotateX(-8deg) rotateY(180deg); }
+          0%, 100% { transform: translateY(0px) rotateX(8deg) rotateY(-14deg); }
+          50% { transform: translateY(-5px) rotateX(-6deg) rotateY(14deg); }
         }
         @keyframes wyx-vibe-sheen {
           0% { transform: translateX(-170%) rotate(24deg); }
@@ -219,7 +216,7 @@ export default function VibeRewardOverlay({
         }
         @keyframes wyx-vibe-badge-pop {
           0% { transform: scale(0.72); opacity: 0.4; }
-          55% { transform: scale(1.12); opacity: 1; }
+          55% { transform: scale(1.08); opacity: 1; }
           100% { transform: scale(1); opacity: 1; }
         }
       `}</style>
@@ -276,69 +273,46 @@ export default function VibeRewardOverlay({
             )}
 
             <div
-              className="relative w-[86px] h-[86px]"
+              className="relative w-[86px] h-[86px] rounded-[26px] overflow-hidden border-2 flex items-center justify-center"
               style={{
-                transformStyle: "preserve-3d",
+                borderColor: "rgba(190, 242, 100, 0.92)",
+                background:
+                  "linear-gradient(145deg, #224030 0%, #12241b 55%, #2b4c1b 100%)",
+                boxShadow:
+                  "0 5px 0 #183622, 0 10px 22px rgba(0, 0, 0, 0.55), 0 0 36px rgba(182, 243, 107, 0.48), inset 0 1px 1px rgba(255, 255, 255, 0.35)",
                 animation: !perf.motion
                   ? undefined
                   : floated
-                    ? "wyx-vibe-orb-float 6s ease-in-out infinite"
+                    ? "wyx-vibe-orb-float 5.2s ease-in-out infinite"
                     : "wyx-vibe-orb-intro 880ms cubic-bezier(0.22, 1, 0.36, 1) forwards",
               }}
             >
-              <div
-                className="absolute inset-0 rounded-[26px]"
-                style={{
-                  transform: "translateZ(-5px)",
-                  background: "linear-gradient(135deg, #365314, #10b981, #14532d)",
-                }}
-              />
-              <div
-                className="absolute inset-0 rounded-[26px]"
-                style={{
-                  transform: "translateZ(-2.5px)",
-                  background: "linear-gradient(135deg, #4d7c0f, #84cc16, #065f46)",
-                }}
-              />
-              <div
-                className="absolute inset-0 rounded-[26px] overflow-hidden border-2 flex items-center justify-center"
-                style={{
-                  transform: "translateZ(1px)",
-                  backfaceVisibility: "hidden",
-                  borderColor: "rgba(190, 242, 100, 0.9)",
-                  background:
-                    "linear-gradient(145deg, #213d2e 0%, #12241b 55%, #2b4c1b 100%)",
-                  boxShadow:
-                    "0 0 36px rgba(182, 243, 107, 0.48), inset 0 1px 1px rgba(255, 255, 255, 0.35)",
-                }}
+              <svg
+                viewBox="0 0 64 64"
+                className="w-12 h-12 drop-shadow-[0_2px_10px_rgba(182,243,107,0.7)]"
+                aria-hidden="true"
               >
-                <svg
-                  viewBox="0 0 64 64"
-                  className="w-12 h-12 drop-shadow-[0_2px_10px_rgba(182,243,107,0.7)]"
-                  aria-hidden="true"
-                >
-                  <defs>
-                    <linearGradient id="wyxVibeLimeGrad" x1="0" y1="0" x2="1" y2="1">
-                      <stop offset="0%" stopColor="#ecfccb" />
-                      <stop offset="50%" stopColor="#b6f36b" />
-                      <stop offset="100%" stopColor="#34d399" />
-                    </linearGradient>
-                  </defs>
-                  <path
-                    d="M16 16 L48 48 M48 16 L16 48"
-                    stroke="url(#wyxVibeLimeGrad)"
-                    strokeWidth="9.5"
-                    strokeLinecap="round"
-                  />
-                  <circle cx="50" cy="14" r="3.2" fill="#fef08a" />
-                </svg>
-                {perf.motion && (
-                  <div
-                    className="pointer-events-none absolute -inset-y-6 w-12 bg-gradient-to-r from-transparent via-white/40 to-transparent"
-                    style={{ animation: "wyx-vibe-sheen 2.4s ease-in-out infinite" }}
-                  />
-                )}
-              </div>
+                <defs>
+                  <linearGradient id="wyxVibeLimeGrad" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stopColor="#ecfccb" />
+                    <stop offset="50%" stopColor="#b6f36b" />
+                    <stop offset="100%" stopColor="#34d399" />
+                  </linearGradient>
+                </defs>
+                <path
+                  d="M16 16 L48 48 M48 16 L16 48"
+                  stroke="url(#wyxVibeLimeGrad)"
+                  strokeWidth="9.5"
+                  strokeLinecap="round"
+                />
+                <circle cx="50" cy="14" r="3.2" fill="#fef08a" />
+              </svg>
+              {perf.motion && (
+                <div
+                  className="pointer-events-none absolute -inset-y-6 w-12 bg-gradient-to-r from-transparent via-white/40 to-transparent"
+                  style={{ animation: "wyx-vibe-sheen 2.4s ease-in-out infinite" }}
+                />
+              )}
             </div>
           </div>
 
@@ -381,11 +355,10 @@ export default function VibeRewardOverlay({
             )}
           </div>
 
-          {/* Причина и чипы приглашённых друзей */}
-          <p className="mt-1.5 text-small text-white/75">{reasonText}</p>
+          {reasonText && <p className="mt-1.5 text-small text-white/75">{reasonText}</p>}
 
           {friends.length > 0 && (
-            <div className="mt-2.5 flex flex-wrap items-center justify-center gap-1.5 max-h-24 overflow-y-auto">
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5 max-h-28 overflow-y-auto">
               {friends.map((f) => (
                 <span
                   key={f.id || f.username}
@@ -402,14 +375,20 @@ export default function VibeRewardOverlay({
             </div>
           )}
 
-          {/* Живой Вайбометр с переходом уровней */}
+          {/* Живой Вайбометр — без обрезки слов и лишних подписей */}
           <div className="mt-4 w-full rounded-2xl p-3.5 border border-white/10 bg-white/[0.05] text-left">
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span className="text-white/55 shrink-0">{t("Уровень")}:</span>
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-small">
+              <div className="inline-flex items-center gap-2">
+                <span
+                  className="w-2.5 h-2.5 rounded-full shrink-0 transition-colors duration-300"
+                  style={{
+                    background: levelColor,
+                    boxShadow: curState.glow && perf.aura ? `0 0 8px ${levelColor}` : "none",
+                  }}
+                />
                 <span
                   key={levelPopKey}
-                  className="font-bold truncate transition-colors duration-300"
+                  className="font-bold transition-colors duration-300"
                   style={{
                     color: levelColor,
                     animation:
@@ -420,24 +399,15 @@ export default function VibeRewardOverlay({
                 >
                   {levelName}
                 </span>
-                {leveledUp && (
-                  <span
-                    className="px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0"
-                    style={{
-                      background: "rgba(182, 243, 107, 0.2)",
-                      color: "#b6f36b",
-                    }}
-                  >
-                    {t("НОВЫЙ УРОВЕНЬ!")}
-                  </span>
-                )}
               </div>
-              <span className="font-mono font-semibold tabular-nums text-white/90 shrink-0">
-                {fmt(shownVibe)}
+              <span className="font-mono text-xs font-semibold tabular-nums text-white/90">
+                <span className="text-white/45">{fmt(reward.vibeBefore)}</span>
+                <span className="text-white/35 mx-1">→</span>
+                <span>{fmt(shownVibe)}</span>
               </span>
             </div>
 
-            <div className="mt-2 h-2.5 w-full rounded-full overflow-hidden bg-black/45">
+            <div className="mt-2.5 h-2.5 w-full rounded-full overflow-hidden bg-black/45">
               <div
                 className="h-full rounded-full transition-[background-color,box-shadow] duration-300"
                 style={{
@@ -448,19 +418,19 @@ export default function VibeRewardOverlay({
               />
             </div>
 
-            <div className="mt-1.5 text-[11px] text-white/50 flex items-center justify-between gap-2">
-              <span>
-                {t("Было")}: <b className="text-white/75 tabular-nums">{fmt(reward.vibeBefore)}</b>
-              </span>
-              <span className="truncate">
-                {curState.next
-                  ? t("Следующий — «{name}» с {n}", {
-                      name: t(curState.next.name),
-                      n: curState.next.min_vibe,
-                    })
-                  : `${t("Последний уровень")} ✦`}
-              </span>
-            </div>
+            {leveledUp && (
+              <div className="mt-2 flex items-center justify-center">
+                <span
+                  className="px-2 py-0.5 rounded-full text-[11px] font-bold"
+                  style={{
+                    background: "rgba(182, 243, 107, 0.16)",
+                    color: "#ccf88e",
+                  }}
+                >
+                  ✦ {t("Новый уровень")}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Кнопки */}
