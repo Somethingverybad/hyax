@@ -1,3 +1,6 @@
+import type { TextEntity } from '@/lib/format';
+import type { OfflinePackItem } from '@/lib/offlinePacks';
+
 export type NearbyPlatform = 'ios' | 'android' | 'macos' | 'web' | 'esp32';
 
 export type NearbyTransportKind = 'auto' | 'p2p' | 'wifi' | 'ble';
@@ -34,9 +37,32 @@ export interface NearbyContact {
   lastSeen: number;
 }
 
-export type NearbyMessageKind = 'text' | 'image' | 'video' | 'voice' | 'file';
+export type NearbyMessageKind = 'text' | 'sticker' | 'image' | 'video' | 'voice' | 'file';
 
 export type NearbyTransferStatus = 'sending' | 'receiving' | 'done' | 'error' | 'cancelled';
+
+export interface NearbyStickerMeta {
+  id: string;
+  packId: string;
+  packName: string;
+  packCount?: number;
+  fileUrl: string;
+  fileName?: string;
+  emoji?: string;
+}
+
+export interface NearbyPackRef {
+  packId: string;
+  packKind: 'sticker' | 'emoji';
+  packName: string;
+  packCount?: number;
+}
+
+export interface NearbyInlineAsset {
+  fileUrl: string;
+  mimeType: string;
+  dataB64: string;
+}
 
 export interface NearbyMessage {
   id: string;
@@ -47,6 +73,11 @@ export interface NearbyMessage {
   senderAvatar?: string;
   kind: NearbyMessageKind;
   text?: string;
+  entities?: TextEntity[];
+  stickerMeta?: NearbyStickerMeta;
+  packRefs?: NearbyPackRef[];
+  /** Встроенные бинарные данные стикера / своих эмодзи в транспортном пакете (не хранятся в localStorage) */
+  inlineAssets?: NearbyInlineAsset[];
   /** Data URL or object URL for local media / files */
   mediaData?: string;
   mimeType?: string;
@@ -93,6 +124,36 @@ export interface NearbyFileCancelPacket {
   transferId: string;
 }
 
+export interface NearbyPackReqPacket {
+  type: 'pack-req';
+  requesterId: string;
+  packId: string;
+  packKind: 'sticker' | 'emoji';
+  haveItemIds?: string[];
+}
+
+export interface NearbyPackMetaPacket {
+  type: 'pack-meta';
+  packId: string;
+  packKind: 'sticker' | 'emoji';
+  name: string;
+  authorName?: string;
+  items: OfflinePackItem[];
+}
+
+export interface NearbyPackItemPacket {
+  type: 'pack-item';
+  packId: string;
+  itemId: string;
+  fileUrl: string;
+  mimeType: string;
+  chunkIndex: number;
+  chunkTotal: number;
+  dataB64: string;
+  itemIndex: number;
+  itemTotal: number;
+}
+
 export type NearbyPacket =
   | {
       type: 'hello';
@@ -126,7 +187,10 @@ export type NearbyPacket =
     }
   | NearbyFileOfferPacket
   | NearbyFileChunkPacket
-  | NearbyFileCancelPacket;
+  | NearbyFileCancelPacket
+  | NearbyPackReqPacket
+  | NearbyPackMetaPacket
+  | NearbyPackItemPacket;
 
 export interface NearbyTransportState {
   scanning: boolean;

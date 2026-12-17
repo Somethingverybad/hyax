@@ -13,6 +13,12 @@ import StickerView from "@/components/chat/StickerView";
 import CustomEmoji from "@/components/chat/CustomEmoji";
 import { cn } from "@/lib/utils";
 import { readCache } from "@/lib/session-cache";
+import {
+  cachePackFromServer,
+  removeDeletedPackFromOfflineCache,
+  savePackForCurrentUser,
+  unsavePackForCurrentUser,
+} from "@/lib/offlinePacks";
 import { invalidateCustomEmojiIndex, invalidateStickerIndex } from "@/lib/stickerIndex";
 
 /**
@@ -31,8 +37,17 @@ const StickerPackPage = () => {
 
   useEffect(() => {
     let alive = true;
-    api.getStickerPack(id).then((p) => alive && setPack(p)).catch(() => alive && setPack(null));
-    api.getStickers(id).then((l) => alive && setStickers(l || [])).catch(() => {});
+    Promise.all([
+      api.getStickerPack(id),
+      api.getStickers(id).catch(() => []),
+    ]).then(([p, l]) => {
+      if (!alive) return;
+      setPack(p);
+      setStickers(l || []);
+      void cachePackFromServer(p, l || []);
+    }).catch(() => {
+      if (alive) setPack(null);
+    });
     return () => { alive = false; };
   }, [id]);
 
@@ -40,8 +55,13 @@ const StickerPackPage = () => {
     if (!pack || busy) return;
     setBusy(true);
     try {
-      if (pack.is_saved) { await api.unsaveStickerPack(pack.id); toast.success(t("Пак убран")); }
-      else { await api.saveStickerPack(pack.id); toast.success(pack.kind === "emoji" ? t("Набор добавлен — он появится в панели эмодзи") : t("Пак добавлен — он появится в панели стикеров")); }
+      if (pack.is_saved) {
+        await unsavePackForCurrentUser(pack.id);
+        toast.success(t("Пак убран"));
+      } else {
+        await savePackForCurrentUser(pack.id, { kind: pack.kind === "emoji" ? "emoji" : "sticker", name: pack.name });
+        toast.success(pack.kind === "emoji" ? t("Набор добавлен — он появится в панели эмодзи") : t("Пак добавлен — он появится в панели стикеров"));
+      }
       setPack({ ...pack, is_saved: !pack.is_saved });
       // Подсказки своих эмодзи и стикеров по макросу — с новым набором.
       invalidateCustomEmojiIndex(); invalidateStickerIndex();
@@ -115,7 +135,12 @@ const StickerPackPage = () => {
                   onClick={async () => {
                     if (!(await confirmDialog(t("Удалить набор «{name}» у всех, кто его сохранил? Это необратимо.", { name: pack.name })))) return;
                     setBusy(true);
-                    try { await api.deleteStickerPack(pack.id); toast.success(t("Набор удалён")); navigate("/profile/stickerpacks", { replace: true }); }
+                    try {
+                      await api.deleteStickerPack(pack.id);
+                      await removeDeletedPackFromOfflineCache(pack.id);
+                      toast.success(t("Набор удалён"));
+                      navigate("/profile/stickerpacks", { replace: true });
+                    }
                     catch (e: any) { toast.error(e?.message || t("Не получилось")); }
                     finally { setBusy(false); }
                   }}

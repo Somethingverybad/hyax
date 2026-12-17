@@ -8,6 +8,14 @@ import { confirmDialog } from "@/lib/confirm";
 import { cachedImage, rememberImage } from "@/lib/imageCache";
 import { notoSvgUrl } from "@/lib/notoEmoji";
 import { readCache } from "@/lib/session-cache";
+import {
+  PACKS_UPDATED_EVENT,
+  getSavedOfflinePacks,
+  peekSavedOfflinePacks,
+  removeDeletedPackFromOfflineCache,
+  syncMyPacksWithServer,
+  type OfflinePackRecord,
+} from "@/lib/offlinePacks";
 import { shareEmojiPack } from "@/lib/share";
 import { invalidateCustomEmojiIndex, trailingEmoji } from "@/lib/stickerIndex";
 import { getLang, t } from "@/lib/i18n";
@@ -61,21 +69,46 @@ const pushRecent = (code: string) => {
 let cache: Group[] | null = null;
 let packsCache: CustomPack[] | null = null;
 
-/** Мои наборы своих эмодзи (свои и сохранённые) со всеми эмодзи. */
-async function loadCustomPacks(): Promise<CustomPack[]> {
+function mapOfflineToCustomPacks(records: OfflinePackRecord[]): CustomPack[] {
   const me = readCache<{ id: string }>("user")?.id;
-  const rows = ((await api.getMyStickerPacks()) || []).map((r: any) => r.pack || r).filter((p: any) => p?.kind === "emoji");
-  const lists = await Promise.all(rows.map((p: any) => api.getStickers(p.id).catch(() => [])));
-  return rows.map((p: any, i: number) => {
-    const author = p.author && typeof p.author === "object" ? p.author.id : p.author;
-    return { id: p.id, name: p.name, mine: !!me && author === me, items: (lists[i] || []).map((s: any) => ({ id: s.id, file_url: s.file_url, emoji: s.emoji, repaint: !!s.repaint })) };
-  });
+  return records.map((p) => ({
+    id: p.id,
+    name: p.name,
+    mine: !!me && !!p.authorId && p.authorId === me,
+    items: (p.items || []).map((s) => ({
+      id: s.id,
+      file_url: s.file_url,
+      emoji: s.emoji,
+      repaint: !!s.repaint,
+    })),
+  }));
+}
+
+/** Мои наборы своих эмодзи (свои и сохранённые) из постоянного IndexedDB-кэша (без лишних сетевых запросов). */
+async function loadCustomPacks(force = false): Promise<CustomPack[]> {
+  if (force) {
+    await syncMyPacksWithServer({ force: true });
+  }
+  const records = await getSavedOfflinePacks("emoji", { skipBackgroundSync: force });
+  return mapOfflineToCustomPacks(records);
 }
 
 /** Мои наборы эмодзи — и для выбора реакции (components/chat/Reactions):
- *  сразу из памяти, если панель их уже грузила, свежие — следом. */
-export const cachedCustomPacks = () => packsCache;
-export const refreshCustomPacks = () => loadCustomPacks().then((p) => { packsCache = p; return p; });
+ *  сразу из памяти, если кэш уже поднят. */
+export const cachedCustomPacks = () => {
+  if (packsCache) return packsCache;
+  const peeked = peekSavedOfflinePacks("emoji");
+  if (peeked) {
+    packsCache = mapOfflineToCustomPacks(peeked);
+    return packsCache;
+  }
+  return null;
+};
+export const refreshCustomPacks = (force = false) =>
+  loadCustomPacks(force).then((p) => {
+    packsCache = p;
+    return p;
+  });
 
 /**
  * Выбор эмодзи. Сверху — свои наборы (картинки, их вставляют в текст:
@@ -90,7 +123,7 @@ const EmojiPanel = ({ onPick, standard = true, className }: {
   className?: string;
 }) => {
   const [groups, setGroups] = useState<Group[] | null>(standard ? cache : []);
-  const [packs, setPacks] = useState<CustomPack[] | null>(packsCache);
+  const [packs, setPacks] = useState<CustomPack[] | null>(() => cachedCustomPacks());
   const [q, setQ] = useState("");
   const [recent, setRecent] = useState<string[]>(readRecent);
   const [creating, setCreating] = useState(false);
@@ -115,11 +148,34 @@ const EmojiPanel = ({ onPick, standard = true, className }: {
       setGroups(cache);
     }).catch(() => setGroups([]));
   }, [standard]);
-  const reloadPacks = () => {
-    invalidateCustomEmojiIndex();
-    return loadCustomPacks().then((p) => { packsCache = p; setPacks(p); }).catch(() => setPacks((x) => x ?? []));
+  const reloadPacks = (force = true) => {
+    if (force) invalidateCustomEmojiIndex();
+    return loadCustomPacks(force)
+      .then((p) => {
+        packsCache = p;
+        setPacks(p);
+      })
+      .catch(() => setPacks((x) => x ?? []));
   };
-  useEffect(() => { void reloadPacks(); }, []);
+  useEffect(() => {
+    let alive = true;
+    void loadCustomPacks(false).then((p) => {
+      packsCache = p;
+      if (alive) setPacks(p);
+    });
+    const onUpdated = () => {
+      void getSavedOfflinePacks("emoji", { skipBackgroundSync: true }).then((records) => {
+        const mapped = mapOfflineToCustomPacks(records);
+        packsCache = mapped;
+        if (alive) setPacks(mapped);
+      });
+    };
+    window.addEventListener(PACKS_UPDATED_EVENT, onUpdated);
+    return () => {
+      alive = false;
+      window.removeEventListener(PACKS_UPDATED_EVENT, onUpdated);
+    };
+  }, []);
 
   // Поиск — по словам на языке приложения и по-английски (их часто знают).
   const lang = getLang();
@@ -217,8 +273,13 @@ const EmojiPanel = ({ onPick, standard = true, className }: {
       : t("Убрать «{name}» из моих наборов?", { name: p.name });
     if (!(await confirmDialog(ask))) return;
     try {
-      if (p.mine) await api.deleteStickerPack(p.id); else await api.unsaveStickerPack(p.id);
-      void reloadPacks();
+      if (p.mine) {
+        await api.deleteStickerPack(p.id);
+        await removeDeletedPackFromOfflineCache(p.id);
+      } else {
+        await api.unsaveStickerPack(p.id);
+      }
+      void reloadPacks(true);
     } catch (err: any) { toast.error(err?.message || t("Не получилось")); }
   };
 

@@ -1,13 +1,25 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { applog } from '@/lib/applog';
+import type { TextEntity } from '@/lib/format';
+import {
+  checkOfflinePackCompleteness,
+  emitOfflinePackProgress,
+  getOfflineMediaBlob,
+  getOfflinePack,
+  putOfflineMediaBytes,
+  upsertOfflinePackFromP2P,
+  type OfflinePackItem,
+} from '@/lib/offlinePacks';
 import { loadNearbyContacts, saveNearbyBlob, upsertNearbyContact } from './storage';
 import {
   ActiveTransport,
   NearbyCapabilities,
   NearbyContact,
+  NearbyInlineAsset,
   NearbyMessage,
   NearbyMessageKind,
   NearbyPacket,
+  NearbyPackRef,
   NearbyPeer,
   NearbyPlatform,
   NearbyTransportKind,
@@ -78,6 +90,19 @@ export type NearbyEventListener = {
 };
 
 const CHUNK_BYTES = 192 * 1024; // 192 KB chunk fallback for Web/WS
+const PACK_ITEM_CHUNK_BYTES = 140 * 1024; // 140 KB chunks for background P2P pack sync
+const INLINE_ASSET_MAX_BYTES = 150 * 1024; // Instant inline delivery for stickers & custom emojis
+
+function guessAssetMime(fileUrl: string): string {
+  const lower = fileUrl.toLowerCase();
+  if (lower.endsWith('.tgs')) return 'application/gzip';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  if (lower.endsWith('.webm')) return 'video/webm';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  return 'application/octet-stream';
+}
 
 function kindFromMime(mimeType: string, fileName = ''): NearbyMessageKind {
   if (mimeType.startsWith('image/')) return 'image';
@@ -213,6 +238,12 @@ export class NearbyTransportManager {
   private nativeCleanups: Array<() => void> = [];
   private activeTransfers = new Map<string, ActiveTransfer>();
   private incomingChunks = new Map<string, IncomingChunkState>();
+  private requestedPacksAt = new Map<string, number>();
+  private activePackStreams = new Set<string>();
+  private incomingPackItems = new Map<
+    string,
+    { total: number; count: number; parts: (Uint8Array | undefined)[] }
+  >();
   private lifecycleChain: Promise<void> = Promise.resolve();
 
   constructor(peerId?: string) {
@@ -331,11 +362,15 @@ export class NearbyTransportManager {
     const body =
       msg.kind === 'text'
         ? msg.text || 'Сообщение'
-        : msg.kind === 'image'
-          ? `🖼 ${msg.fileName || 'Фото'}`
-          : msg.kind === 'video'
-            ? `🎬 ${msg.fileName || 'Видео'}`
-            : `📎 ${msg.fileName || 'Файл'}`;
+        : msg.kind === 'sticker'
+          ? `${msg.stickerMeta?.emoji || '🎭'} Стикер`
+          : msg.kind === 'image'
+            ? `🖼 ${msg.fileName || 'Фото'}`
+            : msg.kind === 'video'
+              ? `🎬 ${msg.fileName || 'Видео'}`
+              : msg.kind === 'voice'
+                ? '🎤 Голосовое сообщение'
+                : `📎 ${msg.fileName || 'Файл'}`;
     void NativeNearby.notifyLocal({
       title: msg.senderName,
       body,
@@ -420,6 +455,8 @@ export class NearbyTransportManager {
       this.activeTransfers.delete(id);
     }
     this.incomingChunks.clear();
+    this.incomingPackItems.clear();
+    this.activePackStreams.clear();
     if (this.bc) {
       this.bc.close();
       this.bc = null;
@@ -534,14 +571,24 @@ export class NearbyTransportManager {
     chatId: string,
     payload: Pick<
       NearbyMessage,
-      'kind' | 'text' | 'mediaData' | 'mimeType' | 'fileName' | 'fileSize' | 'durationSec'
+      | 'kind'
+      | 'text'
+      | 'entities'
+      | 'stickerMeta'
+      | 'packRefs'
+      | 'inlineAssets'
+      | 'mediaData'
+      | 'mimeType'
+      | 'fileName'
+      | 'fileSize'
+      | 'durationSec'
     >,
   ): Promise<NearbyMessage> {
     const transport = this.resolveTransport(chatId);
 
     if (transport === 'ble' && payload.kind !== 'text') {
       throw new Error(
-        'По Bluetooth (BLE) поддерживаются только текстовые сообщения. Для фото и файлов переключитесь на Wi-Fi или P2P.',
+        'По Bluetooth (BLE) поддерживаются только текстовые сообщения. Для стикеров, фото и файлов переключитесь на Wi-Fi или P2P.',
       );
     }
 
@@ -557,7 +604,244 @@ export class NearbyTransportManager {
     const packet: NearbyPacket = { type: 'message', message: msgCore };
     await this.dispatchPacket(packet, chatId);
 
-    return { ...msgCore, transport, isMine: true };
+    const { inlineAssets: _wireOnly, ...storedCore } = msgCore;
+    return { ...storedCore, transport, isMine: true };
+  }
+
+  /** Отправка стикера с мгновенной доставкой самого файла и метаданных набора для фоновой P2P-докачки. */
+  async sendStickerMessage(
+    chatId: string,
+    sticker: OfflinePackItem,
+    pack: { id: string; name: string; stickers_count?: number },
+  ): Promise<NearbyMessage> {
+    const transport = this.resolveTransport(chatId);
+    if (transport === 'ble') {
+      throw new Error(
+        'По Bluetooth (BLE) поддерживаются только текстовые сообщения. Для стикеров переключитесь на Wi-Fi или P2P.',
+      );
+    }
+
+    const blob = await getOfflineMediaBlob(sticker.file_url);
+    let inlineAssets: NearbyInlineAsset[] | undefined;
+    let streamAfter = false;
+
+    if (blob && blob.size > 0) {
+      if (blob.size <= INLINE_ASSET_MAX_BYTES) {
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        inlineAssets = [
+          {
+            fileUrl: sticker.file_url,
+            mimeType: blob.type || guessAssetMime(sticker.file_url),
+            dataB64: uint8ToBase64(bytes),
+          },
+        ];
+      } else {
+        streamAfter = true;
+      }
+    }
+
+    const sent = await this.sendMessage(chatId, {
+      kind: 'sticker',
+      stickerMeta: {
+        id: sticker.id,
+        packId: pack.id,
+        packName: pack.name,
+        packCount: pack.stickers_count,
+        fileUrl: sticker.file_url,
+        fileName: sticker.file_name,
+        emoji: sticker.emoji || undefined,
+      },
+      packRefs: [
+        {
+          packId: pack.id,
+          packKind: 'sticker',
+          packName: pack.name,
+          packCount: pack.stickers_count,
+        },
+      ],
+      inlineAssets,
+    });
+
+    if (streamAfter && blob) {
+      void this.streamPackItemBlob(chatId, pack.id, sticker.id, sticker.file_url, blob, 0, 1);
+    }
+
+    return sent;
+  }
+
+  /** Отправка текста (включая кастомные эмодзи с мгновенной встройкой картинок/анимаций). */
+  async sendTextWithCustomEmojis(
+    chatId: string,
+    text: string,
+    entities?: TextEntity[],
+    packRefs?: NearbyPackRef[],
+  ): Promise<NearbyMessage> {
+    const transport = this.resolveTransport(chatId);
+    const customEntities = (entities || []).filter((e) => e.type === 'custom_emoji' && e.url);
+
+    let inlineAssets: NearbyInlineAsset[] | undefined;
+    const deferredBlobs: Array<{ packId: string; itemId: string; fileUrl: string; blob: Blob }> = [];
+
+    if (customEntities.length > 0 && transport !== 'ble') {
+      const seenUrls = new Set<string>();
+      const assets: NearbyInlineAsset[] = [];
+      let budgetUsed = 0;
+
+      for (const ent of customEntities) {
+        const fileUrl = ent.url!;
+        if (seenUrls.has(fileUrl)) continue;
+        seenUrls.add(fileUrl);
+        const blob = await getOfflineMediaBlob(fileUrl);
+        if (!blob || !blob.size) continue;
+        if (blob.size <= INLINE_ASSET_MAX_BYTES && budgetUsed + blob.size <= 180 * 1024) {
+          const bytes = new Uint8Array(await blob.arrayBuffer());
+          assets.push({
+            fileUrl,
+            mimeType: blob.type || guessAssetMime(fileUrl),
+            dataB64: uint8ToBase64(bytes),
+          });
+          budgetUsed += blob.size;
+        } else {
+          deferredBlobs.push({
+            packId: ent.pack || 'emoji',
+            itemId: ent.emoji_id || fileUrl,
+            fileUrl,
+            blob,
+          });
+        }
+      }
+      if (assets.length > 0) inlineAssets = assets;
+    }
+
+    const sent = await this.sendMessage(chatId, {
+      kind: 'text',
+      text,
+      entities: entities?.length ? entities : undefined,
+      packRefs: packRefs?.length ? packRefs : undefined,
+      inlineAssets,
+    });
+
+    for (const [idx, d] of deferredBlobs.entries()) {
+      void this.streamPackItemBlob(chatId, d.packId, d.itemId, d.fileUrl, d.blob, idx, deferredBlobs.length);
+    }
+
+    return sent;
+  }
+
+  /** Запросить набор у пиров поблизости, если его ещё нет в локальном IndexedDB-кэше. */
+  async requestPackFromPeers(
+    packId: string,
+    packKind: 'sticker' | 'emoji',
+    targetPeerId = 'room',
+    expectedCount?: number,
+  ): Promise<void> {
+    if (!packId || !this.scanning) return;
+    if (this.resolveTransport(targetPeerId) === 'ble') return;
+
+    const lastReq = this.requestedPacksAt.get(packId) || 0;
+    if (Date.now() - lastReq < 20_000) return;
+
+    const { complete, haveItemIds } = await checkOfflinePackCompleteness(packId, expectedCount);
+    if (complete) return;
+
+    this.requestedPacksAt.set(packId, Date.now());
+    await this.dispatchPacket(
+      {
+        type: 'pack-req',
+        requesterId: this.peerId,
+        packId,
+        packKind,
+        haveItemIds: haveItemIds.length ? haveItemIds : undefined,
+      },
+      targetPeerId,
+    );
+  }
+
+  private async streamPackItemBlob(
+    targetPeerId: string,
+    packId: string,
+    itemId: string,
+    fileUrl: string,
+    blob: Blob,
+    itemIndex: number,
+    itemTotal: number,
+  ): Promise<void> {
+    const mimeType = blob.type || guessAssetMime(fileUrl);
+    const chunkTotal = Math.max(1, Math.ceil(blob.size / PACK_ITEM_CHUNK_BYTES));
+    for (let chunkIndex = 0; chunkIndex < chunkTotal; chunkIndex++) {
+      if (!this.scanning) return;
+      const slice = blob.slice(
+        chunkIndex * PACK_ITEM_CHUNK_BYTES,
+        (chunkIndex + 1) * PACK_ITEM_CHUNK_BYTES,
+      );
+      const bytes = new Uint8Array(await slice.arrayBuffer());
+      await this.dispatchPacket(
+        {
+          type: 'pack-item',
+          packId,
+          itemId,
+          fileUrl,
+          mimeType,
+          chunkIndex,
+          chunkTotal,
+          dataB64: uint8ToBase64(bytes),
+          itemIndex,
+          itemTotal,
+        },
+        targetPeerId,
+      );
+    }
+  }
+
+  private async handlePackReq(packet: Extract<NearbyPacket, { type: 'pack-req' }>): Promise<void> {
+    if (!this.scanning || packet.requesterId === this.peerId) return;
+    const targetPeer = this.peers.get(packet.requesterId);
+    if (targetPeer && targetPeer.activeTransport === 'ble') return;
+
+    const streamKey = `${packet.requesterId}:${packet.packId}`;
+    if (this.activePackStreams.has(streamKey)) return;
+
+    const pack = await getOfflinePack(packet.packId);
+    if (!pack || !pack.items.length) return;
+
+    this.activePackStreams.add(streamKey);
+    try {
+      await this.dispatchPacket(
+        {
+          type: 'pack-meta',
+          packId: pack.id,
+          packKind: pack.kind,
+          name: pack.name,
+          authorName: pack.authorName || undefined,
+          items: pack.items,
+        },
+        packet.requesterId,
+      );
+
+      const haveSet = new Set<string>(packet.haveItemIds || []);
+      const missing = pack.items.filter((it) => !haveSet.has(it.id));
+      for (let i = 0; i < missing.length; i++) {
+        if (!this.scanning) break;
+        const it = missing[i];
+        const blob = await getOfflineMediaBlob(it.file_url);
+        if (!blob || !blob.size) continue;
+        await this.streamPackItemBlob(
+          packet.requesterId,
+          pack.id,
+          it.id,
+          it.file_url,
+          blob,
+          i,
+          missing.length,
+        );
+        // Короткая пауза, чтобы фоновая передача набора не задерживала живые сообщения чата
+        await new Promise((r) => setTimeout(r, 8));
+      }
+    } catch (err: any) {
+      applog.warn(`nearby pack stream failed: ${err?.message || err}`);
+    } finally {
+      this.activePackStreams.delete(streamKey);
+    }
   }
 
   async sendFileStream(
@@ -1039,14 +1323,50 @@ export class NearbyTransportManager {
         const first = this.seenMessageIds.values().next().value;
         if (first) this.seenMessageIds.delete(first);
       }
+
+      const { inlineAssets, ...cleanMessage } = packet.message;
       const normalizedChatId =
-        packet.message.chatId === 'room' ? 'room' : packet.message.senderId;
+        cleanMessage.chatId === 'room' ? 'room' : cleanMessage.senderId;
       const incoming: NearbyMessage = {
-        ...packet.message,
+        ...cleanMessage,
         chatId: normalizedChatId,
         transport: via,
         isMine: false,
       };
+
+      const ingestAndSyncPacks = async () => {
+        if (inlineAssets?.length) {
+          await Promise.all(
+            inlineAssets.map((a) =>
+              putOfflineMediaBytes(a.fileUrl, a.mimeType, base64ToUint8(a.dataB64)),
+            ),
+          );
+        }
+        const refs: NearbyPackRef[] = [...(incoming.packRefs || [])];
+        if (
+          incoming.stickerMeta?.packId &&
+          !refs.some((r) => r.packId === incoming.stickerMeta!.packId)
+        ) {
+          refs.push({
+            packId: incoming.stickerMeta.packId,
+            packKind: 'sticker',
+            packName: incoming.stickerMeta.packName || 'Стикеры',
+            packCount: incoming.stickerMeta.packCount,
+          });
+        }
+        for (const ref of refs) {
+          if (via !== 'ble') {
+            await this.requestPackFromPeers(
+              ref.packId,
+              ref.packKind,
+              incoming.senderId,
+              ref.packCount,
+            );
+          }
+        }
+      };
+      void ingestAndSyncPacks();
+
       this.notifyIncomingMessage(incoming);
       this.listeners.onMessage?.(incoming);
       return;
@@ -1187,6 +1507,62 @@ export class NearbyTransportManager {
         transferStatus: 'cancelled',
         speedBps: undefined,
       });
+      return;
+    }
+
+    if (packet.type === 'pack-req') {
+      void this.handlePackReq(packet);
+      return;
+    }
+
+    if (packet.type === 'pack-meta') {
+      void upsertOfflinePackFromP2P({
+        packId: packet.packId,
+        packKind: packet.packKind,
+        name: packet.name,
+        authorName: packet.authorName,
+        items: packet.items,
+      });
+      return;
+    }
+
+    if (packet.type === 'pack-item') {
+      const key = `${packet.packId}:${packet.itemId}`;
+      let entry = this.incomingPackItems.get(key);
+      if (!entry || entry.total !== packet.chunkTotal) {
+        entry = { total: packet.chunkTotal, count: 0, parts: [] };
+        this.incomingPackItems.set(key, entry);
+      }
+      if (!entry.parts[packet.chunkIndex]) {
+        entry.parts[packet.chunkIndex] = base64ToUint8(packet.dataB64);
+        entry.count++;
+      }
+      if (entry.count >= entry.total) {
+        this.incomingPackItems.delete(key);
+        let assembled: Uint8Array;
+        if (entry.total === 1 && entry.parts[0]) {
+          assembled = entry.parts[0];
+        } else {
+          const totalLen = entry.parts.reduce((acc, p) => acc + (p ? p.byteLength : 0), 0);
+          assembled = new Uint8Array(totalLen);
+          let offset = 0;
+          for (const p of entry.parts) {
+            if (!p) continue;
+            assembled.set(p, offset);
+            offset += p.byteLength;
+          }
+        }
+        void putOfflineMediaBytes(packet.fileUrl, packet.mimeType, assembled).then(() => {
+          emitOfflinePackProgress({
+            packId: packet.packId,
+            loaded: packet.itemIndex + 1,
+            total: packet.itemTotal,
+          });
+          if (packet.itemIndex + 1 >= packet.itemTotal) {
+            this.requestedPacksAt.delete(packet.packId);
+          }
+        });
+      }
     }
   }
 

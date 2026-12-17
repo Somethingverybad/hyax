@@ -15,6 +15,7 @@ import { installBugHotkey } from "./lib/bugHotkey";
 import { installCrashGuard } from "./lib/crashGuard";
 import { installNativePaste } from "./lib/nativePaste";
 import { warmImages } from "./lib/imageCache";
+import { initOfflinePacksSync } from "./lib/offlinePacks";
 import { installErrorSound } from "./lib/errorSound";
 import { otaBoot, otaRestoreRoute, startOtaAutoApply, startOtaChecks } from "./lib/ota";
 import { initPerf, schedulePerfProbe } from "./lib/perf";
@@ -39,9 +40,12 @@ window.addEventListener("vite:preloadError", (event) => {
 installCrashGuard();
 // Картинки из клавиатуры Android (буфер Gboard) — во вставку поля (lib/nativePaste).
 installNativePaste();
-// Эмодзи Noto, что уже видели, — из IndexedDB в память одним запросом, пока
-// встаёт интерфейс: лента и панель покажут их сразу, а не по одному (lib/imageCache).
+// Эмодзи Noto, свои эмодзи и стикеры — из IndexedDB в память одним запросом, пока
+// встаёт интерфейс: лента и панель покажут их сразу на первом кадре без сети (lib/imageCache).
 void warmImages("/media/noto/").then((n) => { if (n) applog.info(`noto warm ${n}`); });
+void warmImages("/media/emoji/").then((n) => { if (n) applog.info(`emoji warm ${n}`); });
+void warmImages("/media/stickers/").then((n) => { if (n) applog.info(`stickers warm ${n}`); });
+initOfflinePacksSync();
 // Сообщения об ошибке — с коротким сигналом (lib/errorSound).
 installErrorSound();
 // Подхватываем сохранённые аккаунты и переносим старую одноаккаунтную сессию до чтения кэша.

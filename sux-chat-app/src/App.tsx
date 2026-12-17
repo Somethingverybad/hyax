@@ -13,6 +13,7 @@ import EscapeKey from "./components/EscapeKey";
 import SettingsFrame from "./components/SettingsFrame";
 import SafeBoundary from "./components/SafeBoundary";
 import CollectibleGiftHost from "./components/CollectibleGiftHost";
+import StickerPackSheet from "./components/chat/StickerPackSheet";
 import PremiumGiftHost from "./components/PremiumGiftHost";
 import PerfOptimizeModal from "./components/PerfOptimizeModal";
 import { installCardMotionAutoGrant } from "./lib/cardMotion";
@@ -552,6 +553,7 @@ const App = () => {
             <AccountSwitcherSheet />
             <SafeBoundary name="PerfOptimizeModal"><PerfOptimizeModal /></SafeBoundary>
             <SafeBoundary name="CollectibleGiftHost"><CollectibleGiftHost /></SafeBoundary>
+            <SafeBoundary name="StickerPackSheet"><StickerPackSheet /></SafeBoundary>
             <SafeBoundary name="PremiumGiftHost"><PremiumGiftHost /></SafeBoundary>
             <ThemeTryBar />
             {/* Плеер живёт выше экранов: музыка не обрывается при переходе. */}

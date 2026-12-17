@@ -47,7 +47,10 @@ import {
 import AnchoredMenu from '@/components/AnchoredMenu';
 import BottomNav from '@/components/BottomNav';
 import ChatRowMenu from '@/components/chat/ChatRowMenu';
-import OfflineEmojiPicker from '@/components/chat/OfflineEmojiPicker';
+import ComposeMirror from '@/components/chat/ComposeMirror';
+import CustomEmoji from '@/components/chat/CustomEmoji';
+import OfflineEmojiPicker, { type PickedCustomEmojiInfo } from '@/components/chat/OfflineEmojiPicker';
+import StickerView from '@/components/chat/StickerView';
 import Identicon from '@/components/Identicon';
 import { LiquidIsland, LiquidText } from '@/components/LiquidIsland';
 import { Button } from '@/components/ui/button';
@@ -56,7 +59,19 @@ import { mediaUrl } from '@/api/client';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { confirmDialog } from '@/lib/confirm';
 import { ensureNotifyPermission, showDesktopNotification } from '@/lib/desktopNotify';
+import {
+  FormattedText,
+  parseMarkupWithEmoji,
+  type CustomEmojiRange,
+  type TextEntity,
+} from '@/lib/format';
 import { t as tr } from '@/lib/i18n';
+import {
+  REQUEST_NEARBY_PACK_EVENT,
+  openPackPreview,
+  type OfflinePackItem,
+  type OfflinePackRecord,
+} from '@/lib/offlinePacks';
 import {
   captureAvatarToDataUrl,
   clearNearbyMessages,
@@ -80,6 +95,7 @@ import type {
   ActiveTransport,
   NearbyContact,
   NearbyMessage,
+  NearbyPackRef,
   NearbyPeer,
   NearbyTransportKind,
 } from '@/lib/nearby/types';
@@ -209,6 +225,7 @@ function transportLabel(t?: ActiveTransport): string {
 function messagePreviewText(m?: NearbyMessage): string {
   if (!m) return tr('Нет сообщений');
   const prefix = m.isMine ? `${tr('Вы')}: ` : m.chatId === 'room' ? `${m.senderName}: ` : '';
+  if (m.kind === 'sticker') return `${prefix}${m.stickerMeta?.emoji || '🎭'} ${tr('Стикер')}`;
   if (m.kind === 'image') return `${prefix}📷 ${tr('Фото')}`;
   if (m.kind === 'video') return `${prefix}🎬 ${tr('Видео')}`;
   if (m.kind === 'voice') return `${prefix}🎤 ${tr('Голосовое сообщение')}`;
@@ -218,6 +235,33 @@ function messagePreviewText(m?: NearbyMessage): string {
   }
   return `${prefix}${m.text || ''}`;
 }
+
+const BIG_CUSTOM_PX = [76, 58, 46] as const;
+
+/** Если сообщение состоит ровно из 1–3 кастомных эмодзи (без обычного текста) — рисуем их крупно без фона пузыря. */
+function extractBigCustomEmojis(text?: string, entities?: TextEntity[]): TextEntity[] | null {
+  if (!text || !entities?.length) return null;
+  if (entities.some((e) => e.type !== 'custom_emoji')) return null;
+  const sorted = [...entities]
+    .filter((e) => e.type === 'custom_emoji' && e.url && e.length > 0)
+    .sort((a, b) => a.offset - b.offset);
+  if (sorted.length < 1 || sorted.length > 3) return null;
+  let pos = 0;
+  for (const e of sorted) {
+    if (e.offset < pos) return null;
+    if (text.slice(pos, e.offset).trim() !== '') return null;
+    pos = e.offset + e.length;
+  }
+  if (text.slice(pos).trim() !== '') return null;
+  return sorted;
+}
+
+type NearbyDraftCustomRange = CustomEmojiRange & {
+  packId: string;
+  packName: string;
+  packCount: number;
+  repaint?: boolean;
+};
 
 /** Компактный плеер голосового сообщения в пузыре (как в обычном чате). */
 function VoiceBubblePlayer({ src, durationSec, isOwn }: { src?: string; durationSec?: number; isOwn: boolean }) {
@@ -380,12 +424,47 @@ export default function Nearby() {
   });
   const [typingByChat, setTypingByChat] = useState<Record<string, { name: string; until: number }>>({});
 
-  // Поле ввода (как в ChatWindow.tsx)
+  // Поле ввода и кастомные эмодзи (как в ChatWindow.tsx)
   const [hasDraft, setHasDraft] = useState(false);
   const draftRef = useRef('');
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const customRef = useRef<NearbyDraftCustomRange[]>([]);
+  const [mirror, setMirror] = useState<{ text: string; ranges: CustomEmojiRange[] } | null>(null);
   const touchSentRef = useRef(0);
   const typingSentAtRef = useRef(0);
+
+  const syncMirror = useCallback(() => {
+    const ranges = customRef.current;
+    setMirror((prev) =>
+      ranges.length
+        ? { text: draftRef.current, ranges: ranges.map((r) => ({ ...r })) }
+        : prev && null,
+    );
+  }, []);
+
+  const trackCustomEdit = useCallback((prev: string, next: string, caret?: number | null) => {
+    const list = customRef.current;
+    if (!list.length || prev === next) return;
+    const max = Math.min(prev.length, next.length);
+    let pre = 0;
+    while (pre < max && prev.charCodeAt(pre) === next.charCodeAt(pre)) pre++;
+    let suf = 0;
+    while (
+      suf < max - pre &&
+      prev.charCodeAt(prev.length - 1 - suf) === next.charCodeAt(next.length - 1 - suf)
+    ) {
+      suf++;
+    }
+    if (caret != null) {
+      suf = Math.min(suf, Math.max(0, next.length - caret));
+      pre = Math.min(pre, prev.length - suf, next.length - suf);
+    }
+    const oldEnd = prev.length - suf;
+    const delta = next.length - prev.length;
+    customRef.current = list
+      .filter((r) => r.offset + r.length <= pre || r.offset >= oldEnd)
+      .map((r) => (r.offset >= oldEnd ? { ...r, offset: r.offset + delta } : r));
+  }, []);
 
   // Меню скрепки, стикеров/эмодзи и шапки
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
@@ -648,13 +727,15 @@ export default function Nearby() {
           const preview =
             msg.kind === 'text'
               ? msg.text || tr('Сообщение')
-              : msg.kind === 'image'
-                ? `📷 ${tr('Фото')}`
-                : msg.kind === 'video'
-                  ? `🎬 ${tr('Видео')}`
-                  : msg.kind === 'voice'
-                    ? `🎤 ${tr('Голосовое сообщение')}`
-                    : `📎 ${msg.fileName || tr('Файл')}`;
+              : msg.kind === 'sticker'
+                ? `${msg.stickerMeta?.emoji || '🎭'} ${tr('Стикер')}`
+                : msg.kind === 'image'
+                  ? `📷 ${tr('Фото')}`
+                  : msg.kind === 'video'
+                    ? `🎬 ${tr('Видео')}`
+                    : msg.kind === 'voice'
+                      ? `🎤 ${tr('Голосовое сообщение')}`
+                      : `📎 ${msg.fileName || tr('Файл')}`;
           if (!appOnScreen() || activeChat !== msg.chatId) {
             showDesktopNotification({
               title: msg.chatId === 'room' ? `${msg.senderName} · ${tr('Общая комната')}` : msg.senderName,
@@ -681,7 +762,15 @@ export default function Nearby() {
     });
 
     void manager.start(mode);
+    const onReqPack = (ev: Event) => {
+      const d = (ev as CustomEvent<{ packId?: string; kind?: 'sticker' | 'emoji' }>).detail;
+      if (d?.packId) {
+        void manager.requestPackFromPeers(d.packId, d.kind || 'sticker');
+      }
+    };
+    window.addEventListener(REQUEST_NEARBY_PACK_EVENT, onReqPack);
     return () => {
+      window.removeEventListener(REQUEST_NEARBY_PACK_EVENT, onReqPack);
       void manager.stop();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -887,10 +976,47 @@ export default function Nearby() {
 
   const sendTextMessage = useCallback(async () => {
     const chatId = selectedChatRef.current;
-    const text = draftRef.current.trim();
-    if (!chatId || !text) return;
+    const raw = draftRef.current;
+    const trimmed = raw.trim();
+    if (!chatId || !trimmed) return;
+
+    const lead = raw.length - raw.trimStart().length;
+    const shiftedCustom = customRef.current
+      .map((r) => ({ ...r, offset: r.offset - lead }))
+      .filter((r) => r.offset >= 0 && r.offset + r.length <= trimmed.length);
+
+    const metaByEmojiId = new Map<string, NearbyDraftCustomRange>();
+    const packRefMap = new Map<string, NearbyPackRef>();
+    for (const r of shiftedCustom) {
+      metaByEmojiId.set(r.emoji_id, r);
+      if (r.packId && !packRefMap.has(r.packId)) {
+        packRefMap.set(r.packId, {
+          packId: r.packId,
+          packKind: 'emoji',
+          packName: r.packName || 'Эмодзи',
+          packCount: r.packCount,
+        });
+      }
+    }
+
+    const parsed = parseMarkupWithEmoji(trimmed, shiftedCustom);
+    const entities: TextEntity[] = parsed.entities.map((ent) => {
+      if (ent.type === 'custom_emoji' && ent.emoji_id) {
+        const meta = metaByEmojiId.get(ent.emoji_id);
+        if (meta) {
+          return {
+            ...ent,
+            pack: meta.packId,
+            repaint: meta.repaint,
+          };
+        }
+      }
+      return ent;
+    });
 
     draftRef.current = '';
+    customRef.current = [];
+    setMirror(null);
     if (textareaRef.current) {
       textareaRef.current.value = '';
       textareaRef.current.style.height = '39px';
@@ -899,10 +1025,12 @@ export default function Nearby() {
     managerRef.current?.sendTyping(chatId, false);
 
     try {
-      const sent = await managerRef.current!.sendMessage(chatId, {
-        kind: 'text',
-        text,
-      });
+      const sent = await managerRef.current!.sendTextWithCustomEmojis(
+        chatId,
+        parsed.text,
+        entities,
+        Array.from(packRefMap.values()),
+      );
       const enriched: NearbyMessage = { ...sent, senderAvatar: myAvatar };
       playSfx('out');
       setMessages((prev) => {
@@ -915,6 +1043,32 @@ export default function Nearby() {
       toast.error(err?.message || tr('Не удалось отправить сообщение'));
     }
   }, [myAvatar, scrollToBottom]);
+
+  const sendStickerInNearby = useCallback(
+    async (sticker: OfflinePackItem, pack: OfflinePackRecord) => {
+      const chatId = selectedChatRef.current;
+      if (!chatId) return;
+      setEmojisOpen(false);
+      try {
+        const sent = await managerRef.current!.sendStickerMessage(chatId, sticker, {
+          id: pack.id,
+          name: pack.name,
+          stickers_count: pack.stickers_count || pack.items.length,
+        });
+        const enriched: NearbyMessage = { ...sent, senderAvatar: myAvatar };
+        playSfx('out');
+        setMessages((prev) => {
+          const next = [...prev, enriched];
+          saveNearbyMessages(next);
+          return next;
+        });
+        requestAnimationFrame(() => scrollToBottom(true));
+      } catch (err: any) {
+        toast.error(err?.message || tr('Не удалось отправить стикер'));
+      }
+    },
+    [myAvatar, scrollToBottom],
+  );
 
   const streamSingleFile = useCallback(
     async (
@@ -1056,15 +1210,36 @@ export default function Nearby() {
     }
   };
 
-  const insertEmoji = (emoji: string) => {
+  const insertEmoji = (emoji: string, custom?: PickedCustomEmojiInfo) => {
     const ta = textareaRef.current;
     if (!ta) return;
-    const start = ta.selectionStart ?? ta.value.length;
-    const end = ta.selectionEnd ?? ta.value.length;
-    const next = ta.value.slice(0, start) + emoji + ta.value.slice(end);
+    const prev = ta.value;
+    const start = ta.selectionStart ?? prev.length;
+    const end = ta.selectionEnd ?? prev.length;
+    const delta = emoji.length - (end - start);
+
+    customRef.current = customRef.current
+      .filter((r) => r.offset + r.length <= start || r.offset >= end)
+      .map((r) => (r.offset >= end ? { ...r, offset: r.offset + delta } : r));
+
+    if (custom) {
+      customRef.current.push({
+        offset: start,
+        length: emoji.length,
+        emoji_id: custom.id,
+        url: custom.url,
+        packId: custom.packId,
+        packName: custom.packName,
+        packCount: custom.packCount,
+        repaint: custom.repaint,
+      });
+    }
+
+    const next = prev.slice(0, start) + emoji + prev.slice(end);
     ta.value = next;
     draftRef.current = next;
     setHasDraft(!!next.trim());
+    syncMirror();
     const caret = start + emoji.length;
     ta.setSelectionRange(caret, caret);
     fitTextarea();
@@ -1779,6 +1954,10 @@ export default function Nearby() {
                   msg.transferStatus === 'sending' || msg.transferStatus === 'receiving';
                 const isAudioFile =
                   msg.kind === 'file' && (msg.mimeType || '').startsWith('audio/');
+                const isSticker = msg.kind === 'sticker' && !!msg.stickerMeta?.fileUrl;
+                const bigCustomOnly =
+                  msg.kind === 'text' ? extractBigCustomEmojis(msg.text, msg.entities) : null;
+                const bareBubble = isSticker || !!bigCustomOnly;
 
                 return (
                   <div key={msg.id}>
@@ -1821,12 +2000,79 @@ export default function Nearby() {
                         <div
                           data-bubble
                           className={cn(
-                            'relative px-3 pt-1.5 pb-[5px] break-words',
-                            isOwn
-                              ? cn('msg-bubble msg-own', lastInGroup && 'bubble-own')
-                              : cn('msg-bubble msg-peer', lastInGroup && 'bubble-in'),
+                            'relative break-words',
+                            !bareBubble && 'px-3 pt-1.5 pb-[5px]',
+                            !bareBubble &&
+                              (isOwn
+                                ? cn('msg-bubble msg-own', lastInGroup && 'bubble-own')
+                                : cn('msg-bubble msg-peer', lastInGroup && 'bubble-in')),
                           )}
                         >
+                          {/* Стикер без фона пузыря (тап открывает весь набор с кнопкой «Добавить набор») */}
+                          {isSticker && msg.stickerMeta && (
+                            <div className="relative">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openPackPreview({
+                                    packId: msg.stickerMeta!.packId,
+                                    kind: 'sticker',
+                                    fallbackName: msg.stickerMeta!.packName || undefined,
+                                  });
+                                }}
+                                title={msg.stickerMeta.packName || tr('Открыть стикерпак')}
+                                className="block rounded-xl cursor-pointer active:scale-[0.97] transition-transform"
+                              >
+                                <StickerView
+                                  url={msg.stickerMeta.fileUrl}
+                                  alt={msg.stickerMeta.emoji || tr('Стикер')}
+                                  className="w-32 h-32 object-contain"
+                                />
+                              </button>
+                              <span className="mt-1 ml-auto w-fit px-1.5 py-0.5 rounded-full bg-black/35 text-white text-[10px] leading-none flex items-center gap-1 select-none">
+                                <span>{formatTime(msg.timestamp)}</span>
+                                {isOwn &&
+                                  (mint ? (
+                                    <MintIcon name="checks" size={[12, 8]} />
+                                  ) : (
+                                    <CheckCheck className="w-3 h-3" />
+                                  ))}
+                              </span>
+                            </div>
+                          )}
+
+                          {/* 1–3 крупных кастомных эмодзи без фона пузыря */}
+                          {bigCustomOnly && (
+                            <div className="relative">
+                              <div className="flex items-end gap-1 py-0.5">
+                                {bigCustomOnly.map((ent, idx) => (
+                                  <CustomEmoji
+                                    key={idx}
+                                    url={ent.url!}
+                                    alt={msg.text?.slice(ent.offset, ent.offset + ent.length) || ''}
+                                    pack={ent.pack}
+                                    repaint={ent.repaint}
+                                    className="inline-block object-contain"
+                                    style={{
+                                      width: BIG_CUSTOM_PX[bigCustomOnly.length - 1],
+                                      height: BIG_CUSTOM_PX[bigCustomOnly.length - 1],
+                                    }}
+                                  />
+                                ))}
+                              </div>
+                              <span className="mt-0.5 ml-auto w-fit px-1.5 py-0.5 rounded-full bg-black/35 text-white text-[10px] leading-none flex items-center gap-1 select-none">
+                                <span>{formatTime(msg.timestamp)}</span>
+                                {isOwn &&
+                                  (mint ? (
+                                    <MintIcon name="checks" size={[12, 8]} />
+                                  ) : (
+                                    <CheckCheck className="w-3 h-3" />
+                                  ))}
+                              </span>
+                            </div>
+                          )}
+
                           {/* Фото */}
                           {msg.kind === 'image' && (
                             <div className="-mx-1.5 -mt-0.5 mb-1 overflow-hidden rounded-xl">
@@ -1966,27 +2212,29 @@ export default function Nearby() {
                               </button>
                             )}
 
-                          {/* Текст + время и галочки в одной строке, как в ChatWindow */}
-                          {msg.text && (
+                          {/* Текст (с поддержкой разметки и своих эмодзи) + время и галочки */}
+                          {msg.text && !bigCustomOnly && (
                             <span className="whitespace-pre-wrap text-[15px] leading-[20px]">
-                              {msg.text}
+                              <FormattedText text={msg.text} entities={msg.entities} seed={msg.id} />
                             </span>
                           )}
 
-                          <span className="float-right ml-2 mt-1 inline-flex items-center gap-1 text-[10.5px] opacity-70 select-none leading-none">
-                            <span>{formatTime(msg.timestamp)}</span>
-                            {isOwn && (
-                              <span className="inline-flex items-center">
-                                {isStreaming ? (
-                                  <Check className="w-3 h-3" />
-                                ) : mint ? (
-                                  <MintIcon name="checks" size={[13, 9]} />
-                                ) : (
-                                  <CheckCheck className="w-3.5 h-3.5" />
-                                )}
-                              </span>
-                            )}
-                          </span>
+                          {!bareBubble && (
+                            <span className="float-right ml-2 mt-1 inline-flex items-center gap-1 text-[10.5px] opacity-70 select-none leading-none">
+                              <span>{formatTime(msg.timestamp)}</span>
+                              {isOwn && (
+                                <span className="inline-flex items-center">
+                                  {isStreaming ? (
+                                    <Check className="w-3 h-3" />
+                                  ) : mint ? (
+                                    <MintIcon name="checks" size={[13, 9]} />
+                                  ) : (
+                                    <CheckCheck className="w-3.5 h-3.5" />
+                                  )}
+                                </span>
+                              )}
+                            </span>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -2027,7 +2275,10 @@ export default function Nearby() {
                 mintM && 'mint-sheet',
               )}
             >
-              <OfflineEmojiPicker onPick={insertEmoji} />
+              <OfflineEmojiPicker
+                onPick={insertEmoji}
+                onSelectSticker={(sticker, pack) => void sendStickerInNearby(sticker, pack)}
+              />
             </div>
           )}
 
@@ -2158,8 +2409,15 @@ export default function Nearby() {
                 )}
               </Button>
 
-              {/* Растущее поле сообщения */}
+              {/* Растущее поле сообщения (с ComposeMirror для отображения кастомных эмодзи прямо в поле) */}
               <div className="mint-field-wrap flex-1 relative min-w-0">
+                {mirror && (
+                  <ComposeMirror
+                    text={mirror.text}
+                    ranges={mirror.ranges}
+                    target={textareaRef as React.RefObject<HTMLTextAreaElement>}
+                  />
+                )}
                 <textarea
                   ref={textareaRef}
                   placeholder={tr('Сообщение')}
@@ -2175,9 +2433,11 @@ export default function Nearby() {
                   }}
                   onChange={(e) => {
                     const val = e.target.value;
+                    trackCustomEdit(draftRef.current, val, e.target.selectionEnd);
                     draftRef.current = val;
                     const nonEmpty = !!val.trim();
                     setHasDraft(nonEmpty);
+                    syncMirror();
                     fitTextarea();
                     const now = Date.now();
                     if (selectedChatId && nonEmpty && now - typingSentAtRef.current > 2200) {
@@ -2192,7 +2452,10 @@ export default function Nearby() {
                       void sendTextMessage();
                     }
                   }}
-                  className="ui-compose-field w-full resize-none overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden bg-surface-2 md:bg-background border border-border rounded-md px-3.5 py-[11px] text-body focus:outline-none focus:border-amber placeholder:text-muted-foreground"
+                  className={cn(
+                    'ui-compose-field w-full resize-none overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden bg-surface-2 md:bg-background border border-border rounded-md px-3.5 py-[11px] text-body focus:outline-none focus:border-amber placeholder:text-muted-foreground',
+                    mirror && 'compose-has-custom',
+                  )}
                   style={{ maxHeight: '6.5rem' }}
                 />
               </div>

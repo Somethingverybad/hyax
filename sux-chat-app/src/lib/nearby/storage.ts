@@ -111,9 +111,9 @@ export function saveNearbyMessages(messages: NearbyMessage[]): void {
       const stripMedia =
         typeof m.mediaData === 'string' &&
         (m.mediaData.length > 65536 || m.mediaData.startsWith('blob:'));
-      if (!stripMedia) return m;
-      const { mediaData: _dropped, ...rest } = m;
-      return rest;
+      if (!stripMedia && !m.inlineAssets) return m;
+      const { mediaData, inlineAssets: _droppedAssets, ...rest } = m;
+      return stripMedia ? rest : { ...rest, mediaData };
     });
     localStorage.setItem(MESSAGES_KEY, JSON.stringify(trimmed));
   } catch {

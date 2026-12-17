@@ -38,22 +38,173 @@ const loadThor = () => (thorPromise = thorPromise || Promise.all([
 /** null — ещё не пробовали; false — WebAssembly не завёлся, рисуем lottie-web. */
 let thorOk: boolean | null = typeof WebAssembly === "object" ? null : false;
 
-const TGS_CACHE_MAX = 40;
+const TGS_CACHE_MAX = 320;
 const tgsCache = new Map<string, Promise<string>>();
+const tgsSubs = new Map<string, Set<() => void>>();
+const TGS_DB = "hyax-tgs";
+const TGS_STORE = "tgs";
 
-/** Текст JSON анимации (gzip распакован). */
+export const tgsKeyOf = (url?: string | null): string | null => {
+  if (!url) return null;
+  try {
+    const u = new URL(url, location.href);
+    return u.search ? null : u.pathname;
+  } catch {
+    return url.startsWith("/") && !url.includes("?") ? url : null;
+  }
+};
+
+let tgsDbp: Promise<IDBDatabase | null> | null = null;
+function tgsDb(): Promise<IDBDatabase | null> {
+  if (tgsDbp) return tgsDbp;
+  tgsDbp = new Promise((res) => {
+    try {
+      const r = indexedDB.open(TGS_DB, 1);
+      r.onupgradeneeded = () => r.result.createObjectStore(TGS_STORE);
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => res(null);
+    } catch {
+      res(null);
+    }
+  });
+  return tgsDbp;
+}
+
+async function tgsIdbHas(k: string): Promise<boolean> {
+  const d = await tgsDb();
+  if (!d) return false;
+  return new Promise((res) => {
+    try {
+      const q = d.transaction(TGS_STORE).objectStore(TGS_STORE).count(k);
+      q.onsuccess = () => res((q.result || 0) > 0);
+      q.onerror = () => res(false);
+    } catch {
+      res(false);
+    }
+  });
+}
+
+async function tgsIdbGet(k: string): Promise<ArrayBuffer | null> {
+  const d = await tgsDb();
+  if (!d) return null;
+  return new Promise((res) => {
+    try {
+      const q = d.transaction(TGS_STORE).objectStore(TGS_STORE).get(k);
+      q.onsuccess = () => {
+        const v = q.result;
+        if (v instanceof ArrayBuffer) res(v);
+        else if (v && typeof v === "object" && (v as { buf?: unknown }).buf instanceof ArrayBuffer) res((v as { buf: ArrayBuffer }).buf);
+        else res(null);
+      };
+      q.onerror = () => res(null);
+    } catch {
+      res(null);
+    }
+  });
+}
+
+async function tgsIdbPut(k: string, buf: ArrayBuffer): Promise<void> {
+  const d = await tgsDb();
+  if (!d || !buf.byteLength) return;
+  return new Promise((res) => {
+    try {
+      const tx = d.transaction(TGS_STORE, "readwrite");
+      tx.objectStore(TGS_STORE).put({ buf }, k);
+      tx.oncomplete = () => res();
+      tx.onerror = () => res();
+    } catch {
+      res();
+    }
+  });
+}
+
+export function subscribeTgsReady(url: string, fn: () => void): () => void {
+  const k = tgsKeyOf(url) || url;
+  let set = tgsSubs.get(k);
+  if (!set) {
+    set = new Set();
+    tgsSubs.set(k, set);
+  }
+  set.add(fn);
+  return () => {
+    const cur = tgsSubs.get(k);
+    if (!cur) return;
+    cur.delete(fn);
+    if (!cur.size) tgsSubs.delete(k);
+  };
+}
+
+export async function hasCachedTgs(url?: string | null): Promise<boolean> {
+  const k = tgsKeyOf(url);
+  if (!k) return false;
+  if (tgsCache.has(k)) return true;
+  return tgsIdbHas(k);
+}
+
+export async function getCachedTgsBlob(url: string, resolvedFetchUrl?: string): Promise<Blob | null> {
+  const k = tgsKeyOf(url);
+  if (!k) return null;
+  const hit = await tgsIdbGet(k);
+  if (hit && hit.byteLength > 0) {
+    return new Blob([hit], { type: "application/gzip" });
+  }
+  const target = resolvedFetchUrl || url;
+  try {
+    const r = await fetch(target, { mode: "cors", credentials: "omit" });
+    if (!r.ok) return null;
+    const buf = await r.arrayBuffer();
+    if (!buf.byteLength) return null;
+    await tgsIdbPut(k, buf);
+    return new Blob([buf], { type: "application/gzip" });
+  } catch {
+    return null;
+  }
+}
+
+export async function putCachedTgsBytes(url: string, bytes: ArrayBuffer | Uint8Array): Promise<void> {
+  const k = tgsKeyOf(url);
+  if (!k) return;
+  const buf =
+    bytes instanceof Uint8Array
+      ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
+      : bytes;
+  if (!buf.byteLength) return;
+  await tgsIdbPut(k, buf);
+  const set = tgsSubs.get(k);
+  if (set) {
+    for (const fn of set) fn();
+  }
+}
+
+/** Текст JSON анимации (gzip распакован) с постоянным кэшем в IndexedDB. */
 const loadTgsText = (url: string) => {
-  let p = tgsCache.get(url);
+  const cacheKey = tgsKeyOf(url) || url;
+  let p = tgsCache.get(cacheKey);
   if (p) {
     // Свежий — в конец: выбрасываем самые давние.
-    tgsCache.delete(url);
-    tgsCache.set(url, p);
+    tgsCache.delete(cacheKey);
+    tgsCache.set(cacheKey, p);
     return p;
   }
-  p = Promise.all([fetch(url).then((r) => r.arrayBuffer()), import("pako")])
-    .then(([buf, { inflate }]) => new TextDecoder().decode(inflate(new Uint8Array(buf))));
-  p.catch(() => tgsCache.delete(url));
-  tgsCache.set(url, p);
+  p = (async () => {
+    const idbKey = tgsKeyOf(url);
+    let buf = idbKey ? await tgsIdbGet(idbKey) : null;
+    let fromNetwork = false;
+    if (!buf || !buf.byteLength) {
+      const r = await fetch(url, { mode: "cors", credentials: "omit" });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      buf = await r.arrayBuffer();
+      fromNetwork = true;
+    }
+    const { inflate } = await import("pako");
+    const text = new TextDecoder().decode(inflate(new Uint8Array(buf)));
+    if (fromNetwork && idbKey && buf.byteLength > 0) {
+      void tgsIdbPut(idbKey, buf);
+    }
+    return text;
+  })();
+  p.catch(() => tgsCache.delete(cacheKey));
+  tgsCache.set(cacheKey, p);
   while (tgsCache.size > TGS_CACHE_MAX) tgsCache.delete(tgsCache.keys().next().value as string);
   return p;
 };

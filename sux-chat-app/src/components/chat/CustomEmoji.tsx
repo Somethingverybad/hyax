@@ -1,15 +1,20 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { mediaUrl } from "@/api/client";
-import { isTgs } from "@/components/chat/StickerView";
-import { mountTgs } from "@/lib/tgsPlayer";
+import { isTgs, isWebm } from "@/components/chat/StickerView";
+import { useCachedImage } from "@/lib/imageCache";
+import { openPackPreview } from "@/lib/offlinePacks";
+import { mountTgs, subscribeTgsReady } from "@/lib/tgsPlayer";
 import { cn } from "@/lib/utils";
 
 /**
  * Свой эмодзи (набор эмодзи, StickerPack kind=emoji): картинка, анимированный
- * WebP (видеоэмодзи Telegram) или .tgs — Lottie, как анимированные стикеры;
+ * WebP / WebM (видеоэмодзи Telegram) или .tgs — Lottie, как анимированные стикеры;
  * играет, только пока на экране. repaint — одноцветный значок Telegram
  * (needs_repainting): рисуется цветом текста — маской у картинки, заливкой у
- * Lottie. pack — по тапу открыть набор (добавить себе).
+ * Lottie. pack — по тапу открыть шторку набора прямо поверх чата (добавить себе).
+ *
+ * Все форматы проходят через постоянный IndexedDB-кэш (imageCache / tgsPlayer),
+ * поэтому на десктопе, телефоне и в «Чатах рядом» не перезагружаются из сети.
  */
 const CustomEmoji = ({ url, alt, pack, repaint, loop = true, className, style }: {
   url: string;
@@ -22,19 +27,36 @@ const CustomEmoji = ({ url, alt, pack, repaint, loop = true, className, style }:
 }) => {
   const src = mediaUrl(url);
   const tgs = isTgs(src);
+  const webm = !tgs && isWebm(src);
+  const cachedSrc = useCachedImage(tgs ? null : src);
   const box = useRef<HTMLSpanElement>(null);
   const [failed, setFailed] = useState(false);
+  const [retryTick, setRetryTick] = useState(0);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
 
   useEffect(() => {
     if (!tgs || !box.current) return;
     // Перекраска — через svg: заливку его путей переопределяет CSS (.cemoji-repaint).
     return mountTgs(box.current, src, { loop, renderer: repaint ? "svg" : "canvas", onError: () => setFailed(true) });
-  }, [src, tgs, loop, repaint]);
+  }, [src, tgs, loop, repaint, retryTick]);
+
+  // Если .tgs сперва не открылся в офлайне, а затем прилетел по P2P в «Чатах рядом» — оживляем сразу.
+  useEffect(() => {
+    if (!tgs || !failed) return;
+    return subscribeTgsReady(src, () => {
+      setFailed(false);
+      setRetryTick((x) => x + 1);
+    });
+  }, [tgs, failed, src]);
 
   const open = pack ? (e: React.MouseEvent) => {
     e.stopPropagation();
-    window.dispatchEvent(new CustomEvent("hyax:navigate", { detail: `/stp/${pack}` }));
+    openPackPreview({ packId: pack, kind: "emoji" });
   } : undefined;
+
   const common = {
     className: cn(className, repaint && "cemoji-repaint", pack && "cursor-pointer"),
     title: alt,
@@ -47,12 +69,32 @@ const CustomEmoji = ({ url, alt, pack, repaint, loop = true, className, style }:
     if (failed) return <span {...common} style={style}>{alt}</span>;
     return <span ref={box} {...common} style={style} />;
   }
+  if (webm) {
+    if (!cachedSrc) return <span {...common} style={style} aria-hidden />;
+    return (
+      <video
+        src={cachedSrc}
+        autoPlay
+        loop={loop}
+        muted
+        playsInline
+        className={common.className}
+        title={alt}
+        onClick={open}
+        aria-label={alt}
+        style={style}
+      />
+    );
+  }
+  if (!cachedSrc) {
+    return <span {...common} style={style} aria-hidden />;
+  }
   if (repaint) {
-    // Маска: форма значка из картинки, цвет — текущий цвет текста.
-    const mask = `url("${src}") center / contain no-repeat`;
+    // Маска: форма значка из закэшированной картинки, цвет — текущий цвет текста.
+    const mask = `url("${cachedSrc}") center / contain no-repeat`;
     return <span {...common} style={{ ...style, backgroundColor: "currentColor", WebkitMask: mask, mask }} />;
   }
-  return <img src={src} alt={alt} draggable={false} loading="lazy" {...common} style={style} />;
+  return <img src={cachedSrc} alt={alt} draggable={false} {...common} style={style} />;
 };
 
 export default CustomEmoji;

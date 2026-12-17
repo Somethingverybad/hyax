@@ -20,7 +20,7 @@ import { t as tr } from "@/lib/i18n";
 /** Картинка своего эмодзи — только наш файл /media/emoji/<uuid>.png. В секретном
  *  чате entities приходят от собеседника как есть, и чужой адрес выдал бы ему,
  *  когда и откуда сообщение открыли. */
-export const isEmojiUrl = (u?: string) => !!u && /^\/media\/emoji\/[0-9a-f-]{36}\.(png|webp|tgs)$/.test(u);
+export const isEmojiUrl = (u?: string) => !!u && /^\/media\/emoji\/[0-9a-f-]{36}\.(png|webp|tgs|webm|gif|jpe?g)$/i.test(u);
 
 /** Сообщение из 1–3 эмодзи (обычных и своих): у каждого — свой эмодзи
  *  (адрес, набор, перекраска) или null. Оформление, кроме своих эмодзи, — уже не «только эмодзи». */
@@ -379,7 +379,7 @@ function renderRange(text: string, entities: RenderEntity[], from: number, to: n
     const top = inside[k];
     if (top.s < pos) { k++; continue; }
     if (top.s > pos) nodes.push(<Linkify key={`t${pos}`} text={text.slice(pos, top.s)} />);
-    const rest = inside.slice(k + 1).filter((e) => e.s >= top.s && e.s < top.t).map((e) => ({ type: e.type, offset: e.s, length: Math.min(e.t, top.t) - e.s, id: e.id, url: e.url }));
+    const rest = inside.slice(k + 1).filter((e) => e.s >= top.s && e.s < top.t).map((e) => ({ type: e.type, offset: e.s, length: Math.min(e.t, top.t) - e.s, id: e.id, url: e.url, pack: e.pack, repaint: e.repaint }));
     nodes.push(wrap(top, text, rest, top.s, top.t, seed, `${top.type}${top.s}`, ctx));
     pos = top.t;
     k++;

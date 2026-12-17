@@ -2791,5 +2791,12 @@ const en: Record<string, string> = {
   "Очистить переписку в «{title}»?": "Clear chat history in “{title}”?",
   "Удалить чат «{title}»?": "Delete chat “{title}”?",
   "Скрытые устройства рядом": "Hidden nearby devices",
+  "Набор добавлен — он появился в панели эмодзи": "Pack added — now available in the emoji picker",
+  "Набор добавлен — он появился в панели стикеров": "Pack added — now available in the sticker picker",
+  "Открыть стикерпак": "Open sticker pack",
+  "Набор загружается…": "Loading pack…",
+  "Ожидаем передачу набора от собеседника поблизости…": "Waiting for nearby peer to stream this pack…",
+  "Нет сохранённых стикерпаков": "No saved sticker packs",
+  "Добавленные наборы стикеров кэшируются автоматически. Также можно нажать на любой присланный стикер в чате и добавить весь набор.": "Saved sticker packs are cached automatically. You can also tap any received sticker in a chat to add the whole pack.",
 };
 export default en;

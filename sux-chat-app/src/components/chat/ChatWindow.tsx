@@ -111,6 +111,7 @@ import { canSeePurchases } from "@/lib/device";
 import ActionSheet from "@/components/chat/ActionSheet";
 import type { ChatActionInfo } from "@/api/client";
 import { loadStickerIndex, matchStickers, lastToken, noteStickerUsed, loadCustomEmojiIndex, matchCustomEmoji, trailingEmoji, type IndexedSticker, type IndexedEmoji } from "@/lib/stickerIndex";
+import { openPackPreview } from "@/lib/offlinePacks";
 import GroupSettingsModal from "@/components/chat/GroupSettingsModal";
 import type { ChatInfo } from "@/api/client";
 import { LivePreview, GlassTriangle, VideoNoteShapeIcon, MessageImage, MessageVideoFile, MessageAudioFile, AudioAddAll, MessageFile, VideoNote, AlbumGrid, AttachVideoPreview, isImageFile, isAudioFile, isVideoFile, previewSize, dimsOf } from "@/components/chat/media";
@@ -174,7 +175,7 @@ interface Message {
   file_url: string | null;
   file_name: string | null;
   /** Приходит с бэкенда, если сообщение — стикер. */
-  sticker?: { id: string; file_url: string; emoji?: string } | null;
+  sticker?: { id: string | null; pack?: string | null; pack_name?: string; file_url: string; emoji?: string } | null;
   /** Сообщение-жест: «😉 Вася подмигивает Пете» (chat/ChatAction). */
   action?: { id: number; slug: string; name: string; verb: string; emoji: string; solo?: boolean; phrase_en?: string; phrase_ko?: string; fx?: string;
     phrase_ru_self?: string; phrase_ru_you?: string; phrase_en_self?: string; phrase_en_you?: string; phrase_ko_self?: string; phrase_ko_you?: string } | null;
@@ -3637,7 +3638,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     void sendAction(action);
   };
 
-  const sendSticker = async (sticker: { id: string; file_url: string; emoji?: string }, effect?: MessageEffectKind) => {
+  const sendSticker = async (sticker: { id: string; file_url: string; emoji?: string; pack?: string; pack_name?: string }, effect?: MessageEffectKind) => {
     noteStickerUsed(sticker.id); // частые — первыми в подсказках
     if (effect) setBurst({ kind: effect, sticker: sticker.file_url, key: Date.now() }); // отправитель видит эффект у себя тоже
     if (!chatId) return;
@@ -3658,7 +3659,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       created_at: meta.client_sent_at,
       client_id: meta.client_id,
       client_sent_at: meta.client_sent_at,
-      sticker: { id: sticker.id, file_url: sticker.file_url, emoji: sticker.emoji },
+      sticker: { id: sticker.id, file_url: sticker.file_url, emoji: sticker.emoji, pack: sticker.pack, pack_name: sticker.pack_name },
       reply_to: optimisticReply(reply, true),
       pending: true,
       _key: tempId,
@@ -5853,9 +5854,28 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                       )}
 
                       {/* Стикер: показываем картинкой без фона пузыря — так же,
-                          как это выглядит в мессенджерах. */}
+                          как это выглядит в мессенджерах. Тап — шторка набора с кнопкой «Добавить набор». */}
                       {message.sticker?.file_url && (
-                        <StickerView url={message.sticker.file_url} alt={message.sticker.emoji || tr("Стикер")} className="w-32 h-32 object-contain" />
+                        message.sticker.pack ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              if (justSwipedRef.current) return;
+                              e.stopPropagation();
+                              openPackPreview({
+                                packId: message.sticker!.pack!,
+                                kind: "sticker",
+                                fallbackName: message.sticker!.pack_name || undefined,
+                              });
+                            }}
+                            title={message.sticker.pack_name || tr("Открыть стикерпак")}
+                            className="block rounded-xl cursor-pointer active:scale-[0.97] transition-transform"
+                          >
+                            <StickerView url={message.sticker.file_url} alt={message.sticker.emoji || tr("Стикер")} className="w-32 h-32 object-contain" />
+                          </button>
+                        ) : (
+                          <StickerView url={message.sticker.file_url} alt={message.sticker.emoji || tr("Стикер")} className="w-32 h-32 object-contain" />
+                        )
                       )}
 
                       {/* Показать нечего: стикер или звук удалили вместе с набором до
@@ -6556,7 +6576,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                     const t = draftRef.current; const tok = lastToken(t);
                     setDraft(tok ? t.slice(0, t.length - tok.length).replace(/\s+$/, "") : t);
                     setStickerHints([]);
-                    void sendSticker({ id: s.id, file_url: s.file_url, emoji: s.emoji });
+                    void sendSticker({ id: s.id, file_url: s.file_url, emoji: s.emoji, pack: s.pack });
                   }}
                   className="shrink-0 snap-start w-14 h-14 rounded-lg bg-surface-4 p-1 active:scale-90 transition-transform"
                 >

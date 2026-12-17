@@ -1,4 +1,4 @@
-import { api } from "@/api/client";
+import { getSavedOfflinePacks } from "@/lib/offlinePacks";
 
 /**
  * Подсказки стикеров по макросу. Набрал в поле «привет» — над полем
@@ -20,12 +20,17 @@ export async function loadStickerIndex(): Promise<IndexedSticker[]> {
   if (loading) return loading;
   loading = (async () => {
     try {
-      // Свои эмодзи (наборы kind=emoji) в подсказки стикеров не идут.
-      const packs: any[] = ((await api.getMyStickerPacks()) || []).filter((p: any) => (p.pack || p)?.kind !== "emoji");
-      const lists = await Promise.all(packs.map((p) => api.getStickers(p.pack?.id || p.id).catch(() => [])));
-      cache = lists.flat().filter((s: any) => s.keyword || s.emoji).map((s: any) => ({
-        id: s.id, file_url: s.file_url, emoji: s.emoji || undefined, keyword: norm(s.keyword || ""), pack: s.pack,
-      }));
+      const packs = await getSavedOfflinePacks("sticker");
+      cache = packs
+        .flatMap((p) => p.items || [])
+        .filter((s) => s.keyword || s.emoji)
+        .map((s) => ({
+          id: s.id,
+          file_url: s.file_url,
+          emoji: s.emoji || undefined,
+          keyword: norm(s.keyword || ""),
+          pack: s.pack,
+        }));
     } catch { cache = []; }
     return cache!;
   })();
@@ -115,11 +120,17 @@ export async function loadCustomEmojiIndex(): Promise<IndexedEmoji[]> {
   if (emojiLoading) return emojiLoading;
   emojiLoading = (async () => {
     try {
-      const packs: any[] = ((await api.getMyStickerPacks()) || []).map((p: any) => p.pack || p).filter((p: any) => p?.kind === "emoji");
-      const lists = await Promise.all(packs.map((p) => api.getStickers(p.id).catch(() => [])));
-      emojiCache = lists.flat().filter((s: any) => s.emoji).map((s: any) => ({
-        id: s.id, file_url: s.file_url, emoji: s.emoji, repaint: !!s.repaint, pack: s.pack,
-      }));
+      const packs = await getSavedOfflinePacks("emoji");
+      emojiCache = packs
+        .flatMap((p) => p.items || [])
+        .filter((s) => !!s.emoji)
+        .map((s) => ({
+          id: s.id,
+          file_url: s.file_url,
+          emoji: s.emoji!,
+          repaint: !!s.repaint,
+          pack: s.pack,
+        }));
     } catch { emojiCache = []; }
     return emojiCache!;
   })();
