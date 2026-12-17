@@ -145,3 +145,51 @@ def notify_premium_gift(profile: Profile, from_username: str = "WYX", period: st
         body=f"Вам подарили WYX Premium ({period}) от @{from_username}",
         extra={"kind": "gift", "gift_kind": "premium", "id": str(ev.id), "from_username": from_username, "period": period},
     )
+
+
+def effective_profile_vibe(profile: Profile) -> int:
+    """Реальный вайб пользователя (с учётом режима тишины vibe_saved)."""
+    from .models import VIBE_SILENT
+
+    if getattr(profile, "vibe_saved", None) is not None:
+        return int(profile.vibe_saved + (profile.vibe - VIBE_SILENT))
+    return int(profile.vibe or 0)
+
+
+def notify_vibe_reward(
+    profile: Profile,
+    *,
+    points: int,
+    vibe_before: int,
+    vibe_after: int,
+    pzd_delta: int = 0,
+    subtitle: str = "",
+    reason: str = "",
+    friends: list[dict] | None = None,
+    send_push: bool = False,
+    push_title: str = "",
+    push_body: str = "",
+):
+    """Создать скрытый UserEvent(kind='vibe_reward') для показа анимации начисления вайба.
+
+    Старые версии клиента (<= 1469) игнорируют незнакомый kind и не вызывают ackEvent,
+    поэтому анимация гарантированно дождётся обновления бандла и покажется при первом запуске.
+    """
+    payload = {
+        "points": int(points),
+        "pzd_delta": max(0, int(pzd_delta)),
+        "vibe_before": int(vibe_before),
+        "vibe_after": int(vibe_after),
+        "subtitle": subtitle or "",
+        "reason": reason or "",
+        "friends": friends or [],
+    }
+    ev = emit_user_event(profile, "vibe_reward", payload)
+    if send_push:
+        _send_gift_push(
+            profile,
+            title=push_title or f"🎉 +{int(points)} вайба!",
+            body=push_body or reason or "Вам начислен бонус вайба в WYX",
+            extra={"kind": "vibe", "profile_id": str(profile.id), "event_id": str(ev.id)},
+        )
+    return ev

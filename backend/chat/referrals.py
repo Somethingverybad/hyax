@@ -476,11 +476,19 @@ def maybe_unlock_referral_reward(invitee: Profile) -> Referral | None:
         locked.rewarded_at = now
         locked.save(update_fields=["points", "rewarded_at"])
 
+        from .gift_notify import effective_profile_vibe, notify_vibe_reward
+
+        inviter_before = Profile.objects.filter(pk=locked.inviter_id).first()
+        vibe_before = effective_profile_vibe(inviter_before) if inviter_before else 0
+        pzd_before = int(inviter_before.pzd_balance or 0) if inviter_before else 0
+
         Profile.objects.filter(pk=locked.inviter_id).update(vibe=F("vibe") + pts)
 
         inviter_id = locked.inviter_id
         inviter_username = locked.inviter.username
+        invitee_id = str(locked.invitee.id)
         invitee_username = locked.invitee.username
+        invitee_avatar = locked.invitee.avatar_url
 
         def _after_commit():
             try:
@@ -491,6 +499,8 @@ def maybe_unlock_referral_reward(invitee: Profile) -> Referral | None:
                 if not fresh:
                     return
                 fresh = sync_vibe_pzd(fresh)
+                vibe_after = effective_profile_vibe(fresh)
+                pzd_delta = max(pts // 100, int(fresh.pzd_balance or 0) - pzd_before)
                 reason = f"Друг @{invitee_username} начал активно общаться по приглашению"
                 _user_event(
                     [fresh.id],
@@ -501,6 +511,23 @@ def maybe_unlock_referral_reward(invitee: Profile) -> Referral | None:
                         "points": pts,
                         "reason": reason,
                     },
+                )
+                notify_vibe_reward(
+                    fresh,
+                    points=pts,
+                    vibe_before=vibe_before,
+                    vibe_after=vibe_after,
+                    pzd_delta=pzd_delta,
+                    subtitle="БОНУС ЗА ДРУГА",
+                    reason="Друг начал активно общаться в 3 чатах WYX",
+                    friends=[
+                        {
+                            "id": invitee_id,
+                            "username": invitee_username,
+                            "avatar_url": invitee_avatar,
+                        }
+                    ],
+                    send_push=False,
                 )
                 notify_profiles(
                     [fresh],

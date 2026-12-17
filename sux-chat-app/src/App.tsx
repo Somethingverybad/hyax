@@ -15,6 +15,7 @@ import SafeBoundary from "./components/SafeBoundary";
 import CollectibleGiftHost from "./components/CollectibleGiftHost";
 import StickerPackSheet from "./components/chat/StickerPackSheet";
 import PremiumGiftHost from "./components/PremiumGiftHost";
+import VibeRewardHost from "./components/VibeRewardHost";
 import PerfOptimizeModal from "./components/PerfOptimizeModal";
 import { installCardMotionAutoGrant } from "./lib/cardMotion";
 
@@ -555,6 +556,7 @@ const App = () => {
             <SafeBoundary name="CollectibleGiftHost"><CollectibleGiftHost /></SafeBoundary>
             <SafeBoundary name="StickerPackSheet"><StickerPackSheet /></SafeBoundary>
             <SafeBoundary name="PremiumGiftHost"><PremiumGiftHost /></SafeBoundary>
+            <SafeBoundary name="VibeRewardHost"><VibeRewardHost /></SafeBoundary>
             <ThemeTryBar />
             {/* Плеер живёт выше экранов: музыка не обрывается при переходе. */}
             <SafeBoundary name="MiniPlayer"><MiniPlayer /></SafeBoundary>

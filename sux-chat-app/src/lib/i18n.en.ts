@@ -2804,5 +2804,15 @@ const en: Record<string, string> = {
   "Повторное устройство": "Existing device",
   "Без бонуса": "No bonus",
   "{n} из {total} чатов": "{n} of {total} chats",
+  "НАГРАДА ЗА ПРИГЛАШЁННЫХ ДРУЗЕЙ": "INVITED FRIENDS REWARD",
+  "БОНУС ЗА ДРУГА": "FRIEND INVITE BONUS",
+  "Приглашённые друзья активно общаются в WYX": "Your invited friends are actively chatting on WYX",
+  "Друг начал активно общаться в 3 чатах WYX": "Your friend started actively chatting in 3 WYX chats",
+  "Бонус вайба": "Vibe reward",
+  "вайба": "Vibe",
+  "Уровень": "Level",
+  "НОВЫЙ УРОВЕНЬ!": "LEVEL UP!",
+  "Было": "Before",
+  "Забрать вайб!": "Claim Vibe!",
 };
 export default en;
