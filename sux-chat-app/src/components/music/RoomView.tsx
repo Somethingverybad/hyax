@@ -70,6 +70,7 @@ import {
 } from "@/lib/roomSync";
 import { readCache } from "@/lib/session-cache";
 import { roomLink, shareRoomLink } from "@/lib/share";
+import { useKeyboardHeight } from "@/lib/useKeyboardHeight";
 import { cn } from "@/lib/utils";
 
 const QUICK_REACTIONS = ["🔥", "😂", "❤️", "👏", "😮", "🎵"];
@@ -129,6 +130,9 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
   const videoQueueInputRef = useRef<HTMLInputElement | null>(null);
   const torrentInputRef = useRef<HTMLInputElement | null>(null);
   const chatListRef = useRef<HTMLDivElement | null>(null);
+  const bodyScrollRef = useRef<HTMLDivElement | null>(null);
+  const roomChatCardRef = useRef<HTMLDivElement | null>(null);
+  const kb = useKeyboardHeight();
 
   const meId = readCache<{ id?: string }>("user")?.id;
   const activeState = roomSync.data && (roomSync.data.room.id === roomId || roomSync.data.room.legacy_station_id === roomId)
@@ -208,11 +212,43 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
     subVisible,
   ]);
 
+  const scrollFocusedAboveKeyboard = (smooth = true) => {
+    if (kb <= 0) return;
+    const sc = bodyScrollRef.current;
+    const active = document.activeElement as HTMLElement | null;
+    if (!sc || !active || !sc.contains(active)) return;
+    const anchor =
+      roomChatCardRef.current && roomChatCardRef.current.contains(active)
+        ? roomChatCardRef.current
+        : active;
+    const rect = anchor.getBoundingClientRect();
+    const visibleBottom = window.innerHeight - kb - 14;
+    if (rect.bottom > visibleBottom) {
+      sc.scrollTo({
+        top: sc.scrollTop + (rect.bottom - visibleBottom),
+        behavior: smooth ? "smooth" : "auto",
+      });
+    }
+  };
+
   useEffect(() => {
     if (chatListRef.current) {
       chatListRef.current.scrollTop = chatListRef.current.scrollHeight;
     }
-  }, [activeState?.messages?.length]);
+    if (kb > 0) {
+      requestAnimationFrame(() => scrollFocusedAboveKeyboard(false));
+    }
+  }, [activeState?.messages?.length, kb]);
+
+  useEffect(() => {
+    if (kb <= 0) return;
+    const r1 = requestAnimationFrame(() => scrollFocusedAboveKeyboard(true));
+    const t2 = window.setTimeout(() => scrollFocusedAboveKeyboard(true), 150);
+    return () => {
+      cancelAnimationFrame(r1);
+      window.clearTimeout(t2);
+    };
+  }, [kb]);
 
   useEffect(() => {
     if (rm?.mode !== "memes" || !activeState?.memes?.playing) return;
@@ -477,7 +513,19 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
       </div>
 
       {/* Тело */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 space-y-4" style={{ paddingBottom: "calc(28px + var(--mint-nav-space, 0px) + var(--kb-sab, var(--sab, 0px)))" }}>
+      <div
+        ref={bodyScrollRef}
+        onFocusCapture={() => {
+          if (kb > 0) requestAnimationFrame(() => scrollFocusedAboveKeyboard(true));
+        }}
+        className="min-h-0 flex-1 overflow-y-auto px-4 py-4 space-y-4"
+        style={{
+          paddingBottom:
+            kb > 0
+              ? `calc(${kb}px + 24px)`
+              : "calc(28px + var(--mint-nav-space, 0px) + var(--kb-sab, var(--sab, 0px)))",
+        }}
+      >
         {roomSync.error && !activeState ? (
           <div className="ui-card rounded-xl bg-surface-2 border border-border p-6 text-center space-y-3">
             <p className="text-body font-medium text-destructive">{roomSync.error}</p>
@@ -1937,7 +1985,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
             )}
 
             {/* Эфемерный мини-чат комнаты */}
-            <div className="ui-card rounded-xl bg-surface-2 border border-border p-3 space-y-2">
+            <div ref={roomChatCardRef} className="ui-card rounded-xl bg-surface-2 border border-border p-3 space-y-2">
               <div className="flex items-center gap-1.5 text-caption font-semibold text-subtle">
                 <MessageSquare className="w-3.5 h-3.5" />
                 <span>{tr("Чат комнаты")}</span>
@@ -1969,6 +2017,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                 <button
                   type="button"
                   disabled={chatBusy || !chatText.trim()}
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => void sendChat()}
                   className="w-10 h-10 rounded-md bg-primary text-primary-foreground flex items-center justify-center disabled:opacity-50"
                   aria-label={tr("Отправить")}

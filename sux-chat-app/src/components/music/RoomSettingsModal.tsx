@@ -6,6 +6,7 @@ import Identicon from "@/components/Identicon";
 import { confirmDialog } from "@/lib/confirm";
 import { useCachedImage } from "@/lib/imageCache";
 import { t as tr } from "@/lib/i18n";
+import { useKeyboardHeight } from "@/lib/useKeyboardHeight";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -18,6 +19,7 @@ interface Props {
 
 const RoomSettingsModal = ({ open, state, onClose, onUpdated, onDeleted }: Props) => {
   const rm = state.room;
+  const kb = useKeyboardHeight();
   const [name, setName] = useState(rm.name);
   const [visibility, setVisibility] = useState<RoomVisibility>(rm.visibility);
   const [guestPolicy, setGuestPolicy] = useState<RoomGuestPolicy>(rm.guest_policy || "suggest");
@@ -137,10 +139,20 @@ const RoomSettingsModal = ({ open, state, onClose, onUpdated, onDeleted }: Props
   };
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
+    <div
+      className={cn(
+        "fixed inset-0 z-[80] flex justify-center p-0 sm:p-4",
+        kb > 0 ? "items-start pt-[max(12px,var(--sat,0px))] px-2" : "items-end sm:items-center",
+      )}
+      onClick={onClose}
+    >
       <div className="absolute inset-0 bg-black/55 backdrop-blur-xs" />
       <div
-        className="ui-card relative w-full sm:max-w-md rounded-t-[18px] sm:rounded-[18px] bg-surface-2 border border-border p-4 pb-[calc(var(--sab)+20px)] sm:pb-4 space-y-3.5 max-h-[88vh] overflow-y-auto"
+        className={cn(
+          "ui-card relative w-full sm:max-w-md bg-surface-2 border border-border p-4 space-y-3.5 overflow-y-auto",
+          kb > 0 ? "rounded-[18px] pb-4" : "rounded-t-[18px] sm:rounded-[18px] pb-[calc(var(--sab)+20px)] sm:pb-4 max-h-[88vh]",
+        )}
+        style={kb > 0 ? { maxHeight: `calc(100dvh - ${kb}px - 20px)` } : undefined}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
