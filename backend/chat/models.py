@@ -2081,14 +2081,16 @@ class ReferralClick(models.Model):
 
 
 class Referral(models.Model):
-    """Приглашённый пользователь и начисленный пригласившему бонус вайба (+500)."""
+    """Приглашённый пользователь и бонус вайба (+500 после проверки устройства и 3 активных чатов)."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     inviter = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="referrals_sent")
     invitee = models.OneToOneField(Profile, on_delete=models.CASCADE, related_name="referral_received")
     source = models.CharField(max_length=16, default="link")
-    points = models.PositiveIntegerField(default=500)
+    points = models.PositiveIntegerField(default=0)
     ip = models.CharField(max_length=64, blank=True, default="")
     created_at = models.DateTimeField(default=timezone.now, db_index=True)
+    rewarded_at = models.DateTimeField(null=True, blank=True)
+    reject_reason = models.CharField(max_length=32, blank=True, default="")
 
     class Meta:
         ordering = ("-created_at",)

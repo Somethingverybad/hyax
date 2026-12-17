@@ -716,8 +716,8 @@ class VibeHistoryView(APIView):
         from .models import VibeAdjustment, Referral
         for a in VibeAdjustment.objects.filter(target=me).order_by("-created_at")[:n]:
             rows.append((a.created_at, {"kind": "admin", "points": a.points, "reason": a.reason}))
-        for ref in Referral.objects.filter(inviter=me, points__gt=0).select_related("invitee").order_by("-created_at")[:n]:
-            rows.append((ref.created_at, {"kind": "referral", "points": ref.points, "who": who(ref.invitee)}))
+        for ref in Referral.objects.filter(inviter=me, points__gt=0).select_related("invitee").order_by("-rewarded_at", "-created_at")[:n]:
+            rows.append((ref.rewarded_at or ref.created_at, {"kind": "referral", "points": ref.points, "who": who(ref.invitee)}))
         rows.sort(key=lambda x: x[0], reverse=True)
         # Звук входящих выключен — на вайбометре VIBE_SILENT, настоящий вайб считаем.
         silent = me.vibe_saved is not None

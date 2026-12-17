@@ -1310,6 +1310,17 @@ def _notify_new_message(message, profile, request):
                 }
             )
 
+    if (
+        profile
+        and not getattr(profile, "is_bot", False)
+        and getattr(message.chat, "kind", "") in ("direct", "group", "secret")
+    ):
+        try:
+            from .referrals import maybe_unlock_referral_reward
+            maybe_unlock_referral_reward(profile)
+        except Exception:
+            logger.exception("referral unlock check failed for %s", getattr(profile, "username", ""))
+
 
 def _push_reaction(message, reactor, emoji):
     """Пуш автору сообщения: на него отреагировали.

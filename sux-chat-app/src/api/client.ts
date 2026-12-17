@@ -679,8 +679,13 @@ export interface ReferralItem {
   username: string;
   avatar_url?: string | null;
   points: number;
+  status?: "rewarded" | "pending" | "rejected";
+  reject_reason?: string | null;
+  active_chats?: number;
+  required_chats?: number;
   source: string;
   created_at: string;
+  rewarded_at?: string | null;
 }
 
 export interface MyReferralsInfo {
@@ -689,7 +694,9 @@ export interface MyReferralsInfo {
   link: string;
   code_link: string;
   reward_vibe: number;
+  required_chats?: number;
   invited_count: number;
+  rewarded_count?: number;
   total_vibe: number;
   invited_by: ReferralInviterBrief | null;
   items: ReferralItem[];

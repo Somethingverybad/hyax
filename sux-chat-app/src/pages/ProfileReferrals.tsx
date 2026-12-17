@@ -98,8 +98,8 @@ const ProfileReferrals = () => {
               <h2 className="text-h2 font-semibold">{t("+500 вайба за каждого друга")}</h2>
               <p className="text-small text-subtle">
                 {canSeePurchases()
-                  ? t("Отправьте другу свою ссылку: когда он скачает WYX и зарегистрируется, вам начислится +500 вайба (+5 PZD).")
-                  : t("Отправьте другу свою ссылку: когда он скачает WYX и зарегистрируется, вам начислится +500 вайба.")}
+                  ? t("Отправьте другу свою ссылку: когда он зарегистрируется со своего устройства и начнёт общаться минимум в 3 чатах, вам начислится +500 вайба (+5 PZD).")
+                  : t("Отправьте другу свою ссылку: когда он зарегистрируется со своего устройства и начнёт общаться минимум в 3 чатах, вам начислится +500 вайба.")}
               </p>
             </div>
 
@@ -193,24 +193,44 @@ const ProfileReferrals = () => {
               </div>
               <SettingsCard>
                 <div className="divide-y divide-border">
-                  {data.items.map((item) => (
-                    <div
-                      key={item.id}
-                      onClick={() => navigate(`/u/${encodeURIComponent(item.username)}`)}
-                      className="px-4 py-3 flex items-center gap-3 cursor-pointer active:bg-surface-3"
-                    >
-                      <Identicon id={item.id} avatarUrl={item.avatar_url} className="w-10 h-10 rounded-full shrink-0" />
-                      <div className="flex-1 min-w-0">
-                        <div className="text-body font-medium truncate">@{item.username}</div>
-                        <div className="text-caption text-subtle">{formatDate(item.created_at)}</div>
+                  {data.items.map((item) => {
+                    const reqChats = item.required_chats ?? data.required_chats ?? 3;
+                    const actChats = Math.min(reqChats, item.active_chats ?? 0);
+                    return (
+                      <div
+                        key={item.id}
+                        onClick={() => navigate(`/u/${encodeURIComponent(item.username)}`)}
+                        className="px-4 py-3 flex items-center gap-3 cursor-pointer active:bg-surface-3"
+                      >
+                        <Identicon id={item.id} avatarUrl={item.avatar_url} className="w-10 h-10 rounded-full shrink-0" />
+                        <div className="flex-1 min-w-0">
+                          <div className="text-body font-medium truncate">@{item.username}</div>
+                          <div className="text-caption text-subtle truncate">
+                            {formatDate(item.created_at)}
+                            {item.points <= 0 && item.status === "pending" && (
+                              <> · {t("Ожидает общения в 3 чатах")}</>
+                            )}
+                            {item.points <= 0 && item.status === "rejected" && (
+                              <> · {item.reject_reason === "shared_device" ? t("Повторное устройство") : t("Без бонуса")}</>
+                            )}
+                          </div>
+                        </div>
+                        {item.points > 0 ? (
+                          <span className="text-body font-semibold text-primary tabular-nums shrink-0">
+                            +{item.points}
+                          </span>
+                        ) : item.status === "rejected" ? (
+                          <span className="px-2 py-0.5 rounded-full bg-surface-3 text-caption text-subtle shrink-0">
+                            —
+                          </span>
+                        ) : (
+                          <span className="px-2.5 py-1 rounded-full bg-surface-3 text-caption font-medium text-subtle tabular-nums shrink-0">
+                            {t("{n} из {total} чатов", { n: actChats, total: reqChats })}
+                          </span>
+                        )}
                       </div>
-                      {item.points > 0 && (
-                        <span className="text-body font-semibold text-primary tabular-nums shrink-0">
-                          +{item.points}
-                        </span>
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </SettingsCard>
             </div>

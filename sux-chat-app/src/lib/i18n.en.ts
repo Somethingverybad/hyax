@@ -2798,5 +2798,11 @@ const en: Record<string, string> = {
   "Ожидаем передачу набора от собеседника поблизости…": "Waiting for nearby peer to stream this pack…",
   "Нет сохранённых стикерпаков": "No saved sticker packs",
   "Добавленные наборы стикеров кэшируются автоматически. Также можно нажать на любой присланный стикер в чате и добавить весь набор.": "Saved sticker packs are cached automatically. You can also tap any received sticker in a chat to add the whole pack.",
+  "Отправьте другу свою ссылку: когда он зарегистрируется со своего устройства и начнёт общаться минимум в 3 чатах, вам начислится +500 вайба (+5 PZD).": "Send your link to a friend: once they sign up from their own device and start chatting in at least 3 chats, you will earn +500 Vibe (+5 PZD).",
+  "Отправьте другу свою ссылку: когда он зарегистрируется со своего устройства и начнёт общаться минимум в 3 чатах, вам начислится +500 вайба.": "Send your link to a friend: once they sign up from their own device and start chatting in at least 3 chats, you will earn +500 Vibe.",
+  "Ожидает общения в 3 чатах": "Waiting for activity in 3 chats",
+  "Повторное устройство": "Existing device",
+  "Без бонуса": "No bonus",
+  "{n} из {total} чатов": "{n} of {total} chats",
 };
 export default en;

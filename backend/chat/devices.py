@@ -71,6 +71,11 @@ def attach_device(user, data):
         defaults=defaults,
     )
     _cache.pop((profile.id, did), None)
+    try:
+        from .referrals import maybe_unlock_referral_reward
+        maybe_unlock_referral_reward(profile)
+    except Exception:
+        pass
     return did
 
 

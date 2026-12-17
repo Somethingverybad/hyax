@@ -466,8 +466,8 @@ class AppIconGiftAdmin(admin.ModelAdmin):
 
 @admin.register(Referral)
 class ReferralAdmin(admin.ModelAdmin):
-    list_display = ("created_at", "inviter", "invitee", "points", "source", "ip")
-    list_filter = ("source",)
+    list_display = ("created_at", "inviter", "invitee", "points", "rewarded_at", "reject_reason", "source", "ip")
+    list_filter = ("source", "reject_reason")
     search_fields = ("inviter__username", "invitee__username", "ip")
     raw_id_fields = ("inviter", "invitee")
     date_hierarchy = "created_at"
