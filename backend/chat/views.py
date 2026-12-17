@@ -2522,10 +2522,12 @@ def register_user(request):
         # Старые сборки поля не знают — их не отбиваем, а правила покажем
         # отдельным экраном после обновления (terms_accepted_at пуст).
         accepted = str(request.data.get('accept_terms', '')).lower() in ('1', 'true', 'on')
+        from .age_verify import is_review_account
         new_profile = Profile.objects.create(
             user=user, username=username,
             terms_accepted_at=timezone.now() if accepted else None,
             onboarding_done=False,
+            allow_adult=not is_review_account(username),
         )
         # «Долгий ящик» — у каждого с первого входа (chat/ideabox.py).
         try:

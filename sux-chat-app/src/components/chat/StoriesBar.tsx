@@ -10,11 +10,13 @@ import { applog } from "@/lib/applog";
 import { accountKey } from "@/lib/accounts";
 import StoryViewer from "./StoryViewer";
 import PremiumStoriesViewer from "./PremiumStoriesViewer";
+import NewFeaturesStoriesViewer from "./NewFeaturesStoriesViewer";
 
 const StoryEditor = lazy(() => import("./StoryEditor"));
 const MINUTE = 60_000;
 const DEFAULT_LIFETIME = 24 * 60 * MINUTE;
 const PREMIUM_STORY_EXPIRES_AT = Date.parse("2026-12-15T18:55:00Z");
+const FEATURE_STORY_EXPIRES_AT = Date.parse("2026-12-19T17:15:00Z");
 const WYX_CHANNEL_ID = "c6e7f716-fbf6-425e-89b9-7630f1b6c540";
 const WYX_CHANNEL_AVATAR = "/media/messages/e6f9bb1c-fc76-42ed-93de-3aab68b97dc0.png";
 const STORY_TILE = "flex min-w-[62px] shrink-0 touch-manipulation flex-col items-center gap-1.5 rounded-xl text-[11px] font-medium leading-4 text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary active:[--story-press-scale:0.96]";
@@ -46,6 +48,7 @@ export default function StoriesBar({ userId, premium, allowAdult, previewTarget,
   const [now, setNow] = useState(Date.now);
   const [activeStory, setActiveStory] = useState<string | null>(null);
   const [premiumStoryOpen, setPremiumStoryOpen] = useState(false);
+  const [featureStoryOpen, setFeatureStoryOpen] = useState(false);
   const premiumSeenKey = accountKey("premium-story-seen", userId);
   const [premiumSeen, setPremiumSeen] = useState(() => {
     try { return localStorage.getItem(premiumSeenKey) === "1"; } catch { return false; }
@@ -53,6 +56,14 @@ export default function StoriesBar({ userId, premium, allowAdult, previewTarget,
   const markPremiumSeen = () => {
     setPremiumSeen(true);
     try { localStorage.setItem(premiumSeenKey, "1"); } catch { /* storage unavailable */ }
+  };
+  const featureSeenKey = accountKey("feature-story-dec2026-seen", userId);
+  const [featureSeen, setFeatureSeen] = useState(() => {
+    try { return localStorage.getItem(featureSeenKey) === "1"; } catch { return false; }
+  });
+  const markFeatureSeen = () => {
+    setFeatureSeen(true);
+    try { localStorage.setItem(featureSeenKey, "1"); } catch { /* storage unavailable */ }
   };
   const hiddenKey = accountKey("hidden-story-authors", userId);
   const [hidden, setHidden] = useState(() => readHidden(hiddenKey));
@@ -79,8 +90,13 @@ export default function StoriesBar({ userId, premium, allowAdult, previewTarget,
     applog.info(`stories loaded count=${items.length}`);
   }).catch((error) => applog.warn(`stories load failed: ${(error as Error).message}`)); };
   useEffect(() => {
+    if (!allowAdult) {
+      setStories([]);
+      setChannels([]);
+      return;
+    }
     refresh();
-    if (premium && allowAdult) void api.getMyChannels().then((items: StoryChannel[]) =>
+    if (premium) void api.getMyChannels().then((items: StoryChannel[]) =>
       setChannels(items.filter((item) => !item.tg_username && (item.my_role === "owner" || item.my_role === "admin"))))
       .catch(() => setChannels([]));
     const timer = window.setInterval(refresh, 60_000);
@@ -153,11 +169,12 @@ export default function StoriesBar({ userId, premium, allowAdult, previewTarget,
     catch (e) { toast.error((e as Error).message); }
   };
   const showPremiumStory = allowAdult && now < PREMIUM_STORY_EXPIRES_AT;
-  if (!allowAdult && authors.length === 0 && !showPremiumStory) return null;
+  const showFeatureStory = allowAdult && now < FEATURE_STORY_EXPIRES_AT;
+  if (!allowAdult) return null;
   return <>
     {/* Полоска занимает место обычной строки и скрывается за счёт прокрутки. */}
     <section aria-label={t("Истории")} className="flex items-start gap-3 overflow-x-auto px-4 pb-3 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-      {allowAdult && <button type="button" disabled={busy} onClick={() => {
+      <button type="button" disabled={busy} onClick={() => {
         if (premium) input.current?.click();
         else setPremiumStoryOpen(true);
       }} className={STORY_TILE}>
@@ -166,7 +183,31 @@ export default function StoriesBar({ userId, premium, allowAdult, previewTarget,
         </span>
         <span className="story-label-motion">{busy ? progress === 100 ? t("Обработка…") : progress === null ? t("Загрузка…") : `${progress}%` : t("Моя история")}</span>
         {!premium && <span className="story-label-motion rounded-full bg-surface-3 px-2 text-[10px] text-subtle">{t("Доступно для премиум")}</span>}
-      </button>}
+      </button>
+      {showFeatureStory && (
+        <button
+          type="button"
+          onClick={() => setFeatureStoryOpen(true)}
+          className={`${STORY_TILE} w-[62px]`}
+          aria-label="WYX"
+        >
+          <span className={`${STORY_CIRCLE} p-[3px]`}>
+            <span
+              aria-hidden
+              className="pointer-events-none absolute inset-0"
+              style={{
+                background: featureSeen
+                  ? "hsl(var(--foreground) / 0.3)"
+                  : "conic-gradient(from 0deg, #c7f964, #34d399, #38bdf8, #e879f9, #c7f964)",
+                maskImage: "radial-gradient(circle closest-side, transparent calc(100% - 2px), black calc(100% - 1.5px))",
+                WebkitMaskImage: "radial-gradient(circle closest-side, transparent calc(100% - 2px), black calc(100% - 1.5px))",
+              }}
+            />
+            <Identicon id={WYX_CHANNEL_ID} avatarUrl={WYX_CHANNEL_AVATAR} className="w-full h-full !rounded-full object-cover" />
+          </span>
+          <span className="story-label-motion w-full truncate text-center">WYX</span>
+        </button>
+      )}
       {showPremiumStory && (
         <button
           type="button"
@@ -309,6 +350,17 @@ export default function StoriesBar({ userId, premium, allowAdult, previewTarget,
         onOpenPremium={() => {
           setPremiumStoryOpen(false);
           navigate("/profile/premium");
+        }}
+      />
+    )}
+    {allowAdult && (
+      <NewFeaturesStoriesViewer
+        open={featureStoryOpen}
+        onClose={() => setFeatureStoryOpen(false)}
+        onComplete={markFeatureSeen}
+        onNavigate={(path) => {
+          setFeatureStoryOpen(false);
+          navigate(path);
         }}
       />
     )}
