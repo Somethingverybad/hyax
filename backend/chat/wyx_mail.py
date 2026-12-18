@@ -66,35 +66,84 @@ def _u16(s: str) -> int:
     return len(s.encode("utf-16-le")) // 2
 
 
+_avatar_attempted = False
+
+
+def _write_envelope_png(path: str, size: int = 256) -> None:
+    """Генерирует PNG-аватар бота (тёмно-изумрудный градиент + лаймовый конверт) чистым stdlib."""
+    import struct
+    import zlib
+
+    rows = bytearray()
+    pad_x0, pad_x1 = int(size * 0.19), int(size * 0.81)
+    pad_y0, pad_y1 = int(size * 0.29), int(size * 0.72)
+    mid_x, mid_y = size // 2, (pad_y0 + pad_y1) // 2 + int(size * 0.025)
+    stroke = max(3, size // 34)
+    radius = int(size * 0.07)
+
+    def dist_seg(px: float, py: float, ax: float, ay: float, bx: float, by: float) -> float:
+        vx, vy = bx - ax, by - ay
+        wx, wy = px - ax, py - ay
+        c1 = vx * wx + vy * wy
+        if c1 <= 0:
+            return ((px - ax) ** 2 + (py - ay) ** 2) ** 0.5
+        c2 = vx * vx + vy * vy
+        if c2 <= c1:
+            return ((px - bx) ** 2 + (py - by) ** 2) ** 0.5
+        b = c1 / c2
+        qx, qy = ax + b * vx, ay + b * vy
+        return ((px - qx) ** 2 + (py - qy) ** 2) ** 0.5
+
+    for y in range(size):
+        rows.append(0)  # filter type 0
+        t = y / (size - 1)
+        bg_r = int(20 + 18 * (1 - t))
+        bg_g = int(56 + 38 * (1 - t))
+        bg_b = int(44 + 26 * (1 - t))
+        for x in range(size):
+            r, g, b = bg_r, bg_g, bg_b
+            # Скруглённый прямоугольник конверта
+            in_box = pad_x0 <= x <= pad_x1 and pad_y0 <= y <= pad_y1
+            if in_box:
+                cx = min(max(x, pad_x0 + radius), pad_x1 - radius)
+                cy = min(max(y, pad_y0 + radius), pad_y1 - radius)
+                cd = ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5
+                if cd <= radius:
+                    r, g, b = 34, 84, 66
+                    on_border = (
+                        (radius - stroke <= cd <= radius and (x < pad_x0 + radius or x > pad_x1 - radius) and (y < pad_y0 + radius or y > pad_y1 - radius))
+                        or (pad_x0 + radius <= x <= pad_x1 - radius and (y - pad_y0 < stroke or pad_y1 - y < stroke))
+                        or (pad_y0 + radius <= y <= pad_y1 - radius and (x - pad_x0 < stroke or pad_x1 - x < stroke))
+                    )
+                    d_flap = min(
+                        dist_seg(x, y, pad_x0 + stroke, pad_y0 + stroke, mid_x, mid_y),
+                        dist_seg(x, y, mid_x, mid_y, pad_x1 - stroke, pad_y0 + stroke),
+                    )
+                    if on_border or d_flap <= stroke * 0.72:
+                        r, g, b = 168, 238, 108
+            rows.extend((r, g, b, 255))
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack("!IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + chunk(b"IEND", b"")
+    with open(path, "wb") as f:
+        f.write(png)
+
+
 def _ensure_bot_avatar(bot: Profile) -> None:
     """Рисует аккуратную стеклянную иконку конверта @wyx.su для бота, если аватар ещё не задан."""
-    if bot.avatar_url:
+    global _avatar_attempted
+    if bot.avatar_url or _avatar_attempted:
         return
+    _avatar_attempted = True
     try:
-        from PIL import Image, ImageDraw
-
         rel = "avatars/wyx_mail_bot.png"
         full = os.path.join(settings.MEDIA_ROOT, rel)
         os.makedirs(os.path.dirname(full), exist_ok=True)
         if not os.path.isfile(full):
-            size = 512
-            img = Image.new("RGBA", (size, size), (18, 42, 34, 255))
-            draw = ImageDraw.Draw(img)
-            for y in range(size):
-                t = y / (size - 1)
-                r = int(20 + 18 * (1 - t))
-                g = int(56 + 38 * (1 - t))
-                b = int(44 + 26 * (1 - t))
-                draw.line([(0, y), (size, y)], fill=(r, g, b, 255))
-            # Светящийся мятно-лаймовый конверт по центру
-            pad_x, pad_y = 96, 148
-            x0, y0, x1, y1 = pad_x, pad_y, size - pad_x, size - pad_y
-            draw.rounded_rectangle([x0, y0, x1, y1], radius=36, fill=(35, 84, 66, 255), outline=(168, 238, 108, 255), width=14)
-            mid_x, mid_y = size // 2, (y0 + y1) // 2 + 10
-            draw.line([(x0 + 14, y0 + 18), (mid_x, mid_y), (x1 - 14, y0 + 18)], fill=(168, 238, 108, 255), width=14, joint="curve")
-            draw.line([(x0 + 18, y1 - 18), (mid_x - 48, mid_y - 12)], fill=(120, 196, 130, 200), width=10)
-            draw.line([(x1 - 18, y1 - 18), (mid_x + 48, mid_y - 12)], fill=(120, 196, 130, 200), width=10)
-            img.save(full, "PNG")
+            _write_envelope_png(full, 256)
         bot.avatar_url = f"/media/{rel}"
         bot.save(update_fields=["avatar_url"])
     except Exception:
