@@ -13,16 +13,12 @@
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation"
             android:name=".MainActivity"
+            android:enabled="true"
             android:label="@string/title_activity_main"
             android:theme="@style/AppTheme.NoActionBarLaunch"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"
             android:exported="true">
-
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
 
             <!-- App links: ссылка «Поделиться профилем» открывается в приложении.
                  autoVerify сверяет подпись с /.well-known/assetlinks.json на домене. -->
@@ -83,7 +79,22 @@
 
         </activity>
 
-        <!-- Сменная иконка лаунчера (выбирается во «Внешнем виде» через AndroidAppIcon). -->
+        <!-- Стандартная и сменные иконки лаунчера — все через activity-alias, чтобы сама
+             .MainActivity всегда оставалась enabled="true" (отключение .MainActivity ломает
+             PendingIntent пушей, входящих звонков, App Links wyx.su и меню «Поделиться»). -->
+        <activity-alias
+            android:name=".MainActivityDefault"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:label="@string/title_activity_main"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
         <activity-alias
             android:name=".MainActivityDarkGlass"
             android:enabled="false"

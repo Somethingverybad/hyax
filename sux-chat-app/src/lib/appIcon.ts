@@ -70,7 +70,8 @@ let currentId: string = (() => {
 })();
 
 interface AndroidAppIconPlugin {
-  setIcon(opts: { alias: string }): Promise<void>;
+  isSupported(): Promise<{ value: boolean; safe?: boolean; declared?: string[]; current?: string | null }>;
+  setIcon(opts: { alias: string }): Promise<{ current?: string | null } | void>;
 }
 const AndroidAppIcon = registerPlugin<AndroidAppIconPlugin>("AndroidAppIcon");
 
@@ -105,9 +106,10 @@ function saveId(id: string) {
 }
 
 /** Применяет сохранённую иконку при запуске (веб-фавикон и Electron Dock/окно);
- *  на iOS тихо синхронизирует текущую системную иконку без всплывающего окна. */
+ *  на iOS и Android тихо синхронизирует текущую системную иконку без всплывающего окна. */
 export function initAppIcon(): void {
-  if (Capacitor.getPlatform() === "ios") {
+  const platform = Capacitor.getPlatform();
+  if (platform === "ios") {
     void (async () => {
       try {
         let name: string | null | undefined;
@@ -129,6 +131,31 @@ export function initAppIcon(): void {
     })();
     return;
   }
+  if (platform === "android") {
+    void (async () => {
+      if (!Capacitor.isPluginAvailable("AndroidAppIcon")) return;
+      try {
+        const info = await AndroidAppIcon.isSupported();
+        if (info?.value && info?.safe) {
+          const curAlias = info.current || "";
+          const matched = APP_ICONS.find((x) => x.androidAlias === curAlias);
+          if (matched && matched.id !== currentId) saveId(matched.id);
+        }
+      } catch {
+        // На сборках <= 1477 нет AndroidAppIcon.isSupported, а смена иконки отключала .MainActivity.
+        // Если кто-то успел переключить иконку на такой сборке — возвращаем .MainActivity в ENABLED.
+        if (currentId !== "default") {
+          try {
+            await AndroidAppIcon.setIcon({ alias: "" });
+            saveId("default");
+          } catch {
+            /* игнорируем */
+          }
+        }
+      }
+    })();
+    return;
+  }
   const icon = APP_ICONS.find((x) => x.id === currentId);
   if (!icon || icon.id === "default") return;
   applyWebFavicon(icon.preview);
@@ -139,7 +166,7 @@ let iosSwitchInFlight = false;
 let lastIosSwitchAt = 0;
 
 /** Проверяет, поддерживает ли текущая нативная сборка конкретную иконку (чтобы не показывать
- *  модалку подарка раньше, чем пользователь обновил само приложение из App Store / APK). */
+ *  модалку подарка раньше, чем пользователь обновил само приложение из App Store / Google Play / APK). */
 export async function isAppIconSupportedOnDevice(id: string): Promise<boolean> {
   const icon = findAppIconDef(id);
   if (!icon) return false;
@@ -156,7 +183,17 @@ export async function isAppIconSupportedOnDevice(id: string): Promise<boolean> {
     }
   }
   if (platform === "android") {
-    return Capacitor.isPluginAvailable("AndroidAppIcon");
+    if (!Capacitor.isPluginAvailable("AndroidAppIcon")) return false;
+    try {
+      const info = await AndroidAppIcon.isSupported();
+      if (!info?.value || !info?.safe) return false;
+      if (!icon.androidAlias) return true;
+      return Array.isArray(info.declared) && info.declared.includes(icon.androidAlias);
+    } catch {
+      // В нативных APK <= 1477 метода isSupported ещё нет, а AppIconPlugin отключал .MainActivity
+      // вместо MainActivityDefault (ломая пуши, входящие звонки и ссылки wyx.su).
+      return false;
+    }
   }
   return true;
 }
@@ -258,7 +295,21 @@ export async function setAppIcon(id: string): Promise<{ ok: boolean; needsNative
   }
 
   if (platform === "android") {
+    if (!Capacitor.isPluginAvailable("AndroidAppIcon")) {
+      return { ok: false, needsNativeUpdate: true };
+    }
     try {
+      const info = await AndroidAppIcon.isSupported();
+      if (!info?.value || !info?.safe) {
+        return { ok: false, needsNativeUpdate: true };
+      }
+      if (icon.androidAlias && (!Array.isArray(info.declared) || !info.declared.includes(icon.androidAlias))) {
+        return { ok: false, needsNativeUpdate: true };
+      }
+      if ((info.current || "") === icon.androidAlias) {
+        saveId(icon.id);
+        return { ok: true };
+      }
       await AndroidAppIcon.setIcon({ alias: icon.androidAlias });
       saveId(icon.id);
       return { ok: true };

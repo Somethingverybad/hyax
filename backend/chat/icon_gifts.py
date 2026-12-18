@@ -33,6 +33,8 @@ ICON_DISPLAY_NAMES = {
     "new-year": "Новогодняя",
 }
 
+DECEMBER_HOLIDAY_ICON_IDS = ("new-year",)
+
 
 class IconSoldOut(Exception):
     pass
@@ -109,9 +111,13 @@ def issue_icon(
 
 
 def auto_give_icons(profile: Profile | None, notify: bool = False) -> list[AppIconGift]:
-    """Автоматически выдать положенные иконки (auto in {'all', 'premium'})."""
-    if not profile or profile.is_bot:
+    """Автоматически выдать положенные иконки (auto in {'all', 'premium'}) и новогоднюю иконку до 1 января."""
+    if not profile or profile.is_bot or profile.deactivated_at is not None:
         return []
+    from .age_verify import is_review_account
+    if is_review_account(profile.username):
+        return []
+    from .pet_editions import DECEMBER_HOLIDAY_NOTE, is_december_holiday_eligible
     from .serializers import is_premium_profile
     modes = ["all"] + (["premium"] if is_premium_profile(profile) else [])
     have = owned_icons(profile)
@@ -123,10 +129,28 @@ def auto_give_icons(profile: Profile | None, notify: bool = False) -> list[AppIc
             g, created = issue_icon(ed, profile, source=ed.auto, notify=notify)
             if created:
                 out.append(g)
+                have.add(ed.icon_id)
         except IconSoldOut:
             continue
         except Exception:
             logger.exception("icon gift: автовыдача %s упала", ed.icon_id)
+
+    if is_december_holiday_eligible(profile):
+        for icon_id in DECEMBER_HOLIDAY_ICON_IDS:
+            if icon_id in have:
+                continue
+            ed = AppIconEdition.objects.filter(active=True, icon_id=icon_id).first()
+            if not ed or (ed.edition_size and ed.issued_count >= ed.edition_size):
+                continue
+            try:
+                g, created = issue_icon(ed, profile, source="all", note=DECEMBER_HOLIDAY_NOTE, notify=notify)
+                if created:
+                    out.append(g)
+                    have.add(icon_id)
+            except IconSoldOut:
+                continue
+            except Exception:
+                logger.exception("icon gift: новогодняя автовыдача %s упала", icon_id)
     return out
 
 
@@ -265,8 +289,12 @@ class AppIconGiftGrantView(APIView):
         all_users = bool(request.data.get("all_users"))
         targets: list[Profile] = []
         if all_users:
+            from .age_verify import is_review_account
             already = set(AppIconGift.objects.filter(edition=ed).values_list("owner_id", flat=True))
-            targets = list(Profile.objects.filter(is_bot=False).exclude(id__in=already))
+            targets = [
+                p for p in Profile.objects.filter(is_bot=False, deactivated_at__isnull=True).exclude(id__in=already)
+                if not is_review_account(p.username)
+            ]
         elif isinstance(request.data.get("usernames"), list):
             names = [str(x).strip().lstrip("@") for x in request.data.get("usernames") if str(x).strip()]
             targets = list(Profile.objects.filter(username__in=names, is_bot=False))
