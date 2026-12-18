@@ -17,11 +17,143 @@ const cache = new Map<string, Promise<AudioBuffer>>();
 // другого приложения не возвращалась после одного звука отправки.
 let playingNow = 0;
 let suspendTimer = 0;
+// Сколько захватов микрофона активно сейчас (getUserMedia с audio): пока > 0,
+// переводить navigator.audioSession в «ambient» нельзя — WebKit на iOS 17/18
+// отклоняет захват микрофона с InvalidStateError (баг-репорт 10372bc1).
+let captureLocks = 0;
+let guardInstalled = false;
+const beforeCaptureHooks = new Set<() => void>();
+
+export function onBeforeAudioCapture(fn: () => void): () => void {
+  beforeCaptureHooks.add(fn);
+  return () => beforeCaptureHooks.delete(fn);
+}
+
+export function isAudioCaptureActive(): boolean {
+  return captureLocks > 0;
+}
+
+function audioSession(): { type: string } | null {
+  return typeof navigator !== "undefined" ? ((navigator as any).audioSession ?? null) : null;
+}
+
+function restoreAutoSession() {
+  const s = audioSession();
+  if (!s) return;
+  try {
+    if (s.type !== "auto" && s.type !== "play-and-record") {
+      s.type = "auto";
+    }
+  } catch { /* старый WebKit */ }
+}
+
+/**
+ * Подготовить аудиосессию iOS WebKit перед getUserMedia({ audio }):
+ * в категории «ambient» / «playback» WebKit бросает
+ * InvalidStateError: AudioSession category is not compatible with audio capture.
+ */
+export function releaseAudioSessionForCapture(forcePlayAndRecord = false): void {
+  window.clearTimeout(suspendTimer);
+  beforeCaptureHooks.forEach((fn) => {
+    try { fn(); } catch { /* ignore */ }
+  });
+  if (ctx && ctx.state === "running") {
+    void ctx.suspend().catch(() => {});
+  }
+  const s = audioSession();
+  if (!s) return;
+  try {
+    const target = forcePlayAndRecord ? "play-and-record" : "auto";
+    if (s.type !== target) s.type = target;
+  } catch { /* старый WebKit */ }
+}
+
+function trackCapturedStream(stream: MediaStream): void {
+  const audioTracks = stream.getAudioTracks().filter((t) => t.readyState !== "ended");
+  if (!audioTracks.length) {
+    if (captureLocks === 0) restoreAutoSession();
+    return;
+  }
+  for (const track of audioTracks) {
+    captureLocks += 1;
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      captureLocks = Math.max(0, captureLocks - 1);
+      if (captureLocks === 0) {
+        const s = audioSession();
+        if (s) {
+          try { if (s.type !== "auto") s.type = "auto"; } catch { /* ignore */ }
+        }
+      }
+    };
+    track.addEventListener("ended", finish, { once: true });
+    const origStop = track.stop.bind(track);
+    track.stop = () => {
+      try { origStop(); } finally { finish(); }
+    };
+  }
+}
+
+/**
+ * Единая защита всех вызовов getUserMedia({ audio }) (голосовые, треугольники,
+ * звонки, проверка микрофона, чаты рядом): автоматически сбрасывает «ambient»
+ * перед открытием микрофона и повторяет попытку с «play-and-record» при гонке WebKit.
+ */
+export function installAudioSessionCaptureGuard(): void {
+  if (guardInstalled || typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) return;
+  guardInstalled = true;
+  const md = navigator.mediaDevices;
+  const orig = md.getUserMedia.bind(md);
+  md.getUserMedia = async (constraints?: MediaStreamConstraints): Promise<MediaStream> => {
+    const wantsAudio = Boolean(constraints && constraints.audio);
+    if (!wantsAudio) {
+      return orig(constraints);
+    }
+    captureLocks += 1;
+    releaseAudioSessionForCapture(false);
+    try {
+      let stream: MediaStream;
+      try {
+        stream = await orig(constraints);
+      } catch (err) {
+        const e = err as { name?: string; message?: string } | null;
+        const incompatible =
+          e?.name === "InvalidStateError" ||
+          /AudioSession|audio capture/i.test(String(e?.message || ""));
+        if (!incompatible) throw err;
+        releaseAudioSessionForCapture(true);
+        await new Promise((r) => setTimeout(r, 60));
+        stream = await orig(constraints);
+      }
+      trackCapturedStream(stream);
+      return stream;
+    } finally {
+      captureLocks = Math.max(0, captureLocks - 1);
+      if (captureLocks === 0) {
+        const s = audioSession();
+        if (s) {
+          try { if (s.type !== "auto") s.type = "auto"; } catch { /* ignore */ }
+        }
+      }
+    }
+  };
+}
+
+installAudioSessionCaptureGuard();
+
 function soundEnded() {
   playingNow = Math.max(0, playingNow - 1);
   if (playingNow) return;
+  if (!isAudioCaptureActive()) restoreAutoSession();
   window.clearTimeout(suspendTimer);
-  suspendTimer = window.setTimeout(() => { if (!playingNow && ctx && ctx.state === "running") void ctx.suspend().catch(() => {}); }, 800);
+  suspendTimer = window.setTimeout(() => {
+    if (!playingNow) {
+      if (!isAudioCaptureActive()) restoreAutoSession();
+      if (ctx && ctx.state === "running") void ctx.suspend().catch(() => {});
+    }
+  }, 800);
 }
 
 function context(): AudioContext | null {
@@ -48,17 +180,8 @@ function load(url: string, c: AudioContext): Promise<AudioBuffer> {
   return p;
 }
 
-// Тихий режим iPhone. Web Audio в WKWebView играет как «фоновый» звук, и
-// переключатель тишины его глушит — вместе со звуком, который человек сам
-// включил нажатием. Такие звуки на время проигрывания переводим в режим
-// «воспроизведение» (Audio Session API, WebKit с iOS 17): он играет и в тихом
-// режиме, как голосовые и видео. Служебные звуки (отправлено, входящее) по
-// тишине по-прежнему молчат. После последнего такого звука — снова «auto».
-function audioSession(): { type: string } | null {
-  return (navigator as any).audioSession ?? null;
-}
-
 function ensureAmbientSession() {
+  if (isAudioCaptureActive()) return;
   const s = audioSession();
   if (!s) return;
   try {

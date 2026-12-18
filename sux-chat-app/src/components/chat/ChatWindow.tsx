@@ -786,6 +786,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     switchCamera,
     start: startRec,
     stop: stopRec,
+    getLastErrorName: getRecErrorName,
   } = useMediaRecorder();
   // Короткий тап по кнопке переключает голос ↔ треугольник, удержание пишет.
   // Кнопка справа от поля ввода работает в трёх режимах: голосовое → видео →
@@ -4441,7 +4442,13 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       // Закрепили, пока включался микрофон, — снимаем закрепление.
       recLockedRef.current = false; setRecLocked(false); lockGestureRef.current = false; setLockProgress(0);
       setRecPhase("idle");
-      toast.error(kind === "video" ? tr("Нет доступа к камере") : tr("Нет доступа к микрофону"));
+      const errName = getRecErrorName();
+      const denied = errName === "NotAllowedError" || errName === "SecurityError" || errName === "PermissionDeniedError";
+      toast.error(
+        denied
+          ? (kind === "video" ? tr("Нет доступа к камере") : tr("Нет доступа к микрофону"))
+          : (kind === "video" ? tr("Не удалось включить камеру — попробуйте ещё раз") : tr("Не удалось включить микрофон — попробуйте ещё раз")),
+      );
       return;
     }
     startedRef.current = true;

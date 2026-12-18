@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { api, mediaUrl, type Pet, type PetBrief, type PetMood } from "@/api/client";
 import { ACCOUNT_CHANGED_EVENT, accountKey } from "@/lib/accounts";
 import { t } from "@/lib/i18n";
-import { playSfx } from "@/lib/sfx";
+import { playSfx, onBeforeAudioCapture } from "@/lib/sfx";
 import { onUserMessage } from "@/lib/userSocket";
 import { Capacitor } from "@capacitor/core";
 import { Haptics, ImpactStyle } from "@capacitor/haptics";
@@ -524,6 +524,23 @@ export function usePetsHidden(): boolean {
 // ---------- мурчание: синтез, без звуковых файлов ----------
 let actx: AudioContext | null = null;
 let purring = 0;
+let actxSuspendTimer = 0;
+
+function schedulePetAudioSuspend(ms = 1800): void {
+  window.clearTimeout(actxSuspendTimer);
+  actxSuspendTimer = window.setTimeout(() => {
+    if (actx && actx.state === "running") {
+      void actx.suspend().catch(() => {});
+    }
+  }, ms);
+}
+
+onBeforeAudioCapture(() => {
+  window.clearTimeout(actxSuspendTimer);
+  if (actx && actx.state === "running") {
+    void actx.suspend().catch(() => {});
+  }
+});
 
 /** Мурлыканье ~1,6 с: шум в низких частотах, «пульс» ~26 раз в секунду. Тихо. */
 /**
@@ -662,6 +679,7 @@ function withCtx(play: (ctx: AudioContext, t0: number) => void): void {
     actx ??= new AC();
     void actx.resume().catch(() => {});
     play(actx, actx.currentTime);
+    schedulePetAudioSuspend(1800);
   } catch { /* без звука */ }
 }
 
@@ -710,6 +728,7 @@ export function chatter(volume = 0.16): void {
       src.connect(band).connect(g).connect(ctx.destination);
       src.start(at); src.stop(at + len);
     }
+    schedulePetAudioSuspend(1400);
   } catch { /* без звука */ }
 }
 
@@ -738,7 +757,8 @@ export function purr(volume = 0.22): void {
     lfo.frequency.value = 26;
     const lfoGain = ctx.createGain();
     lfoGain.gain.value = 0.5;
-    lfo.connect(lfoGain).connect(pulse.gain);
+    lfoGain.connect(pulse.gain);
+    lfo.connect(lfoGain);
     const env = ctx.createGain();
     const t0 = ctx.currentTime;
     env.gain.setValueAtTime(0.0001, t0);
@@ -748,6 +768,7 @@ export function purr(volume = 0.22): void {
     src.connect(band).connect(pulse).connect(env).connect(ctx.destination);
     lfo.start(t0); src.start(t0);
     lfo.stop(t0 + dur); src.stop(t0 + dur);
+    schedulePetAudioSuspend(2000);
   } catch { /* без звука */ }
 }
 

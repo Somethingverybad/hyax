@@ -6,6 +6,7 @@ import { applog } from "@/lib/applog";
 import { setBusy } from "@/lib/busy";
 import { keepScreenAwake } from "@/lib/screenAwake";
 import { micConstraints } from "@/lib/micSettings";
+import { releaseAudioSessionForCapture } from "@/lib/sfx";
 
 /**
  * Запись сообщения удержанием кнопки: голос или короткое видео с фронтальной
@@ -36,17 +37,19 @@ const camera = (facing: Facing): MediaTrackConstraints => ({
   frameRate: { ideal: 24 },
 });
 
-/** getUserMedia с одной повторной попыткой: NotReadableError/AbortError —
- *  устройство ещё занято освобождением предыдущей записи (треки .stop()
- *  отпускаются железом асинхронно). NotAllowedError — настоящий отказ. */
+/** getUserMedia с одной повторной попыткой: NotReadableError/AbortError/InvalidStateError —
+ *  устройство ещё занято освобождением предыдущей записи или переключением аудиосессии iOS.
+ *  NotAllowedError — настоящий отказ. */
 async function getMedia(constraints: MediaStreamConstraints): Promise<MediaStream> {
+  if (constraints.audio) releaseAudioSessionForCapture(false);
   try {
     return await navigator.mediaDevices.getUserMedia(constraints);
   } catch (err) {
     const name = (err as { name?: string } | null)?.name;
-    const transient = name === "NotReadableError" || name === "AbortError";
+    const transient = name === "NotReadableError" || name === "AbortError" || name === "InvalidStateError";
     if (!transient) throw err;
-    await new Promise((r) => setTimeout(r, 300));
+    if (constraints.audio) releaseAudioSessionForCapture(name === "InvalidStateError");
+    await new Promise((r) => setTimeout(r, 250));
     return await navigator.mediaDevices.getUserMedia(constraints);
   }
 }
@@ -210,6 +213,8 @@ export function useMediaRecorder() {
   const resolveRef = useRef<((r: VoiceRecording | null) => void) | null>(null);
   const cancelledRef = useRef(false);
   const startGenRef = useRef(0);
+  const lastErrorNameRef = useRef<string | null>(null);
+  const getLastErrorName = useCallback(() => lastErrorNameRef.current, []);
   // Запись дошла до лимита и остановилась сама: отдаём результат сюда — иначе
   // при закреплённой записи (палец уже отпущен) файл было некому забрать.
   const autoStopRef = useRef<((r: VoiceRecording | null) => void) | null>(null);
@@ -290,6 +295,7 @@ export function useMediaRecorder() {
     const gen = ++startGenRef.current;
     kindRef.current = kind;
     autoStopRef.current = onAutoStop ?? null;
+    lastErrorNameRef.current = null;
     try {
       const media = await acquire(kind, facing);
       if (startGenRef.current !== gen) {
@@ -411,6 +417,7 @@ export function useMediaRecorder() {
       return true;
     } catch (err) {
       const e = err as { name?: string; message?: string } | null;
+      lastErrorNameRef.current = e?.name || "Error";
       applog.warn(`rec start failed (${kind}): ${e?.name || "?"} ${e?.message || ""}`.trim());
       cleanup();
       return false;
@@ -514,5 +521,5 @@ export function useMediaRecorder() {
 
   useEffect(() => cleanup, [cleanup]);
 
-  return { recording, seconds, stream, start, stop, facing, canSwitch, switchCamera };
+  return { recording, seconds, stream, start, stop, facing, canSwitch, switchCamera, getLastErrorName };
 }

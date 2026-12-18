@@ -18,6 +18,7 @@ import { warmImages } from "./lib/imageCache";
 import { warmTgs } from "./lib/tgsPlayer";
 import { initOfflinePacksSync } from "./lib/offlinePacks";
 import { installErrorSound } from "./lib/errorSound";
+import { installAudioSessionCaptureGuard } from "./lib/sfx";
 import { otaBoot, otaRestoreRoute, startOtaAutoApply, startOtaChecks } from "./lib/ota";
 import { initPerf, schedulePerfProbe } from "./lib/perf";
 import { reloadOnceForStaleChunk } from "./lib/chunkReload";
@@ -50,6 +51,7 @@ void warmImages("/__tgs_poster__/").then((n) => { if (n) applog.info(`tgs poster
 void warmTgs().then((n) => { if (n) applog.info(`tgs warm ${n}`); });
 // Сообщения об ошибке — с коротким сигналом (lib/errorSound).
 installErrorSound();
+installAudioSessionCaptureGuard();
 // Подхватываем сохранённые аккаунты и переносим старую одноаккаунтную сессию до чтения кэша.
 initAccounts();
 // Гидратация кэша наборов стикеров/эмодзи — после initAccounts, чтобы знать активный userId.
