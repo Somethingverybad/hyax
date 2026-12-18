@@ -2418,6 +2418,7 @@ class MessageViewSet(viewsets.ModelViewSet):
                 'video_mirror': str(request.data.get('video_mirror') or '').lower() in ('1', 'true', 'yes'),
                 'video_flip': str(request.data.get('video_flip') or '').lower() in ('1', 'true', 'yes'),
                 'video_parallelogram': parallelogram,
+                'poster_url': request.data.get('poster_url') or save_kwargs.get('poster_url') or None,
             })
         
         # Стена: отметка «Контент 4+» — только от автора и только здесь.
@@ -3704,14 +3705,14 @@ def _process_video_note_audio(full_path, file_extension):
     stem = os.path.splitext(full_path)[0]
     out_full = f"{stem}.n{out_ext}"
     video_args = (
-        ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "25", "-pix_fmt", "yuv420p"]
+        ["-fps_mode", "vfr", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "25", "-pix_fmt", "yuv420p"]
         if is_webm
         else ["-c:v", "copy"]
     )
     audio_args = ["-ar", "48000", "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart"]
     try:
         subprocess.run(
-            ["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-fflags", "+genpts", "-i", full_path,
+            ["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-i", full_path,
              *video_args, "-af", f"{pan}loudnorm=I={VOICE_LUFS}:TP=-1.5:LRA=11", "-ac", "1",
              *audio_args, out_full],
             check=True, timeout=180,

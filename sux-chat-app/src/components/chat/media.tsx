@@ -568,19 +568,25 @@ const bigSize = (box: HTMLElement | null) => {
   return Math.round(Math.max(NOTE_SIZE, Math.min(avail, 420)));
 };
 
-export const VideoNote = ({ id, url, seconds, mirror, flip, parallelogram, poster, chatId, sender, at }: {
+export const VideoNote = ({ id, url, seconds, mirror, flip, parallelogram, poster, chatId, sender, at, chatActive = true }: {
   id?: string; url: string; seconds: number; own?: boolean; mirror?: boolean; flip?: boolean; parallelogram?: boolean; poster?: string | null;
   chatId?: string; sender?: { id: string; username: string; avatar_url?: string | null } | null; at?: string;
+  /** Виден ли сейчас сам экран чата (на десктопе фоновые чаты пула и вкладок скрыты через visibility:hidden, который IntersectionObserver не замечает). */
+  chatActive?: boolean;
 }) => {
   const noteId = id || url;
   const shape = videoNoteShape(flip, parallelogram);
   const [nearRef, near] = useNearView<HTMLVideoElement>();
   const signedSrc = useMediaUrl(near ? url : null);
+  const signedPoster = useMediaUrl(near ? poster || null : null);
   const src = useCachedVideoNote(near ? url : null, signedSrc);
   const ref = useRef<HTMLVideoElement | null>(null);
   const setVideo = useCallback((el: HTMLVideoElement | null) => { ref.current = el; nearRef(el); }, [nearRef]);
   // С постером кадр есть сразу — скелетон не нужен.
-  const [ready, setReady] = useState(!!poster);
+  const [ready, setReady] = useState(!!signedPoster);
+  useEffect(() => {
+    if (signedPoster) setReady(true);
+  }, [signedPoster]);
   // Играет ли это сообщение в общем проигрывателе (lib/videoNote) и где оно
   // сейчас: здесь (обычное или увеличенное на месте) или виджетом.
   const mode = useVideoNoteSlice((st) => (st.note?.id === noteId ? st.mode : null));
@@ -614,6 +620,10 @@ export const VideoNote = ({ id, url, seconds, mirror, flip, parallelogram, poste
   const boxRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!active) return;
+    if (!chatActive) {
+      inlineNote(noteId, false);
+      return;
+    }
     const el = boxRef.current;
     if (!el || typeof IntersectionObserver === "undefined") { inlineNote(noteId, true); return () => inlineNote(noteId, false); }
     const io = new IntersectionObserver((list) => {
@@ -622,7 +632,7 @@ export const VideoNote = ({ id, url, seconds, mirror, flip, parallelogram, poste
     }, { threshold: 0.05 });
     io.observe(el);
     return () => { io.disconnect(); inlineNote(noteId, false); };
-  }, [active, noteId]);
+  }, [active, noteId, chatActive]);
   useEffect(() => {
     if (ready) return;
     const t = window.setTimeout(() => setReady(true), 2500);
@@ -721,7 +731,7 @@ export const VideoNote = ({ id, url, seconds, mirror, flip, parallelogram, poste
           src,
           cacheKey: url,
           remoteSrc: signedSrc || undefined,
-          poster,
+          poster: signedPoster || poster,
           mirror,
           flip,
           parallelogram,
@@ -741,9 +751,17 @@ export const VideoNote = ({ id, url, seconds, mirror, flip, parallelogram, poste
     ? fmtNoteTime(time)
     : `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
 
-  // Пока ролик играет по сетевому URL, снимаем тот же URL с фонового <video>-превью,
-  // чтобы два <video> не делили одну HTTP Range-транзакцию в кэше браузера.
-  const previewVideoSrc = active && src && !src.startsWith("blob:") ? undefined : (src || undefined);
+  // Стабилизируем URL фонового <video>-превью: если первый кадр уже отрисован по signedSrc,
+  // не меняем src неактивного превью на пришедший позже blob:, чтобы браузер не сбрасывал кадр в чёрный.
+  const stablePreviewRef = useRef<string | undefined>(undefined);
+  if (!stablePreviewRef.current && (signedSrc || src)) {
+    stablePreviewRef.current = signedSrc || src || undefined;
+  }
+  useEffect(() => {
+    stablePreviewRef.current = signedSrc || src || undefined;
+  }, [url]); // eslint-disable-line react-hooks/exhaustive-deps
+  const basePreviewSrc = stablePreviewRef.current || signedSrc || src || undefined;
+  const previewVideoSrc = active && basePreviewSrc && !basePreviewSrc.startsWith("blob:") ? undefined : basePreviewSrc;
 
   return (
     <div ref={boxRef} className="relative shrink-0" style={{ width: size, height: size, transition: "width .3s cubic-bezier(.2,.8,.2,1), height .3s cubic-bezier(.2,.8,.2,1)", touchAction: big ? "none" : undefined }}
@@ -754,7 +772,7 @@ export const VideoNote = ({ id, url, seconds, mirror, flip, parallelogram, poste
       <video
         ref={setVideo}
         src={previewVideoSrc}
-        poster={poster || undefined}
+        poster={signedPoster || undefined}
         playsInline
         muted
         preload="metadata"

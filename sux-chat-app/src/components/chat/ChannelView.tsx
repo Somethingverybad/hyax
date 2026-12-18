@@ -224,7 +224,7 @@ const PostMedia = ({ post, album, onOpenImage, onPlayAudio, onAddAudio }: {
   if (post.video_url) {
     return (
       <div className="mt-2">
-        <VideoNote id={post.id} url={post.video_url} seconds={post.video_duration || 0} own={false} mirror={post.video_mirror} flip={post.video_flip} parallelogram={post.video_parallelogram} />
+        <VideoNote id={post.id} url={post.video_url} seconds={post.video_duration || 0} own={false} mirror={post.video_mirror} flip={post.video_flip} parallelogram={post.video_parallelogram} poster={post.poster_url} />
       </div>
     );
   }
@@ -739,7 +739,11 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
       temp.restart();
       const uploaded = await api.uploadFile(file, "note", (p) => temp.progress(p));
       temp.progress(100);
-      temp.confirm(await api.sendMessageWithVideo(channelId, uploaded.file_url, seconds, mirror, undefined, shape, wall ? { wall_safe: safe } : undefined));
+      const noteExtra = {
+        ...(uploaded.poster_url ? { poster_url: uploaded.poster_url } : {}),
+        ...(wall ? { wall_safe: safe } : {}),
+      };
+      temp.confirm(await api.sendMessageWithVideo(channelId, uploaded.file_url, seconds, mirror, undefined, shape, Object.keys(noteExtra).length ? noteExtra : undefined));
       await sync();
       setTimeout(() => feedRef.current?.scrollTo({ top: feedRef.current.scrollHeight, behavior: "smooth" }), 60);
     } catch (e) {

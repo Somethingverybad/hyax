@@ -124,8 +124,11 @@ async function mixCamera(cam: MediaStream, mirrorFirst: boolean): Promise<Camera
   video.setAttribute("playsinline", "");
   video.setAttribute("webkit-playsinline", "");
   video.style.cssText =
-    "position:fixed;right:0;bottom:0;width:48px;height:48px;opacity:0.08;clip-path:inset(0 0 94% 94%);pointer-events:none;z-index:2147483640";
+    "position:fixed;left:0;top:0;width:32px;height:32px;opacity:0.02;pointer-events:none;z-index:-1";
+  canvas.style.cssText =
+    "position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.001;pointer-events:none;z-index:-1";
   document.body.appendChild(video);
+  document.body.appendChild(canvas);
   const show = async (s: MediaStream) => {
     video.srcObject = new MediaStream(s.getVideoTracks());
     await video.play().catch(() => {});
@@ -136,13 +139,13 @@ async function mixCamera(cam: MediaStream, mirrorFirst: boolean): Promise<Camera
   canvas.width = (st.width || video.videoWidth || 360) & ~1;
   canvas.height = (st.height || video.videoHeight || 360) & ~1;
   const out = canvas.captureStream(24);
-  const canvasTrack = out.getVideoTracks()[0] as (MediaStreamTrack & { requestFrame?: () => void }) | undefined;
   let alive = true;
   let timer = 0;
   let tick = 0;
   let mirror = mirrorFirst;
   const draw = () => {
     if (!alive) return;
+    const tFrame = performance.now();
     if (video.paused && video.srcObject) {
       void video.play().catch(() => {});
     }
@@ -155,13 +158,11 @@ async function mixCamera(cam: MediaStream, mirrorFirst: boolean): Promise<Camera
       ctx.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, canvas.width, canvas.height);
       ctx.restore();
     }
-    // Поддерживаем непрерывный поток кадров для MediaRecorder (даже во время
-    // переключения камеры или на статичной картинке, чтобы WebKit не рвал таймлайн).
     tick = (tick + 1) & 1;
     ctx.fillStyle = tick ? "rgba(0,0,0,0.004)" : "rgba(1,1,1,0.004)";
     ctx.fillRect(0, 0, 1, 1);
-    canvasTrack?.requestFrame?.();
-    timer = window.setTimeout(draw, 1000 / 24);
+    const spent = performance.now() - tFrame;
+    timer = window.setTimeout(draw, Math.max(8, Math.round(1000 / 24 - spent)));
   };
   draw();
   return {
@@ -175,6 +176,7 @@ async function mixCamera(cam: MediaStream, mirrorFirst: boolean): Promise<Camera
       out.getTracks().forEach((t) => t.stop());
       video.srcObject = null;
       video.remove();
+      canvas.remove();
     },
   };
 }
@@ -330,10 +332,16 @@ export function useMediaRecorder() {
         ? { videoBitsPerSecond: 700_000, audioBitsPerSecond: 64_000 }
         : { audioBitsPerSecond: 48_000 };
       if (mime) options.mimeType = mime;
-      // Видео — через холст (mixCamera), чтобы камеру можно было сменить на
-      // ходу. Не вышло собрать — пишем камеру напрямую, как раньше, без смены.
+      // На iOS WebKit (Safari / WKWebView) запись через промежуточный canvas.captureStream
+      // периодически обрывает видеопоток AVAssetWriter на 10–22-й секунде при продолжающемся
+      // звуке (баг-репорт 89ea9911: видео 11.4 с при звуке 28.9 с). Пишем аппаратный поток
+      // камеры напрямую в MediaRecorder — кадры идут внутри GPUProcess без потерь, а зеркало
+      // фронталки передаётся флагом video_mirror.
+      const isPureWebKit =
+        Capacitor.getPlatform() === "ios" ||
+        (/AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Edg|Electron|OPR/.test(navigator.userAgent));
       let mix: CameraMix | null = null;
-      if (kind === "video") {
+      if (kind === "video" && !isPureWebKit) {
         try { mix = await mixCamera(media, facing === "user"); } catch { mix = null; }
         if (startGenRef.current !== gen) {
           mix?.stop();
@@ -399,7 +407,11 @@ export function useMediaRecorder() {
       }
       recorderRef.current = recorder;
       startedAtRef.current = Date.now();
-      recorder.start();
+      try {
+        recorder.start(1000);
+      } catch {
+        recorder.start();
+      }
       setStream(kind === "video" ? stream : null);
       setRecording(true);
       setSeconds(0);

@@ -4387,7 +4387,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         // Фронтальная камера снимается в зеркальном (селфи) виде — помечаем,
         // чтобы воспроизведение в чате отразилось так же. Сам файл не меняем.
         sent = await api.sendMessageWithVideo(forChat, uploaded.file_url, result.seconds, mirror, result.replyToId, result.shape ?? "up",
-          { ...clientMeta, ...(result.replyToId && result.replyQuote ? { reply_quote: result.replyQuote } : {}) });
+          { ...clientMeta, ...(uploaded.poster_url ? { poster_url: uploaded.poster_url } : {}), ...(result.replyToId && result.replyQuote ? { reply_quote: result.replyQuote } : {}) });
       } else {
         const uploaded = await api.uploadVoice(result.file, (p) => setProgressFor(tempId, p));
         setProgressFor(tempId, 100);
@@ -5912,8 +5912,9 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                               mirror={message.video_mirror}
                               flip={message.video_flip}
                               parallelogram={message.video_parallelogram}
-                              poster={(message as { video_poster?: string | null }).video_poster}
+                              poster={message.poster_url || (message as { video_poster?: string | null }).video_poster}
                               chatId={chatId}
+                              chatActive={active}
                               sender={message.sender ? { id: message.sender.id, username: message.sender.username, avatar_url: message.sender.avatar_url } : null}
                               at={message.created_at}
                             />
