@@ -645,3 +645,103 @@ class PetZeroRpgTests(TestCase):
         maybe_post_pet_thought(self.pet, now=t0 + timedelta(minutes=10), emit_ws=False, rng=rng)
         self.assertEqual(PetDiaryEntry.objects.filter(pet=self.pet, kind="thought").count(), MAX_THOUGHT_ENTRIES_PER_PET)
         self.assertEqual(PetDiaryEntry.objects.filter(pet=self.pet, kind="depart").count(), 1)
+
+    # ── 16. Склонения типов сумок и согласование рода по всем видам и полам ───
+
+    def test_bag_forms_and_gender_consistency_across_all_species(self):
+        from .pet_rpg_text import (
+            BAG_TIERS,
+            LETTER_DELIVERIES,
+            SPECIES_VOICES,
+            THOUGHT_BY_MODE,
+            bag_forms,
+            build_bag_upgrade_text,
+            build_depart_text,
+            build_encounter_text,
+            build_item_found_text,
+            build_item_use_text,
+            build_letter_entry_texts,
+            build_level_up_text,
+            build_parcel_text,
+            build_reincarnation_text,
+            build_return_text,
+            build_thought_text,
+            build_trail_event_text,
+            build_trophy_found_text,
+            is_feminine,
+        )
+
+        # Проверяем склонения всех 6 типов сумок (без скобок «сумки (Карманы)»)
+        expected_into = {
+            0: "в карманы",
+            1: "в узелок",
+            2: "в пакет",
+            3: "в барсетку",
+            4: "в баул",
+            5: "в рюкзак",
+        }
+        expected_in = {
+            0: "в карманах",
+            1: "в узелке",
+            2: "в пакете",
+            3: "в барсетке",
+            4: "в бауле",
+            5: "в рюкзаке",
+        }
+        for tier in range(len(BAG_TIERS)):
+            bf = bag_forms(tier, "ru")
+            self.assertEqual(bf["bag_into"], expected_into[tier])
+            self.assertEqual(bf["bag_in"], expected_in[tier])
+
+        # Ёлка и Миса-Миса всегда женского рода, остальные слушаются pet.sex
+        self.assertTrue(is_feminine("tree", "m"))
+        self.assertTrue(is_feminine("tree", "f"))
+        self.assertTrue(is_feminine("misa", "m"))
+        self.assertFalse(is_feminine("cat", "m"))
+        self.assertTrue(is_feminine("cat", "f"))
+
+        rng = random.Random(123)
+        sample_item = {"name": {"ru": "Запасной носок", "en": "Spare Sock", "ko": "여분 양말"}, "emoji": "🧦"}
+        sample_evict = {"ru": "Старый чек", "en": "Old Receipt", "ko": "낡은 영수증"}
+        masc_leaks = ("Перебрал ", "Присел ", "Заглянул ", "Посмотрел ", "Проверил ", "Вернулся ", "Ушёл ", "Нашёл ")
+        fem_leaks = ("Перебрала ", "Присела ", "Заглянула ", "Посмотрела ", "Проверила ", "Вернулась ", "Ушла ", "Нашла ")
+
+        for sp in SPECIES_VOICES:
+            for sex in ("m", "f"):
+                fem = is_feminine(sp, sex)
+                for tier in (0, 3, 5):
+                    samples = [
+                        build_depart_text(sp, "flea_market", False, rng, sex=sex, bag_tier=tier),
+                        build_depart_text(sp, "flea_market", True, rng, sex=sex, bag_tier=tier),
+                        build_trail_event_text(sp, "flea_market", False, False, rng, sex=sex),
+                        build_trail_event_text(sp, "flea_market", True, False, rng, sex=sex),
+                        build_item_found_text(sp, sample_item["name"], "🧦", None, rng, sex=sex, bag_tier=tier),
+                        build_item_found_text(sp, sample_item["name"], "🧦", sample_evict, rng, sex=sex, bag_tier=tier),
+                        build_trophy_found_text(sp, sample_item["name"], "🏆", rng, sex=sex),
+                        build_item_use_text(sp, "eat_snack", sample_item["name"], "🍪", rng=rng, sex=sex),
+                        build_bag_upgrade_text(sp, BAG_TIERS[min(5, tier + 1)], rng, sex=sex),
+                        build_encounter_text(sp, "friend", "Барсик", "cat", "trade", sample_item, sample_item, rng=rng, sex=sex),
+                        build_parcel_text(sp, False, rng, sex=sex),
+                        build_letter_entry_texts(sp, LETTER_DELIVERIES[0], "Привет!", "", "ru", "luck", rng, sex=sex),
+                        build_return_text(sp, "flea_market", recalled=False, hunger=False, hunger_found_food=False, trophies_count=0, xp_earned=20, rng=rng, sex=sex, bag_tier=tier),
+                        build_reincarnation_text("cat", sp, sex=sex),
+                        build_level_up_text(sp, 5, rng, sex=sex),
+                    ]
+                    for mode in THOUGHT_BY_MODE:
+                        for _ in range(6):
+                            samples.append(
+                                build_thought_text(sp, mode=mode, location_id="flea_market", bag_tier=tier, pocket_item=sample_item, sex=sex, rng=rng)
+                            )
+                    for txt in samples:
+                        ru = txt["ru"]
+                        self.assertNotIn("{", ru, f"Unresolved placeholder in {sp}/{sex}: {ru}")
+                        self.assertNotIn("}", ru, f"Unresolved placeholder in {sp}/{sex}: {ru}")
+                        self.assertNotIn("|", ru, f"Unresolved gender token in {sp}/{sex}: {ru}")
+                        self.assertNotIn("сумки (", ru)
+                        self.assertNotIn("сумку (", ru)
+                        if fem:
+                            for bad in masc_leaks:
+                                self.assertNotIn(bad, ru, f"Masculine verb '{bad}' leaked for feminine {sp}/{sex}: {ru}")
+                        else:
+                            for bad in fem_leaks:
+                                self.assertNotIn(bad, ru, f"Feminine verb '{bad}' leaked for masculine {sp}/{sex}: {ru}")

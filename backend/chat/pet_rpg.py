@@ -305,7 +305,7 @@ def add_xp(pet: Pet, amount: int, *, exp: PetExpedition | None = None, now=None,
         _add_diary(
             pet,
             "level_up",
-            build_level_up_text(pet.species, pet.rpg_level, rng),
+            build_level_up_text(pet.species, pet.rpg_level, rng, sex=pet.sex),
             exp=exp,
             meta={"rpg_level": pet.rpg_level},
             created_at=now,
@@ -535,6 +535,7 @@ def _try_social_encounter(pet: Pet, exp: PetExpedition, now, rng: random.Random)
         given_item=given_self,
         got_item=got_self,
         rng=rng,
+        sex=pet.sex,
     )
     texts_other = build_encounter_text(
         other_pet.species,
@@ -545,6 +546,7 @@ def _try_social_encounter(pet: Pet, exp: PetExpedition, now, rng: random.Random)
         given_item=got_self,
         got_item=given_self,
         rng=rng,
+        sex=other_pet.sex,
     )
 
     _add_diary(
@@ -668,7 +670,7 @@ def start_expedition(
         _add_diary(
             pet,
             "hunger_depart" if is_hunger else "depart",
-            build_depart_text(pet.species, loc["id"], is_hunger, rng),
+            build_depart_text(pet.species, loc["id"], is_hunger, rng, sex=pet.sex, bag_tier=int(pet.bag_tier or 0)),
             exp=exp,
             location_id=loc["id"],
             meta={"duration_min": dur_min, "trigger": trigger},
@@ -818,7 +820,7 @@ def _try_autonomous_item_action(pet: Pet, exp: PetExpedition, now, rng: random.R
         _add_diary(
             pet,
             "item_use",
-            build_item_use_text(pet.species, "eat_snack", snack["name"], snack["emoji"], rng=rng),
+            build_item_use_text(pet.species, "eat_snack", snack["name"], snack["emoji"], rng=rng, sex=pet.sex),
             exp=exp,
             meta={"action": "eat_snack", "item": snack["code"]},
             created_at=now,
@@ -836,7 +838,7 @@ def _try_autonomous_item_action(pet: Pet, exp: PetExpedition, now, rng: random.R
         _add_diary(
             pet,
             "item_use",
-            build_item_use_text(pet.species, "sell_junk", it["name"], it["emoji"], xp_gain=xp_gain, rng=rng),
+            build_item_use_text(pet.species, "sell_junk", it["name"], it["emoji"], xp_gain=xp_gain, rng=rng, sex=pet.sex),
             exp=exp,
             meta={"action": "sell_junk", "item": it["code"], "xp": xp_gain},
             created_at=now,
@@ -850,7 +852,7 @@ def _try_autonomous_item_action(pet: Pet, exp: PetExpedition, now, rng: random.R
         _add_diary(
             pet,
             "item_use",
-            build_item_use_text(pet.species, "talisman", t_item["name"], t_item["emoji"], rng=rng),
+            build_item_use_text(pet.species, "talisman", t_item["name"], t_item["emoji"], rng=rng, sex=pet.sex),
             exp=exp,
             meta={"action": "talisman", "item": t_item["code"]},
             created_at=now,
@@ -889,7 +891,7 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
             _add_diary(
                 pet,
                 "bag_upgrade",
-                build_bag_upgrade_text(pet.species, next_bag, rng),
+                build_bag_upgrade_text(pet.species, next_bag, rng, sex=pet.sex),
                 exp=exp,
                 meta={"bag_tier": next_bag["tier"], "slots": next_bag["slots"], "bag_code": next_bag["code"]},
                 created_at=now,
@@ -914,7 +916,7 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
                 _add_diary(
                     pet,
                     "loot",
-                    build_trophy_found_text(pet.species, trophy["name"], trophy["emoji"], rng),
+                    build_trophy_found_text(pet.species, trophy["name"], trophy["emoji"], rng, sex=pet.sex),
                     exp=exp,
                     meta={"trophy_kind": trophy["kind"], "trophy": trophy["meta"]},
                     created_at=now,
@@ -945,6 +947,8 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
                     item["emoji"],
                     evicted["name"] if evicted else None,
                     rng,
+                    sex=pet.sex,
+                    bag_tier=int(pet.bag_tier or 0),
                 ),
                 exp=exp,
                 meta={"item_code": item["code"], "category": item["category"], "evicted": evicted["code"] if evicted else None},
@@ -957,7 +961,7 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
         _add_diary(
             pet,
             "hunger_event" if is_hunger else "event",
-            build_trail_event_text(pet.species, exp.location_id, is_hunger, exp.parcel_count > 0, rng),
+            build_trail_event_text(pet.species, exp.location_id, is_hunger, exp.parcel_count > 0, rng, sex=pet.sex),
             exp=exp,
             meta={"xp": xp_gain},
             created_at=now,
@@ -1140,6 +1144,8 @@ def complete_expedition(
             trophies_count=len(delivered),
             xp_earned=exp.xp_earned,
             rng=rng,
+            sex=pet.sex,
+            bag_tier=int(pet.bag_tier or 0),
         ),
         exp=exp,
         meta={
@@ -1384,6 +1390,7 @@ def maybe_post_pet_thought(
             location_id=loc_id,
             bag_tier=int(locked.bag_tier or 0),
             pocket_item=pocket_item,
+            sex=locked.sex,
             avoid=avoid,
             rng=rng,
         )
@@ -1469,7 +1476,7 @@ def send_parcel(pet: Pet, me: Profile, now=None, *, rng: random.Random | None = 
         entry = _add_diary(
             pet,
             "parcel",
-            build_parcel_text(pet.species, exp.kind == PetExpedition.KIND_HUNGER, rng),
+            build_parcel_text(pet.species, exp.kind == PetExpedition.KIND_HUNGER, rng, sex=pet.sex),
             exp=exp,
             meta={"bond_spent": PARCEL_BOND_COST, "care_gain": PARCEL_CARE_GAIN, "xp": PARCEL_XP_GAIN},
             created_at=now,
@@ -1525,6 +1532,7 @@ def send_letter(pet: Pet, me: Profile, text: str, now=None, *, rng: random.Rando
         exp.save(update_fields=["letter_count", "luck_bonus", "ends_at", "xp_earned"])
 
         species_snap = pet.species
+        sex_snap = pet.sex
         name_snap = pet_display_name(pet, owner_lang(pet))
         loc_snap = exp.location_id
         hunger_snap = exp.kind == PetExpedition.KIND_HUNGER
@@ -1539,9 +1547,10 @@ def send_letter(pet: Pet, me: Profile, text: str, now=None, *, rng: random.Rando
         owner_text=clean,
         lang=lang,
         hunger=hunger_snap,
+        sex=sex_snap,
         rng=rng,
     )
-    texts = build_letter_entry_texts(species_snap, delivery, clean, reply_text, lang, effect_kind, rng)
+    texts = build_letter_entry_texts(species_snap, delivery, clean, reply_text, lang, effect_kind, rng, sex=sex_snap)
     entry = _add_diary(
         pet,
         "letter",
@@ -1581,7 +1590,7 @@ def handle_species_change(
             return None
 
     now = timezone.now()
-    texts = build_reincarnation_text(old_species, new_species)
+    texts = build_reincarnation_text(old_species, new_species, sex=pet.sex)
     entry = _add_diary(
         pet,
         "reincarnation",
