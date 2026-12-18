@@ -29,6 +29,7 @@ import { mailAvatarColor, mailInitials } from "./MailSidebar";
 
 interface MailThreadViewProps {
   peer: string;
+  activeAlias?: string;
   fromOptions: string[];
   defaultFrom: string;
   onBack?: () => void;
@@ -152,6 +153,7 @@ const AttachmentCard = ({ att }: { att: WyxMailAttachment }) => {
 
 export default function MailThreadView({
   peer,
+  activeAlias,
   fromOptions,
   defaultFrom,
   onBack,
@@ -178,9 +180,9 @@ export default function MailThreadView({
   const loadThread = async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const data = await api.getMailThread(peer, true);
+      const data = await api.getMailThread(peer, true, activeAlias || undefined);
       setThread(data);
-      setReplyFrom(data.reply_from || defaultFrom || fromOptions[0] || "");
+      setReplyFrom(activeAlias || data.reply_from || defaultFrom || fromOptions[0] || "");
       const baseSubj = data.latest_subject || "";
       setReplySubject(
         baseSubj
@@ -205,7 +207,7 @@ export default function MailThreadView({
     setReplyFiles([]);
     void loadThread(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [peer]);
+  }, [peer, activeAlias]);
 
   useEffect(() => {
     const onMailEv = (e: Event) => {

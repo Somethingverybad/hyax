@@ -574,6 +574,8 @@ export interface WyxMailMailboxInfo {
   display_name: string;
   is_catch_all: boolean;
   is_default_from: boolean;
+  unread_count?: number;
+  total_count?: number;
 }
 
 export interface WyxMailOverview {
@@ -581,12 +583,16 @@ export interface WyxMailOverview {
   has_mailbox: boolean;
   onboarded: boolean;
   mode: WyxMailMode;
+  can_multi_mailbox?: boolean;
+  can_create_mailbox?: boolean;
+  max_mailboxes?: number;
   suggested_local: string;
   suggested_available: boolean;
   default_from: string;
   display_name: string;
   has_catch_all: boolean;
   unread_count: number;
+  view_unread_count?: number;
   codes_count: number;
   archived_count: number;
   mailboxes: WyxMailMailboxInfo[];
@@ -4905,8 +4911,9 @@ export const api = {
     return body;
   },
 
-  getMailThread: async (peer: string, markRead = true): Promise<WyxMailThread> => {
+  getMailThread: async (peer: string, markRead = true, alias?: string): Promise<WyxMailThread> => {
     const sp = new URLSearchParams({ peer, mark_read: markRead ? "1" : "0" });
+    if (alias) sp.set("alias", alias);
     const res = await fetchWithAuth(`${API_URL}/mail/thread/?${sp.toString()}`, {
       method: "GET",
       headers: authHeaders(),
@@ -4956,12 +4963,36 @@ export const api = {
   },
 
   mailAction: async (payload: {
-    action: "archive" | "unarchive" | "delete" | "mark_read" | "mark_unread" | "mark_all_read" | "sync" | "set_name" | "set_mode";
+    action:
+      | "archive"
+      | "unarchive"
+      | "delete"
+      | "mark_read"
+      | "mark_unread"
+      | "mark_all_read"
+      | "sync"
+      | "set_name"
+      | "set_mode"
+      | "create_mailbox"
+      | "set_default_mailbox"
+      | "delete_mailbox";
     peer?: string;
     message_id?: string;
     display_name?: string;
     mode?: WyxMailMode;
-  }): Promise<{ ok: boolean; unread_count?: number; added?: number; display_name?: string; mode?: WyxMailMode }> => {
+    local_part?: string;
+    make_default?: boolean;
+    mailbox_id?: string;
+    address?: string;
+  }): Promise<{
+    ok: boolean;
+    unread_count?: number;
+    added?: number;
+    display_name?: string;
+    mode?: WyxMailMode;
+    mailbox?: WyxMailMailboxInfo;
+    default_from?: string;
+  }> => {
     const res = await fetchWithAuth(`${API_URL}/mail/actions/`, {
       method: "POST",
       headers: authHeaders(),

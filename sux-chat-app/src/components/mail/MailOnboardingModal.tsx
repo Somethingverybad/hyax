@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, Loader2, Mail, RefreshCw, Sparkles } from "lucide-react";
+import { Check, Copy, Loader2, Mail, MailPlus, RefreshCw, Sparkles, Star, Trash2 } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api, type WyxMailMode, type WyxMailOverview } from "@/api/client";
 import { writeClipboard } from "@/lib/clipboard";
+import { confirmDialog } from "@/lib/confirm";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { patchCachedMailState, setMailMode, WYX_MAIL_MODE_LABELS } from "@/lib/wyxMail";
@@ -16,6 +17,10 @@ interface MailOnboardingModalProps {
   variant: "onboarding" | "settings";
   overview: WyxMailOverview | null;
   username?: string;
+  activeAlias?: string;
+  onSelectAlias?: (alias: string) => void;
+  onOpenCreateBox?: () => void;
+  onMailboxesChanged?: () => void;
   onClose: () => void;
   onCompleted: (nextMode?: WyxMailMode) => void;
   onSyncRequested?: () => Promise<void> | void;
@@ -33,11 +38,21 @@ export default function MailOnboardingModal({
   variant,
   overview,
   username,
+  activeAlias,
+  onSelectAlias,
+  onOpenCreateBox,
+  onMailboxesChanged,
   onClose,
   onCompleted,
   onSyncRequested,
 }: MailOnboardingModalProps) {
   const hasMailbox = !!overview?.has_mailbox;
+  const exactBoxes = (overview?.mailboxes || []).filter((b) => !b.is_catch_all);
+  const editingBox =
+    exactBoxes.find((b) => activeAlias && b.address.toLowerCase() === activeAlias.toLowerCase()) ||
+    exactBoxes.find((b) => b.is_default_from) ||
+    exactBoxes[0] ||
+    null;
   const suggestedLocal = overview?.suggested_local || (username || "").toLowerCase().replace(/[^a-z0-9._-]/g, "");
   const suggestedAvailable = overview?.suggested_available ?? Boolean(suggestedLocal.length >= 2);
 
@@ -45,7 +60,7 @@ export default function MailOnboardingModal({
     suggestedAvailable ? "nick" : "custom",
   );
   const [customLocal, setCustomLocal] = useState("");
-  const [displayName, setDisplayName] = useState(overview?.display_name || username || "");
+  const [displayName, setDisplayName] = useState(editingBox?.display_name || overview?.display_name || username || "");
   const [mode, setMode] = useState<WyxMailMode>(overview?.mode || "settings");
   const [checking, setChecking] = useState(false);
   const [checkResult, setCheckResult] = useState<{
@@ -55,15 +70,16 @@ export default function MailOnboardingModal({
   } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [boxBusyId, setBoxBusyId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
-    setDisplayName(overview?.display_name || username || "");
+    setDisplayName(editingBox?.display_name || overview?.display_name || username || "");
     setMode(overview?.mode || "settings");
     if (!overview?.has_mailbox) {
       setNameChoice(overview?.suggested_available !== false && suggestedLocal.length >= 2 ? "nick" : "custom");
     }
-  }, [open, overview?.has_mailbox, overview?.display_name, overview?.mode, overview?.suggested_available, suggestedLocal, username]);
+  }, [open, editingBox?.id, editingBox?.display_name, overview?.has_mailbox, overview?.display_name, overview?.mode, overview?.suggested_available, suggestedLocal, username]);
 
   const effectiveLocal =
     nameChoice === "nick"
@@ -166,7 +182,11 @@ export default function MailOnboardingModal({
         );
         onCompleted(res.mode);
       } else {
-        await api.mailAction({ action: "set_name", display_name: displayName.trim() });
+        await api.mailAction({
+          action: "set_name",
+          display_name: displayName.trim(),
+          mailbox_id: editingBox?.id,
+        });
         await setMailMode(mode);
         toast.success(t("Настройки почты сохранены"));
         onCompleted(mode);
@@ -216,29 +236,163 @@ export default function MailOnboardingModal({
           )}
 
           {hasMailbox ? (
-            <div className="rounded-xl bg-surface-2 border border-border p-3.5 space-y-2">
-              <div className="text-caption text-subtle">{t("Ваш почтовый адрес")}</div>
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="font-semibold text-body text-foreground truncate">{currentAddress}</div>
-                  {overview?.has_catch_all && (
-                    <div className="text-caption text-primary mt-0.5">
-                      {t("Включён приём на любые адреса *@wyx.su")}
-                    </div>
+            exactBoxes.length > 1 || overview?.can_multi_mailbox ? (
+              <div className="rounded-xl bg-surface-2 border border-border p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-small font-semibold text-foreground">
+                    {t("Мои ящики @wyx.su")} ({exactBoxes.length})
+                  </span>
+                  {overview?.can_create_mailbox && onOpenCreateBox && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        onClose();
+                        onOpenCreateBox();
+                      }}
+                      className="h-7 px-2.5 text-caption gap-1"
+                    >
+                      <MailPlus className="w-3.5 h-3.5" />
+                      {t("Добавить")}
+                    </Button>
                   )}
                 </div>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => void copyAddress(currentAddress)}
-                  className="shrink-0 gap-1.5"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  {t("Копировать")}
-                </Button>
+
+                <div className="max-h-48 overflow-y-auto divide-y divide-border/60 -mx-1 px-1">
+                  {exactBoxes.map((mb) => {
+                    const isActive = activeAlias?.toLowerCase() === mb.address.toLowerCase();
+                    return (
+                      <div key={mb.id} className="py-2 flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectAlias?.(mb.address.toLowerCase());
+                          }}
+                          className="min-w-0 flex-1 text-left"
+                        >
+                          <div className="flex items-center gap-1.5 text-small font-medium text-foreground truncate">
+                            <span className={cn("truncate", isActive && "text-primary font-semibold")}>
+                              {mb.address}
+                            </span>
+                            {mb.is_default_from && (
+                              <span className="px-1.5 py-0.2 rounded-full bg-amber-500/15 text-amber-300 text-[10px] font-semibold shrink-0">
+                                {t("Основной")}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-subtle truncate">{mb.display_name}</div>
+                        </button>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          {!mb.is_default_from && (
+                            <button
+                              type="button"
+                              disabled={boxBusyId === mb.id}
+                              onClick={async () => {
+                                setBoxBusyId(mb.id);
+                                try {
+                                  const r = await api.mailAction({
+                                    action: "set_default_mailbox",
+                                    mailbox_id: mb.id,
+                                  });
+                                  if (r.default_from) {
+                                    patchCachedMailState({ wyx_mail_address: r.default_from });
+                                  }
+                                  toast.success(t("Основной ящик: {addr}", { addr: mb.address }));
+                                  onMailboxesChanged?.();
+                                } catch (err) {
+                                  toast.error((err as Error).message || t("Ошибка"));
+                                } finally {
+                                  setBoxBusyId(null);
+                                }
+                              }}
+                              className="w-7 h-7 rounded-md flex items-center justify-center text-subtle hover:text-amber-400 hover:bg-surface-3"
+                              title={t("Сделать основным")}
+                            >
+                              <Star className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void copyAddress(mb.address)}
+                            className="w-7 h-7 rounded-md flex items-center justify-center text-subtle hover:text-foreground hover:bg-surface-3"
+                            title={t("Скопировать адрес")}
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                          </button>
+                          {exactBoxes.length > 1 && (
+                            <button
+                              type="button"
+                              disabled={boxBusyId === mb.id}
+                              onClick={async () => {
+                                const ok = await confirmDialog({
+                                  title: t("Удалить ящик {addr}?", { addr: mb.address }),
+                                  description: t("Письма этого ящика сохранятся в общей истории."),
+                                  confirmText: t("Удалить"),
+                                  destructive: true,
+                                });
+                                if (!ok) return;
+                                setBoxBusyId(mb.id);
+                                try {
+                                  const r = await api.mailAction({
+                                    action: "delete_mailbox",
+                                    mailbox_id: mb.id,
+                                  });
+                                  if (r.default_from) {
+                                    patchCachedMailState({ wyx_mail_address: r.default_from });
+                                  }
+                                  if (isActive) onSelectAlias?.("");
+                                  toast.success(t("Ящик {addr} удалён", { addr: mb.address }));
+                                  onMailboxesChanged?.();
+                                } catch (err) {
+                                  toast.error((err as Error).message || t("Не удалось удалить ящик"));
+                                } finally {
+                                  setBoxBusyId(null);
+                                }
+                              }}
+                              className="w-7 h-7 rounded-md flex items-center justify-center text-subtle hover:text-destructive hover:bg-surface-3"
+                              title={t("Удалить ящик")}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                {overview?.has_catch_all && (
+                  <div className="text-caption text-primary pt-1 border-t border-border/50">
+                    {t("Включён приём на любые адреса *@wyx.su (catch-all)")}
+                  </div>
+                )}
               </div>
-            </div>
+            ) : (
+              <div className="rounded-xl bg-surface-2 border border-border p-3.5 space-y-2">
+                <div className="text-caption text-subtle">{t("Ваш почтовый адрес")}</div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-body text-foreground truncate">{currentAddress}</div>
+                    {overview?.has_catch_all && (
+                      <div className="text-caption text-primary mt-0.5">
+                        {t("Включён приём на любые адреса *@wyx.su")}
+                      </div>
+                    )}
+                  </div>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void copyAddress(currentAddress)}
+                    className="shrink-0 gap-1.5"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    {t("Копировать")}
+                  </Button>
+                </div>
+              </div>
+            )
           ) : (
             <div className="space-y-2.5">
               <div className="text-small font-medium text-foreground">{t("Выберите адрес ящика")}</div>
@@ -313,7 +467,11 @@ export default function MailOnboardingModal({
           )}
 
           <div className="space-y-1.5">
-            <label className="text-small font-medium text-foreground block">{t("Имя отправителя")}</label>
+            <label className="text-small font-medium text-foreground block">
+              {editingBox && exactBoxes.length > 1
+                ? t("Имя отправителя ({addr})", { addr: editingBox.address })
+                : t("Имя отправителя")}
+            </label>
             <Input
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}

@@ -60,11 +60,33 @@ BOT_BIO = "Личная почта @wyx.su в WYX."
 
 RESERVED_LOCALS = frozenset({"noreply", "no-reply", "bounces", "mailer-daemon"})
 PROTECTED_LOCALS = frozenset({
-    "admin", "administrator", "support", "help", "security", "abuse",
-    "postmaster", "hostmaster", "webmaster", "root", "system", "wyx", "hyax",
-    "official", "billing", "pay", "payment", "payments", "info", "press",
-    "legal", "privacy", "dmca", "bot", "mail", "smtp", "imap", "pop",
-    "api", "cdn", "www", "auth", "login", "verify", "status", "team",
+    # Руководство и управление
+    "admin", "admins", "administrator", "administrators", "director", "directors",
+    "ceo", "cto", "cfo", "coo", "cmo", "ciso", "founder", "founders", "cofounder",
+    "owner", "owners", "boss", "president", "vp", "head", "chief", "lead",
+    "manager", "management", "executive", "board", "office", "hq",
+    "partner", "partners", "partnership", "investor", "investors",
+    # Бренд и команда
+    "wyx", "hyax", "whoyax", "eviltree", "official", "team", "staff", "crew",
+    "moderator", "moderators", "mod", "mods", "community",
+    # Поддержка, контакты, PR и отделы
+    "support", "help", "helpdesk", "care", "service", "customer", "customers",
+    "contact", "contacts", "hello", "hi", "welcome", "info", "feedback", "ideas",
+    "press", "pr", "media", "marketing", "ads", "advertising", "promo",
+    "sales", "business", "b2b", "hr", "jobs", "career", "careers", "work", "talent",
+    "dev", "devs", "developer", "developers", "engineering", "product", "design", "qa",
+    # Финансы, право и безопасность
+    "billing", "pay", "payment", "payments", "finance", "accounting",
+    "invoice", "invoices", "refund", "refunds", "shop", "store", "premium", "vip",
+    "legal", "law", "privacy", "terms", "policy", "compliance", "gdpr", "dmca", "copyright",
+    "abuse", "security", "sec", "cert", "trust", "safety", "report", "reports", "fraud",
+    # Почта и инфраструктура
+    "postmaster", "hostmaster", "webmaster", "root", "sysadmin", "ops", "devops", "sre",
+    "system", "bot", "bots", "mail", "email", "inbox", "smtp", "imap", "pop", "pop3", "mx", "dns",
+    "api", "app", "apps", "web", "www", "cdn", "static", "assets", "media-bot",
+    "auth", "login", "signin", "signup", "sso", "oauth", "verify", "verification",
+    "code", "codes", "otp", "notify", "notification", "notifications", "alert", "alerts",
+    "news", "newsletter", "updates", "update", "release", "releases", "status",
 })
 LOCAL_PART_RE = re.compile(r"^[a-z0-9][a-z0-9._+-]{0,62}$")
 USER_LOCAL_PART_RE = re.compile(r"^[a-z0-9](?:[a-z0-9._+-]{0,30}[a-z0-9])?$")
@@ -86,6 +108,27 @@ def is_mail_eligible(profile: Profile | None) -> bool:
     if is_premium_profile(profile) or is_admin_profile(profile) or getattr(profile, "wyx_mail_granted", False):
         return True
     return WyxMailbox.objects.filter(profile=profile, domain=MAIL_DOMAIN, is_active=True).exists()
+
+
+def _is_protected_local_owner(profile: Profile | None) -> bool:
+    if not profile or profile.is_bot:
+        return False
+    return (profile.username or "").strip().lower() == "eviltree"
+
+
+def max_mailboxes_for(profile: Profile | None) -> int:
+    """Максимальное число точных ящиков @wyx.su на профиль.
+    Сейчас создание нескольких ящиков включено только для @EvilTree
+    (либо если в будущем админ вручную поднимет wyx_mail_max_boxes > 1)."""
+    if not profile or profile.is_bot:
+        return 0
+    if (profile.username or "").strip().lower() == "eviltree":
+        return 100
+    return max(1, int(getattr(profile, "wyx_mail_max_boxes", 1) or 1))
+
+
+def can_multi_mailbox(profile: Profile | None) -> bool:
+    return max_mailboxes_for(profile) > 1
 
 
 def suggest_local_from_username(username: str) -> str:
@@ -112,7 +155,7 @@ def validate_requested_local_part(raw_local: str, profile: Profile | None = None
         return False, val, "Используйте латинские буквы a–z, цифры и символы . _ -"
     if val in RESERVED_LOCALS:
         return False, val, "Этот служебный адрес зарезервирован"
-    if val in PROTECTED_LOCALS and not is_admin_profile(profile):
+    if val in PROTECTED_LOCALS and not _is_protected_local_owner(profile):
         return False, val, "Этот системный адрес зарезервирован"
 
     existing = WyxMailbox.objects.filter(local_part=val, domain=MAIL_DOMAIN).first()
@@ -1112,8 +1155,12 @@ class WyxMailOverviewView(APIView):
 
         eligible = is_mail_eligible(profile)
         boxes = list(WyxMailbox.objects.filter(profile=profile, domain=MAIL_DOMAIN, is_active=True))
+        exact_boxes = [b for b in boxes if not b.is_catch_all]
+        max_boxes = max_mailboxes_for(profile)
+        multi_enabled = max_boxes > 1
+        can_create_more = eligible and len(exact_boxes) < max_boxes
         has_mailbox = len(boxes) > 0
-        from_addr, disp_name, _ = _allowed_from_address(profile)
+        from_addr, disp_name, default_mb = _allowed_from_address(profile)
         suggested = suggest_local_from_username(profile.username)
         sug_ok, sug_clean, _ = validate_requested_local_part(suggested, profile) if suggested else (False, "", "")
 
@@ -1123,12 +1170,16 @@ class WyxMailOverviewView(APIView):
                 "has_mailbox": False,
                 "onboarded": bool(profile.wyx_mail_onboarded),
                 "mode": profile.wyx_mail_mode or "settings",
+                "can_multi_mailbox": multi_enabled,
+                "can_create_mailbox": can_create_more,
+                "max_mailboxes": max_boxes,
                 "suggested_local": sug_clean if sug_ok else suggested,
                 "suggested_available": sug_ok,
                 "default_from": "",
                 "display_name": profile.username,
                 "has_catch_all": False,
                 "unread_count": 0,
+                "view_unread_count": 0,
                 "codes_count": 0,
                 "archived_count": 0,
                 "mailboxes": [],
@@ -1151,17 +1202,19 @@ class WyxMailOverviewView(APIView):
             .order_by("-created_at")[:2500]
         )
 
-        # Собираем все известные свои адреса @wyx.su и их непрочитанные счётчики.
+        # Собираем все известные свои адреса @wyx.su и их счётчики.
         alias_unread: dict[str, int] = {}
+        alias_total: dict[str, int] = {}
         known_aliases: list[str] = []
-        for b in boxes:
-            if not b.is_catch_all:
-                a = b.address.lower()
-                if a not in known_aliases:
-                    known_aliases.append(a)
-                    alias_unread[a] = 0
+        for b in exact_boxes:
+            a = b.address.lower()
+            if a not in known_aliases:
+                known_aliases.append(a)
+                alias_unread[a] = 0
+                alias_total[a] = 0
 
         unread_total = 0
+        view_unread_total = 0
         codes_peers: set[str] = set()
         archived_peers: set[str] = set()
         active_peers: set[str] = set()
@@ -1174,6 +1227,18 @@ class WyxMailOverviewView(APIView):
             if my_addr.endswith(f"@{MAIL_DOMAIN}") and my_addr not in known_aliases:
                 known_aliases.append(my_addr)
                 alias_unread.setdefault(my_addr, 0)
+                alias_total.setdefault(my_addr, 0)
+
+            if not r.is_archived and my_addr in alias_total:
+                alias_total[my_addr] += 1
+
+            if not r.is_archived and r.direction == "in" and not r.is_read:
+                unread_total += 1
+                if my_addr in alias_unread:
+                    alias_unread[my_addr] += 1
+
+            if alias_flt and my_addr != alias_flt:
+                continue
 
             if r.is_archived:
                 if peer not in active_peers:
@@ -1182,9 +1247,7 @@ class WyxMailOverviewView(APIView):
                 active_peers.add(peer)
                 archived_peers.discard(peer)
                 if r.direction == "in" and not r.is_read:
-                    unread_total += 1
-                    if my_addr in alias_unread:
-                        alias_unread[my_addr] += 1
+                    view_unread_total += 1
                 if r.otp_code:
                     codes_peers.add(peer)
 
@@ -1251,12 +1314,16 @@ class WyxMailOverviewView(APIView):
             "has_mailbox": True,
             "onboarded": bool(profile.wyx_mail_onboarded),
             "mode": profile.wyx_mail_mode or "settings",
+            "can_multi_mailbox": multi_enabled,
+            "can_create_mailbox": can_create_more,
+            "max_mailboxes": max_boxes,
             "suggested_local": sug_clean if sug_ok else suggested,
             "suggested_available": sug_ok,
             "default_from": from_addr or "",
             "display_name": disp_name or profile.username,
             "has_catch_all": any(b.is_catch_all for b in boxes),
             "unread_count": unread_total,
+            "view_unread_count": view_unread_total if alias_flt else unread_total,
             "codes_count": len(codes_peers),
             "archived_count": len(archived_peers),
             "mailboxes": [
@@ -1268,6 +1335,8 @@ class WyxMailOverviewView(APIView):
                     "display_name": b.display_name or profile.username,
                     "is_catch_all": b.is_catch_all,
                     "is_default_from": b.is_default_from,
+                    "unread_count": alias_unread.get(b.address.lower(), 0),
+                    "total_count": alias_total.get(b.address.lower(), 0),
                 }
                 for b in boxes
             ],
@@ -1294,23 +1363,29 @@ class WyxMailThreadView(APIView):
             return Response({"error": "Нет доступа к почте"}, status=403)
 
         peer = (request.query_params.get("peer") or "").strip().lower()
+        alias_flt = (request.query_params.get("alias") or "").strip().lower()
         if not peer:
             return Response({"error": "Укажите адрес корреспондента"}, status=400)
 
-        rows = list(
-            WyxMailMessage.objects.filter(profile=profile)
-            .filter(Q(correspondent=peer) | Q(correspondent="", from_address=peer))
-            .order_by("created_at")
+        base_qs = WyxMailMessage.objects.filter(profile=profile).filter(
+            Q(correspondent=peer) | Q(correspondent="", from_address=peer)
         )
+        if alias_flt:
+            base_qs = base_qs.filter(Q(delivered_to__iexact=alias_flt) | Q(from_address__iexact=alias_flt))
+
+        rows = list(base_qs.order_by("created_at"))
 
         mark_read = (request.query_params.get("mark_read") or "1").strip() != "0"
         if mark_read and rows:
-            updated = WyxMailMessage.objects.filter(
+            read_qs = WyxMailMessage.objects.filter(
                 profile=profile,
                 correspondent=peer,
                 direction=WyxMailMessage.DIRECTION_IN,
                 is_read=False,
-            ).update(is_read=True)
+            )
+            if alias_flt:
+                read_qs = read_qs.filter(delivered_to__iexact=alias_flt)
+            updated = read_qs.update(is_read=True)
             if updated:
                 for r in rows:
                     if r.direction == WyxMailMessage.DIRECTION_IN:
@@ -1325,7 +1400,7 @@ class WyxMailThreadView(APIView):
                     },
                 )
 
-        default_from, _, _ = _allowed_from_address(profile)
+        default_from, _, _ = _allowed_from_address(profile, alias_flt or None)
         best_name = ""
         reply_from = default_from or ""
         latest_subject = ""
@@ -1535,8 +1610,117 @@ class WyxMailActionView(APIView):
             new_name = " ".join(str(data.get("display_name") or "").split())[:80]
             if not new_name:
                 return Response({"error": "Укажите имя отправителя"}, status=400)
-            WyxMailbox.objects.filter(profile=profile, domain=MAIL_DOMAIN).update(display_name=new_name)
+            mb_id = str(data.get("mailbox_id") or "").strip()
+            mb_addr = str(data.get("address") or "").strip().lower()
+            target_qs = WyxMailbox.objects.filter(profile=profile, domain=MAIL_DOMAIN, is_active=True)
+            if mb_id and len(mb_id) == 36:
+                target_qs = target_qs.filter(id=mb_id)
+            elif mb_addr:
+                local_only = mb_addr.split("@", 1)[0]
+                target_qs = target_qs.filter(local_part=local_only)
+            else:
+                default_box = target_qs.filter(is_default_from=True, is_catch_all=False).first() or target_qs.filter(is_catch_all=False).first()
+                if default_box:
+                    target_qs = target_qs.filter(id=default_box.id)
+            target_qs.update(display_name=new_name)
             return Response({"ok": True, "display_name": new_name})
+
+        if action == "create_mailbox":
+            max_boxes = max_mailboxes_for(profile)
+            exact_boxes = list(
+                WyxMailbox.objects.filter(profile=profile, domain=MAIL_DOMAIN, is_catch_all=False, is_active=True)
+            )
+            if len(exact_boxes) >= max_boxes:
+                return Response({"error": "Создание дополнительных почтовых ящиков сейчас недоступно"}, status=403)
+            raw_local = str(data.get("local_part") or "").strip()
+            ok, clean_local, reason = validate_requested_local_part(raw_local, profile)
+            if not ok:
+                return Response({"error": reason or "Недопустимый адрес ящика"}, status=400)
+            if reason == "already_yours":
+                return Response({"error": "Этот почтовый ящик уже добавлен"}, status=400)
+            disp_name = " ".join(str(data.get("display_name") or profile.username).split())[:80] or profile.username
+            make_default = bool(data.get("make_default")) or len(exact_boxes) == 0
+            with transaction.atomic():
+                cur_count = WyxMailbox.objects.filter(
+                    profile=profile, domain=MAIL_DOMAIN, is_catch_all=False, is_active=True
+                ).count()
+                if cur_count >= max_boxes:
+                    return Response({"error": "Достигнут лимит почтовых ящиков"}, status=403)
+                if make_default:
+                    WyxMailbox.objects.filter(
+                        profile=profile, domain=MAIL_DOMAIN, is_catch_all=False
+                    ).update(is_default_from=False)
+                try:
+                    mb = WyxMailbox.objects.create(
+                        profile=profile,
+                        local_part=clean_local,
+                        domain=MAIL_DOMAIN,
+                        display_name=disp_name,
+                        is_catch_all=False,
+                        is_default_from=make_default,
+                        is_active=True,
+                    )
+                except IntegrityError:
+                    return Response({"error": "Этот адрес уже занят"}, status=400)
+            return Response({
+                "ok": True,
+                "mailbox": {
+                    "id": str(mb.id),
+                    "address": mb.address,
+                    "local_part": mb.local_part,
+                    "domain": mb.domain,
+                    "display_name": mb.display_name or profile.username,
+                    "is_catch_all": False,
+                    "is_default_from": mb.is_default_from,
+                    "unread_count": 0,
+                    "total_count": 0,
+                },
+            }, status=201)
+
+        if action == "set_default_mailbox":
+            mb_id = str(data.get("mailbox_id") or "").strip()
+            mb = (
+                WyxMailbox.objects.filter(
+                    id=mb_id, profile=profile, domain=MAIL_DOMAIN, is_catch_all=False, is_active=True
+                ).first()
+                if len(mb_id) == 36
+                else None
+            )
+            if not mb:
+                return Response({"error": "Почтовый ящик не найден"}, status=404)
+            with transaction.atomic():
+                WyxMailbox.objects.filter(
+                    profile=profile, domain=MAIL_DOMAIN, is_catch_all=False
+                ).update(is_default_from=False)
+                mb.is_default_from = True
+                mb.save(update_fields=["is_default_from"])
+            return Response({"ok": True, "default_from": mb.address})
+
+        if action == "delete_mailbox":
+            mb_id = str(data.get("mailbox_id") or "").strip()
+            mb = (
+                WyxMailbox.objects.filter(
+                    id=mb_id, profile=profile, domain=MAIL_DOMAIN, is_catch_all=False, is_active=True
+                ).first()
+                if len(mb_id) == 36
+                else None
+            )
+            if not mb:
+                return Response({"error": "Почтовый ящик не найден"}, status=404)
+            remaining = list(
+                WyxMailbox.objects.filter(
+                    profile=profile, domain=MAIL_DOMAIN, is_catch_all=False, is_active=True
+                ).exclude(id=mb.id)
+            )
+            if not remaining:
+                return Response({"error": "Нельзя удалить единственный почтовый ящик"}, status=400)
+            was_default = mb.is_default_from
+            mb.delete()
+            if was_default and remaining:
+                nxt = remaining[0]
+                nxt.is_default_from = True
+                nxt.save(update_fields=["is_default_from"])
+            return Response({"ok": True, "default_from": remaining[0].address})
 
         if action == "set_mode":
             mode = str(data.get("mode") or "").strip()

@@ -7,6 +7,7 @@ import { patchCachedMailState, setMailUnreadCount, useMailPrefs } from "@/lib/wy
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import MailComposeModal from "./MailComposeModal";
+import MailCreateBoxModal from "./MailCreateBoxModal";
 import MailOnboardingModal from "./MailOnboardingModal";
 import MailSidebar from "./MailSidebar";
 import MailThreadView from "./MailThreadView";
@@ -35,6 +36,7 @@ export function useMailController({
   const [selectedPeer, setSelectedPeer] = useState<string | null>(initialPeer || null);
 
   const [modalMode, setModalMode] = useState<"onboarding" | "settings" | null>(null);
+  const [createBoxOpen, setCreateBoxOpen] = useState(false);
   const [composeState, setComposeState] = useState<{ open: boolean; to: string }>({
     open: false,
     to: "",
@@ -207,6 +209,8 @@ export function useMailController({
     setSelectedPeer,
     modalMode,
     setModalMode,
+    createBoxOpen,
+    setCreateBoxOpen,
     composeState,
     setComposeState,
     fromOptions,
@@ -234,6 +238,10 @@ export function MailModals({
         variant={ctrl.modalMode || "onboarding"}
         overview={ctrl.overview}
         username={username}
+        activeAlias={ctrl.aliasFilter}
+        onSelectAlias={(al) => ctrl.setAliasFilter(al)}
+        onOpenCreateBox={ctrl.overview?.can_create_mailbox ? () => ctrl.setCreateBoxOpen(true) : undefined}
+        onMailboxesChanged={() => void ctrl.loadOverview(true)}
         onClose={() => ctrl.setModalMode(null)}
         onCompleted={() => {
           ctrl.setModalMode(null);
@@ -242,10 +250,21 @@ export function MailModals({
         onSyncRequested={ctrl.handleSync}
       />
 
+      <MailCreateBoxModal
+        open={ctrl.createBoxOpen}
+        defaultDisplayName={username || ctrl.overview?.display_name || ""}
+        onClose={() => ctrl.setCreateBoxOpen(false)}
+        onCreated={(mb) => {
+          ctrl.setAliasFilter(mb.address.toLowerCase());
+          ctrl.setSelectedPeer(null);
+          void ctrl.loadOverview(false);
+        }}
+      />
+
       <MailComposeModal
         open={ctrl.composeState.open}
         fromOptions={ctrl.fromOptions}
-        defaultFrom={ctrl.overview?.default_from || ctrl.mailPrefs.address}
+        defaultFrom={ctrl.aliasFilter || ctrl.overview?.default_from || ctrl.mailPrefs.address}
         initialTo={ctrl.composeState.to}
         onClose={() => ctrl.setComposeState({ open: false, to: "" })}
         onSent={(msg) => {
@@ -340,6 +359,7 @@ export function MailSidebarPane({
       onCompose={() => ctrl.setComposeState({ open: true, to: "" })}
       onOpenSettings={() => ctrl.setModalMode(ctrl.overview?.has_mailbox ? "settings" : "onboarding")}
       onOpenSetup={() => ctrl.setModalMode("onboarding")}
+      onOpenCreateBox={ctrl.overview?.can_create_mailbox ? () => ctrl.setCreateBoxOpen(true) : undefined}
       onSync={() => void ctrl.handleSync()}
       onMarkAllRead={() => void ctrl.handleMarkAllRead()}
       onToggleArchivePeer={(peer, arch) => void ctrl.handleToggleArchivePeer(peer, arch)}
@@ -359,8 +379,9 @@ export function MailThreadPane({
   return (
     <MailThreadView
       peer={ctrl.selectedPeer}
+      activeAlias={ctrl.aliasFilter || undefined}
       fromOptions={ctrl.fromOptions}
-      defaultFrom={ctrl.overview?.default_from || ctrl.mailPrefs.address}
+      defaultFrom={ctrl.aliasFilter || ctrl.overview?.default_from || ctrl.mailPrefs.address}
       onBack={mobile ? () => ctrl.setSelectedPeer(null) : undefined}
       onComposeNewTopic={(peer) => ctrl.setComposeState({ open: true, to: peer })}
       onThreadChanged={() => void ctrl.loadOverview(true)}

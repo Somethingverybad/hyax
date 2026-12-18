@@ -1,18 +1,24 @@
+import { useEffect, useRef, useState } from "react";
 import {
   Archive,
   ArchiveRestore,
+  Check,
   CheckCheck,
+  ChevronDown,
   ChevronLeft,
   Copy,
+  Inbox,
   KeyRound,
   Loader2,
   Mail,
+  MailPlus,
   Paperclip,
   Plus,
   RefreshCw,
   Search,
   Settings,
   Sparkles,
+  Star,
   Trash2,
   X,
 } from "lucide-react";
@@ -44,6 +50,7 @@ interface MailSidebarProps {
   onCompose: () => void;
   onOpenSettings: () => void;
   onOpenSetup: () => void;
+  onOpenCreateBox?: () => void;
   onSync: () => void;
   onMarkAllRead: () => void;
   onToggleArchivePeer: (peer: string, currentlyArchived: boolean) => void;
@@ -111,6 +118,7 @@ export default function MailSidebar({
   onCompose,
   onOpenSettings,
   onOpenSetup,
+  onOpenCreateBox,
   onSync,
   onMarkAllRead,
   onToggleArchivePeer,
@@ -121,9 +129,36 @@ export default function MailSidebar({
   const mint = mintTheme && isMobileLayout;
   const desktopMint = mintTheme && isMobileLayout === false;
 
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const switcherRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!switcherOpen) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (switcherRef.current && !switcherRef.current.contains(e.target as Node)) {
+        setSwitcherOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSwitcherOpen(false);
+    };
+    document.addEventListener("mousedown", onDocDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDocDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [switcherOpen]);
+
   const hasMailbox = !!overview?.has_mailbox;
   const contacts = overview?.contacts || [];
   const aliases = overview?.aliases || [];
+  const exactBoxes = (overview?.mailboxes || []).filter((b) => !b.is_catch_all);
+  const boxMap = new Map(exactBoxes.map((b) => [b.address.toLowerCase(), b]));
+  const extraCatchAllAliases = aliases.filter((a) => !boxMap.has(a.address.toLowerCase()));
+  const hasMultipleOrCanAdd =
+    exactBoxes.length > 1 || aliases.length > 1 || !!overview?.can_multi_mailbox || !!overview?.can_create_mailbox;
+  const activeAddrForCopy = aliasFilter || overview?.default_from || "";
 
   const copyText = async (val: string, label: string) => {
     if (!val) return;
@@ -154,11 +189,35 @@ export default function MailSidebar({
               </button>
             )}
 
-            <div className="min-w-0">
+            <div ref={switcherRef} className="min-w-0 relative">
               <div className={mint ? "mint-title truncate leading-tight" : "text-h2 md:text-[17px] font-semibold truncate leading-tight"}>
                 {t("Почта")}
               </div>
-              {overview?.default_from && (
+              {hasMailbox && hasMultipleOrCanAdd ? (
+                <div className="flex items-center gap-1 max-w-full">
+                  <button
+                    type="button"
+                    onClick={() => setSwitcherOpen((v) => !v)}
+                    className="inline-flex items-center gap-1 text-[11.5px] font-medium text-primary hover:underline max-w-full truncate"
+                    title={t("Переключить почтовый ящик")}
+                  >
+                    <span className="truncate">
+                      {aliasFilter || `${t("Все ящики")} (${exactBoxes.length || aliases.length})`}
+                    </span>
+                    <ChevronDown className={cn("w-3 h-3 shrink-0 transition-transform", switcherOpen && "rotate-180")} />
+                  </button>
+                  {activeAddrForCopy && (
+                    <button
+                      type="button"
+                      onClick={() => void copyText(activeAddrForCopy, `${t("Адрес скопирован")}: ${activeAddrForCopy}`)}
+                      className="p-0.5 text-subtle hover:text-foreground shrink-0"
+                      title={t("Скопировать адрес")}
+                    >
+                      <Copy className="w-2.5 h-2.5" />
+                    </button>
+                  )}
+                </div>
+              ) : overview?.default_from ? (
                 <button
                   type="button"
                   onClick={() => void copyText(overview.default_from, t("Адрес скопирован"))}
@@ -168,6 +227,138 @@ export default function MailSidebar({
                   <span className="truncate">{overview.default_from}</span>
                   <Copy className="w-2.5 h-2.5 shrink-0 opacity-75" />
                 </button>
+              ) : null}
+
+              {switcherOpen && (
+                <div className="absolute left-0 top-full mt-1.5 z-50 w-72 max-h-[360px] overflow-y-auto rounded-2xl border border-border bg-card shadow-2xl p-1.5 space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onAliasChange("");
+                      setSwitcherOpen(false);
+                    }}
+                    className={cn(
+                      "w-full rounded-xl px-2.5 py-2 flex items-center gap-2.5 text-left transition-colors",
+                      !aliasFilter ? "bg-primary/12 text-foreground" : "hover:bg-surface-2 text-foreground",
+                    )}
+                  >
+                    <span className="w-7 h-7 rounded-lg bg-primary/15 text-primary flex items-center justify-center shrink-0">
+                      <Inbox className="w-3.5 h-3.5" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-small font-semibold truncate">{t("Все ящики")}</span>
+                      <span className="block text-[11px] text-subtle truncate">
+                        {t("Общая папка · {n} адр.", { n: exactBoxes.length || aliases.length })}
+                      </span>
+                    </span>
+                    {(overview?.unread_count || 0) > 0 && (
+                      <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-primary text-primary-foreground text-[10.5px] font-bold inline-flex items-center justify-center shrink-0">
+                        {overview!.unread_count > 99 ? "99+" : overview!.unread_count}
+                      </span>
+                    )}
+                    {!aliasFilter && <Check className="w-4 h-4 text-primary shrink-0" />}
+                  </button>
+
+                  <div className="h-px bg-border/60 my-1" />
+
+                  {exactBoxes.map((mb) => {
+                    const addr = mb.address.toLowerCase();
+                    const active = aliasFilter === addr;
+                    return (
+                      <div
+                        key={mb.id}
+                        className={cn(
+                          "w-full rounded-xl px-2.5 py-1.5 flex items-center gap-2 transition-colors",
+                          active ? "bg-primary/12" : "hover:bg-surface-2",
+                        )}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onAliasChange(addr);
+                            setSwitcherOpen(false);
+                          }}
+                          className="min-w-0 flex-1 text-left flex items-center gap-2"
+                        >
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center gap-1 text-small font-medium text-foreground truncate">
+                              <span className="truncate">{mb.address}</span>
+                              {mb.is_default_from && (
+                                <Star className="w-3 h-3 text-amber-400 fill-amber-400 shrink-0" />
+                              )}
+                            </span>
+                            <span className="block text-[11px] text-subtle truncate">
+                              {mb.display_name}
+                            </span>
+                          </span>
+                          {(mb.unread_count || 0) > 0 && (
+                            <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-primary text-primary-foreground text-[10.5px] font-bold inline-flex items-center justify-center shrink-0">
+                              {(mb.unread_count || 0) > 99 ? "99+" : mb.unread_count}
+                            </span>
+                          )}
+                          {active && <Check className="w-4 h-4 text-primary shrink-0" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void copyText(mb.address, `${t("Адрес скопирован")}: ${mb.address}`);
+                          }}
+                          className="w-7 h-7 rounded-lg flex items-center justify-center text-subtle hover:text-foreground hover:bg-surface-3 shrink-0"
+                          title={t("Скопировать адрес")}
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+
+                  {extraCatchAllAliases.map((al) => {
+                    const active = aliasFilter === al.address;
+                    return (
+                      <button
+                        key={al.address}
+                        type="button"
+                        onClick={() => {
+                          onAliasChange(al.address);
+                          setSwitcherOpen(false);
+                        }}
+                        className={cn(
+                          "w-full rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2 text-left transition-colors",
+                          active ? "bg-primary/12" : "hover:bg-surface-2",
+                        )}
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-small font-medium text-foreground truncate">{al.address}</span>
+                          <span className="block text-[10.5px] text-subtle">Catch-all *@wyx.su</span>
+                        </span>
+                        {al.unread_count > 0 && (
+                          <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-primary text-primary-foreground text-[10.5px] font-bold inline-flex items-center justify-center shrink-0">
+                            {al.unread_count > 99 ? "99+" : al.unread_count}
+                          </span>
+                        )}
+                        {active && <Check className="w-4 h-4 text-primary shrink-0" />}
+                      </button>
+                    );
+                  })}
+
+                  {overview?.can_create_mailbox && onOpenCreateBox && (
+                    <>
+                      <div className="h-px bg-border/60 my-1" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSwitcherOpen(false);
+                          onOpenCreateBox();
+                        }}
+                        className="w-full rounded-xl px-2.5 py-2 flex items-center gap-2 text-small font-semibold text-primary hover:bg-primary/10 transition-colors"
+                      >
+                        <MailPlus className="w-4 h-4 shrink-0" />
+                        <span>{t("Добавить ящик @wyx.su")}</span>
+                      </button>
+                    </>
+                  )}
+                </div>
               )}
             </div>
           </div>
@@ -314,7 +505,11 @@ export default function MailSidebar({
               {(
                 [
                   { id: "all" as const, label: t("Все"), count: 0 },
-                  { id: "unread" as const, label: t("Непрочитанные"), count: overview?.unread_count || 0 },
+                  {
+                    id: "unread" as const,
+                    label: t("Непрочитанные"),
+                    count: overview?.view_unread_count ?? overview?.unread_count ?? 0,
+                  },
                   { id: "codes" as const, label: t("Коды"), count: overview?.codes_count || 0, icon: KeyRound },
                   { id: "sent" as const, label: t("Отправленные"), count: 0 },
                   { id: "archived" as const, label: t("Архив"), count: overview?.archived_count || 0 },
@@ -355,9 +550,9 @@ export default function MailSidebar({
               })}
             </div>
 
-            {/* Переключатель адресов (если есть несколько алиасов / catch-all *@wyx.su) */}
-            {aliases.length > 1 && (
-              <div className="mt-2 flex gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {/* Быстрая полоса переключения между своими ящиками @wyx.su */}
+            {(aliases.length > 1 || overview?.can_create_mailbox) && (
+              <div className="mt-2 flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 <button
                   type="button"
                   onClick={() => onAliasChange("")}
@@ -391,6 +586,17 @@ export default function MailSidebar({
                     </button>
                   );
                 })}
+                {overview?.can_create_mailbox && onOpenCreateBox && (
+                  <button
+                    type="button"
+                    onClick={onOpenCreateBox}
+                    className="shrink-0 h-6 px-2 rounded-full text-[11.5px] font-semibold border border-dashed border-primary/50 text-primary hover:bg-primary/10 inline-flex items-center gap-1 transition-colors"
+                    title={t("Добавить ящик @wyx.su")}
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>{t("Ящик")}</span>
+                  </button>
+                )}
               </div>
             )}
           </>
@@ -500,8 +706,15 @@ export default function MailSidebar({
                       </span>
                     </div>
 
-                    {showEmailSub && (
-                      <div className="text-[11.5px] text-subtle truncate">{c.peer}</div>
+                    {(showEmailSub || (!aliasFilter && aliases.length > 1 && c.delivered_to)) && (
+                      <div className="text-[11.5px] text-subtle flex items-center gap-1.5 truncate">
+                        {showEmailSub && <span className="truncate">{c.peer}</span>}
+                        {!aliasFilter && aliases.length > 1 && c.delivered_to && (
+                          <span className="shrink-0 rounded bg-surface-3 px-1.5 py-0.2 text-[10.5px] text-primary/90 font-medium">
+                            → {c.delivered_to}
+                          </span>
+                        )}
+                      </div>
                     )}
 
                     <div className="flex items-center gap-1.5 mt-0.5">

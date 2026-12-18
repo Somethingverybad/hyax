@@ -71,8 +71,8 @@ class ProfileAdmin(admin.ModelAdmin):
     сохранения состав системного чата «Жалобы» пересобирается: выдал роль support —
     человек сразу видит чат, забрал — чат у него пропадает.
     """
-    list_display = ("username", "role", "premium_until", "wyx_mail_granted", "wyx_mailbox_addr", "adult", "is_bot", "status", "created_at")
-    list_editable = ("role", "wyx_mail_granted")
+    list_display = ("username", "role", "premium_until", "wyx_mail_granted", "wyx_mail_max_boxes", "wyx_mailbox_addr", "adult", "is_bot", "status", "created_at")
+    list_editable = ("role", "wyx_mail_granted", "wyx_mail_max_boxes")
     list_filter = ("role", MailAccessFilter, AdultFilter, "is_bot")
     search_fields = ("username", "user__username")
     ordering = ("-created_at",)

@@ -194,6 +194,11 @@ class Profile(models.Model):
         default=False,
         verbose_name="Онбординг Почты @wyx.su пройден",
     )
+    wyx_mail_max_boxes = models.PositiveSmallIntegerField(
+        default=1,
+        verbose_name="Лимит ящиков @wyx.su",
+        help_text="Сколько точных почтовых ящиков @wyx.su пользователь может создать самостоятельно (по умолчанию 1).",
+    )
 
     @property
     def is_staff_role(self):
