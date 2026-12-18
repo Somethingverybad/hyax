@@ -167,6 +167,7 @@
       back_artwork_ref: backArtworkRef, font_ref: fontRef,
       effect: $("ccEffect").value, rarity: $("ccRarity").value,
       accent: $("ccAccent").value, edition_size: Number($("ccEdition").value),
+      auto: $("ccAuto") ? $("ccAuto").value : "manual",
       design: designPayload
     };
   }
@@ -407,8 +408,9 @@
     series.forEach(function (item) {
       var button = document.createElement("button"); button.type = "button";
       button.className = "cc-gallery-item" + (selected && selected.id === item.id ? " on" : "");
+      var autoBadge = item.auto === "expedition" ? " · 🎒 Походы" : (item.auto === "premium" ? " · 👑 Premium" : (item.auto === "all" ? " · 🌐 Всем" : ""));
       button.innerHTML = '<img src="' + escapeHtml(item.artwork_url) + '" alt=""><span><b>' + escapeHtml(item.title) +
-        '</b><small>' + item.issued_count + (item.edition_size ? ' / ' + item.edition_size : '') + ' выдано</small></span>';
+        '</b><small>' + item.issued_count + (item.edition_size ? ' / ' + item.edition_size : '') + ' выдано' + autoBadge + '</small></span>';
       button.addEventListener("click", function () { select(item); window.scrollTo({top:0,behavior:"smooth"}); });
       gallery.appendChild(button);
     });
@@ -436,6 +438,7 @@
     $("ccRarity").value = item ? item.rarity : "rare";
     $("ccAccent").value = item ? item.accent : "#a78bfa";
     $("ccEdition").value = item ? item.edition_size : 25;
+    if ($("ccAuto")) $("ccAuto").value = item && item.auto ? item.auto : "manual";
     $("ccFont").value = design.font;
     syncVisBoxes();
     $("ccHoloPattern").value = design.holo.pattern;
@@ -448,10 +451,10 @@
     $("ccFontClear").hidden = !fontUrl;
     $("ccFontName").textContent = fontUrl ? "Свой шрифт загружен" : "Перетащите файл шрифта или нажмите";
     var fixed = !!(item && item.issued_count && !item.can_manage_issued);
-    ["ccTitle","ccSubtitle","ccDescription","ccBackContent","ccEffect","ccRarity","ccAccent","ccEdition","ccArtwork","ccBackArtwork",
+    ["ccTitle","ccSubtitle","ccDescription","ccBackContent","ccEffect","ccRarity","ccAccent","ccEdition","ccAuto","ccArtwork","ccBackArtwork",
       "ccFont","ccCustomFont","ccVisBadge","ccVisTitle","ccVisSubtitle","ccVisSerial","ccShowRecipient","ccHideShade","ccNoTextShadow","ccFullBleed","ccFitContain",
       "ccHoloPattern","ccHoloText","ccHoloColor","ccHoloIntensity","ccAddText","ccSave","ccDelete"].forEach(function (id) {
-      $(id).disabled = fixed;
+      if ($(id)) $(id).disabled = fixed;
     });
     $("ccBackArtClear").disabled = fixed;
     $("ccFontClear").disabled = fixed;

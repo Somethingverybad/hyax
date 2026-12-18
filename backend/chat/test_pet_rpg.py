@@ -1,0 +1,595 @@
+"""Unit-тесты Zero-RPG системы питомцев «Походы и дневник» (chat/pet_rpg.py)."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+import random
+from unittest import mock
+from zoneinfo import ZoneInfo
+
+from django.core.cache import cache
+from django.test import TestCase
+from django.utils import timezone
+
+from .compat import COMPAT_MIN_BUILDS
+from .models import (
+    Block,
+    Chat,
+    ChatParticipant,
+    CollectibleCard,
+    CollectibleSeries,
+    Friendship,
+    Message,
+    Pet,
+    PetDiaryEntry,
+    PetEdition,
+    PetExpedition,
+    PetUnlock,
+    PzdTransaction,
+    UserEvent,
+)
+from .pet_rpg import (
+    AUTO_EXPEDITIONS_DAILY_CAP,
+    HUNGER_FORAGE_LEVEL,
+    PZD_WEEKLY_CAP,
+    _deliver_pockets_trophies,
+    _roll_trophy_for_step,
+    _try_social_encounter,
+    advance_pet_rpg,
+    complete_expedition,
+    make_pet_item,
+    pocket_capacity,
+    run_hourly_pet_rpg,
+    start_expedition,
+    step_expedition,
+    try_add_to_pockets,
+    weekly_pzd_earned,
+)
+from .pet_rpg_text import BAG_TIERS, PET_ITEMS, build_depart_text, build_reincarnation_text
+from .pets import SPECIES
+from .tests import client_for, make_user
+
+MSK = ZoneInfo("Europe/Moscow")
+NEW_BUILD = str(COMPAT_MIN_BUILDS["pet_rpg"])
+OLD_BUILD = str(COMPAT_MIN_BUILDS["pet_rpg"] - 10)
+
+
+class PetZeroRpgTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.owner = make_user("rpg_owner")
+        # Старый аккаунт (20 дней) — проходит can_gift_with_pzd
+        self.owner.created_at = timezone.now() - timedelta(days=20)
+        self.owner.allow_adult = True
+        self.owner.save(update_fields=["created_at", "allow_adult"])
+        self.pet = Pet.objects.create(
+            owner=self.owner,
+            species="worm",
+            name="МС Червь",
+            level=85.0,
+            follow_owner=False,
+            bond=60,
+        )
+
+    def _client(self, profile=None, build=NEW_BUILD):
+        c = client_for(profile or self.owner)
+        if build:
+            c.credentials(HTTP_X_APP_BUILD=str(build))
+        return c
+
+    # ── 1. Режим follow_owner, старт и досрочный отзыв ───────────────────────
+
+    def test_follow_mode_blocks_manual_start_and_recalls_keeping_loot(self):
+        c = self._client()
+        # Включаем «Ходит со мной»
+        r = c.patch("/api/pets/mine/", {"follow_owner": True}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertTrue(r.data["pet"]["follow_owner"])
+        self.assertEqual(r.data["pet"]["rpg"]["status"], "following")
+
+        # В режиме follow_owner ручной старт запрещён
+        r_start = c.post("/api/pets/rpg/start/", {}, format="json")
+        self.assertEqual(r_start.status_code, 409)
+        self.assertEqual(r_start.data["code"], "follow_mode_on")
+
+        # Переключаем в самовыгул и запускаем поход вручную
+        c.patch("/api/pets/mine/", {"follow_owner": False}, format="json")
+        r_start = c.post("/api/pets/rpg/start/", {}, format="json")
+        self.assertEqual(r_start.status_code, 201, r_start.data)
+        exp = PetExpedition.objects.get(pet=self.pet, status=PetExpedition.STATUS_ACTIVE)
+        self.assertEqual(exp.kind, PetExpedition.KIND_NORMAL)
+        dur_min = (exp.ends_at - exp.started_at).total_seconds() / 60
+        self.assertGreaterEqual(dur_min, 90)
+        self.assertLessEqual(dur_min, 180)
+
+        # Положим в карман и предмет питомца, и трофей PZD до отзыва
+        self.pet.refresh_from_db()
+        try_add_to_pockets(self.pet, make_pet_item(PET_ITEMS[0]))
+        try_add_to_pockets(self.pet, {
+            "id": "t1", "kind": "trophy_pzd", "code": "pzd_1",
+            "category": "trophy", "rarity": "legendary", "emoji": "🪙",
+            "value": 999, "name": {"ru": "1 PZD", "en": "1 PZD", "ko": "1 PZD"},
+            "meta": {"amount": 1},
+        })
+        self.pet.save(update_fields=["pockets"])
+
+        # Включаем follow_owner посреди обычного похода → досрочный отзыв с сохранением лута и XP!
+        r_recall = c.patch("/api/pets/mine/", {"follow_owner": True}, format="json")
+        self.assertEqual(r_recall.status_code, 200, r_recall.data)
+        self.assertTrue(r_recall.data.get("recalled"))
+        exp.refresh_from_db()
+        self.assertEqual(exp.status, PetExpedition.STATUS_RECALLED)
+        self.assertGreater(exp.xp_earned, 0)
+
+        self.pet.refresh_from_db()
+        self.owner.refresh_from_db()
+        self.assertEqual(self.owner.pzd_balance, 1)
+        # Трофей отдан (слот освобождён), свой предмет питомца остался в кармане
+        self.assertEqual(len(self.pet.pockets), 1)
+        self.assertEqual(self.pet.pockets[0]["kind"], "pet_item")
+        self.assertTrue(UserEvent.objects.filter(user=self.owner, kind="pet_trophy").exists())
+        self.assertTrue(PetDiaryEntry.objects.filter(pet=self.pet, kind="recall").exists())
+
+    # ── 2. Голодный промысел (даже при follow_owner=True, 0% реального дропа) ─
+
+    def test_hunger_raid_triggers_even_when_following_and_has_zero_real_drops(self):
+        self.pet.follow_owner = True
+        self.pet.level = 20.0
+        self.pet.level_at = timezone.now()
+        self.pet.save(update_fields=["follow_owner", "level", "level_at"])
+
+        # Создадим серию карточек и украшение — в голодном рейде ничего из этого не должно падать!
+        CollectibleSeries.objects.create(
+            creator=self.owner, title="Редкая карта", artwork_ref="cards/x/a.webp",
+            edition_size=50, auto="expedition",
+        )
+        PetEdition.objects.create(species="acc:expedition_cap", edition_size=10, auto="expedition", active=True)
+
+        now = datetime(2026, 12, 18, 14, 0, tzinfo=MSK)
+        advance_pet_rpg(self.pet, now=now, allow_auto_start=False, send_push=False)
+        exp = PetExpedition.objects.get(pet=self.pet, status=PetExpedition.STATUS_ACTIVE)
+        self.assertEqual(exp.kind, PetExpedition.KIND_HUNGER)
+        dur_min = (exp.ends_at - exp.started_at).total_seconds() / 60
+        self.assertGreaterEqual(dur_min, 240)
+        self.assertLessEqual(dur_min, 360)
+
+        # Проверяем 100 бросков трофеев в голодном рейде — всегда None!
+        rng = random.Random(42)
+        for _ in range(100):
+            self.assertIsNone(_roll_trophy_for_step(self.pet, exp, now, rng))
+
+        # Завершение голодного рейда: успех → сытость ~40
+        class AlwaysLowRng(random.Random):
+            def random(self):
+                return 0.1  # < 0.55 → нашёл перекус
+        complete_expedition(self.pet, exp, now=exp.ends_at, send_push=False, rng=AlwaysLowRng(1))
+        self.pet.refresh_from_db()
+        self.assertGreaterEqual(self.pet.level, HUNGER_FORAGE_LEVEL)
+        self.assertEqual(CollectibleCard.objects.filter(owner=self.owner).count(), 0)
+        self.assertEqual(PzdTransaction.objects.filter(user=self.owner, kind="pet_expedition").count(), 0)
+
+    def test_hunger_raid_empty_return_stays_hungry(self):
+        self.pet.level = 15.0
+        self.pet.level_at = timezone.now()
+        self.pet.save(update_fields=["level", "level_at"])
+        exp = start_expedition(self.pet, kind=PetExpedition.KIND_HUNGER, trigger="hunger")
+
+        class AlwaysHighRng(random.Random):
+            def random(self):
+                return 0.99  # >= 0.55 → вернулся пустым
+        complete_expedition(self.pet, exp, now=exp.ends_at, send_push=False, rng=AlwaysHighRng(2))
+        self.pet.refresh_from_db()
+        exp.refresh_from_db()
+        self.assertFalse(exp.hunger_found_food)
+        self.assertLess(self.pet.level, 30.0)
+
+    # ── 3. Общий прогресс при смене вида + заметка о перевоплощении ──────────
+
+    def test_species_change_preserves_progress_and_posts_reincarnation_note(self):
+        peer = make_user("rpg_peer")
+        dm = Chat.objects.create(kind="direct")
+        ChatParticipant.objects.create(chat=dm, user=self.owner)
+        ChatParticipant.objects.create(chat=dm, user=peer)
+
+        self.pet.rpg_level = 5
+        self.pet.xp = 77
+        self.pet.bag_tier = 2
+        self.pet.bond = 65
+        self.pet.chat = dm
+        self.pet.pockets = [make_pet_item(PET_ITEMS[0])]
+        self.pet.save()
+
+        c = self._client()
+        r = c.patch("/api/pets/mine/", {"species": "cat"}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.pet.refresh_from_db()
+        self.assertEqual(self.pet.species, "cat")
+        self.assertEqual(self.pet.rpg_level, 5)
+        self.assertEqual(self.pet.xp, 77)
+        self.assertEqual(self.pet.bag_tier, 2)
+        self.assertEqual(self.pet.bond, 65)
+        self.assertEqual(len(self.pet.pockets), 1)
+
+        # Ироничная заметка попала и в дневник, и в активный чат хозяина
+        self.assertTrue(PetDiaryEntry.objects.filter(pet=self.pet, kind="reincarnation").exists())
+        msg = Message.objects.filter(chat=dm, sender=self.owner).order_by("-created_at").first()
+        self.assertIsNotNone(msg)
+        self.assertIn("Дневник питомца", msg.content)
+
+    # ── 4. Слоты карманов/рюкзака и апгрейд сумок ───────────────────────────
+
+    def test_pocket_slots_eviction_and_bag_tiers(self):
+        self.assertEqual(pocket_capacity(self.pet), 3)  # Карманы = 3 слота
+        cheap = {**make_pet_item(PET_ITEMS[-1]), "value": 4}
+        mid = {**make_pet_item(PET_ITEMS[0]), "value": 18}
+        high = {**make_pet_item(PET_ITEMS[10]), "value": 45}
+        try_add_to_pockets(self.pet, cheap)
+        try_add_to_pockets(self.pet, mid)
+        try_add_to_pockets(self.pet, mid.copy())
+        self.assertEqual(len(self.pet.pockets), 3)
+
+        # Более ценный предмет вытесняет самый дешёвый хлам, вместимость не превышена
+        added, evicted = try_add_to_pockets(self.pet, high)
+        self.assertTrue(added)
+        self.assertEqual(evicted["value"], 4)
+        self.assertEqual(len(self.pet.pockets), 3)
+
+        # Более дешёвый хлам не вытесняет дорогие вещи
+        added2, _ = try_add_to_pockets(self.pet, cheap)
+        self.assertFalse(added2)
+
+        # Трофей вытесняет предмет питомца, но сам не вытесняется
+        trophy = {
+            "id": "tr1", "kind": "trophy_pzd", "code": "pzd_1",
+            "category": "trophy", "rarity": "legendary", "emoji": "🪙",
+            "value": 999, "name": {"ru": "1 PZD", "en": "1 PZD", "ko": "1 PZD"},
+            "meta": {"amount": 1},
+        }
+        added3, evicted3 = try_add_to_pockets(self.pet, trophy)
+        self.assertTrue(added3)
+        self.assertIsNotNone(evicted3)
+        self.assertEqual(len(self.pet.pockets), 3)
+
+        # Апгрейд до максимального рюкзака → 8 слотов
+        self.pet.bag_tier = len(BAG_TIERS) - 1
+        self.assertEqual(pocket_capacity(self.pet), 8)
+
+    # ── 5. Карточки auto="expedition" и украшения acc:* без дублей ───────────
+
+    def test_expedition_collectible_card_edition_size_and_one_per_user(self):
+        from .collectibles import auto_issue_cards, mint_expedition_card
+
+        admin = make_user("card_admin", role="admin")
+        series = CollectibleSeries.objects.create(
+            creator=admin,
+            title="Трофей Зоны",
+            artwork_ref="cards/x/z.webp",
+            edition_size=2,
+            auto="expedition",
+        )
+        # Обычный auto_issue_cards НЕ должен выдавать expedition-серию!
+        self.assertEqual(auto_issue_cards(self.owner), [])
+
+        # Первый пользователь получает экземпляр №1
+        c1 = mint_expedition_card(self.owner, series_id=series.id, pet_name="Сосик")
+        self.assertIsNotNone(c1)
+        self.assertEqual(c1.serial, 1)
+
+        # Повторно тому же пользователю — строго None (не более 1 на руки)!
+        c1_dup = mint_expedition_card(self.owner, series_id=series.id, pet_name="Сосик")
+        self.assertIsNone(c1_dup)
+
+        # Второй пользователь получает №2 — тираж исчерпан
+        u2 = make_user("rpg_u2")
+        c2 = mint_expedition_card(u2, series_id=series.id)
+        self.assertIsNotNone(c2)
+        self.assertEqual(c2.serial, 2)
+
+        # Третий пользователь — None, тираж 2/2 закончен!
+        u3 = make_user("rpg_u3")
+        c3 = mint_expedition_card(u3, series_id=series.id)
+        self.assertIsNone(c3)
+        series.refresh_from_db()
+        self.assertEqual(series.issued_count, 2)
+
+    def test_expedition_accessory_no_duplicates(self):
+        from .pet_editions import mint_expedition_accessory
+
+        ed = PetEdition.objects.create(species="acc:stalker", edition_size=5, auto="expedition", active=True)
+        u1 = mint_expedition_accessory(self.owner, species="acc:stalker", pet_name="Сосик")
+        self.assertIsNotNone(u1)
+        self.assertEqual(u1.serial, 1)
+        # Повторная выдача — None, дублей нет
+        u2 = mint_expedition_accessory(self.owner, species="acc:stalker", pet_name="Сосик")
+        self.assertIsNone(u2)
+        self.assertEqual(PetUnlock.objects.filter(owner=self.owner, edition=ed).count(), 1)
+
+    # ── 6. Анти-фарм PZD: can_gift_with_pzd и недельный кап (даже после удаления питомца) ──
+
+    def test_pzd_anti_smurf_and_weekly_cap(self):
+        # Новый аккаунт (1 день, без премиума и покупок) — PZD не получает
+        newbie = make_user("rpg_newbie")
+        newbie_pet = Pet.objects.create(owner=newbie, level=95.0, follow_owner=False)
+        exp_new = start_expedition(newbie_pet, kind=PetExpedition.KIND_NORMAL, trigger="manual")
+        newbie_pet.pockets = [{
+            "id": "p1", "kind": "trophy_pzd", "code": "pzd_2", "category": "trophy",
+            "rarity": "legendary", "emoji": "🪙", "value": 999,
+            "name": {"ru": "2 PZD", "en": "2 PZD", "ko": "2 PZD"}, "meta": {"amount": 2},
+        }]
+        newbie_pet.save(update_fields=["pockets"])
+        delivered = _deliver_pockets_trophies(newbie_pet, exp_new, timezone.now(), random.Random(1))
+        self.assertEqual(delivered, [])
+        newbie.refresh_from_db()
+        self.assertEqual(newbie.pzd_balance, 0)
+
+        # Взрослый аккаунт — получает до PZD_WEEKLY_CAP (3 PZD/неделю) и не больше
+        exp1 = start_expedition(self.pet, kind=PetExpedition.KIND_NORMAL, trigger="manual")
+        self.pet.pockets = [
+            {"id": "p1", "kind": "trophy_pzd", "code": "pzd_2", "category": "trophy", "rarity": "legendary",
+             "emoji": "🪙", "value": 999, "name": {"ru": "2 PZD", "en": "2 PZD", "ko": "2 PZD"}, "meta": {"amount": 2}},
+            {"id": "p2", "kind": "trophy_pzd", "code": "pzd_2", "category": "trophy", "rarity": "legendary",
+             "emoji": "🪙", "value": 999, "name": {"ru": "2 PZD", "en": "2 PZD", "ko": "2 PZD"}, "meta": {"amount": 2}},
+        ]
+        self.pet.save(update_fields=["pockets"])
+        now = timezone.now()
+        delivered_ok = _deliver_pockets_trophies(self.pet, exp1, now, random.Random(1))
+        self.owner.refresh_from_db()
+        self.assertEqual(self.owner.pzd_balance, PZD_WEEKLY_CAP)
+        self.assertEqual(sum(x["amount"] for x in delivered_ok), PZD_WEEKLY_CAP)
+        self.assertEqual(weekly_pzd_earned(self.owner, self.pet, now), PZD_WEEKLY_CAP)
+
+        # Удаление и пересоздание питомца НЕ обходит недельный кап на аккаунт!
+        self.pet.delete()
+        new_pet = Pet.objects.create(owner=self.owner, level=95.0, follow_owner=False)
+        self.assertEqual(weekly_pzd_earned(self.owner, new_pet, now), PZD_WEEKLY_CAP)
+
+    # ── 7. Косвенные действия: Посылка и Весточка (OpenRouter + фолбэк) ──────
+
+    def test_parcel_and_letter_with_openrouter_and_fallback(self):
+        c = self._client()
+        c.post("/api/pets/rpg/start/", {}, format="json")
+        self.pet.refresh_from_db()
+        self.pet.level = 50.0
+        self.pet.level_at = timezone.now()
+        self.pet.save(update_fields=["level", "level_at"])
+
+        # Посылка: тратит 20 связи, кормит питомца, баффает удачу
+        r_parcel = c.post("/api/pets/rpg/parcel/", {}, format="json")
+        self.assertEqual(r_parcel.status_code, 200, r_parcel.data)
+        self.pet.refresh_from_db()
+        self.assertEqual(self.pet.bond, 40)
+        self.assertGreater(self.pet.level, 60.0)
+        self.assertEqual(r_parcel.data["entry"]["kind"], "parcel")
+
+        # Весточка без OpenRouter → мгновенный фолбэк на шаблон вида
+        with mock.patch.dict("os.environ", {"OPEN_ROUTER_API_KEY": "", "OPENROUTER_API_KEY": "", "OPENROUTER_BASE_URL": ""}, clear=False):
+            r_fb = c.post("/api/pets/rpg/letter/", {"text": "Не забудь шапку!"}, format="json")
+            self.assertEqual(r_fb.status_code, 200, r_fb.data)
+            self.assertFalse(r_fb.data["ai_generated"])
+            self.assertTrue(r_fb.data["reply"])
+            self.assertEqual(r_fb.data["entry"]["kind"], "letter")
+
+        # Весточка с OpenRouter Haiku → возвращает остроумный ответ модели
+        fake_resp = mock.Mock()
+        fake_resp.raise_for_status = mock.Mock()
+        fake_resp.json.return_value = {"choices": [{"message": {"content": "Йоу босс, бит качает, несу хабар домой!"}}]}
+        with mock.patch.dict("os.environ", {"OPEN_ROUTER_API_KEY": "test-key"}, clear=False):
+            with mock.patch("chat.pet_rpg_text.httpx.post", return_value=fake_resp) as m_post:
+                r_ai = c.post("/api/pets/rpg/letter/", {"text": "Возвращайся скорее домой!"}, format="json")
+                self.assertEqual(r_ai.status_code, 200, r_ai.data)
+                self.assertTrue(r_ai.data["ai_generated"])
+                self.assertEqual(r_ai.data["reply"], "Йоу босс, бит качает, несу хабар домой!")
+                self.assertTrue(m_post.called)
+
+    # ── 8. Социальные встречи питомцев друзей и общих чатов ──────────────────
+
+    def test_social_encounter_trades_items_and_writes_both_diaries(self):
+        friend = make_user("rpg_friend")
+        Friendship.objects.create(user=self.owner, friend=friend, status="accepted")
+        friend_pet = Pet.objects.create(owner=friend, species="bloodsucker", name="Сосик", level=80.0, follow_owner=False)
+
+        item_a = make_pet_item(PET_ITEMS[0])
+        item_b = make_pet_item(PET_ITEMS[10])
+        self.pet.pockets = [item_a]
+        friend_pet.pockets = [item_b]
+        self.pet.save(update_fields=["pockets"])
+        friend_pet.save(update_fields=["pockets"])
+
+        exp_a = start_expedition(self.pet, kind=PetExpedition.KIND_NORMAL, trigger="manual")
+        exp_b = start_expedition(friend_pet, kind=PetExpedition.KIND_NORMAL, trigger="manual")
+
+        class TradeRng(random.Random):
+            def random(self):
+                return 0.1  # гарантируем ветку обмена (< 0.55)
+
+        met = _try_social_encounter(self.pet, exp_a, timezone.now(), TradeRng(7))
+        self.assertTrue(met)
+        self.pet.save(update_fields=["pockets", "xp", "rpg_level"])
+        friend_pet.refresh_from_db()
+
+        # Предметы реально обменялись между карманами!
+        self.assertEqual(self.pet.pockets[0]["code"], item_b["code"])
+        self.assertEqual(friend_pet.pockets[0]["code"], item_a["code"])
+
+        # Оба дневника получили запись с @username второго хозяина
+        e_a = PetDiaryEntry.objects.filter(pet=self.pet, kind="encounter").first()
+        e_b = PetDiaryEntry.objects.filter(pet=friend_pet, kind="encounter").first()
+        self.assertIsNotNone(e_a)
+        self.assertIsNotNone(e_b)
+        self.assertIn("@rpg_friend", e_a.text)
+        self.assertIn("@rpg_owner", e_b.text)
+
+        # Заблокированные пользователи не пересекаются
+        blocked_u = make_user("rpg_blocked")
+        Friendship.objects.create(user=self.owner, friend=blocked_u, status="accepted")
+        Block.objects.create(blocker=self.owner, blocked=blocked_u)
+        blocked_pet = Pet.objects.create(owner=blocked_u, species="cat", level=80.0)
+        start_expedition(blocked_pet, kind=PetExpedition.KIND_NORMAL, trigger="manual")
+        self.assertFalse(_try_social_encounter(self.pet, exp_a, timezone.now(), TradeRng(8)))
+
+    # ── 9. Ежечасный цикл, защита от ночного спама, notify_pet и compat ─────
+
+    def test_hourly_auto_start_cap_and_quiet_hours_push(self):
+        # В тихие ночные часы (02:00 МСК) пуш НЕ уходит
+        night_msk = datetime(2026, 12, 18, 2, 0, tzinfo=MSK)
+        with mock.patch("chat.fcm.notify_profiles") as m_push:
+            class AlwaysStartRng(random.Random):
+                def random(self):
+                    return 0.01
+            run_hourly_pet_rpg(now=night_msk, rng=AlwaysStartRng(1))
+            self.assertEqual(m_push.call_count, 0)
+            self.assertTrue(PetExpedition.objects.filter(pet=self.pet, status=PetExpedition.STATUS_ACTIVE).exists())
+
+        # Завершим и проверим суточный кап авто-походов (максимум 3)
+        PetExpedition.objects.filter(pet=self.pet).update(status=PetExpedition.STATUS_COMPLETED)
+        day_msk = datetime(2026, 12, 18, 14, 0, tzinfo=MSK)
+        self.pet.refresh_from_db()
+        self.pet.auto_expeditions_day = "20261218"
+        self.pet.auto_expeditions_count = AUTO_EXPEDITIONS_DAILY_CAP
+        self.pet.save(update_fields=["auto_expeditions_day", "auto_expeditions_count"])
+
+        class AlwaysStartRng(random.Random):
+            def random(self):
+                return 0.01
+        res = run_hourly_pet_rpg(now=day_msk, rng=AlwaysStartRng(2))
+        self.assertEqual(res["started_normal"], 0)
+
+        # Днём с notify_pet=True и офлайн-хозяином пуш уходит
+        self.pet.auto_expeditions_count = 0
+        self.pet.rpg_push_at = None
+        self.pet.save(update_fields=["auto_expeditions_count", "rpg_push_at"])
+        with mock.patch("chat.fcm.notify_profiles") as m_push, mock.patch("chat.presence.is_online", return_value=False):
+            run_hourly_pet_rpg(now=day_msk, rng=AlwaysStartRng(3))
+            self.assertEqual(m_push.call_count, 1)
+
+    def test_compat_hides_rpg_fields_and_trophy_events_from_old_clients(self):
+        UserEvent.objects.create(user=self.owner, kind="pet_trophy", payload={"pet_name": "МС Червь", "trophies": [{"kind": "pzd", "amount": 1}]})
+        PetEdition.objects.create(species="acc:expedition_hat", edition_size=10, auto="expedition", active=True)
+
+        old_c = self._client(build=OLD_BUILD)
+        new_c = self._client(build=NEW_BUILD)
+
+        # /api/pets/of/<id>/
+        r_old = old_c.get(f"/api/pets/of/{self.owner.id}/")
+        self.assertNotIn("rpg", r_old.data["pet"])
+        self.assertNotIn("follow_owner", r_old.data["pet"])
+
+        r_new = new_c.get(f"/api/pets/of/{self.owner.id}/")
+        self.assertIn("rpg", r_new.data["pet"])
+        self.assertIn("follow_owner", r_new.data["pet"])
+
+        # /api/events/pending/
+        ev_old = old_c.get("/api/events/pending/").data["events"]
+        self.assertFalse(any(e["kind"] == "pet_trophy" for e in ev_old))
+        ev_new = new_c.get("/api/events/pending/").data["events"]
+        self.assertTrue(any(e["kind"] == "pet_trophy" for e in ev_new))
+
+        # /api/pets/gifts/ ремапит auto="expedition" → "manual" для старых сборок
+        g_old = {e["species"]: e for e in old_c.get("/api/pets/gifts/").data["editions"]}
+        self.assertEqual(g_old["acc:expedition_hat"]["auto"], "manual")
+        g_new = {e["species"]: e for e in new_c.get("/api/pets/gifts/").data["editions"]}
+        self.assertEqual(g_new["acc:expedition_hat"]["auto"], "expedition")
+
+    # ── 10. Локализация всех 12 видов на RU / EN / KO ────────────────────────
+
+    def test_all_12_species_have_ru_en_ko_voices(self):
+        rng = random.Random(123)
+        for sp in SPECIES:
+            dep = build_depart_text(sp, "dump", hunger=False, rng=rng)
+            reinc = build_reincarnation_text("cat", sp)
+            for lang in ("ru", "en", "ko"):
+                self.assertTrue(dep[lang].strip(), f"Empty depart text for {sp}/{lang}")
+                self.assertTrue(reinc[lang].strip(), f"Empty reincarnation text for {sp}/{lang}")
+
+    # ── 11. Студия карточек: создание/правка серии с auto="expedition" ───────
+
+    def test_collectible_studio_supports_expedition_auto_mode(self):
+        admin = make_user("studio_admin", role="admin")
+        c = self._client(admin)
+        with mock.patch("chat.collectibles._valid_artwork_ref", return_value=True):
+            r = c.post("/api/collectibles/series/", {
+                "title": "Артефакт Свалки",
+                "artwork_ref": f"cards/{admin.id}/a.webp",
+                "edition_size": 15,
+                "auto": "expedition",
+            }, format="json")
+            self.assertEqual(r.status_code, 201, r.data)
+            self.assertEqual(r.data["auto"], "expedition")
+
+            sid = r.data["id"]
+            r_bad = c.patch(f"/api/collectibles/series/{sid}/", {"auto": "invalid_mode"}, format="json")
+            self.assertEqual(r_bad.status_code, 400)
+
+    # ── 12. Бесплатная шкала связи от ухода и общения ────────────────────────
+
+    def test_free_bond_grows_from_care_and_messages(self):
+        from .pet_rpg import award_message_bond
+
+        self.pet.bond = 10
+        self.pet.save(update_fields=["bond"])
+        c = self._client()
+        r = c.post(f"/api/pets/{self.pet.id}/care/", {"action": "feed"}, format="json")
+        self.assertEqual(r.status_code, 200)
+        self.pet.refresh_from_db()
+        self.assertEqual(self.pet.bond, 35)
+
+        gained = award_message_bond(self.owner)
+        self.assertGreater(gained, 0)
+        self.pet.refresh_from_db()
+        self.assertEqual(self.pet.bond, 35 + gained)
+
+    # ── 13. Zero-RPG самоуправление карманами, апгрейд сумки и сброс при удалении ──
+
+    def test_autonomous_item_actions_diary_api_and_delete_resets_progress(self):
+        from .pet_rpg import _try_autonomous_item_action
+
+        exp = start_expedition(self.pet, kind=PetExpedition.KIND_NORMAL, trigger="manual")
+        self.pet.refresh_from_db()
+        # Положим заначку еды при умеренной сытости → питомец сам её съест!
+        self.pet.level = 50.0
+        self.pet.level_at = timezone.now()
+        self.pet.pockets = [make_pet_item(PET_ITEMS[0])]  # snack
+        self.pet.save(update_fields=["level", "level_at", "pockets"])
+
+        class LowRng(random.Random):
+            def random(self):
+                return 0.1
+        used = _try_autonomous_item_action(self.pet, exp, timezone.now(), LowRng(5))
+        self.assertTrue(used)
+        self.assertEqual(len(self.pet.pockets), 0)
+        self.assertGreater(self.pet.level, 50.0)
+        self.pet.save(update_fields=["level", "level_at", "pockets"])
+
+        # API /api/pets/rpg/ и /api/pets/rpg/diary/
+        c = self._client()
+        r_state = c.get("/api/pets/rpg/")
+        self.assertEqual(r_state.status_code, 200)
+        self.assertEqual(r_state.data["summary"]["status"], "expedition")
+        self.assertGreaterEqual(len(r_state.data["diary"]), 2)
+
+        r_diary = c.get("/api/pets/rpg/diary/?limit=1")
+        self.assertEqual(r_diary.status_code, 200)
+        self.assertEqual(len(r_diary.data["entries"]), 1)
+        self.assertTrue(r_diary.data["has_more"])
+
+        # Удаление питомца полностью сбрасывает прогресс, экспедиции и дневник
+        r_del = c.delete("/api/pets/mine/")
+        self.assertEqual(r_del.status_code, 204)
+        self.assertEqual(PetExpedition.objects.filter(pet_id=self.pet.id).count(), 0)
+        self.assertEqual(PetDiaryEntry.objects.filter(pet_id=self.pet.id).count(), 0)
+
+    # ── 14. Визит в активный чат на самовыгуле (POST /api/pets/rpg/visit/) ───
+
+    def test_visit_active_chat_records_last_chat_and_roam_visit(self):
+        peer = make_user("visit_peer")
+        dm = Chat.objects.create(kind="direct")
+        ChatParticipant.objects.create(chat=dm, user=self.owner)
+        ChatParticipant.objects.create(chat=dm, user=peer)
+
+        c = self._client()
+        with mock.patch("chat.pet_rpg.random.random", return_value=0.1):
+            r = c.post("/api/pets/rpg/visit/", {"chat_id": str(dm.id)}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertTrue(r.data["visited"])
+        self.pet.refresh_from_db()
+        self.assertEqual(self.pet.chat_id, dm.id)
+        self.assertEqual(self.pet.last_chat_id, dm.id)

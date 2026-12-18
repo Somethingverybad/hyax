@@ -1,20 +1,21 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { Capacitor } from "@capacitor/core";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { Check, ChevronLeft, ChevronRight, Crown, Hand, Pencil, Upload, Utensils, Volume2, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Compass, Crown, Hand, Pencil, PawPrint, Upload, Utensils, Volume2, X } from "lucide-react";
 import ScreenHeader from "@/components/ScreenHeader";
 import Identicon from "@/components/Identicon";
 import SoundPicker from "@/components/SoundPicker";
 import PetSprite from "@/components/pets/PetSprite";
 import CoatSwatches from "@/components/pets/CoatSwatches";
+import PetRpgTab from "@/components/pets/PetRpgTab";
 import PzdCoin from "@/components/PzdCoin";
 import { api, type NotificationSoundInfo, type Pet, type PetAction, type PetEditionInfo } from "@/api/client";
 import { hasPremiumProfile } from "@/lib/accounts";
 import { canSeePurchases } from "@/lib/device";
 import { confirmDialog } from "@/lib/confirm";
 import { getLang, t } from "@/lib/i18n";
-import { bySex, cachedPetOf, forgetPet, LIMITED_ACCESSORIES, LIMITED_KINDS, loadPack, moodInfo, packText, PET_KINDS, petDisplayName, rememberMyPet, rememberPet, setPetFollow, storePetOf, tapSound, usePetFollow, wornAccessories, type PetPack, type PetSex, type PoseName } from "@/lib/pets";
+import { bySex, cachedPetOf, forgetPet, getLastActiveChatId, LIMITED_ACCESSORIES, LIMITED_KINDS, loadPack, moodInfo, packText, PET_KINDS, petDisplayName, petRpgStatusLine, rememberMyPet, rememberPet, savePetFollow, storePetOf, tapSound, usePetFollow, wornAccessories, type PetPack, type PetSex, type PoseName } from "@/lib/pets";
 import { readCache, writeCache } from "@/lib/session-cache";
 import { cn } from "@/lib/utils";
 
@@ -56,11 +57,18 @@ function pickRandomPose(pack: PetPack, current?: PoseName): PoseName {
  */
 const PetCatalog = () => {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [tab, setTabState] = useState<"wardrobe" | "rpg">(() => (searchParams.get("tab") === "rpg" ? "rpg" : "wardrobe"));
+  const setTab = useCallback((next: "wardrobe" | "rpg") => {
+    setTabState(next);
+    setSearchParams(next === "rpg" ? { tab: "rpg" } : {}, { replace: true });
+  }, [setSearchParams]);
   const lang = getLang();
   const me = readCache<{ id?: string; is_premium?: boolean; allow_adult?: boolean; username?: string; pzd_balance?: number }>("user");
   const isPremium = hasPremiumProfile(me);
   const showPurchases = canSeePurchases(me);
   const petFollow = usePetFollow();
+  const [followBusy, setFollowBusy] = useState(false);
 
   const [packs, setPacks] = useState<Record<string, PetPack>>({});
   const [pet, setPet] = useState<Pet | null>(() => (me?.id ? cachedPetOf(me.id, true) ?? null : null));
@@ -366,13 +374,14 @@ const PetCatalog = () => {
   };
 
   useEffect(() => {
+    if (tab !== "wardrobe") return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "ArrowLeft") spin(-1);
       if (e.key === "ArrowRight") spin(1);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [spin]);
+  }, [spin, tab]);
 
   const look = (offset: number): CSSProperties => {
     const angle = offset * STEP + turn;
@@ -411,7 +420,13 @@ const PetCatalog = () => {
         if (!me?.id) throw new Error(t("Не получилось"));
         await api.grantPet(me.id, species);
       }
-      const next = await api.updateMyPet({ species, sex, color: coat, accessories: acc });
+      const next = await api.updateMyPet({
+        species,
+        sex,
+        color: coat,
+        accessories: acc,
+        active_chat_id: getLastActiveChatId(),
+      });
       setPet(next);
       rememberMyPet(next);
       if (me?.id) storePetOf(me.id, next, true);
@@ -491,16 +506,27 @@ const PetCatalog = () => {
     }
   };
 
-  const goHome = async () => {
-    if (!pet) return;
+  const toggleFollow = async (checked: boolean) => {
+    if (!pet || followBusy) return;
+    const wasInNormalTrip = pet.rpg?.active_expedition?.kind === "normal";
+    setFollowBusy(true);
     try {
-      const p = await api.updateMyPet({ chat_id: null });
-      setPet(p);
-      rememberMyPet(p);
-      if (me?.id) storePetOf(me.id, p, true);
-      toast.success(t(bySex(pet.sex, "{name} ушёл домой", "{name} ушла домой"), { name: myTitle }));
+      const updated = await savePetFollow(checked);
+      if (updated) {
+        setPet(updated);
+        if (me?.id) storePetOf(me.id, updated, true);
+      }
+      if (checked && wasInNormalTrip) {
+        toast.success(t("Питомец свернул лагерь, сохранил все находки и бежит к вам!"));
+      } else if (checked) {
+        toast.success(t("Теперь питомец ходит за вами по чатам"));
+      } else {
+        toast.success(t("Включён самовыгул — питомец может гулять и уходить в походы"));
+      }
     } catch (e) {
-      toast.error((e as Error).message || t("Не получилось"));
+      toast.error((e as Error)?.message || t("Не получилось"));
+    } finally {
+      setFollowBusy(false);
     }
   };
 
@@ -519,13 +545,62 @@ const PetCatalog = () => {
     }
   };
 
+  const activeExpedition = !!pet?.rpg?.active_expedition;
+
   return (
     <div className="h-screen flex flex-col bg-background nav-rail-pad select-none">
       <div className="shrink-0 relative z-20">
         <ScreenHeader title={t("Питомцы")} />
+        <div className="px-4 pb-2.5 pt-1 bg-background">
+          <div className="mx-auto w-full max-w-[420px] grid grid-cols-2 gap-1 rounded-xl bg-surface-2 p-1" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "wardrobe"}
+              onClick={() => setTab("wardrobe")}
+              className={cn(
+                "h-9 rounded-lg text-small font-semibold inline-flex items-center justify-center gap-1.5 transition-colors",
+                tab === "wardrobe" ? "bg-primary text-primary-foreground shadow-xs" : "text-subtle",
+              )}
+            >
+              <PawPrint className="w-4 h-4 shrink-0" />
+              <span className="truncate">{t("Питомец и гардероб")}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "rpg"}
+              onClick={() => setTab("rpg")}
+              className={cn(
+                "relative h-9 rounded-lg text-small font-semibold inline-flex items-center justify-center gap-1.5 transition-colors",
+                tab === "rpg" ? "bg-primary text-primary-foreground shadow-xs" : "text-subtle",
+              )}
+            >
+              <Compass className="w-4 h-4 shrink-0" />
+              <span className="truncate">{t("Походы и дневник")}</span>
+              {activeExpedition && (
+                <span
+                  aria-hidden
+                  className={cn(
+                    "w-2 h-2 rounded-full shrink-0",
+                    pet?.rpg?.active_expedition?.kind === "hunger" ? "bg-orange-400" : "bg-emerald-400",
+                  )}
+                />
+              )}
+            </button>
+          </div>
+        </div>
       </div>
-      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 pt-4 pb-[calc(var(--sab,0px)+32px)]">
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 pt-2 pb-[calc(var(--sab,0px)+32px)]">
         <div className="mx-auto w-full max-w-[420px] flex flex-col items-center">
+        {tab === "rpg" ? (
+          <PetRpgTab
+            pet={pet}
+            onPetUpdated={(p) => setPet(p)}
+            onOpenWardrobe={() => setTab("wardrobe")}
+          />
+        ) : (
+        <>
         <div
           ref={wheelRef}
           className="relative shrink-0 isolate w-full max-w-[340px] h-[252px] flex items-center justify-center touch-pan-y overflow-visible"
@@ -823,24 +898,39 @@ const PetCatalog = () => {
             <label className="flex items-center gap-3 cursor-pointer">
               <span className="flex-1 min-w-0">
                 <span className="block text-small">{t("Ходит со мной")}</span>
-                <span className="block text-caption text-subtle">{t("Питомец сам приходит в чат, который вы открываете")}</span>
+                <span className="block text-caption text-subtle">
+                  {petFollow
+                    ? t("Всегда ходит за вами по чатам и сам в обычные походы не уходит")
+                    : t("Самовыгул: гуляет сам, заглядывает в чат и ходит в экспедиции")}
+                </span>
               </span>
               <input
                 type="checkbox"
+                disabled={followBusy}
                 className="w-5 h-5 accent-primary shrink-0"
                 checked={petFollow}
-                onChange={(e) => setPetFollow(e.target.checked)}
+                onChange={(e) => void toggleFollow(e.target.checked)}
               />
             </label>
 
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 pt-0.5">
               <span className="flex-1 min-w-0">
-                <span className="block text-small truncate">{pet.chat ? t("Сейчас в чате: {title}", { title: pet.chat.title || t("Чат") }) : t("Сейчас дома")}</span>
-                <span className="block text-caption text-subtle">{pet.chat ? t("Его видят все в этом чате — спит на сообщениях, царапает их, если голоден") : t("Позвать в чат — в меню чата: «Позвать питомца»")}</span>
+                <span className="block text-small font-medium truncate">
+                  {petRpgStatusLine(pet, lang)}
+                </span>
+                <span className="block text-caption text-subtle">
+                  {pet.rpg
+                    ? t("Ур. {n} · слотов: {used}/{total}", { n: pet.rpg.rpg_level, used: pet.rpg.slots_used, total: pet.rpg.slots_total })
+                    : t("Откройте дневник, чтобы следить за вылазками")}
+                </span>
               </span>
-              {pet.chat && (
-                <button type="button" onClick={() => void goHome()} className="h-9 px-3 rounded-md bg-surface-2 text-small font-medium shrink-0 active:opacity-80">{t("Домой")}</button>
-              )}
+              <button
+                type="button"
+                onClick={() => setTab("rpg")}
+                className="h-9 px-3 rounded-md bg-surface-2 text-small font-medium shrink-0 active:opacity-80"
+              >
+                {t("Дневник")}
+              </button>
             </div>
 
             <button type="button" onClick={() => void release()} className="w-full h-10 rounded-md text-small font-medium text-destructive active:bg-destructive/10">
@@ -873,6 +963,8 @@ const PetCatalog = () => {
             );
           })}
         </div>
+        </>
+        )}
         </div>
       </div>
     </div>

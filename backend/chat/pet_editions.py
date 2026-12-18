@@ -31,8 +31,8 @@ from .models import Pet, PetEdition, PetUnlock, Profile
 
 logger = logging.getLogger(__name__)
 
-AUTO_MODES = ("premium", "all", "manual")
-SOURCES = ("premium", "all", "grant", "achievement", "buy", "gift")
+AUTO_MODES = ("premium", "all", "manual", "expedition")
+SOURCES = ("premium", "all", "grant", "achievement", "buy", "gift", "expedition")
 NOTE_MAX = 300
 PET_DISPLAY_NAMES = {
     "misa": "Миса-Миса",
@@ -167,6 +167,52 @@ def edition_of(profile: Profile, species: str) -> dict | None:
     return {"serial": u.serial, "edition_size": u.edition.edition_size} if u else None
 
 
+def pick_expedition_accessory(profile: Profile, *, rng=None) -> PetEdition | None:
+    """Выбрать доступное походное украшение acc:* (auto='expedition'), которого у пользователя ещё нет."""
+    import random as _random
+    from django.db.models import Q
+    if not profile or profile.is_bot:
+        return None
+    have = owned_species(profile)
+    candidates = list(
+        PetEdition.objects
+        .filter(active=True, auto="expedition", species__startswith="acc:")
+        .filter(Q(edition_size=0) | Q(issued_count__lt=F("edition_size")))
+        .exclude(species__in=have)
+    )
+    if not candidates:
+        return None
+    r = rng or _random
+    return r.choice(candidates)
+
+
+def mint_expedition_accessory(profile: Profile, *, species: str | None = None, pet_name: str = "", mark_seen: bool = True, rng=None) -> PetUnlock | None:
+    """Выдать походное украшение acc:* без дублей и в рамках тиража."""
+    if not profile or profile.is_bot:
+        return None
+    if not species:
+        picked = pick_expedition_accessory(profile, rng=rng)
+        if not picked:
+            return None
+        species = picked.species
+    if not species.startswith("acc:"):
+        return None
+    ed = PetEdition.objects.filter(active=True, auto="expedition", species=species).first()
+    if not ed:
+        return None
+    if PetUnlock.objects.filter(edition=ed, owner=profile).exists():
+        return None
+    note = f"Принёс из похода питомец {pet_name}" if pet_name else "Найдено в походе питомца"
+    try:
+        u = issue(ed, profile, source="expedition", note=note, notify=False)
+    except SoldOut:
+        return None
+    if mark_seen and u.seen_at is None:
+        u.seen_at = timezone.now()
+        u.save(update_fields=["seen_at"])
+    return u
+
+
 def _me(request):
     return getattr(request.user, "profile", None)
 
@@ -198,15 +244,21 @@ class PetGiftsView(APIView):
         from .serializers import is_admin_profile
         is_admin = is_admin_profile(me)
         supports_acc_gift = client_supports(request, COMPAT_MIN_BUILDS["pet_acc_gift"])
+        supports_rpg = client_supports(request, COMPAT_MIN_BUILDS["pet_rpg"])
         show_purchases = bool(me.allow_adult) or is_admin
         editions = []
         for e in PetEdition.objects.filter(active=True):
+            auto_mode = e.auto
+            if not show_purchases and auto_mode == "premium":
+                auto_mode = "manual"
+            if not supports_rpg and auto_mode == "expedition":
+                auto_mode = "manual"
             item = {
                 "species": e.species,
                 "edition_size": e.edition_size,
                 "issued": e.issued_count,
                 "price_pzd": e.price_pzd if show_purchases else 0,
-                "auto": ("manual" if (not show_purchases and e.auto == "premium") else e.auto),
+                "auto": auto_mode,
                 "owned": e.species in have,
             }
             if target_have is not None:
@@ -254,11 +306,14 @@ class PetGiftAcceptView(APIView):
             elif not pet:
                 pet = Pet.objects.create(owner=me, species=species)
             elif pet.species != species:
+                old_sp = pet.species
                 pet.species = species
                 pet.accessories = None
                 pet.color = ""
                 pet.save(update_fields=["species", "accessories", "color"])
-        return Response({"gift": unlock_json(u), "pet": pet_json(pet, me) if pet else None})
+                from .pet_rpg import handle_species_change
+                handle_species_change(pet, old_sp, species, request=request)
+        return Response({"gift": unlock_json(u), "pet": pet_json(pet, me, request=request) if pet else None})
 
 
 class PetGiftGrantView(APIView):
@@ -396,6 +451,7 @@ class PetEditionBuyView(APIView):
         else:
             target = me
 
+        reincarnated_from = None
         pet_obj = None
         charged = 0
         with transaction.atomic():
@@ -472,6 +528,7 @@ class PetEditionBuyView(APIView):
                 elif not pet_obj:
                     pet_obj = Pet.objects.create(owner=buyer, species=ed.species)
                 elif pet_obj.species != ed.species:
+                    reincarnated_from = pet_obj.species
                     pet_obj.species = ed.species
                     pet_obj.accessories = None
                     pet_obj.color = ""
@@ -479,6 +536,10 @@ class PetEditionBuyView(APIView):
 
             new_balance = buyer.pzd_balance or 0
             new_vibe = buyer.vibe or 0
+
+        if reincarnated_from and pet_obj:
+            from .pet_rpg import handle_species_change
+            handle_species_change(pet_obj, reincarnated_from, pet_obj.species, request=request)
 
         gift_payload = unlock_json(unlock)
         if charged > 0:
@@ -493,6 +554,6 @@ class PetEditionBuyView(APIView):
         return Response({
             "gift": gift_payload,
             "balance": new_balance,
-            "pet": pet_json(pet_obj, me) if pet_obj else None,
+            "pet": pet_json(pet_obj, me, request=request) if pet_obj else None,
             "message_id": str(chat_msg.id) if chat_msg else None,
         })

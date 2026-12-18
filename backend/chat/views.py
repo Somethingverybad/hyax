@@ -2481,6 +2481,12 @@ class MessageViewSet(viewsets.ModelViewSet):
         _notify_new_message(message, profile, request)
         from .pzd import award_message_vibe
         award_message_vibe(message.chat, profile)
+        if getattr(message.chat, "kind", "") in ("direct", "group", "secret"):
+            try:
+                from .pet_rpg import award_message_bond
+                award_message_bond(profile)
+            except Exception:
+                pass
         from .translate import schedule as _schedule_translation
         _schedule_translation(message, profile, request)  # автоперевод в личке, в фоне
 
@@ -4136,6 +4142,7 @@ class PendingUserEventsView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
+        from .compat import COMPAT_MIN_BUILDS, client_supports
         from .models import UserEvent
 
         try:
@@ -4143,7 +4150,11 @@ class PendingUserEventsView(APIView):
         except Profile.DoesNotExist:
             return Response({"events": []})
         dev = _device_label(request)
-        events = list(UserEvent.objects.filter(user=profile, acked_at__isnull=True).order_by("created_at")[:50])
+        supports_pet_rpg = client_supports(request, COMPAT_MIN_BUILDS["pet_rpg"])
+        qs = UserEvent.objects.filter(user=profile, acked_at__isnull=True)
+        if not supports_pet_rpg:
+            qs = qs.exclude(kind="pet_trophy")
+        events = list(qs.order_by("created_at")[:50])
         out = []
         for ev in events:
             devices = list(ev.seen_devices or [])

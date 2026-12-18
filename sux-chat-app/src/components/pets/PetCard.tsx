@@ -5,7 +5,7 @@ import { Hand, Utensils, PawPrint, ChevronRight, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { api, type Pet, type PetAction } from "@/api/client";
 import { getLang, t } from "@/lib/i18n";
-import { bySex, cachedPetOf, moodInfo, peekPack, storePetOf, packText, petDisplayName, profilePose, rememberPet, tapSound, useMyPet, usePetsAvailable, warmPurr, type PetPack, type PoseName } from "@/lib/pets";
+import { bySex, cachedPetOf, moodInfo, peekPack, storePetOf, packText, petDisplayName, petRpgStatusLine, profilePose, rememberPet, tapSound, useMyPet, usePetsAvailable, warmPurr, type PetPack, type PoseName } from "@/lib/pets";
 import Identicon from "@/components/Identicon";
 import PetSprite from "./PetSprite";
 
@@ -57,6 +57,10 @@ export default function PetCard({ profileId, own, onVibe }: { profileId: string;
         cur.sex === merged.sex &&
         cur.name === merged.name &&
         cur.chat_id === merged.chat_id &&
+        cur.follow_owner === merged.follow_owner &&
+        cur.rpg?.rpg_level === merged.rpg?.rpg_level &&
+        cur.rpg?.status === merged.rpg?.status &&
+        cur.rpg?.active_expedition?.id === merged.rpg?.active_expedition?.id &&
         (cur.accessories?.join(",") ?? "") === (merged.accessories?.join(",") ?? "")
       ) {
         return cur;
@@ -146,8 +150,13 @@ export default function PetCard({ profileId, own, onVibe }: { profileId: string;
           <PetSprite species={pet.species} pose={pose} coat={pet.color} sex={pet.sex} acc={pet.accessories} scale={0.32} onPack={setPack} />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <span className="text-body font-semibold truncate">{title}</span>
+            {(pet.rpg?.rpg_level ?? pet.rpg_level) != null && (
+              <span className="px-1.5 h-5 rounded-full bg-primary/18 text-primary text-[10px] font-bold flex items-center shrink-0 tabular-nums">
+                {t("Ур. {n}", { n: pet.rpg?.rpg_level ?? pet.rpg_level ?? 1 })}
+              </span>
+            )}
             <span
               className="px-2 h-5 rounded-full text-[11px] font-semibold flex items-center shrink-0"
               style={{ color: mi.color, background: `color-mix(in srgb, ${mi.color} 16%, transparent)` }}
@@ -160,8 +169,10 @@ export default function PetCard({ profileId, own, onVibe }: { profileId: string;
           </div>
           <p className="mt-1 text-caption text-subtle truncate">
             {own
-              ? (pet.chat ? t("Сейчас в чате: {title}", { title: pet.chat.title || t("Чат") }) : t("Сейчас дома"))
-              : (pet.today.length > 0 ? t("Сегодня ухаживали: {n}", { n: pet.today.length }) : t("Нажмите, чтобы погладить или покормить"))}
+              ? petRpgStatusLine(pet, lang)
+              : (pet.rpg?.active_expedition
+                  ? petRpgStatusLine(pet, lang)
+                  : (pet.today.length > 0 ? t("Сегодня ухаживали: {n}", { n: pet.today.length }) : t("Нажмите, чтобы погладить или покормить")))}
           </p>
         </div>
         <ChevronRight className="w-5 h-5 text-subtle shrink-0" />

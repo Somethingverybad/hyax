@@ -123,9 +123,14 @@ def next_care_at(pet: Pet, viewer: Profile | None, now=None):
     return (last.created_at + CARE_COOLDOWN) if last else None
 
 
-def pet_json(pet: Pet, viewer: Profile | None = None, now=None, brief=False) -> dict:
+def pet_json(pet: Pet, viewer: Profile | None = None, now=None, brief=False, request=None, include_rpg: bool | None = None) -> dict:
     now = now or timezone.now()
     lv = current_level(pet, now)
+    if include_rpg is None and request is not None:
+        from .compat import COMPAT_MIN_BUILDS, client_supports
+        show_rpg = client_supports(request, COMPAT_MIN_BUILDS["pet_rpg"])
+    else:
+        show_rpg = bool(include_rpg)
     out = {
         "id": str(pet.id),
         "owner_id": str(pet.owner_id),
@@ -148,6 +153,10 @@ def pet_json(pet: Pet, viewer: Profile | None = None, now=None, brief=False) -> 
             else (pet.tap_sound.file.url if pet.tap_sound_id and pet.tap_sound.file else None)
         ),
     }
+    if show_rpg:
+        out["follow_owner"] = bool(pet.follow_owner)
+        if brief:
+            out["rpg_level"] = int(pet.rpg_level or 1)
     if brief:
         return out
     if viewer is not None and viewer.id == pet.owner_id:
@@ -166,6 +175,9 @@ def pet_json(pet: Pet, viewer: Profile | None = None, now=None, brief=False) -> 
     if pet.species in LIMITED_SPECIES:
         from .pet_editions import edition_of
         out["edition"] = edition_of(pet.owner, pet.species)  # «№17 / 100» в карточке
+    if show_rpg:
+        from .pet_rpg import rpg_summary_json
+        out["rpg"] = rpg_summary_json(pet, viewer, now)
     return out
 
 
@@ -214,11 +226,16 @@ def move(pet: Pet, me: Profile, chat_id) -> Pet:
     if chat and pet.chat_id == chat.id:
         return pet  # уже здесь: время прихода не сбрасываем (по нему уходят лишние)
     old = pet.chat_id
+    now = timezone.now()
     pet.chat = chat
-    pet.chat_at = timezone.now() if chat else None
+    pet.chat_at = now if chat else None
+    update_cols = ["chat", "chat_at", "show_in_chats"]
     if chat:
         pet.show_in_chats = True
-    pet.save(update_fields=["chat", "chat_at", "show_in_chats"])
+        pet.last_chat = chat
+        pet.last_chat_at = now
+        update_cols.extend(["last_chat", "last_chat_at"])
+    pet.save(update_fields=update_cols)
     if old != pet.chat_id:
         _tell_members(pet, [c for c in (old, pet.chat_id) if c], old)
     return pet
@@ -303,6 +320,8 @@ def care(pet: Pet, me: Profile, action: str) -> Pet:
         if own:
             pet.owner_cared_at = now
             pet.reminders = 0
+        from .pet_rpg import BOND_CARE_GUEST, BOND_CARE_OWNER, BOND_MAX
+        pet.bond = min(BOND_MAX, int(pet.bond or 0) + (BOND_CARE_OWNER if own else BOND_CARE_GUEST))
         pet.save()
         PetCare.objects.create(pet=pet, carer=me, action=action, created_at=now)
         if not me.is_bot:
@@ -385,6 +404,11 @@ def maybe_send_reminders() -> None:
         send_reminders()
     except Exception:
         logger.exception("pet: напоминания упали")
+    try:
+        from .pet_rpg import run_hourly_pet_rpg
+        run_hourly_pet_rpg()
+    except Exception:
+        logger.exception("pet_rpg: ежечасный цикл походов упал")
 
 
 # ---------- API ----------
@@ -397,8 +421,13 @@ class PetOfView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request, profile_id):
-        pet = Pet.objects.filter(owner_id=profile_id).first()
-        return Response({"pet": pet_json(pet, _me(request)) if pet else None})
+        me = _me(request)
+        pet = Pet.objects.select_related("owner").filter(owner_id=profile_id).first()
+        if pet and me and me.id == pet.owner_id:
+            from .pet_rpg import advance_pet_rpg
+            advance_pet_rpg(pet, allow_auto_start=False, send_push=False)
+            pet.refresh_from_db()
+        return Response({"pet": pet_json(pet, me, request=request) if pet else None})
 
 
 class PetsView(APIView):
@@ -420,7 +449,7 @@ class PetsView(APIView):
             except (ValueError, ValidationError):
                 pass
         now = timezone.now()
-        return Response({"pets": [pet_json(p, now=now, brief=True) for p in pets]})
+        return Response({"pets": [pet_json(p, now=now, brief=True, request=request) for p in pets]})
 
 
 class PetsHereView(APIView):
@@ -434,7 +463,7 @@ class PetsHereView(APIView):
         chats = ChatParticipant.objects.filter(user=me).values("chat_id")
         now = timezone.now()
         pets = Pet.objects.filter(chat_id__in=chats)[:200]
-        return Response({"pets": [pet_json(p, now=now, brief=True) for p in pets]})
+        return Response({"pets": [pet_json(p, now=now, brief=True, request=request) for p in pets]})
 
 
 class PetCareView(APIView):
@@ -455,9 +484,9 @@ class PetCareView(APIView):
             pet = care(pet, me, action)
         except CareTooSoon as e:
             return Response({"error": "Сегодня вы уже ухаживали", "next_care_at": e.next_at.isoformat(),
-                             "pet": pet_json(pet, me)}, status=429)
+                             "pet": pet_json(pet, me, request=request)}, status=429)
         me.refresh_from_db(fields=["vibe"])
-        return Response({"pet": pet_json(pet, me), "vibe": me.vibe, "vibe_gain": PET_CARE_VIBE})
+        return Response({"pet": pet_json(pet, me, request=request), "vibe": me.vibe, "vibe_gain": PET_CARE_VIBE})
 
 
 class MyPetView(APIView):
@@ -511,8 +540,10 @@ class MyPetView(APIView):
                         if any(f"acc:{a}" not in have for a in locked):
                             return Response({"error": "Это украшение пока нельзя надеть"}, status=403)
             pet.accessories = list(dict.fromkeys(acc)) if acc is not None else None
+        old_species = pet.species
+        species_changed = False
         if "species" in request.data:
-            # Стартовые виды меняет любой хозяин, остальные — только админ.
+            # Стартовые виды меняет любой хозяин, остальные — только админ или владелец экземпляра.
             from .serializers import is_admin_profile
             species = request.data.get("species")
             if species not in SPECIES:
@@ -524,6 +555,7 @@ class MyPetView(APIView):
             if species != pet.species:
                 pet.species = species
                 pet.accessories = None
+                species_changed = True
         recolored = False
         if "color" in request.data:
             color = str(request.data.get("color") or "")
@@ -542,20 +574,53 @@ class MyPetView(APIView):
                     return Response({"error": "Звук не найден"}, status=404)
                 pet.tap_sound = sound
                 pet.custom_tap_sound = None
+        follow_enabled_now = False
+        if "follow_owner" in request.data:
+            new_follow = bool(request.data.get("follow_owner"))
+            follow_enabled_now = new_follow and not pet.follow_owner
+            pet.follow_owner = new_follow
         looks = {"color", "sex", "accessories", "species", "tap_sound_id"} & set(request.data)
-        pet.save(update_fields=["name", "show_in_chats", "color", "sex", "accessories", "species", "tap_sound", "custom_tap_sound"])
+        pet.save(update_fields=[
+            "name", "show_in_chats", "color", "sex", "accessories", "species",
+            "tap_sound", "custom_tap_sound", "follow_owner",
+        ])
+        recalled_info = None
+        if follow_enabled_now or (pet.follow_owner and "follow_owner" in request.data):
+            from .pet_rpg import recall_normal_expedition
+            recalled_info = recall_normal_expedition(pet)
+            if recalled_info is not None:
+                pet.refresh_from_db()
+        if species_changed:
+            from .pet_rpg import handle_species_change
+            handle_species_change(
+                pet,
+                old_species,
+                pet.species,
+                active_chat_id=request.data.get("active_chat_id"),
+                request=request,
+            )
         if (recolored or looks - {"color"}) and pet.chat_id:
             # Кот сейчас в чате — собеседники видят новый окрас сразу.
             _tell_members(pet, [pet.chat_id], pet.chat_id)
         if "chat_id" in request.data:
-            try:
-                pet = move(pet, me, request.data.get("chat_id") or None)
-            except NotInChat:
-                return Response({"error": "Сюда питомца не позвать"}, status=400)
-            except ChatFull as e:
-                msg = "В этой группе питомцы выключены" if e.code == "pets_off" else "Мест для питомцев нет"
-                return Response({"error": msg, "code": e.code, "limit": e.limit, "pets": e.pets}, status=409)
-        return Response({"pet": pet_json(pet, me)})
+            want_chat = request.data.get("chat_id") or None
+            from .models import PetExpedition
+            if want_chat and PetExpedition.objects.filter(pet=pet, status=PetExpedition.STATUS_ACTIVE).exists():
+                # Пока питомец в активной вылазке (например, в голодном промысле), в чат его не тянем.
+                pass
+            else:
+                try:
+                    pet = move(pet, me, want_chat)
+                except NotInChat:
+                    return Response({"error": "Сюда питомца не позвать"}, status=400)
+                except ChatFull as e:
+                    msg = "В этой группе питомцы выключены" if e.code == "pets_off" else "Мест для питомцев нет"
+                    return Response({"error": msg, "code": e.code, "limit": e.limit, "pets": e.pets}, status=409)
+        resp = {"pet": pet_json(pet, me, request=request)}
+        if recalled_info is not None:
+            resp["recalled"] = True
+            resp["trophies"] = recalled_info.get("trophies", [])
+        return Response(resp)
 
 
 class PetHomeView(APIView):
@@ -568,10 +633,10 @@ class PetHomeView(APIView):
         if not me or not pet:
             return Response({"error": "Питомец не найден"}, status=404)
         if pet.owner_id == me.id:
-            return Response({"pet": pet_json(move(pet, me, None), me)})
+            return Response({"pet": pet_json(move(pet, me, None), me, request=request)})
         if not pet.chat or not is_group_owner(pet.chat, me):
             return Response({"error": "Отправить домой может хозяин или владелец группы"}, status=403)
-        return Response({"pet": pet_json(send_home(pet, me, "admin"), me)})
+        return Response({"pet": pet_json(send_home(pet, me, "admin"), me, request=request)})
 
 
 class PetTrickView(APIView):
@@ -629,7 +694,7 @@ class PetGrantView(APIView):
             if species not in owned_species(target):
                 return Response({"error": "Этого питомца пока нельзя завести"}, status=403)
         pet, _ = Pet.objects.get_or_create(owner=target, defaults={"species": species})
-        return Response({"pet": pet_json(pet, me)})
+        return Response({"pet": pet_json(pet, me, request=request)})
 
 
 PET_SOUND_EXTS = {".mp3", ".wav", ".ogg", ".m4a", ".aac", ".webm", ".flac"}
@@ -662,4 +727,4 @@ class PetTapSoundUploadView(APIView):
         pet.save(update_fields=["custom_tap_sound", "tap_sound"])
         if pet.chat_id:
             _tell_members(pet, [pet.chat_id], pet.chat_id)
-        return Response({"pet": pet_json(pet, me)})
+        return Response({"pet": pet_json(pet, me, request=request)})

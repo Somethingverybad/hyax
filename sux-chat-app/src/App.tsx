@@ -13,6 +13,7 @@ import EscapeKey from "./components/EscapeKey";
 import SettingsFrame from "./components/SettingsFrame";
 import SafeBoundary from "./components/SafeBoundary";
 import CollectibleGiftHost from "./components/CollectibleGiftHost";
+import PetTrophyHost from "./components/PetTrophyHost";
 import StickerPackSheet from "./components/chat/StickerPackSheet";
 import PremiumGiftHost from "./components/PremiumGiftHost";
 import VibeRewardHost from "./components/VibeRewardHost";
@@ -159,8 +160,11 @@ const PushOpen = () => {
         const data = ((e as { notification?: { data?: Record<string, unknown> } })?.notification?.data) || {};
         if (fireGift(data)) return;
         if (data.kind === "vibe") { navigate("/profile"); return; }
-        // Напоминание питомца — к нему в профиль.
-        if (data.kind === "pet") { navigate("/profile"); return; }
+        // Напоминание питомца или событие похода — сразу к питомцу.
+        if (data.kind === "pet") {
+          navigate(data.tab === "rpg" ? "/profile/pets?tab=rpg" : "/profile/pets");
+          return;
+        }
         // Пост собеседника на Стене. Старые сборки тип пуша из шифротекста не
         // передают — узнаём Стену по chat_id.
         const wallId = readCache<{ id?: string }>("wall")?.id;
@@ -563,6 +567,7 @@ const App = () => {
             <AccountSwitcherSheet />
             <SafeBoundary name="PerfOptimizeModal"><PerfOptimizeModal /></SafeBoundary>
             <SafeBoundary name="CollectibleGiftHost"><CollectibleGiftHost /></SafeBoundary>
+            <SafeBoundary name="PetTrophyHost"><PetTrophyHost /></SafeBoundary>
             <SafeBoundary name="StickerPackSheet"><StickerPackSheet /></SafeBoundary>
             <SafeBoundary name="PremiumGiftHost"><PremiumGiftHost /></SafeBoundary>
             <SafeBoundary name="VibeRewardHost"><VibeRewardHost /></SafeBoundary>

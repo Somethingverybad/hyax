@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 EFFECTS = {'prism', 'foil', 'cosmos', 'frost', 'none'}
 RARITIES = {'common', 'rare', 'epic', 'legendary'}
+AUTO_MODES = {'manual', 'all', 'premium', 'expedition'}
 FONTS = {'system', 'serif', 'mono', 'display', 'rounded', 'script'}
 HOLO_PATTERNS = {'none', 'wyx', 'text', 'stars', 'grid'}
 ALIGNS = {'left', 'center', 'right'}
@@ -212,6 +213,9 @@ def clean_series(raw, creator, existing=None):
     font_ref = str(raw.get('font_ref') or '').strip()
     if font_ref and not ((existing and font_ref == existing.font_ref) or _valid_font_ref(font_ref, creator)):
         return None, 'Некорректный файл шрифта'
+    auto = str(raw.get('auto') or (existing.auto if existing else 'manual')).strip().lower()
+    if auto not in AUTO_MODES:
+        return None, 'Неизвестный режим выдачи'
     return {
         'title': title, 'subtitle': str(raw.get('subtitle') or '').strip()[:100],
         'description': str(raw.get('description') or '').strip()[:300],
@@ -220,6 +224,7 @@ def clean_series(raw, creator, existing=None):
         'font_ref': font_ref,
         'effect': effect, 'rarity': rarity,
         'accent': accent, 'edition_size': edition_size,
+        'auto': auto,
         'design': _clean_design(raw.get('design')),
     }, None
 
@@ -532,6 +537,77 @@ def auto_issue_cards(profile: Profile) -> list[CollectibleCard]:
         except Exception:
             logger.exception('collectible auto-issue failed for series=%s user=%s', series.pk, profile.username)
     return issued
+
+
+EXPEDITION_RARITY_WEIGHTS = {
+    'common': 50,
+    'rare': 30,
+    'epic': 15,
+    'legendary': 5,
+}
+
+
+def pick_expedition_series(profile: Profile, *, rng=None) -> CollectibleSeries | None:
+    """Выбрать доступную серию с auto='expedition', которой у пользователя ещё нет
+    и тираж которой не исчерпан (не более 1 экземпляра серии на аккаунт)."""
+    import random as _random
+    if not profile or profile.is_bot:
+        return None
+    now = timezone.now()
+    have_ids = set(CollectibleCard.objects.filter(owner=profile).values_list('series_id', flat=True))
+    candidates = list(
+        CollectibleSeries.objects
+        .filter(auto='expedition')
+        .filter(Q(issue_until__isnull=True) | Q(issue_until__gte=now))
+        .filter(Q(edition_size=0) | Q(issued_count__lt=F('edition_size')))
+        .exclude(id__in=have_ids)
+    )
+    if not candidates:
+        return None
+    r = rng or _random
+    weights = [EXPEDITION_RARITY_WEIGHTS.get(s.rarity, 20) for s in candidates]
+    return r.choices(candidates, weights=weights, k=1)[0]
+
+
+def mint_expedition_card(profile: Profile, *, series_id=None, pet_name: str = '', mark_seen: bool = True, rng=None) -> CollectibleCard | None:
+    """Отчеканить карточку из серии auto='expedition' строго в рамках edition_size
+    и не более 1 экземпляра серии на пользователя."""
+    if not profile or profile.is_bot:
+        return None
+    if series_id is None:
+        picked = pick_expedition_series(profile, rng=rng)
+        if not picked:
+            return None
+        series_id = picked.id
+    try:
+        with transaction.atomic():
+            s = CollectibleSeries.objects.select_for_update().filter(pk=series_id, auto='expedition').first()
+            if not s:
+                return None
+            now = timezone.now()
+            if s.issue_until and now > s.issue_until:
+                return None
+            if s.edition_size and s.issued_count >= s.edition_size:
+                return None
+            if CollectibleCard.objects.filter(series=s, owner=profile).exists():
+                return None
+            note = f'Принёс из похода питомец {pet_name}' if pet_name else 'Найдено в походе питомца'
+            card = CollectibleCard.objects.create(
+                series=s,
+                owner=profile,
+                serial=s.issued_count + 1,
+                note=note[:500],
+                reveal_revision=0,
+                seen_revision=0 if mark_seen else None,
+            )
+            CollectibleSeries.objects.filter(pk=s.pk).update(issued_count=F('issued_count') + 1)
+            logger.info('collectible expedition mint: %s №%s → %s', s.title, card.serial, profile.username)
+            return card
+    except IntegrityError:
+        return None
+    except Exception:
+        logger.exception('collectible expedition mint failed series=%s user=%s', series_id, profile.username)
+        return None
 
 
 class MyCollectionView(APIView):

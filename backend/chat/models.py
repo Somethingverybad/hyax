@@ -1241,7 +1241,102 @@ class Pet(models.Model):
     # Свой звук на нажатие: либо звук из паков уведомлений, либо загруженный файл.
     tap_sound = models.ForeignKey("NotificationSound", null=True, blank=True, on_delete=models.SET_NULL, related_name="pets")
     custom_tap_sound = models.FileField(upload_to="pet_sounds/", null=True, blank=True)
+    # Режим поведения (Zero-RPG): True — ходит за хозяином по открытым чатам,
+    # False — самовыгул (может заглядывать в чат и уходить в автономные походы).
+    follow_owner = models.BooleanField(default=False, db_default=False)
+    # Последний активный чат хозяина (для заметок о перевоплощении и визитов на самовыгуле).
+    last_chat = models.ForeignKey("Chat", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    last_chat_at = models.DateTimeField(null=True, blank=True)
+    # Общий Zero-RPG прогресс аккаунта (сохраняется при смене вида, сброс при удалении питомца).
+    rpg_level = models.PositiveIntegerField(default=1, db_default=1)
+    xp = models.PositiveIntegerField(default=0, db_default=0)
+    bag_tier = models.PositiveSmallIntegerField(default=0, db_default=0)
+    # Содержимое карманов/рюкзака: свои вещи питомца + невыданные трофеи текущего похода.
+    pockets = models.JSONField(default=list, blank=True)
+    # Задел под будущую экипировку (визуальную броню пока не рисуем).
+    equipment = models.JSONField(default=dict, blank=True)
+    # Бесплатная шкала «Внимание / Связь» (0..100), копится от ухода и общения.
+    bond = models.PositiveSmallIntegerField(default=40, db_default=40)
+    expeditions_completed = models.PositiveIntegerField(default=0, db_default=0)
+    auto_expeditions_day = models.CharField(max_length=8, blank=True, default="")
+    auto_expeditions_count = models.PositiveSmallIntegerField(default=0, db_default=0)
+    manual_expeditions_day = models.CharField(max_length=8, blank=True, default="")
+    manual_expeditions_count = models.PositiveSmallIntegerField(default=0, db_default=0)
+    last_hunger_raid_at = models.DateTimeField(null=True, blank=True)
+    pzd_week_key = models.CharField(max_length=10, blank=True, default="")
+    pzd_week_earned = models.PositiveSmallIntegerField(default=0, db_default=0)
+    rpg_push_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
+
+
+class PetExpedition(models.Model):
+    """Автономная вылазка питомца (Zero-RPG): обычная (1,5–3 ч) или голодный промысел (4–6 ч)."""
+    KIND_NORMAL = "normal"
+    KIND_HUNGER = "hunger"
+    KIND_CHOICES = [
+        (KIND_NORMAL, "Обычный поход"),
+        (KIND_HUNGER, "Голодный промысел"),
+    ]
+    STATUS_ACTIVE = "active"
+    STATUS_COMPLETED = "completed"
+    STATUS_RECALLED = "recalled"
+    STATUS_CHOICES = [
+        (STATUS_ACTIVE, "В пути"),
+        (STATUS_COMPLETED, "Завершён"),
+        (STATUS_RECALLED, "Отозван хозяином"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    pet = models.ForeignKey(Pet, on_delete=models.CASCADE, related_name="expeditions")
+    kind = models.CharField(max_length=16, choices=KIND_CHOICES, default=KIND_NORMAL, db_index=True)
+    trigger = models.CharField(max_length=16, default="auto")  # auto | manual | hunger
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_ACTIVE, db_index=True)
+    location_id = models.CharField(max_length=32, default="dump")
+    started_at = models.DateTimeField(default=timezone.now, db_index=True)
+    ends_at = models.DateTimeField(db_index=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    next_step_at = models.DateTimeField(default=timezone.now, db_index=True)
+    steps_done = models.PositiveSmallIntegerField(default=0)
+    luck_bonus = models.FloatField(default=0.0)
+    parcel_count = models.PositiveSmallIntegerField(default=0)
+    letter_count = models.PositiveSmallIntegerField(default=0)
+    xp_earned = models.PositiveIntegerField(default=0)
+    encountered_pets = models.JSONField(default=list, blank=True)
+    loot_summary = models.JSONField(default=list, blank=True)
+    hunger_found_food = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ("-started_at",)
+        indexes = [
+            models.Index(fields=["pet", "status", "-started_at"], name="petexp_pet_status_idx"),
+            models.Index(fields=["status", "ends_at"], name="petexp_status_ends_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.pet.name or self.pet.species} · {self.kind} ({self.status})"
+
+
+class PetDiaryEntry(models.Model):
+    """Запись в дневнике питомца (Zero-RPG, RU / EN / KO)."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    pet = models.ForeignKey(Pet, on_delete=models.CASCADE, related_name="diary_entries")
+    expedition = models.ForeignKey(PetExpedition, on_delete=models.SET_NULL, null=True, blank=True, related_name="entries")
+    kind = models.CharField(max_length=24, default="event", db_index=True)
+    species = models.CharField(max_length=24, default="cat")
+    location_id = models.CharField(max_length=32, blank=True, default="")
+    text = models.TextField()
+    texts = models.JSONField(default=dict, blank=True)
+    meta = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ("-created_at",)
+        indexes = [
+            models.Index(fields=["pet", "-created_at"], name="petdiary_pet_created_idx"),
+        ]
+
+    def __str__(self):
+        return f"[{self.kind}] {self.species}: {self.text[:60]}"
 
 
 class PetCare(models.Model):

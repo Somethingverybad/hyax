@@ -1,4 +1,5 @@
 import { applog, safePath } from "@/lib/applog";
+import { APP_BUILD } from "@/lib/appVersion";
 import { keepScreenAwake } from "@/lib/screenAwake";
 import { t as tr } from "@/lib/i18n";
 import { syncActiveTokens } from "@/lib/accounts";
@@ -661,7 +662,7 @@ export interface CollectibleSeriesInfo {
   accent: string;
   edition_size: number;
   issued_count: number;
-  auto?: "premium" | "all" | "manual";
+  auto?: "premium" | "all" | "manual" | "expedition";
   target_owned?: boolean;
   issue_until?: string | null;
   holo_watermark?: boolean;
@@ -710,6 +711,134 @@ export type PetAction = "feed" | "pet";
 /** Настроение питомца (chat/pets.py mood). */
 export type PetMood = "happy" | "content" | "bored" | "hungry" | "lonely" | "sad" | "sick" | "overfed";
 /** Коротко — для чатов. */
+export interface PetBagTierInfo {
+  tier: number;
+  code: string;
+  slots: number;
+  min_level: number;
+  emoji: string;
+  name: Record<string, string>;
+  desc: Record<string, string>;
+}
+
+export interface PetPocketItem {
+  id: string;
+  kind: "pet_item" | "trophy_card" | "trophy_acc" | "trophy_pzd";
+  code: string;
+  category: string;
+  rarity: string;
+  emoji: string;
+  value: number;
+  name: Record<string, string>;
+  acquired_at?: string;
+  meta?: Record<string, unknown>;
+}
+
+export interface PetExpeditionInfo {
+  id: string;
+  kind: "normal" | "hunger";
+  trigger: "auto" | "manual" | "hunger";
+  status: "active" | "completed" | "recalled";
+  location_id: string;
+  location_name: Record<string, string>;
+  location_emoji: string;
+  started_at: string;
+  ends_at: string;
+  remaining_sec: number;
+  remaining_min: number;
+  progress: number;
+  steps_done: number;
+  parcel_count: number;
+  parcel_max: number;
+  letter_count: number;
+  letter_max: number;
+  xp_earned: number;
+}
+
+export interface PetRpgSummary {
+  rpg_level: number;
+  xp: number;
+  xp_next: number;
+  bag_tier: number;
+  bag_code: string;
+  bag_name: Record<string, string>;
+  bag_emoji: string;
+  slots_used: number;
+  slots_total: number;
+  trophies_pending: number;
+  bond: number;
+  bond_max: number;
+  status: "following" | "roaming" | "expedition" | "hunger_raid";
+  follow_owner: boolean;
+  expeditions_completed: number;
+  active_expedition: PetExpeditionInfo | null;
+}
+
+export interface PetDiaryEntryInfo {
+  id: string;
+  kind: string;
+  species: string;
+  location_id: string;
+  location_name: Record<string, string> | null;
+  location_emoji: string;
+  text: string;
+  texts: Record<string, string>;
+  meta: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface PetTrophyItem {
+  kind: "card" | "acc" | "pzd" | "bag_upgrade";
+  emoji?: string;
+  title?: string;
+  card?: CollectibleCardInfo;
+  species?: string;
+  acc_id?: string;
+  serial?: number;
+  edition_size?: number;
+  amount?: number;
+  balance?: number;
+  tier?: number;
+  slots?: number;
+  name?: Record<string, string>;
+}
+
+export interface PetTrophyEventPayload {
+  id?: string;
+  expedition_id?: string;
+  pet_id?: string;
+  pet_name: string;
+  species: string;
+  color?: string;
+  sex?: "m" | "f";
+  accessories?: string[] | null;
+  rpg_level: number;
+  location_id?: string;
+  location_name?: Record<string, string>;
+  location_emoji?: string;
+  xp_earned?: number;
+  recalled?: boolean;
+  trophies: PetTrophyItem[];
+}
+
+export interface PetRpgState {
+  pet: Pet;
+  summary: PetRpgSummary;
+  pockets: PetPocketItem[];
+  equipment: Record<string, unknown>;
+  bag_tiers: PetBagTierInfo[];
+  diary: PetDiaryEntryInfo[];
+  can_send_now: boolean;
+  can_parcel: boolean;
+  can_letter: boolean;
+  parcel_cost: number;
+  letter_cost: number;
+  pzd_eligible: boolean;
+  pzd_days_left: number;
+  pzd_weekly_earned: number;
+  pzd_weekly_cap: number;
+}
+
 export interface PetBrief {
   id: string;
   owner_id: string;
@@ -718,7 +847,7 @@ export interface PetBrief {
   level: number;
   mood: PetMood;
   show_in_chats: boolean;
-  /** В каком чате сейчас (зовёт хозяин из меню чата); null — дома, только в профиле. */
+  /** В каком чате сейчас; null — дома или в походе. */
   chat_id?: string | null;
   /** Окрас из пака вида (manifest.coats); пусто — как нарисован. */
   color?: string;
@@ -729,6 +858,9 @@ export interface PetBrief {
   tap_sound_id?: string | null;
   tap_sound_name?: string | null;
   tap_sound_url?: string | null;
+  /** Серверный переключатель «Ходит со мной». */
+  follow_owner?: boolean;
+  rpg_level?: number;
 }
 /** Полностью — для карточки профиля. */
 export interface Pet extends PetBrief {
@@ -742,6 +874,8 @@ export interface Pet extends PetBrief {
   chat?: { id: string; title: string } | null;
   /** Лимитированный вид: номер экземпляра в тираже («№17 / 100»). */
   edition?: { serial: number; edition_size: number } | null;
+  /** Сводка Zero-RPG: уровень, рюкзак, статус и активный поход. */
+  rpg?: PetRpgSummary | null;
 }
 
 /** Экземпляр лимитированного питомца (chat/pet_editions.py); seen=false — показать окно подарка. */
@@ -828,7 +962,7 @@ export interface AuraCatalogItem {
   target_owned?: boolean;
 }
 /** Лимитированный вид на витрине: тираж, сколько выдано, как выдаётся, есть ли у меня. */
-export interface PetEditionInfo { species: string; edition_size: number; issued: number; price_pzd?: number; auto: "premium" | "all" | "manual"; owned: boolean; target_owned?: boolean }
+export interface PetEditionInfo { species: string; edition_size: number; issued: number; price_pzd?: number; auto: "premium" | "all" | "manual" | "expedition"; owned: boolean; target_owned?: boolean }
 export interface PzdPack { id: string; pzd: number; rub: number; usd?: number; eur?: number; badge: string; enabled: boolean }
 
 export interface VibeEvent {
@@ -1454,10 +1588,12 @@ export async function getFreshAccessToken(): Promise<string | undefined> {
 
 function authHeaders() {
   const token = localStorage.getItem("access_token");
-  return {
+  const h: Record<string, string> = {
     "Content-Type": "application/json",
     Authorization: token ? `Bearer ${token}` : "",
   };
+  if (APP_BUILD && APP_BUILD !== "0") h["X-App-Build"] = APP_BUILD;
+  return h;
 }
 
 // Добавим функцию для загрузки файлов
@@ -3351,12 +3487,58 @@ export const api = {
     }
   },
 
-  updateMyPet: async (patch: { name?: string; show_in_chats?: boolean; chat_id?: string | null; color?: string; sex?: "m" | "f"; accessories?: string[] | null; species?: string; tap_sound_id?: string | null }): Promise<Pet> => {
+  updateMyPet: async (patch: { name?: string; show_in_chats?: boolean; chat_id?: string | null; color?: string; sex?: "m" | "f"; accessories?: string[] | null; species?: string; tap_sound_id?: string | null; follow_owner?: boolean; active_chat_id?: string | null }): Promise<Pet> => {
     const res = await fetchWithAuth(`${API_URL}/pets/mine/`, { method: "PATCH", headers: authHeaders(), body: JSON.stringify(patch) });
     const data = await res.json().catch(() => ({}));
     // 409: в группе нет мест (code=pets_full, limit, pets — кто уже здесь) или питомцы выключены (pets_off).
     if (!res.ok) throw Object.assign(new LError(data?.error || "Не получилось"), { code: data?.code as string | undefined, limit: data?.limit as number | undefined, pets: data?.pets as { name: string; species: string; owner: { username: string } }[] | undefined });
     return data.pet;
+  },
+  /** Zero-RPG: состояние походов, карманов, связи и дневника. */
+  getPetRpg: async (limit = 40): Promise<PetRpgState> => {
+    const res = await fetchWithAuth(`${API_URL}/pets/rpg/?limit=${limit}`, { method: "GET", headers: authHeaders() });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(data?.error || `HTTP ${res.status}`);
+    return data as PetRpgState;
+  },
+  /** Zero-RPG: кнопка «Отправить сейчас» в режиме самовыгула. */
+  startPetExpedition: async (): Promise<PetRpgState> => {
+    const res = await fetchWithAuth(`${API_URL}/pets/rpg/start/`, { method: "POST", headers: authHeaders(), body: JSON.stringify({}) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new LError(data?.error || "Не получилось"), { code: data?.code as string | undefined });
+    return data as PetRpgState;
+  },
+  /** Zero-RPG: «📦 Посылка с гостинцем» в активный поход. */
+  sendPetParcel: async (): Promise<PetRpgState & { entry: PetDiaryEntryInfo }> => {
+    const res = await fetchWithAuth(`${API_URL}/pets/rpg/parcel/`, { method: "POST", headers: authHeaders(), body: JSON.stringify({}) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new LError(data?.error || "Не получилось"), { code: data?.code as string | undefined });
+    return data as PetRpgState & { entry: PetDiaryEntryInfo };
+  },
+  /** Zero-RPG: «📩 Весточка из дома» с ответом питомца. */
+  sendPetLetter: async (text: string): Promise<PetRpgState & { entry: PetDiaryEntryInfo; reply: string; ai_generated: boolean }> => {
+    const res = await fetchWithAuth(`${API_URL}/pets/rpg/letter/`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ text }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new LError(data?.error || "Не получилось"), { code: data?.code as string | undefined });
+    return data as PetRpgState & { entry: PetDiaryEntryInfo; reply: string; ai_generated: boolean };
+  },
+  /** Zero-RPG: отметить открытый чат хозяина (для самовыгула и перевоплощений). */
+  visitPetChat: async (chatId: string): Promise<{ pet: Pet | null; visited: boolean }> => {
+    const res = await fetchWithAuth(`${API_URL}/pets/rpg/visit/`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ chat_id: chatId }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return { pet: null, visited: false };
+    return data as { pet: Pet | null; visited: boolean };
+  },
+  /** Zero-RPG: постраничная подгрузка записей дневника. */
+  getPetDiary: async (opts?: { before?: string; limit?: number }): Promise<{ entries: PetDiaryEntryInfo[]; has_more: boolean }> => {
+    const p = new URLSearchParams();
+    if (opts?.before) p.set("before", opts.before);
+    if (opts?.limit) p.set("limit", String(opts.limit));
+    const qs = p.toString() ? `?${p}` : "";
+    const res = await fetchWithAuth(`${API_URL}/pets/rpg/diary/${qs}`, { method: "GET", headers: authHeaders() });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(data?.error || `HTTP ${res.status}`);
+    return data as { entries: PetDiaryEntryInfo[]; has_more: boolean };
   },
   uploadMyPetSound: async (file: File): Promise<Pet> => {
     const fd = new FormData();

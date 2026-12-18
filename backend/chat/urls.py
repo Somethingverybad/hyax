@@ -35,6 +35,14 @@ from .secret import SecretChatCreateView, SecretChatAcceptView, SecretChatDeclin
 from .keytransfer import KeyTransferCreateView, KeyTransferLookupView, KeyTransferBlobView
 from .devices import DeviceTokenRefreshSerializer, DevicesView, DevicePingView, DeviceRevokeView, DevicesRevokeOthersView
 from .pets import PetOfView, PetsView, PetsHereView, PetCareView, PetHomeView, MyPetView, PetGrantView, PetTrickView, PetTapSoundUploadView
+from .pet_rpg import (
+    PetRpgDiaryView,
+    PetRpgLetterView,
+    PetRpgParcelView,
+    PetRpgStartView,
+    PetRpgStateView,
+    PetRpgVisitView,
+)
 from .pet_editions import PetGiftsView, PetGiftAcceptView, PetGiftGrantView, PetEditionBuyView
 from .pzd import PzdPacksView, PzdCheckoutView, PzdOrderStatusView
 from .ideabox import IdeaboxView, IdeasListView, IdeaActionView, VibeView, VibeHistoryView, VibeLevelsView, VibeAdjustView, VibeReasonsView
@@ -112,6 +120,12 @@ urlpatterns = [
     path('pets/', PetsView.as_view(), name='pets'),
     path('pets/mine/', MyPetView.as_view(), name='pet-mine'),
     path('pets/here/', PetsHereView.as_view(), name='pets-here'),
+    path('pets/rpg/', PetRpgStateView.as_view(), name='pet-rpg-state'),
+    path('pets/rpg/start/', PetRpgStartView.as_view(), name='pet-rpg-start'),
+    path('pets/rpg/parcel/', PetRpgParcelView.as_view(), name='pet-rpg-parcel'),
+    path('pets/rpg/letter/', PetRpgLetterView.as_view(), name='pet-rpg-letter'),
+    path('pets/rpg/visit/', PetRpgVisitView.as_view(), name='pet-rpg-visit'),
+    path('pets/rpg/diary/', PetRpgDiaryView.as_view(), name='pet-rpg-diary'),
     path('pets/grant/', PetGrantView.as_view(), name='pet-grant'),
     path('pets/gifts/', PetGiftsView.as_view(), name='pet-gifts'),
     path('pets/editions/buy/', PetEditionBuyView.as_view(), name='pet-edition-buy'),

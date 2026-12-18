@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { api, mediaUrl, type Pet, type PetBrief, type PetMood } from "@/api/client";
+import { api, mediaUrl, type Pet, type PetBrief, type PetDiaryEntryInfo, type PetMood, type PetTrophyEventPayload } from "@/api/client";
 import { ACCOUNT_CHANGED_EVENT, accountKey } from "@/lib/accounts";
 import { t } from "@/lib/i18n";
 import { playSfx, onBeforeAudioCapture } from "@/lib/sfx";
@@ -400,13 +400,17 @@ const emit = () => listeners.forEach((f) => f());
 export function rememberPet(pet: Brief | Pet): void {
   if (pet.chat_id) inChats.set(pet.id, { ...inChats.get(pet.id), ...pet });
   else inChats.delete(pet.id);
-  if (myPet && myPet.id === pet.id) myPet = { ...myPet, ...pet };
+  if (myPet && myPet.id === pet.id) {
+    myPet = { ...myPet, ...pet };
+    if (typeof pet.follow_owner === "boolean") syncPetFollowFromServer(pet.follow_owner);
+  }
   emit();
 }
 
-/** Завёл питомца (витрина): он и есть «мой питомец» — меню чата сразу его знает. */
+/** Завёл питомца (витрина): он и есть «мой питомец». */
 export function rememberMyPet(pet: Pet): void {
   myPet = pet;
+  if (typeof pet.follow_owner === "boolean") syncPetFollowFromServer(pet.follow_owner);
   rememberPet(pet);
 }
 
@@ -425,17 +429,20 @@ export function resetPets(): void {
   hereLoading = null;
   myPet = undefined;
   myPetFor = "";
+  lastActiveChatId = null;
   emit();
 }
 
 /** Фокус питомца: { petId, trick } — из сокета (собеседник встряхнул телефон) или свой. */
 export const PET_TRICK_EVENT = "hyax:pet-trick";
+/** Обновление Zero-RPG состояния питомца по WebSocket. */
+export const PET_RPG_EVENT = "hyax:pet-rpg";
 
 let socketBound = false;
 function bindSocket() {
   if (socketBound) return;
   socketBound = true;
-  onUserMessage((msg: { type?: string; data?: { type?: string; pet?: Brief; gone?: boolean; pet_id?: string; trick?: string } }) => {
+  onUserMessage((msg: { type?: string; data?: { type?: string; pet?: Brief | Pet; gone?: boolean; pet_id?: string; trick?: string; event?: string } }) => {
     // Фокус питомца (встряхнули телефон) — играет его анимация в ленте (ChatPets).
     if (msg?.type === "notification" && msg.data?.type === "pet_trick" && msg.data.pet_id) {
       window.dispatchEvent(new CustomEvent(PET_TRICK_EVENT, { detail: { petId: msg.data.pet_id, trick: msg.data.trick } }));
@@ -443,7 +450,10 @@ function bindSocket() {
     }
     if (msg?.type !== "notification" || !msg.data?.pet) return;
     if (msg.data.type === "pet_moved" && msg.data.gone) forgetPet(msg.data.pet.id);
-    else if (msg.data.type === "pet" || msg.data.type === "pet_moved") rememberPet(msg.data.pet);
+    else if (msg.data.type === "pet_rpg") {
+      rememberPet(msg.data.pet);
+      window.dispatchEvent(new CustomEvent(PET_RPG_EVENT, { detail: msg.data }));
+    } else if (msg.data.type === "pet" || msg.data.type === "pet_moved") rememberPet(msg.data.pet);
   });
 }
 
@@ -481,13 +491,31 @@ export function usePetChats(): Set<string> {
   return new Set([...inChats.values()].map((p) => p.chat_id!).filter(Boolean));
 }
 
-/** Мой питомец (null — нет): позвать в чат из меню чата. */
+/** Мой питомец (null — нет). */
 export function useMyPet(userId: string | null | undefined): Brief | Pet | null {
   useStore();
   useEffect(() => {
     if (!userId || (myPet !== undefined && myPetFor === userId)) return;
     myPetFor = userId;
-    api.getPetOf(userId).then((p) => { myPet = p; if (p) rememberPet(p); else emit(); }).catch(() => {});
+    api.getPetOf(userId).then((p) => {
+      myPet = p;
+      if (p) {
+        // Однократная миграция старого флага «Ходит со мной» из localStorage на сервер.
+        try {
+          const migKey = accountKey("pet_follow_migrated");
+          const legacyOn = localStorage.getItem(accountKey("pet_follow")) === "1";
+          if (!localStorage.getItem(migKey)) {
+            localStorage.setItem(migKey, "1");
+            if (legacyOn && p.follow_owner === false) {
+              void api.updateMyPet({ follow_owner: true }).then((u) => rememberMyPet(u)).catch(() => {});
+            }
+          }
+        } catch { /* приватный режим */ }
+        rememberMyPet(p);
+      } else {
+        emit();
+      }
+    }).catch(() => {});
   }, [userId]);
   return myPetFor === userId ? myPet ?? null : null;
 }
@@ -773,14 +801,44 @@ export function purr(volume = 0.22): void {
 }
 
 const petFollowSubs = new Set<() => void>();
+const notifyPetFollow = () => petFollowSubs.forEach((f) => f());
+
+/** Синхронизировать кэш «Ходит со мной» с серверным значением Pet.follow_owner. */
+export function syncPetFollowFromServer(on: boolean): void {
+  try {
+    const prev = localStorage.getItem(accountKey("pet_follow")) === "1";
+    localStorage.setItem(accountKey("pet_follow"), on ? "1" : "0");
+    localStorage.setItem(accountKey("pet_follow_migrated"), "1");
+    if (prev !== on) notifyPetFollow();
+  } catch {
+    notifyPetFollow();
+  }
+}
+
 export function getPetFollow(): boolean {
+  if (myPet && typeof myPet.follow_owner === "boolean") return myPet.follow_owner;
   try { return localStorage.getItem(accountKey("pet_follow")) === "1"; }
   catch { return false; }
 }
-export function setPetFollow(on: boolean): void {
-  try { localStorage.setItem(accountKey("pet_follow"), on ? "1" : "0"); } catch { /* приватный режим */ }
-  petFollowSubs.forEach((f) => f());
+
+/** Переключить «Ходит со мной» на сервере (с оптимистичным обновлением клиента). */
+export async function savePetFollow(on: boolean): Promise<Pet | null> {
+  syncPetFollowFromServer(on);
+  try {
+    const updated = await api.updateMyPet({ follow_owner: on });
+    rememberMyPet(updated);
+    return updated;
+  } catch (e) {
+    // Откатываем локальное значение при сетевой ошибке
+    syncPetFollowFromServer(!on);
+    throw e;
+  }
 }
+
+export function setPetFollow(on: boolean): void {
+  void savePetFollow(on).catch(() => {});
+}
+
 function subscribePetFollow(f: () => void) {
   petFollowSubs.add(f);
   const onAcct = () => f();
@@ -791,6 +849,15 @@ export const usePetFollow = () => useSyncExternalStore(subscribePetFollow, getPe
 
 let followLeaveTimer: number | null = null;
 let followActiveChatId: string | null = null;
+let lastActiveChatId: string | null = null;
+
+export function setLastActiveChatId(chatId: string | null): void {
+  if (chatId) lastActiveChatId = chatId;
+}
+
+export function getLastActiveChatId(): string | null {
+  return lastActiveChatId;
+}
 
 export function cancelPetFollowLeave(): void {
   if (followLeaveTimer !== null) {
@@ -801,7 +868,10 @@ export function cancelPetFollowLeave(): void {
 
 export function setPetFollowActiveChat(chatId: string | null): void {
   followActiveChatId = chatId;
-  if (chatId) cancelPetFollowLeave();
+  if (chatId) {
+    lastActiveChatId = chatId;
+    cancelPetFollowLeave();
+  }
 }
 
 export function schedulePetFollowLeave(chatId: string | null | undefined, delayMs = 600): void {
@@ -812,4 +882,88 @@ export function schedulePetFollowLeave(chatId: string | null | undefined, delayM
     if (!getPetFollow() || followActiveChatId === chatId) return;
     api.updateMyPet({ chat_id: null }).then((p) => rememberPet(p)).catch(() => {});
   }, delayMs);
+}
+
+const SPECIES_SHARE_NAMES: Record<string, Record<string, string>> = {
+  bloodsucker: { ru: "Кровосос", en: "Bloodsucker", ko: "블러드서커" },
+  worm: { ru: "Червяк", en: "Worm", ko: "지렁이" },
+  cat: { ru: "Кот", en: "Cat", ko: "고양이" },
+  kitty: { ru: "Котик", en: "Kitty", ko: "아기 고양이" },
+  dog: { ru: "Пёс", en: "Dog", ko: "강아지" },
+  frog: { ru: "Жаба", en: "Frog", ko: "개구리" },
+  rabbit: { ru: "Кролик", en: "Rabbit", ko: "토끼" },
+  bunny: { ru: "Зайчик", en: "Bunny", ko: "아기 토끼" },
+  misa: { ru: "Миса-Миса", en: "Misa-Misa", ko: "미사미사" },
+  popoi: { ru: "Попои", en: "Popoi", ko: "포포이" },
+  snowman: { ru: "Снеговик", en: "Snowman", ko: "눈사람" },
+  tree: { ru: "Ёлка", en: "Christmas Tree", ko: "크리스마스 트리" },
+};
+
+export function speciesTitle(species: string, lang: string): string {
+  const m = SPECIES_SHARE_NAMES[species];
+  return m?.[lang] || m?.ru || species;
+}
+
+/** Живой статус питомца для PetCard и шапки питомца. */
+export function petRpgStatusLine(pet: Pet, lang: string): string {
+  const rpg = pet.rpg;
+  if (rpg?.active_expedition) {
+    const exp = rpg.active_expedition;
+    const loc = exp.location_name?.[lang] || exp.location_name?.ru || exp.location_id;
+    const remMs = Math.max(0, new Date(exp.ends_at).getTime() - Date.now());
+    const remMin = remMs > 0 ? Math.max(1, Math.ceil(remMs / 60_000)) : 0;
+    if (exp.kind === "hunger") {
+      return remMin > 0
+        ? t("Сбежал за едой · ещё {n} мин", { n: remMin })
+        : t("Сбежал за едой");
+    }
+    return remMin > 0
+      ? t("В походе: {loc} · ещё {n} мин", { loc, n: remMin })
+      : t("В походе: {loc}", { loc });
+  }
+  const follow = typeof pet.follow_owner === "boolean" ? pet.follow_owner : rpg?.follow_owner;
+  if (follow) {
+    return pet.chat?.title
+      ? t("Ходит за вами · {title}", { title: pet.chat.title })
+      : t("Ходит за вами");
+  }
+  return t("Гуляет сам по себе");
+}
+
+/** Форматирование записи дневника для отправки в чат стилизованной карточкой (с фолбэком для старых клиентов). */
+export function formatPetDiaryShareText(pet: Pet, entry: PetDiaryEntryInfo, lang: string): string {
+  const petName = pet.name || speciesTitle(entry.species || pet.species, lang);
+  const sp = speciesTitle(entry.species || pet.species, lang);
+  const lv = pet.rpg?.rpg_level ?? pet.rpg_level ?? 1;
+  const loc = entry.location_name?.[lang] || entry.location_name?.ru || "";
+  const body = entry.texts?.[lang] || entry.texts?.ru || entry.text;
+  const header = lang === "en"
+    ? `📓 Pet Diary · ${petName} (${sp}, Lv. ${lv})`
+    : lang === "ko"
+      ? `📓 펫 일기 · ${petName} (${sp}, Lv. ${lv})`
+      : `📓 Дневник питомца · ${petName} (${sp}, Ур. ${lv})`;
+  const locLine = loc ? `\n📍 ${loc}` : "";
+  return `${header}${locLine}\n«${body}»`;
+}
+
+/** Форматирование улова из похода для отправки в чат стилизованной карточкой. */
+export function formatPetTrophyShareText(payload: PetTrophyEventPayload, lang: string): string {
+  const sp = speciesTitle(payload.species, lang);
+  const lv = payload.rpg_level || 1;
+  const loc = payload.location_name?.[lang] || payload.location_name?.ru || "";
+  const trophyLabels = (payload.trophies || []).map((tr) => {
+    if (tr.kind === "pzd") return `+${tr.amount || 1} PZD`;
+    if (tr.kind === "card") return `${tr.title || t("Карточка")}${tr.serial ? ` №${tr.serial}` : ""}`;
+    if (tr.kind === "acc") return tr.title || tr.acc_id || t("Украшение");
+    if (tr.kind === "bag_upgrade") return tr.name?.[lang] || tr.name?.ru || t("Новый рюкзак");
+    return tr.title || "";
+  }).filter(Boolean).join(", ");
+  const header = lang === "en"
+    ? `🏆 Pet Haul · ${payload.pet_name} (${sp}, Lv. ${lv})`
+    : lang === "ko"
+      ? `🏆 펫 전리품 · ${payload.pet_name} (${sp}, Lv. ${lv})`
+      : `🏆 Улов питомца · ${payload.pet_name} (${sp}, Ур. ${lv})`;
+  const locLine = loc ? `\n📍 ${loc}` : "";
+  const lootPrefix = lang === "en" ? "🎁 Loot: " : lang === "ko" ? "🎁 획득: " : "🎁 Приволок: ";
+  return `${header}${locLine}\n${lootPrefix}${trophyLabels}`;
 }

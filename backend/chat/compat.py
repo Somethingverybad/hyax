@@ -23,6 +23,7 @@ COMPAT_MIN_BUILDS = {
     "vibe_title": 1415,
     "device_ping": 1416,
     "pet_acc_gift": 1460,
+    "pet_rpg": 1485,
 }
 
 _manifest_lock = threading.Lock()

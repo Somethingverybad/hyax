@@ -40,6 +40,7 @@ function txLabel(tx: Tx): string {
     case "pet_gift": return toUser
       ? t("Подарок «{name}» для @{user}", { name: petName || t("питомец"), user: toUser })
       : t("Подарок питомца");
+    case "pet_expedition": return t("Находка питомца в походе");
     default: return tx.kind;
   }
 }

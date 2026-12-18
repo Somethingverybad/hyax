@@ -18,7 +18,7 @@ import { actionName, actionPhrase, nextClientSendMeta } from "@/api/client";
 import { actionTemplate, type ActionView } from "@/lib/actionText";
 import ActionEffect, { type ActionPlay } from "@/components/chat/ActionEffect";
 import type { ChatTranslate } from "@/api/client";
-import { Brush, Languages, Quote, TextSelect, Send, Paperclip, X, Check, CheckCheck, Clock, Download, Image as ImageIcon, Smile, MoreVertical, Music2, Phone, Mic, Trash2, Play, Pause, Video, UserPlus, ChevronLeft, SwitchCamera, Reply, FileText, Pin, Forward, Bookmark, Radio, Users, Copy, Vibrate, ArrowDown, Loader2, Pencil, Flag, ListMusic, CheckCircle2, Bot, Eye, Lock, ChevronUp, Square, LockOpen, Bold, Italic, Underline, Strikethrough, Code, EyeOff, Shuffle, KeyRound, MapPin, Braces, Sparkles, Images, LayoutGrid, PawPrint, BellOff } from "lucide-react";
+import { Brush, Languages, Quote, TextSelect, Send, Paperclip, X, Check, CheckCheck, Clock, Download, Image as ImageIcon, Smile, MoreVertical, Music2, Phone, Mic, Trash2, Play, Pause, Video, UserPlus, ChevronLeft, SwitchCamera, Reply, FileText, Pin, Forward, Bookmark, Radio, Users, Copy, Vibrate, ArrowDown, Loader2, Pencil, Flag, ListMusic, CheckCircle2, Bot, Eye, Lock, ChevronUp, Square, LockOpen, Bold, Italic, Underline, Strikethrough, Code, EyeOff, Shuffle, KeyRound, MapPin, Braces, Sparkles, Images, LayoutGrid, BellOff } from "lucide-react";
 import { LocationSheet, GeoCard } from "./LocationSheet";
 import type { GeoFix } from "@/lib/geo";
 import ViewersSheet from "./ViewersSheet";
@@ -29,6 +29,7 @@ import { useNavigate } from "react-router-dom";
 import { Gift } from "lucide-react";
 import GiftSheet from "@/components/GiftSheet";
 import PetGiftBubble, { IconGiftBubble, parseIconGiftMessage, parsePetGiftMessage } from "@/components/chat/PetGiftBubble";
+import PetRpgBubble, { parsePetRpgMessage } from "@/components/chat/PetRpgBubble";
 import ReportSheet from "@/components/ReportSheet";
 import { useSwipeBack, EDGE_PX as SWIPE_BACK_EDGE } from "@/hooks/use-swipe-back";
 import { navAnim, FEED_READY_EVENT } from "@/lib/navAnim";
@@ -86,7 +87,7 @@ import WallpaperSheet from "./WallpaperSheet";
 import ChatMediaSheet from "./ChatMediaSheet";
 import ChatPets from "@/components/pets/ChatPets";
 import { setBlockedLocal, useBlocked } from "@/lib/blocks";
-import { rememberPet, schedulePetFollowLeave, setPetFollow, setPetFollowActiveChat, useMyPet, usePetFollow, usePetsAvailable } from "@/lib/pets";
+import { rememberPet, schedulePetFollowLeave, setLastActiveChatId, setPetFollowActiveChat, useMyPet, usePetFollow, usePetsAvailable } from "@/lib/pets";
 import { WallpaperVideo } from "./ChatWallpaper";
 import MessageEffect from "./MessageEffect";
 import EffectMenu from "./EffectMenu";
@@ -692,15 +693,27 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   const [headerTitle, setHeaderTitle] = useState(title || "");
   useEffect(() => { setHeaderTitle(title || ""); }, [title]);
   const isGroup = !!group?.is_group;
-  // Мой питомец: позвать сюда или отправить домой — пункт меню чата (chat/pets.py move).
+  // Мой питомец: при follow_owner=true следует за хозяином по открытым чатам;
+  // при follow_owner=false (самовыгул) может сам заглянуть в активный чат.
   const petsOn = usePetsAvailable();
   const myPet = useMyPet(petsOn ? userId : null);
   const petFollow = usePetFollow();
-  const petHereMine = !!myPet && myPet.chat_id === chatId;
   const followTriedRef = useRef<string | null>(null);
-  useEffect(() => { followTriedRef.current = null; }, [chatId, petFollow]);
+  const roamTriedRef = useRef<string | null>(null);
+  useEffect(() => { followTriedRef.current = null; roamTriedRef.current = null; }, [chatId, petFollow]);
   useEffect(() => {
-    if (!active || !chatId || !petFollow || !myPet) return;
+    if (!active || !chatId || !myPet) return;
+    if (!reqPending && !saved) setLastActiveChatId(chatId);
+    if (!petFollow) {
+      // Режим самовыгула: сообщаем серверу об открытом чате — питомец может заглянуть сам.
+      if (!reqPending && !saved && !(isGroup && group?.pet_limit === 0) && roamTriedRef.current !== chatId) {
+        roamTriedRef.current = chatId;
+        api.visitPetChat(chatId)
+          .then((r) => { if (r.pet) rememberPet(r.pet); })
+          .catch(() => {});
+      }
+      return;
+    }
     if (reqPending || saved || (isGroup && group?.pet_limit === 0)) {
       if (isGroup && group?.pet_limit === 0 && followTriedRef.current !== chatId) {
         followTriedRef.current = chatId;
@@ -713,7 +726,8 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       return;
     }
     setPetFollowActiveChat(chatId);
-    if (myPet.chat_id !== chatId && followTriedRef.current !== chatId) {
+    const inHungerRaid = "rpg" in myPet && myPet.rpg?.status === "hunger_raid";
+    if (!inHungerRaid && myPet.chat_id !== chatId && followTriedRef.current !== chatId) {
       followTriedRef.current = chatId;
       api.updateMyPet({ chat_id: chatId })
         .then((p) => { rememberPet(p); })
@@ -725,22 +739,6 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, chatId, petFollow, myPet?.id, reqPending, saved]);
-  const togglePet = async () => {
-    if (!myPet || !chatId) return;
-    const name = myPet.name || tr("Питомец");
-    try {
-      const p = await api.updateMyPet({ chat_id: petHereMine ? null : chatId });
-      rememberPet(p);
-      const f = myPet.sex === "f";
-      toast.success(petHereMine ? tr(f ? "{name} ушла домой" : "{name} ушёл домой", { name }) : tr(f ? "{name} пришла в чат" : "{name} пришёл в чат", { name }));
-    } catch (e) {
-      const err = e as Error & { code?: string; limit?: number; pets?: { name: string; owner: { username: string } }[] };
-      if (err.code === "pets_full") {
-        const names = (err.pets || []).map((p) => p.name || tr("питомец {owner}", { owner: p.owner.username })).join(", ");
-        toast.error(tr("Мест для питомцев нет — {n} из {n}", { n: err.limit ?? 0 }), { description: names || undefined });
-      } else toast.error(err.message || tr("Не получилось"));
-    }
-  };
   // Мои права в группе (lib/groupRights): владелец — все, админ — выданные.
   const groupRights = isGroup ? myGroupRights(group as { creator?: string | null; my_rights?: string[] } | null, userId) : [];
   // «Печатает…», «записывает голосовое…» собеседника (lib/chatActivity): в группе — с именем.
@@ -5045,15 +5043,6 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                       <button type="button" onClick={() => { setHeaderMenuOpen(false); setMySoundOpen(true); }} className="h-11 px-4 text-left text-body flex items-center gap-3 active:bg-surface-3">
                         <Music2 className="w-5 h-5 text-foreground/80" />{tr("Мой звук в этом чате")}</button>
                     )}
-                    {myPet && !reqPending && !(isGroup && group?.pet_limit === 0 && !petHereMine) && (
-                      petFollow && petHereMine ? (
-                        <button type="button" onClick={() => { setHeaderMenuOpen(false); setPetFollow(false); toast.success(tr("Питомец останется в этом чате")); }} className="h-11 px-4 text-left text-body flex items-center gap-3 active:bg-surface-3">
-                          <PawPrint className="w-5 h-5 text-foreground/80" />{tr("Оставить питомца здесь")}</button>
-                      ) : (
-                        <button type="button" onClick={() => { setHeaderMenuOpen(false); void togglePet(); }} className="h-11 px-4 text-left text-body flex items-center gap-3 active:bg-surface-3">
-                          <PawPrint className="w-5 h-5 text-foreground/80" />{petHereMine ? tr("Отправить питомца домой") : tr("Позвать питомца")}</button>
-                      )
-                    )}
                     {isSecret && skey && (
                       <button type="button" onClick={() => { setHeaderMenuOpen(false); setKeyOpen(true); }} className="h-11 px-4 text-left text-body flex items-center gap-3 active:bg-surface-3">
                         <KeyRound className="w-5 h-5 text-foreground/80" />{tr("Ключ шифрования")}</button>
@@ -5547,7 +5536,9 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
               && !isAlbum && message.geo_lat == null ? parsePetGiftMessage(message.content) : null;
             const iconGift = !petGift && !message.reply_to && !message.file_url && !message.sticker?.file_url && !message.sound && !message.video_url
               && !isAlbum && message.geo_lat == null ? parseIconGiftMessage(message.content) : null;
-            const bareBubble = imageOnly || videoOnly || stickerOnly || !!bigEmoji || !!petGift || !!iconGift;
+            const petRpgCard = !petGift && !iconGift && !message.reply_to && !message.file_url && !message.sticker?.file_url && !message.sound && !message.video_url
+              && !isAlbum && message.geo_lat == null ? parsePetRpgMessage(message.content) : null;
+            const bareBubble = imageOnly || videoOnly || stickerOnly || !!bigEmoji || !!petGift || !!iconGift || !!petRpgCard;
             const previousMessage = index > 0 ? shownRows[index - 1] : null;
             const showDate = shouldShowDate(message, previousMessage);
             const username = message.sender?.username || tr("Неизвестный");
@@ -6041,8 +6032,9 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                       )}
                       {petGift && <PetGiftBubble gift={petGift} own={isOwn} />}
                       {iconGift && <IconGiftBubble gift={iconGift} own={isOwn} />}
+                      {petRpgCard && <PetRpgBubble card={petRpgCard} own={isOwn} />}
                       {/* Текст сообщения */}
-                      {message.content && !bigEmoji && !petGift && !iconGift && !albumText.length && message.geo_lat == null && (!isShopCard || !!shownText) && (
+                      {message.content && !bigEmoji && !petGift && !iconGift && !petRpgCard && !albumText.length && message.geo_lat == null && (!isShopCard || !!shownText) && (
                         <p className="text-body break-words whitespace-pre-wrap">
                           {/* Карточка вырезала ссылку из текста — диапазоны оформления к нему
                               уже не подходят, такой текст рисуем без них. */}

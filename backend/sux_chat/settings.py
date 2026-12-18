@@ -238,6 +238,8 @@ CORS_ALLOW_HEADERS = [
     "x-requested-with",
     # Условный запрос списка чатов (ETag → 304), см. ChatViewSet.list.
     'if-none-match',
+    # Номер клиентской сборки для слоя обратной совместимости (chat/compat.py).
+    'x-app-build',
 ]
 # ETag списка чатов должен быть виден скрипту приложения (capacitor://, app://).
 CORS_EXPOSE_HEADERS = ['ETag']

@@ -567,6 +567,16 @@
           <div class="field"><label class="lbl" for="ccEdition">Тираж</label><input id="ccEdition" type="number" min="1" max="1000" value="25"></div>
         </div>
         <div class="field">
+          <label class="lbl" for="ccAuto">Режим выдачи</label>
+          <select id="ccAuto">
+            <option value="manual">Вручную</option>
+            <option value="expedition">Дроп в походах питомцев</option>
+            <option value="premium">Авто: WYX Premium</option>
+            <option value="all">Авто: Всем</option>
+          </select>
+          <div class="hint">В режиме «Дроп в походах питомцев» карточка выпадает в сытых вылазках строго в рамках тиража (не более 1 шт. в одни руки).</div>
+        </div>
+        <div class="field">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
             <label class="lbl" style="margin:0">Дополнительный текст</label>
             <button type="button" class="btn sm" id="ccAddText">+ Добавить текст</button>

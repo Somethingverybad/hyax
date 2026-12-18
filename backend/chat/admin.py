@@ -8,8 +8,9 @@ from django.utils.html import format_html, format_html_join
 from django.db.models import Count, Q
 
 from .models import (
-    AppIconEdition, AppIconGift, ChatAction,
+    AppIconEdition, AppIconGift, ChatAction, CollectibleSeries,
     Block, BugReport, Channel, Chat, ChatParticipant, Friendship, Message, NotificationSound,
+    Pet, PetDiaryEntry, PetEdition, PetExpedition,
     PremiumOrder, Profile, Referral, ReferralClick, Report, SoundPack, StickerPack, TgLeave, Theme,
     WyxMailbox, WyxMailMessage,
 )
@@ -551,4 +552,46 @@ class WyxMailMessageAdmin(admin.ModelAdmin):
     list_filter = ("direction", "is_read", "is_archived")
     search_fields = ("profile__username", "correspondent", "from_address", "delivered_to", "subject", "otp_code", "resend_id", "rfc_message_id")
     raw_id_fields = ("profile", "mailbox", "chat_message")
+    date_hierarchy = "created_at"
+
+
+@admin.register(CollectibleSeries)
+class CollectibleSeriesAdmin(admin.ModelAdmin):
+    list_display = ("title", "rarity", "auto", "issued_count", "edition_size", "creator", "created_at")
+    list_editable = ("auto", "edition_size")
+    list_filter = ("auto", "rarity", "effect")
+    search_fields = ("title", "subtitle", "creator__username")
+
+
+@admin.register(PetEdition)
+class PetEditionAdmin(admin.ModelAdmin):
+    list_display = ("species", "auto", "price_pzd", "issued_count", "edition_size", "active", "created_at")
+    list_editable = ("auto", "price_pzd", "edition_size", "active")
+    list_filter = ("auto", "active")
+    search_fields = ("species",)
+
+
+@admin.register(Pet)
+class PetAdmin(admin.ModelAdmin):
+    list_display = ("owner", "species", "name", "follow_owner", "rpg_level", "xp", "bag_tier", "bond", "level", "expeditions_completed")
+    list_filter = ("species", "follow_owner", "bag_tier")
+    search_fields = ("owner__username", "name")
+    raw_id_fields = ("owner", "chat", "last_chat")
+
+
+@admin.register(PetExpedition)
+class PetExpeditionAdmin(admin.ModelAdmin):
+    list_display = ("pet", "kind", "trigger", "status", "location_id", "started_at", "ends_at", "steps_done", "xp_earned")
+    list_filter = ("kind", "status", "trigger")
+    search_fields = ("pet__name", "pet__owner__username", "location_id")
+    raw_id_fields = ("pet",)
+    date_hierarchy = "started_at"
+
+
+@admin.register(PetDiaryEntry)
+class PetDiaryEntryAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "pet", "kind", "species", "location_id", "text")
+    list_filter = ("kind", "species")
+    search_fields = ("pet__name", "pet__owner__username", "text")
+    raw_id_fields = ("pet", "expedition")
     date_hierarchy = "created_at"
