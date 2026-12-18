@@ -3,13 +3,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { Capacitor } from "@capacitor/core";
 import { Haptics, ImpactStyle } from "@capacitor/haptics";
-import { MessageSquare, Bookmark, Music2, Settings, Newspaper, Plus } from "lucide-react";
+import { MessageSquare, Bookmark, Music2, Settings, Newspaper, Plus, Mail } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useMint, MintIcon, type MintIconName } from "@/themes/mint";
 import { readCache } from "@/lib/session-cache";
 import type { WallState } from "@/api/client";
 import { useSections } from "@/lib/sections";
 import { useNavTabs, type NavTab } from "@/lib/navTabs";
+import { useMailPrefs } from "@/lib/wyxMail";
 import { useIsMobile } from "@/hooks/use-mobile";
 import RailPlayer from "@/components/RailPlayer";
 import { useRailPos } from "@/lib/railPos";
@@ -47,6 +48,7 @@ export const TAB_DEFS: Record<NavTab, { to: string; label: string; icon: typeof 
   chat: { to: "/chat", label: "Чаты", icon: MessageSquare, mint: "navChat", size: [28, 20] },
   wall: { to: "/wall", label: "Стена", icon: Newspaper, mint: "navWall", size: [21, 21] },
   saved: { to: "/saved", label: "Избранное", icon: Bookmark, mint: "navSaved", size: [16, 21] },
+  mail: { to: "/mail", label: "Почта", icon: Mail, mint: "navMail", size: [23, 18] },
   music: { to: "/music", label: "Музыка", icon: Music2, mint: "navMusic", size: [17, 21] },
   profile: { to: "/profile", label: "Настройки", icon: Settings, mint: "navSettings", size: [23, 23] },
 };
@@ -56,11 +58,19 @@ export const TAB_DEFS: Record<NavTab, { to: string; label: string; icon: typeof 
  *  там экран открывается колонкой настроек. */
 export const MINT_PROFILE = { label: "Профиль", mint: "navProfile" as MintIconName, size: [21, 22] as [number, number] };
 
-/** Вкладки меню по порядку; Стену можно выключить целиком (lib/sections). */
+/** Вкладки меню по порядку; Стену можно выключить целиком (lib/sections), а Почта в доке — по режиму wyx_mail_mode. */
 const useTabs = (mint: boolean) => {
   const { tabs } = useNavTabs(mint);
   const sections = useSections();
-  return tabs.filter((id) => id !== "wall" || sections.wall).map((id) => ({ id, ...TAB_DEFS[id] }));
+  const mail = useMailPrefs();
+  const list = [...tabs];
+  if (mail.inDock && !list.includes("mail")) {
+    const profIdx = list.indexOf("profile");
+    list.splice(profIdx >= 0 ? profIdx : list.length, 0, "mail");
+  }
+  return list
+    .filter((id) => (id !== "wall" || sections.wall) && (id !== "mail" || mail.inDock))
+    .map((id) => ({ id, ...TAB_DEFS[id] }));
 };
 
 /** Вкладки — ссылки, и долгое нажатие на телефоне начинало их «перетаскивать»
@@ -117,6 +127,7 @@ let lastMintIndex = -1;
 const MintIsland = () => {
   const { pathname } = useLocation();
   const wallNew = useWallNew();
+  const mailPrefs = useMailPrefs();
   const profileHold = useProfileSwitcherProps();
   const items = useTabs(true).map((d) => d.id === "profile"
     ? { to: d.to, label: MINT_PROFILE.label, icon: MINT_PROFILE.mint, size: MINT_PROFILE.size }
@@ -155,6 +166,7 @@ const MintIsland = () => {
             className={({ isActive }) => cn("mint-nav-item", isActive && "mint-nav-on")}>
             <MintIcon name={icon} size={size} />
             {to === "/wall" && <WallBadge n={wallNew} />}
+            {to === "/mail" && <WallBadge n={mailPrefs.unread} />}
           </NavLink>
         ))}
       </nav>
@@ -172,7 +184,7 @@ const prefetchTab = (to: string) => {
   else if (to === "/profile") void import("@/pages/Profile");
 };
 
-const RAIL_ROUTES = new Set(["/chat", "/saved", "/wall", "/music", "/profile"]);
+const RAIL_ROUTES = new Set(["/chat", "/saved", "/wall", "/mail", "/music", "/profile"]);
 let lastEarAttached = false;
 
 const NavRail = ({ mint }: { mint: boolean }) => {
@@ -180,6 +192,7 @@ const NavRail = ({ mint }: { mint: boolean }) => {
   const navigate = useNavigate();
   const railPos = useRailPos();
   const wallNew = useWallNew();
+  const mailPrefs = useMailPrefs();
   const profileHold = useProfileSwitcherProps();
   const { accounts, active } = useAccounts();
   const glassTransparency = useDesktopGlassTransparency();
@@ -220,6 +233,7 @@ const NavRail = ({ mint }: { mint: boolean }) => {
       else if (cmd.type === "player") navigateRef.current("/music");
       else if (cmd.type === "new") {
         if (pathnameRef.current === "/wall") window.dispatchEvent(new Event("hyax:desktop-new-post"));
+        else if (pathnameRef.current === "/mail") window.dispatchEvent(new Event("hyax:desktop-new-mail"));
         else navigateRef.current("/chat", { state: { composeChat: true } });
       }
     });
@@ -252,7 +266,7 @@ const NavRail = ({ mint }: { mint: boolean }) => {
     const api = window.electronAPI;
     if (!mint || !api?.dockState) return;
     const activeTo = items[idx]?.to || pathname;
-    const chatWallpaper = (pathname === "/chat" || pathname === "/saved" || pathname === "/wall") ? wallpaper : null;
+    const chatWallpaper = (pathname === "/chat" || pathname === "/saved" || pathname === "/wall" || pathname === "/mail") ? wallpaper : null;
     const send = () => {
       const readBg = (el: HTMLElement | null) => {
         if (!el) return "";
@@ -278,7 +292,7 @@ const NavRail = ({ mint }: { mint: boolean }) => {
           id: it.id,
           to: it.to,
           label: t(it.id === "profile" ? "Профиль" : it.label),
-          badge: it.to === "/wall" ? wallNew : 0,
+          badge: it.to === "/wall" ? wallNew : it.to === "/mail" ? mailPrefs.unread : 0,
         })),
         bg,
         fg,
@@ -286,7 +300,7 @@ const NavRail = ({ mint }: { mint: boolean }) => {
         light,
         wallpaper: chatWallpaper,
         glassTransparency,
-        newLabel: t(pathname === "/wall" ? "Новый пост" : "Новый чат"),
+        newLabel: t(pathname === "/wall" ? "Новый пост" : pathname === "/mail" ? "Новое письмо" : "Новый чат"),
         playerLabel: t("Музыка"),
       });
     };
@@ -312,7 +326,7 @@ const NavRail = ({ mint }: { mint: boolean }) => {
       document.removeEventListener("visibilitychange", onFocusLike);
       mo.disconnect();
     };
-  }, [mint, pathname, idx, items, wallNew, wallpaper, glassTransparency]);
+  }, [mint, pathname, idx, items, wallNew, mailPrefs.unread, wallpaper, glassTransparency]);
 
   return (
     <div
@@ -347,6 +361,7 @@ const NavRail = ({ mint }: { mint: boolean }) => {
                 isActive ? "ui-nav-on text-primary" : "text-subtle")}>
             {mint ? <MintIcon name={id === "profile" ? MINT_PROFILE.mint : TAB_DEFS[id].mint} size={id === "profile" ? MINT_PROFILE.size : TAB_DEFS[id].size} /> : <Icon className="w-6 h-6" />}
             {to === "/wall" && <WallBadge n={wallNew} />}
+            {to === "/mail" && <WallBadge n={mailPrefs.unread} />}
           </NavLink>
         ))}
       </nav>
@@ -358,9 +373,10 @@ const NavRail = ({ mint }: { mint: boolean }) => {
         <div ref={setRailCallSlot} className={cn(mint && "mint-rail rail-player", "empty:hidden")} />
         {(mint || !/^\/profile(\/|$)/.test(pathname)) && <RailPlayer mint={mint} />}
         {mint && <button type="button" className="mint-lime wyx-desktop-new"
-          aria-label={t(pathname === "/wall" ? "Новый пост" : "Новый чат")}
+          aria-label={t(pathname === "/wall" ? "Новый пост" : pathname === "/mail" ? "Новое письмо" : "Новый чат")}
           onClick={() => {
             if (pathname === "/wall") window.dispatchEvent(new Event("hyax:desktop-new-post"));
+            else if (pathname === "/mail") window.dispatchEvent(new Event("hyax:desktop-new-mail"));
             else navigate("/chat", { state: { composeChat: true } });
           }}><Plus size={24} /></button>}
       </div>
@@ -384,6 +400,7 @@ export const DesktopNavRail = () => {
 const BottomNav = () => {
   const mint = useMint();
   const wallNew = useWallNew();
+  const mailPrefs = useMailPrefs();
   const profileHold = useProfileSwitcherProps();
   const items = useTabs(false);
   const isMobile = useIsMobile();
@@ -410,6 +427,7 @@ const BottomNav = () => {
           {/* Без подписей, как на референсе: активная вкладка — красная иконка. */}
           <Icon className="w-6 h-6" />
           {to === "/wall" && <WallBadge n={wallNew} />}
+          {to === "/mail" && <WallBadge n={mailPrefs.unread} />}
           {/* Подпись видна только в темах, где она предусмотрена (см. index.css). */}
           <span className="ui-nav-label hidden text-[11px] font-semibold leading-none">{t(label)}</span>
         </NavLink>

@@ -170,6 +170,30 @@ class Profile(models.Model):
     # Оплаченная подписка WYX Premium (chat/premium.py, lava.top). Живёт отдельно
     # от role, чтобы не затирать роли admin/support при оплате и продлении.
     premium_until = models.DateTimeField(null=True, blank=True, db_index=True)
+    # Личная почта @wyx.su (chat/wyx_mail.py): ручная выдача доступа из админки
+    # без Premium, режим отображения модуля и флаг прохождения онбординга почты.
+    WYX_MAIL_MODES = [
+        ("settings", "Только в настройках"),
+        ("dock", "Только в доке"),
+        ("chats", "Только сверху чатов"),
+        ("both", "В доке и сверху чатов"),
+    ]
+    wyx_mail_granted = models.BooleanField(
+        default=False,
+        verbose_name="Почта @wyx.su без Premium",
+        help_text="Разрешить пользователю создать и использовать почтовый ящик @wyx.su без подписки Premium.",
+    )
+    wyx_mail_mode = models.CharField(
+        max_length=16,
+        choices=WYX_MAIL_MODES,
+        default="settings",
+        blank=True,
+        verbose_name="Где показывать Почту @wyx.su",
+    )
+    wyx_mail_onboarded = models.BooleanField(
+        default=False,
+        verbose_name="Онбординг Почты @wyx.su пройден",
+    )
 
     @property
     def is_staff_role(self):
@@ -2457,7 +2481,7 @@ class WyxMailbox(models.Model):
 
 
 class WyxMailMessage(models.Model):
-    """Входящее или исходящее письмо @wyx.su, доставленное через бота «Почта WYX»."""
+    """Входящее или исходящее письмо @wyx.su в почтовом модуле WYX."""
 
     DIRECTION_IN = "in"
     DIRECTION_OUT = "out"
@@ -2470,6 +2494,11 @@ class WyxMailMessage(models.Model):
     profile = models.ForeignKey("Profile", on_delete=models.CASCADE, related_name="wyx_mail_messages")
     mailbox = models.ForeignKey(WyxMailbox, null=True, blank=True, on_delete=models.SET_NULL, related_name="messages")
     direction = models.CharField(max_length=8, choices=DIRECTION_CHOICES, db_index=True)
+    correspondent = models.CharField(max_length=254, blank=True, default="", db_index=True)
+    correspondent_name = models.CharField(max_length=160, blank=True, default="")
+    otp_code = models.CharField(max_length=32, blank=True, default="", db_index=True)
+    is_read = models.BooleanField(default=False, db_index=True)
+    is_archived = models.BooleanField(default=False, db_index=True)
     resend_id = models.CharField(max_length=128, blank=True, default="", db_index=True)
     rfc_message_id = models.CharField(max_length=512, blank=True, default="", db_index=True)
     in_reply_to = models.CharField(max_length=512, blank=True, default="")

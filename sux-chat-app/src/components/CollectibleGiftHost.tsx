@@ -56,12 +56,17 @@ export default function CollectibleGiftHost() {
   const myPet = useMyPet(ownerId || null);
   const present = queue[0];
 
+  const lastCheckAtRef = useRef(0);
+
   useEffect(() => {
     if (location.pathname === "/auth" || !localStorage.getItem("access_token")) return;
     let active = true;
-    const checkGifts = () => {
+    const checkGifts = (force = false) => {
       if (!active || inFlight.current || hasQueueRef.current) return;
       if (location.pathname === "/auth" || !localStorage.getItem("access_token")) return;
+      const now = Date.now();
+      if (!force && now - lastCheckAtRef.current < 20_000) return;
+      lastCheckAtRef.current = now;
       inFlight.current = true;
       canDeviceSwitchAlternateIcons().catch(() => false).then((capable) =>
         Promise.all([
@@ -100,12 +105,12 @@ export default function CollectibleGiftHost() {
       }).catch(() => {}).finally(() => { inFlight.current = false; });
     };
 
-    checkGifts();
-    const onFocus = () => checkGifts();
-    const onVisibility = () => { if (!document.hidden) checkGifts(); };
+    checkGifts(false);
+    const onFocus = () => checkGifts(false);
+    const onVisibility = () => { if (!document.hidden) checkGifts(true); };
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisibility);
-    const interval = window.setInterval(() => { if (!document.hidden) checkGifts(); }, 45_000);
+    const interval = window.setInterval(() => { if (!document.hidden) checkGifts(true); }, 45_000);
     return () => {
       active = false;
       inFlight.current = false;

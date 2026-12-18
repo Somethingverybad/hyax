@@ -39,9 +39,6 @@ class Command(BaseCommand):
 
         disp = (opts["display_name"] or profile.username).strip()[:120]
 
-        bot = mail_bot()
-        mail_chat(profile, bot)
-
         WyxMailbox.objects.filter(profile=profile, domain=MAIL_DOMAIN).update(is_default_from=False)
         mb, created = WyxMailbox.objects.update_or_create(
             local_part=local,
@@ -71,6 +68,8 @@ class Command(BaseCommand):
             self.stdout.write(self.style.SUCCESS(f"{'Включён' if ca_created else 'Обновлён'} catch-all *@{MAIL_DOMAIN} -> @{profile.username}"))
 
         if opts["welcome"]:
+            bot = mail_bot()
+            mail_chat(profile, bot)
             _bot_send(profile, _help_text(profile))
             self.stdout.write(self.style.SUCCESS(f"Отправлено приветствие от «{bot.username}» пользователю @{profile.username}"))
 

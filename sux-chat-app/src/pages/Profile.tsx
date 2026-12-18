@@ -45,8 +45,9 @@ const SAVED_ACCESS: Record<string, string> = { all: "все", selected: "изб�
 import {
   Camera, LogOut, Share2, Copy, Pencil, Images, Bell, Lock, Palette, AtSign, Tag, AlignLeft, Trash2,
   RefreshCw, Bug, Eraser, Check, UserPlus,
-  Sticker, Activity, Flame, Lightbulb, Sparkles, Mic, Heart,
+  Sticker, Activity, Flame, Lightbulb, Sparkles, Mic, Heart, Mail,
 } from "lucide-react";
+import { useMailPrefs } from "@/lib/wyxMail";
 import Vibometer from "@/components/Vibometer";
 import PetCard from "@/components/pets/PetCard";
 import { useMint, MintIcon } from "@/themes/mint";
@@ -374,6 +375,7 @@ const ProfilePage = () => {
   // «В сети» видно другим (не выбран статус «Скрыт») — аура аватара.
   const online = !profile?.hide_online;
   const mint = useMint();
+  const mailPrefs = useMailPrefs();
   // На телефоне экран — «Профиль» (вкладка с человечком, мобильный макет),
   // на широком окне — колонка «Настройки» (вкладка с шестерёнкой).
   const mobile = useIsMobile();
@@ -671,6 +673,27 @@ const ProfilePage = () => {
           )}
 
           <SettingsCard>
+            {mailPrefs.eligible && (
+              <SettingsRow
+                icon={Mail}
+                label={t("Почта @wyx.su")}
+                hint={mailPrefs.hasMail ? mailPrefs.address : t("Личный почтовый ящик @wyx.su")}
+                trailing={
+                  mailPrefs.hasMail ? (
+                    mailPrefs.unread > 0 ? (
+                      <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-primary text-primary-foreground text-[11px] font-bold inline-flex items-center justify-center shrink-0">
+                        {mailPrefs.unread > 99 ? "99+" : mailPrefs.unread}
+                      </span>
+                    ) : undefined
+                  ) : (
+                    <span className="px-2 h-5 rounded-full bg-primary/15 text-[11px] font-semibold text-primary inline-flex items-center shrink-0">
+                      {t("Подключить")}
+                    </span>
+                  )
+                }
+                onClick={() => navigate("/mail")}
+              />
+            )}
             <SettingsRow
               icon={UserPlus}
               label={t("Пригласить друзей")}

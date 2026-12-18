@@ -170,6 +170,10 @@ class OwnProfileSerializer(ProfileSerializer):
     # профиле: собеседникам это знать незачем.
     is_admin = serializers.SerializerMethodField()
     is_premium = serializers.SerializerMethodField()
+    wyx_mail_eligible = serializers.SerializerMethodField()
+    has_wyx_mail = serializers.SerializerMethodField()
+    wyx_mail_address = serializers.SerializerMethodField()
+    wyx_mail_unread = serializers.SerializerMethodField()
 
     def validate_aura_presets(self, value):
         import re
@@ -206,10 +210,55 @@ class OwnProfileSerializer(ProfileSerializer):
     def get_is_premium(self, obj):
         return is_premium_profile(obj)
 
+    def _active_mailboxes(self, obj):
+        cache = getattr(self, "_mb_cache", None)
+        if cache is None:
+            cache = self._mb_cache = {}
+        if obj.id not in cache:
+            from .models import WyxMailbox
+            cache[obj.id] = list(WyxMailbox.objects.filter(profile=obj, is_active=True))
+        return cache[obj.id]
+
+    def get_has_wyx_mail(self, obj):
+        return len(self._active_mailboxes(obj)) > 0
+
+    def get_wyx_mail_eligible(self, obj):
+        return bool(
+            is_premium_profile(obj)
+            or getattr(obj, "wyx_mail_granted", False)
+            or is_admin_profile(obj)
+            or self.get_has_wyx_mail(obj)
+        )
+
+    def get_wyx_mail_address(self, obj):
+        boxes = self._active_mailboxes(obj)
+        if not boxes:
+            return ""
+        primary = (
+            next((b for b in boxes if b.is_default_from and not b.is_catch_all), None)
+            or next((b for b in boxes if not b.is_catch_all), None)
+            or boxes[0]
+        )
+        return primary.address if not primary.is_catch_all else f"{obj.username.lower()}@{primary.domain}"
+
+    def get_wyx_mail_unread(self, obj):
+        if not self.get_has_wyx_mail(obj):
+            return 0
+        from .models import WyxMailMessage
+        return WyxMailMessage.objects.filter(
+            profile=obj, direction="in", is_read=False, is_archived=False
+        ).count()
+
+    def validate_wyx_mail_mode(self, value):
+        v = (value or "settings").strip()
+        if v not in ("settings", "dock", "chats", "both"):
+            raise serializers.ValidationError("Неизвестный режим отображения почты")
+        return v
+
     class Meta(ProfileSerializer.Meta):
-        fields = ProfileSerializer.Meta.fields + ['is_admin', 'is_premium', 'premium_until', 'aura_presets', 'aura_anim', 'quick_reaction', 'identity_updated_at', 'email', 'email_verified', 'translate_in_default', 'translate_out_default', 'allow_adult', 'wall_enabled', 'ringtone', 'terms_accepted_at', 'active_theme', 'hide_online', 'saved_visibility', 'show_last_seen', 'confirm_chats', 'ideabox_enabled', 'hide_from_search', 'notify_wall', 'notify_pet', 'nav_tabs', 'email_prompt_off', 'onboarding_done', 'referral_code']
+        fields = ProfileSerializer.Meta.fields + ['is_admin', 'is_premium', 'premium_until', 'aura_presets', 'aura_anim', 'quick_reaction', 'identity_updated_at', 'email', 'email_verified', 'translate_in_default', 'translate_out_default', 'allow_adult', 'wall_enabled', 'ringtone', 'terms_accepted_at', 'active_theme', 'hide_online', 'saved_visibility', 'show_last_seen', 'confirm_chats', 'ideabox_enabled', 'hide_from_search', 'notify_wall', 'notify_pet', 'nav_tabs', 'email_prompt_off', 'onboarding_done', 'referral_code', 'wyx_mail_eligible', 'has_wyx_mail', 'wyx_mail_address', 'wyx_mail_unread', 'wyx_mail_mode', 'wyx_mail_onboarded', 'wyx_mail_granted']
         # terms_accepted_at ставит только сервер (регистрация, AcceptTermsView).
-        read_only_fields = ProfileSerializer.Meta.read_only_fields + ['terms_accepted_at', 'identity_updated_at', 'email', 'email_verified', 'premium_until', 'referral_code']
+        read_only_fields = ProfileSerializer.Meta.read_only_fields + ['terms_accepted_at', 'identity_updated_at', 'email', 'email_verified', 'premium_until', 'referral_code', 'wyx_mail_eligible', 'has_wyx_mail', 'wyx_mail_address', 'wyx_mail_unread', 'wyx_mail_granted']
 
     def update(self, instance, validated_data):
         was_hidden = instance.hide_online
@@ -242,7 +291,7 @@ class OwnProfileSerializer(ProfileSerializer):
                 pass
         return instance
 
-    NAV_TABS = ("chat", "wall", "saved", "music", "profile")
+    NAV_TABS = ("chat", "wall", "saved", "mail", "music", "profile")
 
     def validate_nav_tabs(self, value):
         """Нижнее меню: известные вкладки без повторов, чаты и профиль — всегда

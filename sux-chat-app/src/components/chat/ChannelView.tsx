@@ -145,28 +145,23 @@ const fmtTime = (iso: string) => timeOf(iso, getLang());
  *  видео-«треугольник», file_url — картинка, видеофайл или файл строкой
  *  (download_only — всегда строкой, даже если это картинка). */
 const PostImage = ({ raw, thumb, dims, preview, onOpen }: { raw: string; thumb?: string | null; dims?: { w: number; h: number } | null; preview?: string | null; onOpen?: (url: string) => void }) => {
-  // Подпись и загрузка — когда пост рядом с видимой частью ленты (use-near-view).
+  // Подпись и загрузка — строго когда пост рядом с видимой частью ленты (use-near-view):
+  // обход near через seen монтировал и синхронно декодировал (decoding="sync") сразу 50+
+  // полноразмерных 12-МП фото при возврате на Стену из Профиля, намертво вешая WebKit на 10+ с (баг 7f54836c).
   const [nearRef, near] = useNearView();
-  // Уже показывали (lib/mediaSeen) — рисуем сразу, без скелетона и без ожидания зоны видимости.
   const seen = mediaSeen(raw);
-  const { src: url, retryKey, retrying, failed, handleError, retryNow } = useResilientImageUrl(raw, thumb, near || seen);
-  const [loaded, setLoaded] = useState(seen);
+  const { src: url, retryKey, retrying, failed, handleError, retryNow } = useResilientImageUrl(raw, thumb, near);
+  const [loaded, setLoaded] = useState(false);
   useEffect(() => {
-    setLoaded(mediaSeen(raw));
+    setLoaded(false);
   }, [raw]);
-  // Во всю ширину карточки, по соотношению сторон с сервера — пост не растёт
-  // скачком, когда картинка докачалась; внутри до этого плывёт скелетон.
-  // Раньше бокс был не выше 320 px и сужался до ширины картинки — у
-  // вертикальных и квадратных фото справа оставалось пустое место.
-  // Слишком высокая (выше 3:4) или маленькая картинка — по центру: высота
-  // не больше предела и не больше самой картинки, мелкую не растягиваем.
   const style = postMediaBox(dims, 160);
   return (
     <div ref={nearRef} className="mt-2 relative w-full rounded-md overflow-hidden bg-black/20" style={style}>
-      {/* Подпись не дали (пост удалён, доступа нет) — тихий серый бокс, а не вечно пульсирующий скелет. */}
-      {!loaded && !failed && (preview ? <Micro src={preview} /> : <MediaSkeleton className="absolute inset-0" />)}
-      {url && !retrying && !failed && (
-        <img key={retryKey} src={url} alt="" loading={seen ? "eager" : "lazy"} decoding={seen ? "sync" : "async"}
+      {/* Для уже виденных в этой сессии фото не мигаем пульсирующим скелетоном, пока WebKit за пару мс декодирует из кэша. */}
+      {!loaded && !failed && (preview ? <Micro src={preview} /> : !seen ? <MediaSkeleton className="absolute inset-0" /> : null)}
+      {near && url && !retrying && !failed && (
+        <img key={retryKey} src={url} alt="" loading="lazy" decoding="async"
           onLoad={() => { setLoaded(true); markMediaSeen(raw); }} onClick={() => onOpen?.(url)}
           onError={() => { setLoaded(false); handleError(); }}
           style={dims ? { width: dims.w, height: dims.h } : undefined}

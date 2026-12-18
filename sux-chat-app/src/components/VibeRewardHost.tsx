@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { api } from "@/api/client";
 import { readCache, writeCache } from "@/lib/session-cache";
@@ -75,6 +75,8 @@ export default function VibeRewardHost() {
   const location = useLocation();
   const [queue, setQueue] = useState<Array<{ item: VibeRewardPayload; preview?: boolean }>>([]);
 
+  const lastCheckAtRef = useRef(0);
+
   useEffect(() => {
     if (location.pathname === "/auth" || !localStorage.getItem("access_token")) return;
 
@@ -86,8 +88,11 @@ export default function VibeRewardHost() {
       });
     };
 
-    const checkPending = () => {
+    const checkPending = (force = false) => {
       if (!localStorage.getItem("access_token")) return;
+      const now = Date.now();
+      if (!force && now - lastCheckAtRef.current < 20_000) return;
+      lastCheckAtRef.current = now;
       api
         .getPendingEvents()
         .then(({ events }) => {
@@ -102,10 +107,10 @@ export default function VibeRewardHost() {
         .catch(() => {});
     };
 
-    checkPending();
+    checkPending(false);
 
     const onVis = () => {
-      if (document.visibilityState === "visible") checkPending();
+      if (document.visibilityState === "visible") checkPending(true);
     };
     document.addEventListener("visibilitychange", onVis);
 

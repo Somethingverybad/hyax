@@ -20,15 +20,18 @@ import { cn } from "@/lib/utils";
 const SavedThumb = ({ raw }: { raw: string }) => {
   const url = useMediaUrl(raw);
   return url
-    ? <img src={url} alt="" className="w-10 h-10 rounded-md object-cover shrink-0" loading="lazy" />
+    ? <img src={url} alt="" className="w-10 h-10 rounded-md object-cover shrink-0" loading="lazy" decoding="async" />
     : <span className="w-10 h-10 rounded-md bg-surface-3 shrink-0" aria-hidden />;
 };
+
+const PAGE_STEP = 50;
 
 const ProfileVibeHistory = () => {
   const t = useT();
   const navigate = useNavigate();
   const [data, setData] = useState<VibeHistory | null>(null);
   const [failed, setFailed] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(PAGE_STEP);
   useEffect(() => { api.vibeHistory().then(setData).catch(() => setFailed(true)); }, []);
 
   const lang = getLang();
@@ -90,7 +93,7 @@ const ProfileVibeHistory = () => {
         {data && !data.items.length && <p className="py-10 text-center text-small text-subtle">{t("Пока никто не поднимал ваш вайб. Его поднимают в профиле, лайком сохранёнки и голосами за идеи.")}</p>}
         {data && data.items.length > 0 && (
           <div className="ui-card rounded-lg bg-surface-2 border border-border divide-y divide-border">
-            {data.items.map((e, i) => {
+            {data.items.slice(0, visibleCount).map((e, i) => {
               const open = e.who ? () => navigate(`/u/${encodeURIComponent(e.who!.username)}`) : undefined;
               return (
                 <div key={i} className={cn("flex items-center gap-3 px-4 py-3", open && "cursor-pointer active:bg-surface-3")} onClick={open}>
@@ -109,6 +112,15 @@ const ProfileVibeHistory = () => {
               );
             })}
           </div>
+        )}
+        {data && data.items.length > visibleCount && (
+          <button
+            type="button"
+            onClick={() => setVisibleCount((n) => n + PAGE_STEP)}
+            className="mt-3 w-full h-10 rounded-lg bg-surface-3 text-small font-medium text-foreground active:bg-surface-4"
+          >
+            {t("Показать ещё")} ({data.items.length - visibleCount})
+          </button>
         )}
         {data && data.items.length > 0 && (
           <p className="text-caption text-subtle px-1 mt-3">{t("Анонимные голоса и лайки идей — без имени: так их отдали. Голоса до этого обновления показываются анонимными — тогда выбор «анонимно» не сохранялся.")}</p>

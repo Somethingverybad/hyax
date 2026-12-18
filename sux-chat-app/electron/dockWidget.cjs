@@ -35,6 +35,12 @@ const ICONS = {
     h: 19,
     paths: '<path d="M11.6263 2H38.4125C44.83 2 48.0387 4.604 48.0387 9.812V58.0426C48.0387 63.4771 45.5275 64.3828 40.5051 60.7598L30.0418 53.2875C26.6935 51.0232 23.3452 51.0232 19.997 53.2875L9.53361 60.7598C4.5112 64.3828 2 63.4771 2 58.0426V9.812C2 4.604 5.20876 2 11.6263 2Z" stroke="currentColor" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>',
   },
+  mail: {
+    vb: '0 0 68 52',
+    w: 20,
+    h: 16,
+    paths: '<path d="M12 2H56C62.2 2 66 5.8 66 12V40C66 46.2 62.2 50 56 50H12C5.8 50 2 46.2 2 40V12C2 5.8 5.8 2 12 2Z" stroke="currentColor" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 10L30.2 27.6C32.48 29.18 35.52 29.18 37.8 27.6L63 10" stroke="currentColor" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>',
+  },
   music: {
     vb: '0 0 53.875 65.7607',
     w: 16,

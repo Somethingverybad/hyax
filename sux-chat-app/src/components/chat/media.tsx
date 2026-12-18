@@ -315,33 +315,31 @@ export const MessageImage = ({ raw, thumb, name, dims, preview, localMap, onOpen
   localMap: Map<string, string>; onOpen: (url: string, name: string) => void; onError: () => void;
 }) => {
   const localBlob = raw.startsWith("blob:") ? raw : localMap.get(raw);
-  // Подпись и загрузка — когда картинка рядом с видимой частью ленты (use-near-view).
+  // Подпись и загрузка — строго когда картинка рядом с видимой частью ленты (use-near-view).
   const [nearRef, near] = useNearView();
-  // Уже показывали (lib/mediaSeen) — сразу, без скелетона и ожидания зоны видимости.
   const seen = mediaSeen(raw);
   const { src: remoteSrc, retryKey, retrying, failed, handleError: handleRemoteError, retryNow } = useResilientImageUrl(
     raw,
     thumb,
-    !localBlob && (near || seen),
+    !localBlob && near,
   );
   const src = localBlob || remoteSrc;
-  // Своё из blob декодируется мгновенно — без скелетона; чужое ждёт onLoad.
-  const [loaded, setLoaded] = useState(!!localBlob || seen);
+  const [loaded, setLoaded] = useState(!!localBlob);
 
   useEffect(() => {
-    setLoaded(!!localBlob || mediaSeen(raw));
+    setLoaded(!!localBlob);
   }, [raw, localBlob]);
 
   return (
-    <div ref={nearRef} className="msg-media relative rounded-lg overflow-hidden max-w-full" style={fillBox(dims, 240, 192, { width: 160, height: 112 })}>
-      {!loaded && !failed && (preview ? <Micro src={preview} /> : <MediaSkeleton className="absolute inset-0" />)}
-      {src && (localBlob || (!retrying && !failed)) && (
+    <div ref={nearRef} className="msg-media relative rounded-lg overflow-hidden max-w-full bg-black/15" style={fillBox(dims, 240, 192, { width: 160, height: 112 })}>
+      {!loaded && !failed && (preview ? <Micro src={preview} /> : !seen ? <MediaSkeleton className="absolute inset-0" /> : null)}
+      {(localBlob || near) && src && (localBlob || (!retrying && !failed)) && (
         <img
           key={localBlob ? "local" : retryKey}
           src={src}
           alt={name || tr("Изображение")}
-          loading={seen ? "eager" : "lazy"}
-          decoding={seen ? "sync" : "async"}
+          loading="lazy"
+          decoding="async"
           // absolute: натуральный размер картинки не должен раздувать пузырь (ширина — от бокса).
           className={cn("absolute inset-0 w-full h-full object-cover cursor-pointer block", seen ? "" : "transition-opacity duration-200", loaded ? "opacity-100" : "opacity-0")}
           onLoad={() => { setLoaded(true); markMediaSeen(raw); }}
@@ -465,17 +463,16 @@ export const AttachVideoPreview = ({ src }: { src: string }) => {
  *  кадр, к которому WebKit нужно подтолкнуть перемоткой: сам он до тапа ничего
  *  не декодирует, и раньше здесь до тапа висела заглушка. Тап — VideoViewer. */
 const VideoThumb = ({ src, poster, cover, seenKey }: { src: string | null; poster?: string | null; cover?: boolean; seenKey?: string | null }) => {
-  // Постер уже показывали (lib/mediaSeen) — без скелетона; ключ — маркер постера.
   const seen = !!poster && mediaSeen(seenKey);
-  const [ready, setReady] = useState(seen);
+  const [ready, setReady] = useState(false);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLVideoElement>(null);
   const fit = cover ? "object-cover" : "object-contain";
   return (
     <>
-      {!ready && <MediaSkeleton className="absolute inset-0" />}
+      {!ready && !seen && <MediaSkeleton className="absolute inset-0" />}
       {poster ? (
-        <img src={poster} alt="" decoding={seen ? "sync" : "async"} onLoad={() => { setReady(true); markMediaSeen(seenKey); }}
+        <img src={poster} alt="" loading="lazy" decoding="async" onLoad={() => { setReady(true); markMediaSeen(seenKey); }}
           className={cn("absolute inset-0 w-full h-full block", seen ? "" : "transition-opacity duration-200", fit, ready ? "opacity-100" : "opacity-0")} />
       ) : src && (
         <video
@@ -520,9 +517,8 @@ export const postMediaBox = (dims: { w: number; h: number } | null | undefined, 
  *  (по центру с полями), а не обрезан под бокс сообщения. */
 export const MessageVideoFile = ({ raw, dims, poster, post }: { raw: string; dims?: { w: number; h: number } | null; poster?: string | null; post?: boolean }) => {
   const [nearRef, near] = useNearView();
-  const seen = mediaSeen(poster);
-  const src = useMediaUrl(near || seen ? raw : null);
-  const posterSrc = useMediaUrl(near || seen ? poster || null : null);
+  const src = useMediaUrl(near ? raw : null);
+  const posterSrc = useMediaUrl(near ? poster || null : null);
   // Бокс под видео по размерам с сервера, чтобы лента не прыгала, когда плеер
   // узнает размер кадра; по ширине — весь пузырь. Без размеров — как раньше.
   return (
@@ -821,36 +817,36 @@ const AlbumCell = ({ item, localMap, onOpen, fill }: { item: AlbumItem; localMap
   const [nearRef, near] = useNearView();
   const video = isVideoFile(item.name, item.raw);
   const seen = mediaSeen(video ? item.poster : item.raw);
-  const signedVideo = useMediaUrl(video && !localBlob && (near || seen) ? item.raw : null);
+  const signedVideo = useMediaUrl(video && !localBlob && near ? item.raw : null);
   const { src: imgSrc, retryKey, retrying, failed, handleError, retryNow } = useResilientImageUrl(
     item.raw,
     video ? null : item.poster,
-    !video && !localBlob && (near || seen),
+    !video && !localBlob && near,
   );
   const src = localBlob || (video ? signedVideo : imgSrc);
-  const posterSrc = useMediaUrl(near || seen ? item.poster || null : null);
-  const [loaded, setLoaded] = useState(!!localBlob || seen);
+  const posterSrc = useMediaUrl(near ? item.poster || null : null);
+  const [loaded, setLoaded] = useState(!!localBlob);
 
   useEffect(() => {
-    setLoaded(!!localBlob || mediaSeen(video ? item.poster : item.raw));
+    setLoaded(!!localBlob);
   }, [item.raw, item.poster, video, localBlob]);
 
   return (
     <div ref={nearRef} className={cn("relative overflow-hidden bg-black/20", fill ? "w-full h-full" : "aspect-square")}>
-      {!loaded && !video && !failed && (item.preview ? <Micro src={item.preview} /> : <MediaSkeleton className="absolute inset-0" />)}
-      {src && (video ? (
+      {!loaded && !video && !failed && (item.preview ? <Micro src={item.preview} /> : !seen ? <MediaSkeleton className="absolute inset-0" /> : null)}
+      {(localBlob || near) && src && (video ? (
         <VideoThumb src={src} poster={posterSrc} cover seenKey={item.poster} />
       ) : (localBlob || (!retrying && !failed)) && (
         <img
           key={localBlob ? "local" : retryKey}
           src={src}
           alt={item.name || ""}
-          loading={seen ? "eager" : "lazy"}
-          decoding={seen ? "sync" : "async"}
+          loading="lazy"
+          decoding="async"
           onLoad={() => { setLoaded(true); markMediaSeen(item.raw); }}
           onClick={() => onOpen(src, item.name || "image", item.id)}
           onError={localBlob ? undefined : () => { setLoaded(false); handleError(); }}
-          className={cn("w-full h-full object-cover cursor-pointer transition-opacity duration-200", loaded ? "opacity-100" : "opacity-0")}
+          className={cn("w-full h-full object-cover cursor-pointer", seen ? "" : "transition-opacity duration-200", loaded ? "opacity-100" : "opacity-0")}
         />
       ))}
       {!video && !localBlob && failed && (

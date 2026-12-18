@@ -31,20 +31,63 @@ class AdultFilter(admin.SimpleListFilter):
         return queryset
 
 
+class MailAccessFilter(admin.SimpleListFilter):
+    """Почта @wyx.su: у кого есть ящик или выдан ручной доступ без Premium."""
+    title = "почта @wyx.su"
+    parameter_name = "wyx_mail"
+
+    def lookups(self, request, model_admin):
+        return (
+            ("box", "Есть активный ящик"),
+            ("granted", "Выдан доступ без Premium"),
+            ("none", "Нет ящика"),
+        )
+
+    def queryset(self, request, queryset):
+        if self.value() == "box":
+            return queryset.filter(wyx_mailboxes__is_active=True).distinct()
+        if self.value() == "granted":
+            return queryset.filter(wyx_mail_granted=True)
+        if self.value() == "none":
+            return queryset.exclude(wyx_mailboxes__is_active=True)
+        return queryset
+
+
+class WyxMailboxInline(admin.TabularInline):
+    """Почтовые ящики @wyx.su прямо в карточке пользователя."""
+    model = WyxMailbox
+    extra = 0
+    fields = ("local_part", "domain", "display_name", "is_default_from", "is_catch_all", "is_active", "created_at")
+    readonly_fields = ("created_at",)
+    verbose_name = "Почтовый ящик @wyx.su"
+    verbose_name_plural = "Почтовые ящики @wyx.su"
+
+
 @admin.register(Profile)
 class ProfileAdmin(admin.ModelAdmin):
     """Профили и роли.
 
-    Роль меняется прямо в списке. После сохранения состав системного чата
-    «Жалобы» пересобирается: выдал роль support — человек сразу видит чат,
-    забрал — чат у него пропадает, руками ничего делать не нужно.
+    Роль и доступ к Почте @wyx.su без Premium меняются прямо в списке. После
+    сохранения состав системного чата «Жалобы» пересобирается: выдал роль support —
+    человек сразу видит чат, забрал — чат у него пропадает.
     """
-    list_display = ("username", "role", "premium_until", "adult", "is_bot", "status", "created_at")
-    list_editable = ("role",)
-    list_filter = ("role", AdultFilter, "is_bot")
+    list_display = ("username", "role", "premium_until", "wyx_mail_granted", "wyx_mailbox_addr", "adult", "is_bot", "status", "created_at")
+    list_editable = ("role", "wyx_mail_granted")
+    list_filter = ("role", MailAccessFilter, AdultFilter, "is_bot")
     search_fields = ("username", "user__username")
     ordering = ("-created_at",)
-    actions = ("make_support", "make_user")
+    inlines = (WyxMailboxInline,)
+    actions = ("make_support", "make_user", "grant_wyx_mail", "revoke_wyx_mail")
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).prefetch_related("wyx_mailboxes")
+
+    @admin.display(description="Ящик @wyx.su")
+    def wyx_mailbox_addr(self, obj):
+        boxes = [b for b in obj.wyx_mailboxes.all() if b.is_active]
+        if not boxes:
+            return "—"
+        return ", ".join(b.address for b in boxes)
 
     @admin.display(description="18+", boolean=True, ordering="allow_adult")
     def adult(self, obj):
@@ -77,6 +120,16 @@ class ProfileAdmin(admin.ModelAdmin):
         n = queryset.update(role=Profile.ROLE_USER)
         self._resync()
         self.message_user(request, f"Пользователи: {n}")
+
+    @admin.action(description="Выдать доступ к Почте @wyx.su (без Premium)")
+    def grant_wyx_mail(self, request, queryset):
+        n = queryset.update(wyx_mail_granted=True)
+        self.message_user(request, f"Доступ к Почте @wyx.su выдан: {n}")
+
+    @admin.action(description="Отозвать ручной доступ к Почте @wyx.su")
+    def revoke_wyx_mail(self, request, queryset):
+        n = queryset.update(wyx_mail_granted=False)
+        self.message_user(request, f"Ручной доступ к Почте @wyx.su снят: {n}")
 
 
 @admin.register(Report)
@@ -486,15 +539,16 @@ class ReferralClickAdmin(admin.ModelAdmin):
 @admin.register(WyxMailbox)
 class WyxMailboxAdmin(admin.ModelAdmin):
     list_display = ("local_part", "domain", "profile", "display_name", "is_default_from", "is_catch_all", "is_active", "created_at")
+    list_editable = ("is_default_from", "is_active")
     list_filter = ("domain", "is_catch_all", "is_default_from", "is_active")
     search_fields = ("local_part", "profile__username", "display_name")
-    raw_id_fields = ("profile",)
+    autocomplete_fields = ("profile",)
 
 
 @admin.register(WyxMailMessage)
 class WyxMailMessageAdmin(admin.ModelAdmin):
-    list_display = ("created_at", "direction", "profile", "from_address", "delivered_to", "subject")
-    list_filter = ("direction",)
-    search_fields = ("profile__username", "from_address", "delivered_to", "subject", "resend_id", "rfc_message_id")
+    list_display = ("created_at", "direction", "profile", "correspondent", "delivered_to", "otp_code", "is_read", "is_archived", "subject")
+    list_filter = ("direction", "is_read", "is_archived")
+    search_fields = ("profile__username", "correspondent", "from_address", "delivered_to", "subject", "otp_code", "resend_id", "rfc_message_id")
     raw_id_fields = ("profile", "mailbox", "chat_message")
     date_hierarchy = "created_at"

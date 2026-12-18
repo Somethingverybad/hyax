@@ -10,8 +10,8 @@ import { api, type Profile } from "@/api/client";
  * Чаты и профиль убрать нельзя (через профиль открываются настройки). Что
  * убрано из меню, на телефоне показывается строкой в списке чатов.
  */
-export type NavTab = "chat" | "wall" | "saved" | "music" | "profile";
-export const NAV_TABS: NavTab[] = ["chat", "wall", "saved", "music", "profile"];
+export type NavTab = "chat" | "wall" | "saved" | "mail" | "music" | "profile";
+export const NAV_TABS: NavTab[] = ["chat", "wall", "saved", "mail", "music", "profile"];
 export const LOCKED_TABS = new Set<NavTab>(["chat", "profile"]);
 const DEFAULTS: Record<"mint" | "plain", NavTab[]> = {
   mint: ["music", "saved", "chat", "wall", "profile"],

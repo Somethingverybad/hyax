@@ -165,6 +165,10 @@ const PushOpen = () => {
         // передают — узнаём Стену по chat_id.
         const wallId = readCache<{ id?: string }>("wall")?.id;
         if (data.kind === "wall_post" || (wallId && String(data.chat_id) === wallId)) { navigate("/wall"); return; }
+        if (data.kind === "wyx_mail") {
+          navigate("/mail", { state: data.peer ? { openMailPeer: String(data.peer) } : undefined });
+          return;
+        }
         if (data.chat_id) navigate("/chat", { state: { chatId: String(data.chat_id) } });
       });
       const h2 = await FirebaseMessaging.addListener("notificationReceived", (e) => {
@@ -230,11 +234,11 @@ const DeviceBuildReporter = () => {
   return null;
 };
 
-const TAB_ROOTS = ["/chat", "/wall", "/saved", "/music", "/profile"];
-/** Список, Избранное и Стена — один экран (pages/Chat) с тремя слоями: при
+const TAB_ROOTS = ["/chat", "/wall", "/saved", "/mail", "/music", "/profile"];
+/** Список, Избранное, Стена и Почта — один экран (pages/Chat) со слоями: при
  *  переключении он не пересоздаётся (PERF_PLAN.md, п. 4), меняются только
- *  savedMode/wallMode. Один ключ обёртки — иначе React монтировал бы заново. */
-const CHAT_TABS = new Set(["/chat", "/saved", "/wall"]);
+ *  savedMode/wallMode/mailMode. Один ключ обёртки — иначе React монтировал бы заново. */
+const CHAT_TABS = new Set(["/chat", "/saved", "/wall", "/mail"]);
 
 /** Частые экраны — подгрузить заранее, когда главный экран уже нарисован и
  *  приложение простаивает: переход в «Музыку» или профиль тогда мгновенный. */
@@ -299,7 +303,12 @@ const DesktopTabHosts = () => {
     <>
       {chatMounted && (
         <div {...layerProps(isChatTab)}>
-          <Chat savedMode={activeChatTab === "/saved"} wallMode={activeChatTab === "/wall"} screenActive={isChatTab} />
+          <Chat
+            savedMode={activeChatTab === "/saved"}
+            wallMode={activeChatTab === "/wall"}
+            mailMode={activeChatTab === "/mail"}
+            screenActive={isChatTab}
+          />
         </div>
       )}
       {musicMounted && (
@@ -318,11 +327,11 @@ const DesktopTabHosts = () => {
   );
 };
 
-const ChatRoute = ({ savedMode = false, wallMode = false }: { savedMode?: boolean; wallMode?: boolean }) => {
+const ChatRoute = ({ savedMode = false, wallMode = false, mailMode = false }: { savedMode?: boolean; wallMode?: boolean; mailMode?: boolean }) => {
   const isMobile = useIsMobile();
   // На широком окне чаты рендерит постоянный DesktopTabHosts выше.
   if (isMobile === false) return null;
-  return <Chat savedMode={savedMode} wallMode={wallMode} />;
+  return <Chat savedMode={savedMode} wallMode={wallMode} mailMode={mailMode} />;
 };
 
 const MusicRoute = () => {
@@ -594,6 +603,7 @@ const App = () => {
               {/* «Избранное» — та же страница чатов, сразу открытая на личном чате. */}
               <Route path="/saved" element={<ChatRoute savedMode />} />
               <Route path="/wall" element={<ChatRoute wallMode />} />
+              <Route path="/mail" element={<ChatRoute mailMode />} />
               <Route path="/nearby" element={isTestOtaBundle() ? <Nearby /> : <Navigate to="/chat" replace />} />
               {/* Музыка: плейлисты из того, что присылали в переписке. */}
               <Route path="/music" element={<MusicRoute />} />

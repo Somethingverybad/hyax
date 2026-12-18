@@ -7,6 +7,7 @@ import { SettingsCard, SettingsTitle } from "@/components/settings";
 import { TAB_DEFS, MINT_PROFILE } from "@/components/BottomNav";
 import { LOCKED_TABS, NAV_TABS, setNavTabs, useNavTabs, type NavTab } from "@/lib/navTabs";
 import { useSections } from "@/lib/sections";
+import { setMailMode, useMailPrefs } from "@/lib/wyxMail";
 import { useMint, MintIcon } from "@/themes/mint";
 import { useIsMobile } from "@/hooks/use-mobile";
 
@@ -21,15 +22,23 @@ const DockEditor = () => {
   const isMobile = useIsMobile();
   const mintIsland = mint && isMobile !== false;
   const sections = useSections();
+  const mailPrefs = useMailPrefs();
   const { tabs, custom } = useNavTabs(mintIsland);
-  const visible = (list: NavTab[]) => list.filter((id) => id !== "wall" || sections.wall);
+  const visible = (list: NavTab[]) => {
+    const copy = [...list];
+    if (mailPrefs.inDock && !copy.includes("mail")) {
+      const profIdx = copy.indexOf("profile");
+      copy.splice(profIdx >= 0 ? profIdx : copy.length, 0, "mail");
+    }
+    return copy.filter((id) => (id !== "wall" || sections.wall) && (id !== "mail" || mailPrefs.inDock));
+  };
   const [order, setOrder] = useState<NavTab[]>(() => visible(tabs));
   const [drag, setDrag] = useState<{ id: NavTab; x: number } | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const gesture = useRef<{ id: NavTab; startX: number; grab: number; moved: boolean } | null>(null);
 
   // Пришло с сервера или с другого экрана — показываем, если сейчас не тянем.
-  useEffect(() => { if (!gesture.current) setOrder(visible(tabs)); }, [tabs.join(","), sections.wall]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!gesture.current) setOrder(visible(tabs)); }, [tabs.join(","), sections.wall, mailPrefs.inDock, mailPrefs.hasMail]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = async (next: NavTab[]) => {
     // Выключенная Стена в меню остаётся на своём месте — вернётся вместе с разделом.
@@ -70,13 +79,27 @@ const DockEditor = () => {
     if (g?.moved && order.join(",") !== visible(tabs).join(",")) void save(order);
   };
 
-  const remove = (id: NavTab) => { const next = order.filter((v) => v !== id); setOrder(next); void save(next); };
+  const remove = (id: NavTab) => {
+    const next = order.filter((v) => v !== id);
+    setOrder(next);
+    void (async () => {
+      await save(next);
+      if (id === "mail") {
+        await setMailMode(mailPrefs.mode === "both" ? "chats" : "settings", { skipNavSync: true });
+      }
+    })();
+  };
   const add = (id: NavTab) => {
     // Как в доке: в конец, но перед профилем, если он замыкает меню.
     const next = [...order];
     next.splice(next[next.length - 1] === "profile" ? next.length - 1 : next.length, 0, id);
     setOrder(next);
-    void save(next);
+    void (async () => {
+      if (id === "mail") {
+        await setMailMode(mailPrefs.mode === "chats" ? "both" : "dock", { skipNavSync: true });
+      }
+      await save(next);
+    })();
   };
   const reset = async () => { if (!(await setNavTabs(null))) toast.error(t("Не удалось сохранить")); };
 
@@ -88,7 +111,9 @@ const DockEditor = () => {
       : <d.icon className="w-6 h-6" />;
     return { label: t(label), icon };
   };
-  const tray = NAV_TABS.filter((id) => !order.includes(id) && (id !== "wall" || sections.wall));
+  const tray = NAV_TABS.filter(
+    (id) => !order.includes(id) && (id !== "wall" || sections.wall) && (id !== "mail" || mailPrefs.hasMail),
+  );
   const w = 100 / Math.max(order.length, 1);
 
   return (

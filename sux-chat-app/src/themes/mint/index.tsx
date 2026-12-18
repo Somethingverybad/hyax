@@ -29,6 +29,7 @@ import callSpeaker from "./icons/call-speaker.svg";
 import callSpeakerOff from "./icons/call-speaker-off.svg";
 import callVideoMark from "./icons/call-video-mark.svg";
 import navChat from "./icons/nav-chat.svg";
+import navMail from "./icons/nav-mail.svg";
 import navMusic from "./icons/nav-music.svg";
 import navProfile from "./icons/nav-profile.svg";
 import navSettings from "./icons/nav-settings.svg";
@@ -72,7 +73,7 @@ export function useMint(): boolean {
 /** Иконки макета. Красим маской в currentColor: одна и та же иконка годится
  *  и светлой «Мяте», и тёмной. */
 export const MINT_ICONS = {
-  actBlock, actCall, actMore, actReport, actSearch, back, checks, chevron, close, callAccept, callCam, callCamOff, callDecline, callEnd, callMic, callMicOff, callSpeaker, callSpeakerOff, callVideoMark, attach, sticker, mic, send, rev, camera, navChat, navMusic, navProfile, navSaved, navSettings, navWall,
+  actBlock, actCall, actMore, actReport, actSearch, back, checks, chevron, close, callAccept, callCam, callCamOff, callDecline, callEnd, callMic, callMicOff, callSpeaker, callSpeakerOff, callVideoMark, attach, sticker, mic, send, rev, camera, navChat, navMail, navMusic, navProfile, navSaved, navSettings, navWall,
   gallery, pencil, pinnedRight, rowAbout, rowAppearance, rowAt, rowBell, rowCopy, rowLock, rowLog, rowSaved,
   rowSticker, rowTag, rowBug, rowCache, rowUpdate, rowLogout, search, share, sort, soundPlay, stkAdd, stkBookmark, stkRecent, wallHead,
 } as const;

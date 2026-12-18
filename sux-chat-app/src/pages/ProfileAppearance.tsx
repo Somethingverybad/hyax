@@ -8,7 +8,8 @@ import { Bookmark, Check, Crown, ImagePlus, Link2, MessageSquare, MoreHorizontal
 import ScreenHeader from "@/components/ScreenHeader";
 import { SettingsCard, SettingsRow, SettingsTitle } from "@/components/settings";
 import { getSetting, setSetting } from "@/lib/settings";
-import { api, type AppIconEditionInfo, type Profile as ApiProfile } from "@/api/client";
+import { api, type AppIconEditionInfo, type Profile as ApiProfile, type WyxMailMode } from "@/api/client";
+import { setMailMode, useMailPrefs, WYX_MAIL_MODE_LABELS } from "@/lib/wyxMail";
 import { hasPremiumProfile } from "@/lib/accounts";
 import { canSeePurchases } from "@/lib/device";
 import { readCache, writeCache } from "@/lib/session-cache";
@@ -416,11 +417,16 @@ const AppIconCard = () => {
   );
 };
 
-/** Разделы: Стену и «Долгий ящик» можно скрыть и вернуть (lib/sections). */
+/** Разделы: Стену, «Долгий ящик» и режим показа Почты @wyx.su можно настроить здесь. */
 const SectionsCard = () => {
+  const navigate = useNavigate();
   const sections = useSections();
+  const mailPrefs = useMailPrefs();
   const toggle = async (kind: SectionKey, on: boolean) => {
     if (!(await setSection(kind, on))) toast.error(tr("Не удалось сохранить"));
+  };
+  const changeMailMode = async (next: WyxMailMode) => {
+    if (!(await setMailMode(next))) toast.error(tr("Не удалось сохранить"));
   };
   const row = (kind: SectionKey, label: string, hint: string) => (
     <SettingsRow
@@ -438,6 +444,31 @@ const SectionsCard = () => {
       <SettingsCard>
         {row("wall", "Стена", "Общая лента: вкладка внизу и строка в списке чатов")}
         {row("ideabox", "Долгий ящик", "Идеи и предложения разработчику — строка в списке чатов")}
+        {mailPrefs.hasMail ? (
+          <SettingsRow
+            label={tr("Почта @wyx.su")}
+            hint={mailPrefs.address || tr("Где показывать быстрый доступ к почте")}
+            trailing={
+              <select
+                value={mailPrefs.mode}
+                onChange={(e) => void changeMailMode(e.target.value as WyxMailMode)}
+                aria-label={tr("Почта @wyx.su")}
+                className="h-9 max-w-[56%] rounded-md border border-border bg-surface-3 px-2 text-small text-foreground"
+              >
+                {(["settings", "dock", "chats", "both"] as WyxMailMode[]).map((m) => (
+                  <option key={m} value={m}>{tr(WYX_MAIL_MODE_LABELS[m])}</option>
+                ))}
+              </select>
+            }
+          />
+        ) : mailPrefs.eligible ? (
+          <SettingsRow
+            label={tr("Почта @wyx.su")}
+            hint={tr("Создайте ящик, чтобы добавить почту в док или сверху чатов")}
+            value={tr("Подключить")}
+            onClick={() => navigate("/mail")}
+          />
+        ) : null}
       </SettingsCard>
     </>
   );

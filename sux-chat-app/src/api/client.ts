@@ -500,6 +500,108 @@ export interface Profile {
   is_premium?: boolean;
   /** Дата окончания оплаченной подписки Premium (ISO), только в своём профиле. */
   premium_until?: string | null;
+  /** Личная почта @wyx.su: доступность, наличие ящика, адрес, непрочитанные и режим отображения. */
+  wyx_mail_eligible?: boolean;
+  has_wyx_mail?: boolean;
+  wyx_mail_address?: string;
+  wyx_mail_unread?: number;
+  wyx_mail_mode?: WyxMailMode;
+  wyx_mail_onboarded?: boolean;
+  wyx_mail_granted?: boolean;
+}
+
+export type WyxMailMode = "settings" | "dock" | "chats" | "both";
+export type WyxMailFilter = "all" | "unread" | "codes" | "sent" | "archived";
+
+export interface WyxMailAttachment {
+  name: string;
+  size: number;
+  url: string;
+  content_type: string;
+  width?: number | null;
+  height?: number | null;
+}
+
+export interface WyxMailMessage {
+  id: string;
+  direction: "in" | "out";
+  correspondent: string;
+  correspondent_name: string;
+  from_email: string;
+  from_address: string;
+  reply_to_address: string;
+  delivered_to: string;
+  to_addresses: string[];
+  cc_addresses: string[];
+  subject: string;
+  text_body: string;
+  has_html: boolean;
+  html_body: string;
+  otp_code: string;
+  is_read: boolean;
+  is_archived: boolean;
+  attachments: WyxMailAttachment[];
+  auth_results?: Record<string, string>;
+  created_at: string;
+}
+
+export interface WyxMailContact {
+  peer: string;
+  name: string;
+  last_subject: string;
+  snippet: string;
+  last_direction: "in" | "out";
+  last_at: string;
+  delivered_to: string;
+  unread_count: number;
+  total_count: number;
+  latest_otp: string;
+  has_attachments: boolean;
+  is_archived: boolean;
+}
+
+export interface WyxMailAlias {
+  address: string;
+  unread_count: number;
+  is_primary: boolean;
+}
+
+export interface WyxMailMailboxInfo {
+  id: string;
+  address: string;
+  local_part: string;
+  domain: string;
+  display_name: string;
+  is_catch_all: boolean;
+  is_default_from: boolean;
+}
+
+export interface WyxMailOverview {
+  eligible: boolean;
+  has_mailbox: boolean;
+  onboarded: boolean;
+  mode: WyxMailMode;
+  suggested_local: string;
+  suggested_available: boolean;
+  default_from: string;
+  display_name: string;
+  has_catch_all: boolean;
+  unread_count: number;
+  codes_count: number;
+  archived_count: number;
+  mailboxes: WyxMailMailboxInfo[];
+  aliases: WyxMailAlias[];
+  contacts: WyxMailContact[];
+}
+
+export interface WyxMailThread {
+  peer: string;
+  name: string;
+  is_archived: boolean;
+  reply_from: string;
+  latest_subject: string;
+  latest_message_id: string;
+  messages: WyxMailMessage[];
 }
 
 export interface CollectibleLayerPos {
@@ -4764,6 +4866,110 @@ export const api = {
     });
     if (!res.ok) throw new LError("Не удалось загрузить предпросмотр ссылки");
     return res.json();
+  },
+
+  // ── Почтовый модуль @wyx.su ───────────────────────────────────────────────
+  checkMailAddress: async (local: string): Promise<{ available: boolean; local_part: string; address: string; reason: string; already_yours?: boolean }> => {
+    const res = await fetchWithAuth(`${API_URL}/mail/check-address/?local=${encodeURIComponent(local)}`, {
+      method: "GET",
+      headers: authHeaders(),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(body?.error || "Не удалось проверить адрес");
+    return body;
+  },
+
+  setupMail: async (data: { local_part?: string; display_name?: string; mode?: WyxMailMode }): Promise<{ ok: boolean; created: boolean; address: string; display_name: string; mode: WyxMailMode; onboarded: boolean }> => {
+    const res = await fetchWithAuth(`${API_URL}/mail/setup/`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(data),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(body?.error || "Не удалось создать ящик");
+    return body;
+  },
+
+  getMailOverview: async (params?: { filter?: WyxMailFilter; alias?: string; q?: string }): Promise<WyxMailOverview> => {
+    const sp = new URLSearchParams();
+    if (params?.filter) sp.set("filter", params.filter);
+    if (params?.alias) sp.set("alias", params.alias);
+    if (params?.q) sp.set("q", params.q);
+    const qs = sp.toString();
+    const res = await fetchWithAuth(`${API_URL}/mail/overview/${qs ? `?${qs}` : ""}`, {
+      method: "GET",
+      headers: authHeaders(),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(body?.error || "Не удалось загрузить почту");
+    return body;
+  },
+
+  getMailThread: async (peer: string, markRead = true): Promise<WyxMailThread> => {
+    const sp = new URLSearchParams({ peer, mark_read: markRead ? "1" : "0" });
+    const res = await fetchWithAuth(`${API_URL}/mail/thread/?${sp.toString()}`, {
+      method: "GET",
+      headers: authHeaders(),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(body?.error || "Не удалось загрузить переписку");
+    return body;
+  },
+
+  sendMail: async (payload: {
+    from_address?: string;
+    to: string | string[];
+    cc?: string | string[];
+    subject?: string;
+    text?: string;
+    reply_to_id?: string;
+    files?: File[];
+  }): Promise<{ ok: boolean; message: WyxMailMessage }> => {
+    let res: Response;
+    if (payload.files && payload.files.length > 0) {
+      const fd = new FormData();
+      if (payload.from_address) fd.append("from_address", payload.from_address);
+      fd.append("to", Array.isArray(payload.to) ? JSON.stringify(payload.to) : payload.to);
+      if (payload.cc) fd.append("cc", Array.isArray(payload.cc) ? JSON.stringify(payload.cc) : payload.cc);
+      if (payload.subject !== undefined) fd.append("subject", payload.subject);
+      if (payload.text !== undefined) fd.append("text", payload.text);
+      if (payload.reply_to_id) fd.append("reply_to_id", payload.reply_to_id);
+      for (const f of payload.files) fd.append("files", f);
+      res = await fetchWithAuthMultipart(`${uploadBase()}/mail/send/`, { method: "POST", body: fd });
+    } else {
+      res = await fetchWithAuth(`${API_URL}/mail/send/`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({
+          from_address: payload.from_address,
+          to: payload.to,
+          cc: payload.cc,
+          subject: payload.subject,
+          text: payload.text,
+          reply_to_id: payload.reply_to_id,
+        }),
+      });
+    }
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(body?.error || "Не удалось отправить письмо");
+    return body;
+  },
+
+  mailAction: async (payload: {
+    action: "archive" | "unarchive" | "delete" | "mark_read" | "mark_unread" | "mark_all_read" | "sync" | "set_name" | "set_mode";
+    peer?: string;
+    message_id?: string;
+    display_name?: string;
+    mode?: WyxMailMode;
+  }): Promise<{ ok: boolean; unread_count?: number; added?: number; display_name?: string; mode?: WyxMailMode }> => {
+    const res = await fetchWithAuth(`${API_URL}/mail/actions/`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(payload),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new LError(body?.error || "Не удалось выполнить действие");
+    return body;
   },
 
 };

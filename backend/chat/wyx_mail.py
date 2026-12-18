@@ -1,20 +1,18 @@
-"""Почтовый модуль @wyx.su и системный бот «Почта WYX».
+"""Почтовый модуль @wyx.su в WYX.
 
 Как устроено:
 • Входящие письма принимает Resend Inbound на домене wyx.su (MX → inbound-smtp.eu-west-1.amazonaws.com)
   и шлёт подписанный Svix-вебхук POST /api/mail/webhook/ (событие email.received).
 • Сервер проверяет подпись RESEND_WEBHOOK_SECRET, забирает тело письма и вложения через
   Resend Receiving API, находит владельца ящика WyxMailbox (точный адрес или catch-all '*',
-  кроме служебных noreply@ / bounces@) и доставляет письмо в личный чат с ботом «Почта WYX».
-• Вложения скачиваются в S3 / media и приходят следом реплаем к письму (картинки — превью,
-  документы — карточкой файла). Для HTML-писем доступна кнопка «📄 HTML-версия».
-• Если пользователь отвечает (Reply) на любое сообщение письма в чате с ботом (текстом и/или
-  с прикреплённым файлом) — бот отправляет полноценный email-ответ с нужного адреса @wyx.su
-  с заголовками In-Reply-To / References, чтобы цепочка не рвалась в почтовых клиентах.
-• Если пользователь пишет боту без реплая — можно отправить новое письмо:
-    кому@домен | Тема письма
-    Текст письма…
-  либо в шапочном формате (От: / Кому: / Копия: / Тема:).
+  кроме служебных noreply@ / bounces@), сохраняет WyxMailMessage и мгновенно уведомляет
+  клиента по личному WebSocket (тип wyx_mail) и FCM/APNs пушем.
+• Пользователи с WYX Premium (либо с флагом Profile.wyx_mail_granted из Django-админки)
+  могут создать себе личный ящик @wyx.su (со своим никнеймом или другим свободным именем;
+  при последующей смене ника в WYX адрес ящика не меняется).
+• Почтовый модуль работает через собственные REST-эндпоинты /api/mail/* (список
+  корреспондентов, фильтры Все / Непрочитанные / Коды / Отправленные / Архив, лента
+  переписки с безопасным встроенным просмотром HTML, отправка и ответы с файлами).
 """
 from __future__ import annotations
 
@@ -35,30 +33,46 @@ import uuid
 from html.parser import HTMLParser
 
 import httpx
+from asgiref.sync import async_to_sync
+from channels.layers import get_channel_layer
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.db import IntegrityError, models, transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import permissions
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .bgthread import spawn
+from .fcm import notify_profiles
 from .models import Chat, ChatParticipant, Message, Profile, WyxMailbox, WyxMailMessage
-from .s3 import _cfg as s3_cfg, _client as s3_client, s3_enabled, upload_file as s3_upload
+from .s3 import _cfg as s3_cfg, _client as s3_client, presigned_get_cached, s3_enabled, upload_file as s3_upload
+from .serializers import is_admin_profile, is_premium_profile
 
 log = logging.getLogger(__name__)
 
 MAIL_DOMAIN = "wyx.su"
 BOT_LOGIN = "wyx_mail_bot"
 BOT_USERNAME = "Почта WYX"
-BOT_BIO = "Личная почта @wyx.su в WYX: входящие письма, вложения, ответы свайпом «Ответить» и отправка писем."
+BOT_BIO = "Личная почта @wyx.su в WYX."
 
 RESERVED_LOCALS = frozenset({"noreply", "no-reply", "bounces", "mailer-daemon"})
+PROTECTED_LOCALS = frozenset({
+    "admin", "administrator", "support", "help", "security", "abuse",
+    "postmaster", "hostmaster", "webmaster", "root", "system", "wyx", "hyax",
+    "official", "billing", "pay", "payment", "payments", "info", "press",
+    "legal", "privacy", "dmca", "bot", "mail", "smtp", "imap", "pop",
+    "api", "cdn", "www", "auth", "login", "verify", "status", "team",
+})
 LOCAL_PART_RE = re.compile(r"^[a-z0-9][a-z0-9._+-]{0,62}$")
+USER_LOCAL_PART_RE = re.compile(r"^[a-z0-9](?:[a-z0-9._+-]{0,30}[a-z0-9])?$")
 EMAIL_ADDR_RE = re.compile(r"^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]{2,}$")
+VALID_MAIL_MODES = ("settings", "dock", "chats", "both")
 MAX_BODY_CHARS = 3600
 MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+MAX_ATTACHMENTS_COUNT = 10
 SVIX_TOLERANCE_SEC = 300
 
 
@@ -66,11 +80,57 @@ def _u16(s: str) -> int:
     return len(s.encode("utf-16-le")) // 2
 
 
+def is_mail_eligible(profile: Profile | None) -> bool:
+    if not profile or profile.is_bot:
+        return False
+    if is_premium_profile(profile) or is_admin_profile(profile) or getattr(profile, "wyx_mail_granted", False):
+        return True
+    return WyxMailbox.objects.filter(profile=profile, domain=MAIL_DOMAIN, is_active=True).exists()
+
+
+def suggest_local_from_username(username: str) -> str:
+    cleaned = re.sub(r"[^a-z0-9._+-]+", "", (username or "").strip().lower())
+    cleaned = re.sub(r"\.{2,}", ".", cleaned).strip("._+-")
+    return cleaned[:32]
+
+
+def validate_requested_local_part(raw_local: str, profile: Profile | None = None) -> tuple[bool, str, str]:
+    """Проверяет желаемое имя ящика @wyx.su.
+    Возвращает (доступен_ли, нормализованный_local_part, причина_или_пусто)."""
+    val = (raw_local or "").strip().lower()
+    if "@" in val:
+        local, dom = val.split("@", 1)
+        if dom and dom != MAIL_DOMAIN:
+            return False, local, f"Допустим только домен @{MAIL_DOMAIN}"
+        val = local
+    val = val.strip()
+    if len(val) < 2:
+        return False, val, "Минимум 2 символа (латиница, цифры, точка, дефис или _)"
+    if len(val) > 32:
+        return False, val, "Максимум 32 символа до @wyx.su"
+    if ".." in val or not USER_LOCAL_PART_RE.match(val):
+        return False, val, "Используйте латинские буквы a–z, цифры и символы . _ -"
+    if val in RESERVED_LOCALS:
+        return False, val, "Этот служебный адрес зарезервирован"
+    if val in PROTECTED_LOCALS and not is_admin_profile(profile):
+        return False, val, "Этот системный адрес зарезервирован"
+
+    existing = WyxMailbox.objects.filter(local_part=val, domain=MAIL_DOMAIN).first()
+    if existing:
+        if profile and existing.profile_id == profile.id:
+            return True, val, "already_yours"
+        return False, val, "Этот адрес уже занят"
+    return True, val, ""
+
+
+# ---------------------------------------------------------------------------
+# Совместимость со старыми импортами системного бота
+# ---------------------------------------------------------------------------
+
 _avatar_attempted = False
 
 
 def _write_envelope_png(path: str, size: int = 256) -> None:
-    """Генерирует PNG-аватар бота (тёмно-изумрудный градиент + лаймовый конверт) чистым stdlib."""
     import struct
     import zlib
 
@@ -95,14 +155,13 @@ def _write_envelope_png(path: str, size: int = 256) -> None:
         return ((px - qx) ** 2 + (py - qy) ** 2) ** 0.5
 
     for y in range(size):
-        rows.append(0)  # filter type 0
+        rows.append(0)
         t = y / (size - 1)
         bg_r = int(20 + 18 * (1 - t))
         bg_g = int(56 + 38 * (1 - t))
         bg_b = int(44 + 26 * (1 - t))
         for x in range(size):
             r, g, b = bg_r, bg_g, bg_b
-            # Скруглённый прямоугольник конверта
             in_box = pad_x0 <= x <= pad_x1 and pad_y0 <= y <= pad_y1
             if in_box:
                 cx = min(max(x, pad_x0 + radius), pad_x1 - radius)
@@ -133,7 +192,6 @@ def _write_envelope_png(path: str, size: int = 256) -> None:
 
 
 def _ensure_bot_avatar(bot: Profile) -> None:
-    """Рисует аккуратную стеклянную иконку конверта @wyx.su для бота, если аватар ещё не задан."""
     global _avatar_attempted
     if bot.avatar_url or _avatar_attempted:
         return
@@ -240,6 +298,37 @@ def _bot_send(
     return msg
 
 
+def _help_text(profile: Profile) -> str:
+    boxes = list(WyxMailbox.objects.filter(profile=profile, domain=MAIL_DOMAIN, is_active=True))
+    exact = [b.address for b in boxes if not b.is_catch_all]
+    addr_summary = ", ".join(exact) if exact else f"*@{MAIL_DOMAIN}"
+    return f"📬 Почта WYX\n\nВаши адреса: {addr_summary}\nОткройте модуль «Почта» в WYX для чтения и отправки писем."
+
+
+def maybe_handle_mail_bot_chat_message(message: Message, sender_profile: Profile) -> bool:
+    """Если у пользователя остался старый чат с ботом — подсказываем про новый модуль Почты."""
+    if not message or not sender_profile or sender_profile.is_bot:
+        return False
+    chat = message.chat
+    if not chat or chat.kind != "direct" or chat.is_group:
+        return False
+    bot_user = User.objects.filter(username=BOT_LOGIN).only("id").first()
+    if not bot_user:
+        return False
+    if not ChatParticipant.objects.filter(chat=chat, user__user_id=bot_user.id, user__is_bot=True).exists():
+        return False
+    spawn(
+        _bot_send,
+        sender_profile,
+        "📬 Почта @wyx.su переехала в отдельный модуль!\nОткройте раздел «Почта» в Настройках или в нижнем меню WYX.",
+    )
+    return True
+
+
+def handle_mail_press(msg: Message, profile: Profile, data: str, request=None) -> dict:
+    return {"ok": True, "toast": "Откройте письмо в модуле «Почта»", "toast_kind": "info"}
+
+
 # ---------------------------------------------------------------------------
 # Разбор MIME-заголовков, HTML → читаемый текст и поиск одноразовых кодов
 # ---------------------------------------------------------------------------
@@ -259,8 +348,8 @@ def _decode_mime_words(value: str) -> str:
         return value
 
 
-def _format_addr(raw: str) -> tuple[str, str]:
-    """Возвращает (красивая строка 'Имя <a@b.c>' или 'a@b.c', чистый email 'a@b.c')."""
+def _parse_addr_full(raw: str) -> tuple[str, str, str]:
+    """Возвращает (красивая строка 'Имя <a@b.c>', чистое 'Имя', чистый email 'a@b.c')."""
     decoded = _decode_mime_words((raw or "").strip())
     name, addr = email.utils.parseaddr(decoded)
     addr = (addr or "").strip().lower()
@@ -268,8 +357,13 @@ def _format_addr(raw: str) -> tuple[str, str]:
     if not addr and EMAIL_ADDR_RE.match(decoded.lower()):
         addr = decoded.lower()
     if name and addr and name.lower() != addr:
-        return f"{name} <{addr}>", addr
-    return addr or decoded, addr
+        return f"{name} <{addr}>", name, addr
+    return addr or decoded, "", addr
+
+
+def _format_addr(raw: str) -> tuple[str, str]:
+    pretty, _, addr = _parse_addr_full(raw)
+    return pretty, addr
 
 
 def _extract_emails(values) -> list[str]:
@@ -280,7 +374,7 @@ def _extract_emails(values) -> list[str]:
     out: list[str] = []
     for _, addr in email.utils.getaddresses([_decode_mime_words(str(v)) for v in values if v]):
         clean = (addr or "").strip().lower()
-        if clean and "@" in clean and clean not in out:
+        if clean and EMAIL_ADDR_RE.match(clean) and clean not in out:
             out.append(clean)
     return out
 
@@ -353,7 +447,6 @@ class _ReadableHTMLParser(HTMLParser):
         cleaned = INVISIBLE_RE.sub("", data)
         if not cleaned:
             return
-        # Схлопываем внутренние переносы HTML-вёрстки в пробелы
         collapsed = re.sub(r"[ \t\r\n]+", " ", cleaned)
         if collapsed:
             self.parts.append(collapsed)
@@ -429,7 +522,7 @@ def extract_otp_code(subject: str, body: str) -> str | None:
 
 
 # ---------------------------------------------------------------------------
-# Работа с файлами (S3 + локальное хранилище)
+# Файлы, подпись S3-ссылок и сериализация писем + WebSocket-события
 # ---------------------------------------------------------------------------
 
 def _safe_filename(name: str, fallback: str = "attachment.bin") -> str:
@@ -474,37 +567,83 @@ def _store_bytes_as_chat_file(data: bytes, filename: str, content_type: str | No
         "file_size": len(data),
         "file_width": dims[0] if dims else None,
         "file_height": dims[1] if dims else None,
+        "content_type": ctype,
     }
 
 
-def _read_chat_attachment_bytes(msg: Message) -> tuple[str, bytes] | None:
-    url = (msg.file_url or msg.voice_url or msg.video_url or "").strip()
-    if not url:
-        return None
-    default_name = "voice.m4a" if msg.voice_url else "video.mp4" if msg.video_url else "attachment"
-    fname = _safe_filename(msg.file_name or os.path.basename(url.split("?")[0]) or default_name, default_name)
+def _sign_attachment_url(raw_url: str) -> str:
+    url = (raw_url or "").strip()
+    if url.startswith("s3://"):
+        try:
+            return presigned_get_cached(url[len("s3://"):])
+        except Exception:
+            log.exception("wyx_mail: не удалось подписать S3-ссылку %s", url)
+    return url
+
+
+def _unread_mail_count(profile: Profile) -> int:
+    return WyxMailMessage.objects.filter(
+        profile=profile,
+        direction=WyxMailMessage.DIRECTION_IN,
+        is_read=False,
+        is_archived=False,
+    ).count()
+
+
+def _broadcast_mail_ws(profile_id: uuid.UUID | str, payload: dict) -> None:
     try:
-        if url.startswith("s3://"):
-            key = url[len("s3://"):]
-            c = s3_cfg()
-            cl = s3_client(c)
-            obj = cl.get_object(Bucket=c["bucket"], Key=key)
-            data = obj["Body"].read(MAX_ATTACHMENT_BYTES + 1)
-        elif url.startswith(settings.MEDIA_URL):
-            root = os.path.realpath(settings.MEDIA_ROOT)
-            path = os.path.realpath(os.path.join(root, url[len(settings.MEDIA_URL):]))
-            if not path.startswith(root + os.sep) or not os.path.isfile(path):
-                return None
-            with open(path, "rb") as f:
-                data = f.read(MAX_ATTACHMENT_BYTES + 1)
-        else:
-            return None
-        if not data or len(data) > MAX_ATTACHMENT_BYTES:
-            return None
-        return fname, data
+        layer = get_channel_layer()
+        if not layer:
+            return
+        async_to_sync(layer.group_send)(
+            f"user_{profile_id}",
+            {
+                "type": "notification",
+                "data": payload,
+            },
+        )
     except Exception:
-        log.exception("wyx_mail: не удалось прочитать вложение сообщения %s", msg.id)
-        return None
+        log.exception("wyx_mail: не удалось отправить WS-событие пользователю %s", profile_id)
+
+
+def serialize_mail_message(row: WyxMailMessage, *, include_html: bool = True) -> dict:
+    atts_out = []
+    for item in (row.attachments_meta if isinstance(row.attachments_meta, list) else []):
+        if not isinstance(item, dict):
+            continue
+        raw_u = str(item.get("url") or item.get("file_url") or "")
+        name = str(item.get("name") or item.get("file_name") or "attachment")
+        ctype = str(item.get("content_type") or mimetypes.guess_type(name)[0] or "application/octet-stream")
+        atts_out.append({
+            "name": name,
+            "size": int(item.get("size") or item.get("file_size") or 0),
+            "url": _sign_attachment_url(raw_u),
+            "content_type": ctype,
+            "width": item.get("width") or item.get("file_width"),
+            "height": item.get("height") or item.get("file_height"),
+        })
+    return {
+        "id": str(row.id),
+        "direction": row.direction,
+        "correspondent": row.correspondent,
+        "correspondent_name": row.correspondent_name,
+        "from_email": row.from_email,
+        "from_address": row.from_address,
+        "reply_to_address": row.reply_to_address,
+        "delivered_to": row.delivered_to,
+        "to_addresses": row.to_addresses if isinstance(row.to_addresses, list) else [],
+        "cc_addresses": row.cc_addresses if isinstance(row.cc_addresses, list) else [],
+        "subject": row.subject or "",
+        "text_body": row.text_body or "",
+        "has_html": bool(row.html_body),
+        "html_body": (row.html_body or "") if include_html else "",
+        "otp_code": row.otp_code or "",
+        "is_read": bool(row.is_read),
+        "is_archived": bool(row.is_archived),
+        "attachments": atts_out,
+        "auth_results": row.auth_results if isinstance(row.auth_results, dict) else {},
+        "created_at": row.created_at.isoformat() if row.created_at else timezone.now().isoformat(),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -557,7 +696,6 @@ def resolve_recipients_for_addresses(addresses: list[str]) -> list[tuple[Profile
             by_profile[pid] = (mb.profile, mb, [full_addr])
         else:
             prev_prof, prev_mb, prev_list = by_profile[pid]
-            # Точный ящик приоритетнее catch-all как основной
             chosen_mb = mb if (prev_mb.is_catch_all and not mb.is_catch_all) else prev_mb
             if full_addr not in prev_list:
                 prev_list.append(full_addr)
@@ -587,8 +725,8 @@ def _fetch_resend_json(url: str) -> dict | None:
 
 
 def process_inbound_email_by_id(email_id: str) -> int:
-    """Забирает входящее письмо из Resend по email_id и доставляет владельцам ящиков.
-    Возвращает число доставленных копий."""
+    """Забирает входящее письмо из Resend по email_id, сохраняет в почтовый модуль
+    и шлёт живое уведомление по WebSocket + пуш."""
     email_id = (email_id or "").strip()
     if not email_id:
         return 0
@@ -599,7 +737,7 @@ def process_inbound_email_by_id(email_id: str) -> int:
 
     hdrs = detail.get("headers") if isinstance(detail.get("headers"), dict) else {}
     raw_from = hdrs.get("from") or detail.get("from") or ""
-    pretty_from, bare_from = _format_addr(str(raw_from))
+    pretty_from, sender_name, bare_from = _parse_addr_full(str(raw_from))
 
     reply_candidates = _extract_emails(detail.get("reply_to")) or _extract_emails(hdrs.get("reply-to"))
     reply_to_addr = reply_candidates[0] if reply_candidates else bare_from
@@ -609,15 +747,15 @@ def process_inbound_email_by_id(email_id: str) -> int:
     bcc_list = _extract_emails(detail.get("bcc"))
     received_for = _extract_emails(detail.get("received_for"))
 
-    all_Envelope_targets = []
+    all_envelope_targets: list[str] = []
     for pool in (received_for, to_list, cc_list, bcc_list):
         for a in pool:
-            if a not in all_Envelope_targets:
-                all_Envelope_targets.append(a)
+            if a not in all_envelope_targets:
+                all_envelope_targets.append(a)
 
-    targets = resolve_recipients_for_addresses(all_Envelope_targets)
+    targets = resolve_recipients_for_addresses(all_envelope_targets)
     if not targets:
-        log.info("wyx_mail: письмо %s (%s) — нет привязанных ящиков", email_id, all_Envelope_targets)
+        log.info("wyx_mail: письмо %s (%s) — нет привязанных ящиков", email_id, all_envelope_targets)
         return 0
 
     subject = _decode_mime_words(str(detail.get("subject") or hdrs.get("subject") or "")).strip()
@@ -629,17 +767,15 @@ def process_inbound_email_by_id(email_id: str) -> int:
     raw_html = str(detail.get("html") or "")
     plain_from_text = clean_plain_text(raw_text)
     plain_from_html = html_to_readable_text(raw_html) if raw_html else ""
-    # Некоторые сервисы кладут в text одну заглушку «View in browser», а всё письмо — в HTML.
     if plain_from_html and (not plain_from_text or (len(plain_from_html) > len(plain_from_text) * 2 and len(plain_from_text) < 120)):
         display_body = plain_from_html
     else:
         display_body = plain_from_text or plain_from_html or "(пустое письмо)"
 
-    otp = extract_otp_code(subject, display_body)
+    otp = extract_otp_code(subject, display_body) or ""
     auth_info = detail.get("authentication") if isinstance(detail.get("authentication"), dict) else {}
     att_list = detail.get("attachments") if isinstance(detail.get("attachments"), list) else []
 
-    # Скачиваем вложения один раз (если есть) и переиспользуем для получателей.
     stored_attachments: list[dict] = []
     if att_list:
         att_resp = _fetch_resend_json(f"https://api.resend.com/emails/receiving/{email_id}/attachments")
@@ -650,7 +786,6 @@ def process_inbound_email_by_id(email_id: str) -> int:
             ctype = str(item.get("content_type") or "application/octet-stream").strip()
             disp = str(item.get("content_disposition") or "").lower()
             size_hint = int(item.get("size") or 0)
-            # Отсекаем крохотные inline-пиксели трекинга (1x1 gif/png < 350 байт без имени файла)
             if disp == "inline" and 0 < size_hint < 350 and ctype.startswith("image/"):
                 continue
             if not dl_url or size_hint > MAX_ATTACHMENT_BYTES:
@@ -659,10 +794,12 @@ def process_inbound_email_by_id(email_id: str) -> int:
                 r = httpx.get(dl_url, timeout=30, follow_redirects=True)
                 if r.status_code == 200 and 0 < len(r.content) <= MAX_ATTACHMENT_BYTES:
                     stored = _store_bytes_as_chat_file(r.content, fname, ctype)
-                    stored["content_type"] = ctype
                     stored_attachments.append(stored)
             except Exception:
                 log.exception("wyx_mail: не удалось скачать вложение %s письма %s", fname, email_id)
+
+    peer_addr = (bare_from or reply_to_addr or "unknown@unknown").strip().lower()[:254]
+    peer_name = (sender_name or "")[:160]
 
     delivered_count = 0
     for profile, mailbox, matched_addrs in targets:
@@ -675,6 +812,11 @@ def process_inbound_email_by_id(email_id: str) -> int:
                 profile=profile,
                 mailbox=mailbox,
                 direction=WyxMailMessage.DIRECTION_IN,
+                correspondent=peer_addr,
+                correspondent_name=peer_name,
+                otp_code=otp[:32],
+                is_read=False,
+                is_archived=False,
                 resend_id=email_id,
                 rfc_message_id=rfc_mid[:512],
                 in_reply_to=in_reply_to[:512],
@@ -689,7 +831,14 @@ def process_inbound_email_by_id(email_id: str) -> int:
                 text_body=display_body,
                 html_body=raw_html,
                 attachments_meta=[
-                    {"name": a["file_name"], "size": a["file_size"], "url": a["file_url"]}
+                    {
+                        "name": a["file_name"],
+                        "size": a["file_size"],
+                        "url": a["file_url"],
+                        "content_type": a.get("content_type", ""),
+                        "width": a.get("file_width"),
+                        "height": a.get("file_height"),
+                    }
                     for a in stored_attachments
                 ],
                 auth_results=auth_info,
@@ -697,68 +846,65 @@ def process_inbound_email_by_id(email_id: str) -> int:
         except IntegrityError:
             continue
 
-        subj_line = f"📩 {subject or '(без темы)'}"
-        header_lines = [
-            subj_line,
-            f"От: {pretty_from or bare_from or 'неизвестно'}",
-            f"Кому: {', '.join(matched_addrs)}",
-        ]
-        if cc_list:
-            header_lines.append(f"Копия: {', '.join(cc_list[:4])}")
-        if stored_attachments:
-            header_lines.append(f"Вложения: {len(stored_attachments)} шт.")
+        # Новое входящее письмо возвращает переписку из архива во входящие.
+        WyxMailMessage.objects.filter(profile=profile, correspondent=peer_addr, is_archived=True).update(is_archived=False)
 
-        entities = [{"type": "bold", "offset": 0, "length": _u16(subj_line)}]
-
-        if otp:
-            prefix_before_otp = "\n".join(header_lines) + "\n🔑 Код: "
-            code_offset = _u16(prefix_before_otp)
-            header_lines.append(f"🔑 Код: {otp}")
-            entities.append({"type": "code", "offset": code_offset, "length": _u16(otp)})
-
-        truncated = len(display_body) > MAX_BODY_CHARS
-        shown_body = (
-            display_body[:MAX_BODY_CHARS].rstrip() + "\n\n… (письмо сокращено — полный текст по кнопке ниже)"
-            if truncated
-            else display_body
+        unread_total = _unread_mail_count(profile)
+        _broadcast_mail_ws(
+            profile.id,
+            {
+                "type": "wyx_mail",
+                "action": "received",
+                "unread_count": unread_total,
+                "correspondent": mail_row.correspondent,
+                "correspondent_name": mail_row.correspondent_name,
+                "subject": mail_row.subject or "(без темы)",
+                "otp_code": mail_row.otp_code,
+                "delivered_to": mail_row.delivered_to,
+                "message": serialize_mail_message(mail_row, include_html=False),
+            },
         )
-        full_text = "\n".join(header_lines) + "\n\n" + shown_body
 
-        btn_row = []
-        if truncated:
-            btn_row.append({"text": "📜 Весь текст", "data": f"wm:txt:{mail_row.id}"})
-        if raw_html:
-            btn_row.append({"text": "📄 HTML-оригинал", "data": f"wm:html:{mail_row.id}"})
-        buttons = [btn_row] if btn_row else []
-
-        main_msg = _bot_send(profile, full_text, entities=entities, buttons=buttons)
-        msg_ids = [str(main_msg.id)]
-
-        for att in stored_attachments:
-            att_msg = _bot_send(
-                profile,
-                None,
-                entities=[],
-                reply_to=main_msg,
-                file_url=att["file_url"],
-                file_name=att["file_name"],
-                file_size=att["file_size"],
-                file_width=att["file_width"],
-                file_height=att["file_height"],
+        try:
+            sender_title = f"✉️ {mail_row.correspondent_name or mail_row.correspondent}"[:80]
+            if mail_row.otp_code:
+                push_body = f"🔑 Код: {mail_row.otp_code} · {mail_row.subject or 'Письмо'}"
+            else:
+                push_body = mail_row.subject or (mail_row.text_body or "")[:140] or "Новое письмо"
+            notify_profiles(
+                Profile.objects.filter(id=profile.id),
+                title=sender_title,
+                body=push_body[:160],
+                extra={
+                    "kind": "wyx_mail",
+                    "peer": mail_row.correspondent,
+                    "mail_id": str(mail_row.id),
+                },
+                hide_body_for=() if getattr(profile, "push_preview", True) else (profile.id,),
             )
-            msg_ids.append(str(att_msg.id))
+        except Exception:
+            log.exception("wyx_mail: не удалось отправить FCM-пуш для письма %s", mail_row.id)
 
-        mail_row.chat_message = main_msg
-        mail_row.chat_messages = msg_ids
-        mail_row.save(update_fields=["chat_message", "chat_messages"])
         delivered_count += 1
         log.info("wyx_mail: доставлено письмо %s (%s -> %s) профилю %s", email_id, bare_from, primary_to, profile.username)
 
     return delivered_count
 
 
+def sync_recent_resend_inbox(limit: int = 20) -> int:
+    """Подтягивает последние письма из Resend Receiving API (на случай пропущенных вебхуков)."""
+    resp = _fetch_resend_json(f"https://api.resend.com/emails/receiving?limit={min(max(limit, 1), 100)}")
+    items = resp.get("data") if isinstance(resp, dict) and isinstance(resp.get("data"), list) else []
+    delivered = 0
+    for item in reversed(items):
+        eid = str(item.get("id") or "").strip()
+        if eid and not WyxMailMessage.objects.filter(direction=WyxMailMessage.DIRECTION_IN, resend_id=eid).exists():
+            delivered += process_inbound_email_by_id(eid)
+    return delivered
+
+
 # ---------------------------------------------------------------------------
-# Отправка писем и ответов через Resend + команды пользователя в чате с ботом
+# Отправка писем через Resend
 # ---------------------------------------------------------------------------
 
 def _allowed_from_address(profile: Profile, requested_from: str | None = None) -> tuple[str, str, WyxMailbox] | tuple[None, None, None]:
@@ -788,7 +934,7 @@ def _allowed_from_address(profile: Profile, requested_from: str | None = None) -
 
     if not default_box.is_catch_all:
         return default_box.address, (default_box.display_name or profile.username), default_box
-    fallback_local = re.sub(r"[^a-z0-9._+-]+", "", profile.username.lower()) or "mail"
+    fallback_local = suggest_local_from_username(profile.username) or "mail"
     if fallback_local in RESERVED_LOCALS:
         fallback_local = "mail"
     return f"{fallback_local}@{MAIL_DOMAIN}", (default_box.display_name or profile.username), default_box
@@ -810,7 +956,7 @@ def _send_via_resend(
     subject: str,
     text_body: str,
     headers: dict[str, str] | None = None,
-    attachment: tuple[str, bytes] | None = None,
+    attachments: list[tuple[str, bytes]] | None = None,
 ) -> str:
     api_headers = _resend_headers()
     payload: dict = {
@@ -825,248 +971,481 @@ def _send_via_resend(
         payload["cc"] = cc_list
     if headers:
         payload["headers"] = {k: v for k, v in headers.items() if v}
-    if attachment:
-        fname, raw_bytes = attachment
+    if attachments:
         payload["attachments"] = [
             {
                 "filename": fname,
                 "content": base64.b64encode(raw_bytes).decode("ascii"),
             }
+            for fname, raw_bytes in attachments
         ]
-    r = httpx.post("https://api.resend.com/emails", headers=api_headers, json=payload, timeout=25)
+    r = httpx.post("https://api.resend.com/emails", headers=api_headers, json=payload, timeout=30)
     if r.status_code >= 300:
         log.error("wyx_mail: ошибка отправки Resend %s: %s", r.status_code, r.text[:400])
         raise RuntimeError(f"Почтовый сервер отклонил отправку ({r.status_code})")
     return str(r.json().get("id") or "")
 
 
-def _find_mail_for_reply(profile: Profile, reply_msg_id: uuid.UUID | str | None) -> WyxMailMessage | None:
-    cur_id = str(reply_msg_id or "")
-    visited = set()
-    while cur_id and cur_id not in visited and len(visited) < 6:
-        visited.add(cur_id)
-        direct = WyxMailMessage.objects.filter(profile=profile, chat_message_id=cur_id).first()
-        if direct:
-            return direct
-        for cand in WyxMailMessage.objects.filter(profile=profile, chat_messages__icontains=cur_id)[:5]:
-            if cur_id in (cand.chat_messages or []):
-                return cand
-        parent = Message.objects.filter(id=cur_id).only("id", "reply_to_id").first()
-        cur_id = str(parent.reply_to_id) if parent and parent.reply_to_id else ""
-    return None
+# ---------------------------------------------------------------------------
+# REST API почтового модуля WYX (/api/mail/*)
+# ---------------------------------------------------------------------------
 
-
-def _help_text(profile: Profile) -> str:
-    boxes = list(WyxMailbox.objects.filter(profile=profile, domain=MAIL_DOMAIN, is_active=True))
-    exact = [b.address for b in boxes if not b.is_catch_all]
-    has_catch_all = any(b.is_catch_all for b in boxes)
-    addr_summary = ", ".join(exact) if exact else ""
-    if has_catch_all:
-        addr_summary = f"{addr_summary} + все свободные *@wyx.su (catch-all)" if addr_summary else "все адреса *@wyx.su (catch-all)"
-
-    return (
-        "📬 Почта WYX\n\n"
-        f"Ваши адреса: {addr_summary}\n\n"
-        "• Ответить на письмо — смахните «Ответить» (Reply) на любое входящее письмо и напишите текст (можно прикрепить файл или фото).\n\n"
-        "• Написать новое письмо:\n"
-        "кому@домен.рф | Тема письма\n"
-        "Текст письма…\n\n"
-        "• Написать с любого своего адреса @wyx.su:\n"
-        "support@wyx.su -> кому@домен.рф | Тема\n"
-        "Текст письма…\n\n"
-        "Команды:\n"
-        "/box — мои адреса и статистика\n"
-        "/name Имя — сменить имя отправителя\n"
-        "/sync — проверить и подтянуть письма"
-    )
-
-
-def _parse_new_email_draft(raw: str) -> dict | None:
-    """Разбирает текст нового письма (шапочный формат или быстрый формат с '|')."""
-    text = (raw or "").replace("\r\n", "\n").strip()
-    if not text:
+def _get_profile(request) -> Profile | None:
+    u = getattr(request, "user", None)
+    if not u or not u.is_authenticated:
         return None
-
-    lines = text.split("\n")
-    first = lines[0].strip()
-
-    # Вариант 1: Шапочный формат (Кому: ... / Тема: ... / От: ... / Копия: ...)
-    if re.match(r"^(кому|to|от|from)\s*:", first, re.I):
-        hdrs: dict[str, str] = {}
-        idx = 0
-        while idx < len(lines):
-            ln = lines[idx].strip()
-            if not ln:
-                idx += 1
-                break
-            m = re.match(r"^(кому|to|от|from|копия|cc|тема|subject)\s*:\s*(.+)$", ln, re.I)
-            if not m:
-                break
-            key = m.group(1).lower()
-            hdrs[key] = m.group(2).strip()
-            idx += 1
-        to_list = _extract_emails(hdrs.get("кому") or hdrs.get("to") or "")
-        if not to_list:
-            return None
-        cc_list = _extract_emails(hdrs.get("копия") or hdrs.get("cc") or "")
-        from_req = (hdrs.get("от") or hdrs.get("from") or "").strip() or None
-        subj = (hdrs.get("тема") or hdrs.get("subject") or "").strip()
-        body = "\n".join(lines[idx:]).strip()
-        return {"from": from_req, "to": to_list, "cc": cc_list, "subject": subj, "body": body}
-
-    # Вариант 2: [alias@wyx.su ->] user@example.com [| Тема]
-    from_req = None
-    header_part = first
-    arrow = re.match(r"^([a-z0-9._+-]+(?:@wyx\.su)?)\s*(?:->|→)\s*(.+)$", first, re.I)
-    if arrow:
-        from_req = arrow.group(1).strip()
-        header_part = arrow.group(2).strip()
-
-    if "|" in header_part:
-        to_part, subj = header_part.split("|", 1)
-        to_list = _extract_emails(to_part)
-        if to_list:
-            body = "\n".join(lines[1:]).strip()
-            return {"from": from_req, "to": to_list, "cc": [], "subject": subj.strip(), "body": body}
-
-    # Вариант 3: Первая строка — просто email получателя, со второй — текст
-    to_list = _extract_emails(header_part)
-    if to_list and all(EMAIL_ADDR_RE.match(x) for x in to_list):
-        body = "\n".join(lines[1:]).strip()
-        auto_subj = (body.split("\n", 1)[0][:72] if body else "")
-        return {"from": from_req, "to": to_list, "cc": [], "subject": auto_subj, "body": body}
-
-    return None
+    return getattr(u, "profile", None)
 
 
-def sync_recent_resend_inbox(limit: int = 20) -> int:
-    """Подтягивает последние письма из Resend Receiving API (на случай пропущенных до включения вебхука)."""
-    resp = _fetch_resend_json(f"https://api.resend.com/emails/receiving?limit={min(max(limit, 1), 100)}")
-    items = resp.get("data") if isinstance(resp, dict) and isinstance(resp.get("data"), list) else []
-    delivered = 0
-    for item in reversed(items):
-        eid = str(item.get("id") or "").strip()
-        if eid and not WyxMailMessage.objects.filter(direction=WyxMailMessage.DIRECTION_IN, resend_id=eid).exists():
-            delivered += process_inbound_email_by_id(eid)
-    return delivered
+class WyxMailCheckAddressView(APIView):
+    """GET /api/mail/check-address/?local=... — проверка доступности имени ящика @wyx.su."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        profile = _get_profile(request)
+        if not profile or not is_mail_eligible(profile):
+            return Response({"error": "Почта @wyx.su доступна с подпиской WYX Premium"}, status=403)
+        raw = request.query_params.get("local") or ""
+        ok, local, reason = validate_requested_local_part(raw, profile)
+        return Response({
+            "available": ok,
+            "local_part": local,
+            "address": f"{local}@{MAIL_DOMAIN}" if local else "",
+            "reason": "" if reason == "already_yours" else reason,
+            "already_yours": reason == "already_yours",
+        })
 
 
-def _process_user_message_job(message_id: str, profile_id: str) -> None:
-    msg = Message.objects.select_related("chat").filter(id=message_id).first()
-    profile = Profile.objects.filter(id=profile_id).first()
-    if not msg or not profile:
-        return
+class WyxMailSetupView(APIView):
+    """POST /api/mail/setup/ — создание личного ящика @wyx.su и сохранение настроек онбординга."""
 
-    has_box = WyxMailbox.objects.filter(profile=profile, domain=MAIL_DOMAIN, is_active=True).exists()
-    if not has_box:
-        _bot_send(
-            profile,
-            "🔒 Почта @wyx.su\n\nЛичные почтовые ящики @wyx.su сейчас работают в закрытом тестировании и скоро станут доступны.",
-            reply_to=msg,
-        )
-        return
+    permission_classes = [permissions.IsAuthenticated]
 
-    raw_text = (msg.content or "").strip()
-    lower = raw_text.lower()
+    def post(self, request):
+        profile = _get_profile(request)
+        if not profile or not is_mail_eligible(profile):
+            return Response({"error": "Почта @wyx.su доступна с подпиской WYX Premium"}, status=403)
 
-    # 1. Команды управления
-    if lower in ("/start", "/help", "?", "помощь", "меню") and not msg.reply_to_id:
-        _bot_send(profile, _help_text(profile))
-        return
+        data = request.data if isinstance(request.data, dict) else {}
+        req_local = str(data.get("local_part") or "").strip()
+        req_mode = str(data.get("mode") or "").strip()
+        req_disp = str(data.get("display_name") or profile.username).strip()[:120]
 
-    if (lower in ("/box", "/aliases", "/mail", "ящик") or lower.startswith("/box ")) and not msg.reply_to_id:
+        existing_exact = WyxMailbox.objects.filter(
+            profile=profile, domain=MAIL_DOMAIN, is_catch_all=False, is_active=True
+        ).first()
+
+        if existing_exact:
+            if req_local:
+                norm_req = req_local.lower().split("@", 1)[0].strip()
+                if norm_req and norm_req != existing_exact.local_part:
+                    return Response({"error": "У вас уже создан почтовый ящик @wyx.su"}, status=400)
+            if "display_name" in data and req_disp:
+                WyxMailbox.objects.filter(profile=profile, domain=MAIL_DOMAIN).update(display_name=req_disp)
+                existing_exact.refresh_from_db()
+            upd_fields = []
+            if not profile.wyx_mail_onboarded:
+                profile.wyx_mail_onboarded = True
+                upd_fields.append("wyx_mail_onboarded")
+            if req_mode in VALID_MAIL_MODES and profile.wyx_mail_mode != req_mode:
+                profile.wyx_mail_mode = req_mode
+                upd_fields.append("wyx_mail_mode")
+            if upd_fields:
+                profile.save(update_fields=upd_fields)
+            return Response({
+                "ok": True,
+                "created": False,
+                "address": existing_exact.address,
+                "display_name": existing_exact.display_name or profile.username,
+                "mode": profile.wyx_mail_mode,
+                "onboarded": True,
+            })
+
+        target_local = req_local or suggest_local_from_username(profile.username)
+        ok, clean_local, reason = validate_requested_local_part(target_local, profile)
+        if not ok:
+            return Response({"error": reason or "Недопустимый адрес ящика"}, status=400)
+
+        with transaction.atomic():
+            if WyxMailbox.objects.filter(profile=profile, domain=MAIL_DOMAIN, is_catch_all=False, is_active=True).exists():
+                return Response({"error": "У вас уже создан почтовый ящик @wyx.su"}, status=400)
+            try:
+                mb = WyxMailbox.objects.create(
+                    profile=profile,
+                    local_part=clean_local,
+                    domain=MAIL_DOMAIN,
+                    display_name=req_disp or profile.username,
+                    is_catch_all=False,
+                    is_default_from=True,
+                    is_active=True,
+                )
+            except IntegrityError:
+                return Response({"error": "Этот адрес уже занят"}, status=400)
+
+            profile.wyx_mail_onboarded = True
+            upd = ["wyx_mail_onboarded"]
+            if req_mode in VALID_MAIL_MODES:
+                profile.wyx_mail_mode = req_mode
+                upd.append("wyx_mail_mode")
+            profile.save(update_fields=upd)
+
+        return Response({
+            "ok": True,
+            "created": True,
+            "address": mb.address,
+            "display_name": mb.display_name or profile.username,
+            "mode": profile.wyx_mail_mode,
+            "onboarded": True,
+        }, status=201)
+
+
+class WyxMailOverviewView(APIView):
+    """GET /api/mail/overview/ — список корреспондентов, фильтры, счётчики и ящики пользователя."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        profile = _get_profile(request)
+        if not profile:
+            return Response({"error": "Требуется вход"}, status=401)
+
+        eligible = is_mail_eligible(profile)
         boxes = list(WyxMailbox.objects.filter(profile=profile, domain=MAIL_DOMAIN, is_active=True))
-        in_cnt = WyxMailMessage.objects.filter(profile=profile, direction=WyxMailMessage.DIRECTION_IN).count()
-        out_cnt = WyxMailMessage.objects.filter(profile=profile, direction=WyxMailMessage.DIRECTION_OUT).count()
+        has_mailbox = len(boxes) > 0
         from_addr, disp_name, _ = _allowed_from_address(profile)
-        lines = [
-            "📬 Ваши ящики @wyx.su",
-            "",
-            f"Отправитель по умолчанию: {disp_name} <{from_addr}>",
-            "Активные адреса:",
-        ]
+        suggested = suggest_local_from_username(profile.username)
+        sug_ok, sug_clean, _ = validate_requested_local_part(suggested, profile) if suggested else (False, "", "")
+
+        if not has_mailbox:
+            return Response({
+                "eligible": eligible,
+                "has_mailbox": False,
+                "onboarded": bool(profile.wyx_mail_onboarded),
+                "mode": profile.wyx_mail_mode or "settings",
+                "suggested_local": sug_clean if sug_ok else suggested,
+                "suggested_available": sug_ok,
+                "default_from": "",
+                "display_name": profile.username,
+                "has_catch_all": False,
+                "unread_count": 0,
+                "codes_count": 0,
+                "archived_count": 0,
+                "mailboxes": [],
+                "aliases": [],
+                "contacts": [],
+            })
+
+        flt = (request.query_params.get("filter") or "all").strip().lower()
+        alias_flt = (request.query_params.get("alias") or "").strip().lower()
+        q = (request.query_params.get("q") or "").strip().lower()
+
+        rows = list(
+            WyxMailMessage.objects.filter(profile=profile)
+            .only(
+                "id", "direction", "correspondent", "correspondent_name",
+                "from_email", "from_address", "delivered_to", "to_addresses",
+                "subject", "text_body", "otp_code", "attachments_meta",
+                "is_read", "is_archived", "created_at",
+            )
+            .order_by("-created_at")[:2500]
+        )
+
+        # Собираем все известные свои адреса @wyx.su и их непрочитанные счётчики.
+        alias_unread: dict[str, int] = {}
+        known_aliases: list[str] = []
         for b in boxes:
-            if b.is_catch_all:
-                lines.append(f"• *@{b.domain} (все свободные адреса, кроме noreply@)")
+            if not b.is_catch_all:
+                a = b.address.lower()
+                if a not in known_aliases:
+                    known_aliases.append(a)
+                    alias_unread[a] = 0
+
+        unread_total = 0
+        codes_peers: set[str] = set()
+        archived_peers: set[str] = set()
+        active_peers: set[str] = set()
+
+        for r in rows:
+            peer = (r.correspondent or r.from_address or (r.to_addresses[0] if r.to_addresses else "") or "").strip().lower()
+            if not peer:
+                continue
+            my_addr = (r.delivered_to if r.direction == "in" else r.from_address).strip().lower()
+            if my_addr.endswith(f"@{MAIL_DOMAIN}") and my_addr not in known_aliases:
+                known_aliases.append(my_addr)
+                alias_unread.setdefault(my_addr, 0)
+
+            if r.is_archived:
+                if peer not in active_peers:
+                    archived_peers.add(peer)
             else:
-                lines.append(f"• {b.address}" + (" — основной" if b.is_default_from else ""))
-        lines.append("")
-        lines.append(f"Получено писем: {in_cnt} · Отправлено: {out_cnt}")
-        _bot_send(profile, "\n".join(lines), reply_to=msg)
-        return
+                active_peers.add(peer)
+                archived_peers.discard(peer)
+                if r.direction == "in" and not r.is_read:
+                    unread_total += 1
+                    if my_addr in alias_unread:
+                        alias_unread[my_addr] += 1
+                if r.otp_code:
+                    codes_peers.add(peer)
 
-    if lower.startswith("/name ") and not msg.reply_to_id:
-        new_name = raw_text[6:].strip()[:80]
-        if not new_name:
-            _bot_send(profile, "Укажите имя после команды: `/name Ваше Имя`", reply_to=msg)
-            return
-        WyxMailbox.objects.filter(profile=profile, domain=MAIL_DOMAIN).update(display_name=new_name)
-        from_addr, _, _ = _allowed_from_address(profile)
-        _bot_send(profile, f"✅ Имя отправителя обновлено\nТеперь письма уходят от: {new_name} <{from_addr}>", reply_to=msg)
-        return
+        # Группируем письма по корреспонденту с учётом фильтра alias и поискового запроса q.
+        grouped: dict[str, dict] = {}
+        for r in rows:
+            peer = (r.correspondent or r.from_address or (r.to_addresses[0] if r.to_addresses else "") or "").strip().lower()
+            if not peer:
+                continue
+            my_addr = (r.delivered_to if r.direction == "in" else r.from_address).strip().lower()
+            if alias_flt and my_addr != alias_flt:
+                continue
+            if q:
+                hay = f"{peer}\n{r.correspondent_name}\n{r.subject}\n{r.otp_code}\n{my_addr}\n{(r.text_body or '')[:800]}".lower()
+                if q not in hay:
+                    continue
 
-    if lower in ("/sync", "/check") and not msg.reply_to_id:
-        try:
-            added = sync_recent_resend_inbox(25)
-            _bot_send(
-                profile,
-                f"🔄 Проверка завершена\nНовых писем подтянуто: {added}" if added else "🔄 Новых писем нет\nВсе входящие уже в чате.",
-                reply_to=msg,
-            )
-        except Exception as e:
-            _bot_send(profile, f"❌ Ошибка синхронизации\n{e}", reply_to=msg)
-        return
+            if flt == "archived":
+                if not r.is_archived:
+                    continue
+            else:
+                if r.is_archived:
+                    continue
+                if flt == "codes" and not r.otp_code:
+                    continue
+                if flt == "sent" and r.direction != "out":
+                    continue
 
-    attachment = _read_chat_attachment_bytes(msg)
+            g = grouped.get(peer)
+            if g is None:
+                snippet_clean = " ".join((r.text_body or "").split())[:140]
+                g = {
+                    "peer": peer,
+                    "name": r.correspondent_name or "",
+                    "last_subject": r.subject or "(без темы)",
+                    "snippet": snippet_clean,
+                    "last_direction": r.direction,
+                    "last_at": r.created_at.isoformat() if r.created_at else "",
+                    "delivered_to": my_addr,
+                    "unread_count": 0,
+                    "total_count": 0,
+                    "latest_otp": r.otp_code or "",
+                    "has_attachments": bool(r.attachments_meta),
+                    "is_archived": bool(r.is_archived),
+                }
+                grouped[peer] = g
 
-    # 2. Ответ реплаем на письмо в чате
-    if msg.reply_to_id:
-        parent_mail = _find_mail_for_reply(profile, msg.reply_to_id)
-        if not parent_mail:
-            _bot_send(
-                profile,
-                "⚠️ Не нашёл письмо для ответа\nОтветьте реплаем на сообщение с письмом или отправьте новое: `кому@домен | Тема`",
-                reply_to=msg,
-            )
-            return
+            g["total_count"] += 1
+            if not g["name"] and r.correspondent_name:
+                g["name"] = r.correspondent_name
+            if not g["latest_otp"] and r.otp_code:
+                g["latest_otp"] = r.otp_code
+            if r.attachments_meta:
+                g["has_attachments"] = True
+            if r.direction == "in" and not r.is_read and not r.is_archived:
+                g["unread_count"] += 1
 
-        body_text = raw_text
-        requested_from = None
-        first_ln = body_text.split("\n", 1)[0].strip() if body_text else ""
-        m_from = re.match(r"^(?:от|from)\s*:\s*(\S+)\s*$", first_ln, re.I)
-        if m_from:
-            requested_from = m_from.group(1)
-            body_text = body_text.split("\n", 1)[1].strip() if "\n" in body_text else ""
+        contacts = list(grouped.values())
+        if flt == "unread":
+            contacts = [c for c in contacts if c["unread_count"] > 0]
 
-        if not body_text and not attachment:
-            _bot_send(profile, "⚠️ Пустой ответ\nНапишите текст ответа или прикрепите файл.", reply_to=msg)
-            return
+        return Response({
+            "eligible": eligible,
+            "has_mailbox": True,
+            "onboarded": bool(profile.wyx_mail_onboarded),
+            "mode": profile.wyx_mail_mode or "settings",
+            "suggested_local": sug_clean if sug_ok else suggested,
+            "suggested_available": sug_ok,
+            "default_from": from_addr or "",
+            "display_name": disp_name or profile.username,
+            "has_catch_all": any(b.is_catch_all for b in boxes),
+            "unread_count": unread_total,
+            "codes_count": len(codes_peers),
+            "archived_count": len(archived_peers),
+            "mailboxes": [
+                {
+                    "id": str(b.id),
+                    "address": b.address,
+                    "local_part": b.local_part,
+                    "domain": b.domain,
+                    "display_name": b.display_name or profile.username,
+                    "is_catch_all": b.is_catch_all,
+                    "is_default_from": b.is_default_from,
+                }
+                for b in boxes
+            ],
+            "aliases": [
+                {
+                    "address": a,
+                    "unread_count": alias_unread.get(a, 0),
+                    "is_primary": a == (from_addr or "").lower(),
+                }
+                for a in known_aliases
+            ],
+            "contacts": contacts,
+        })
 
-        preferred_from = requested_from or parent_mail.delivered_to
+
+class WyxMailThreadView(APIView):
+    """GET /api/mail/thread/?peer=<email>&mark_read=1 — вся переписка с почтовым адресом."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        profile = _get_profile(request)
+        if not profile or not is_mail_eligible(profile):
+            return Response({"error": "Нет доступа к почте"}, status=403)
+
+        peer = (request.query_params.get("peer") or "").strip().lower()
+        if not peer:
+            return Response({"error": "Укажите адрес корреспондента"}, status=400)
+
+        rows = list(
+            WyxMailMessage.objects.filter(profile=profile)
+            .filter(Q(correspondent=peer) | Q(correspondent="", from_address=peer))
+            .order_by("created_at")
+        )
+
+        mark_read = (request.query_params.get("mark_read") or "1").strip() != "0"
+        if mark_read and rows:
+            updated = WyxMailMessage.objects.filter(
+                profile=profile,
+                correspondent=peer,
+                direction=WyxMailMessage.DIRECTION_IN,
+                is_read=False,
+            ).update(is_read=True)
+            if updated:
+                for r in rows:
+                    if r.direction == WyxMailMessage.DIRECTION_IN:
+                        r.is_read = True
+                _broadcast_mail_ws(
+                    profile.id,
+                    {
+                        "type": "wyx_mail",
+                        "action": "read",
+                        "correspondent": peer,
+                        "unread_count": _unread_mail_count(profile),
+                    },
+                )
+
+        default_from, _, _ = _allowed_from_address(profile)
+        best_name = ""
+        reply_from = default_from or ""
+        latest_subject = ""
+        latest_id = ""
+        is_archived = bool(rows) and all(r.is_archived for r in rows)
+
+        for r in rows:
+            if r.correspondent_name:
+                best_name = r.correspondent_name
+            if r.subject:
+                latest_subject = r.subject
+            latest_id = str(r.id)
+            cand_my = (r.delivered_to if r.direction == "in" else r.from_address).strip().lower()
+            if cand_my.endswith(f"@{MAIL_DOMAIN}"):
+                reply_from = cand_my
+
+        return Response({
+            "peer": peer,
+            "name": best_name,
+            "is_archived": is_archived,
+            "reply_from": reply_from,
+            "latest_subject": latest_subject,
+            "latest_message_id": latest_id,
+            "messages": [serialize_mail_message(r, include_html=True) for r in rows],
+        })
+
+
+class WyxMailSendView(APIView):
+    """POST /api/mail/send/ — отправка нового письма или ответа (JSON и multipart с файлами)."""
+
+    permission_classes = [permissions.IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def post(self, request):
+        profile = _get_profile(request)
+        if not profile or not is_mail_eligible(profile):
+            return Response({"error": "Нет доступа к почте"}, status=403)
+
+        data = request.data
+        raw_to = data.get("to")
+        if isinstance(raw_to, str) and raw_to.strip().startswith("["):
+            try:
+                raw_to = json.loads(raw_to)
+            except Exception:
+                pass
+        to_list = _extract_emails(raw_to)
+        if not to_list:
+            return Response({"error": "Укажите корректный email получателя"}, status=400)
+        if len(to_list) > 10:
+            return Response({"error": "Не более 10 получателей за раз"}, status=400)
+
+        raw_cc = data.get("cc")
+        if isinstance(raw_cc, str) and raw_cc.strip().startswith("["):
+            try:
+                raw_cc = json.loads(raw_cc)
+            except Exception:
+                pass
+        cc_list = [x for x in _extract_emails(raw_cc) if x not in to_list][:10]
+
+        requested_from = str(data.get("from_address") or "").strip() or None
+        subject = str(data.get("subject") or "").strip()[:998]
+        body_text = str(data.get("text") or "").replace("\r\n", "\n").strip()
+        reply_to_id = str(data.get("reply_to_id") or "").strip()
+
+        uploaded_files = request.FILES.getlist("files") if hasattr(request, "FILES") else []
+        if len(uploaded_files) > MAX_ATTACHMENTS_COUNT:
+            return Response({"error": f"Максимум {MAX_ATTACHMENTS_COUNT} вложений в одном письме"}, status=400)
+
+        total_bytes = 0
+        resend_attachments: list[tuple[str, bytes]] = []
+        stored_meta: list[dict] = []
+        for uf in uploaded_files:
+            raw_bytes = uf.read(MAX_ATTACHMENT_BYTES + 1)
+            total_bytes += len(raw_bytes)
+            if len(raw_bytes) == 0:
+                continue
+            if total_bytes > MAX_ATTACHMENT_BYTES:
+                return Response({"error": "Общий размер вложений превышает 25 МБ"}, status=400)
+            fname = _safe_filename(getattr(uf, "name", "") or "attachment")
+            stored = _store_bytes_as_chat_file(raw_bytes, fname, getattr(uf, "content_type", None))
+            resend_attachments.append((stored["file_name"], raw_bytes))
+            stored_meta.append({
+                "name": stored["file_name"],
+                "size": stored["file_size"],
+                "url": stored["file_url"],
+                "content_type": stored.get("content_type", ""),
+                "width": stored.get("file_width"),
+                "height": stored.get("file_height"),
+            })
+
+        if not body_text and not resend_attachments:
+            return Response({"error": "Напишите текст письма или прикрепите файл"}, status=400)
+
+        parent_mail = None
+        if reply_to_id and len(reply_to_id) == 36:
+            parent_mail = WyxMailMessage.objects.filter(id=reply_to_id, profile=profile).first()
+
+        preferred_from = requested_from or (parent_mail.delivered_to if parent_mail and parent_mail.direction == "in" else None)
         from_addr, disp_name, mb = _allowed_from_address(profile, preferred_from)
         if not from_addr or not mb:
-            _bot_send(profile, "❌ Нет активного адреса @wyx.su для отправки", reply_to=msg)
-            return
+            return Response({"error": "Сначала создайте почтовый ящик @wyx.su"}, status=400)
 
-        if parent_mail.direction == WyxMailMessage.DIRECTION_IN:
-            to_list = [parent_mail.reply_to_address or parent_mail.from_address]
-        else:
-            to_list = list(parent_mail.to_addresses or [])
-        to_list = [x for x in to_list if x and "@" in x]
-        if not to_list:
-            _bot_send(profile, "❌ У исходного письма не указан обратный адрес", reply_to=msg)
-            return
+        if not subject:
+            if parent_mail and parent_mail.subject:
+                orig = parent_mail.subject.strip()
+                subject = orig if re.match(r"^re\s*:", orig, re.I) else f"Re: {orig}"
+            elif resend_attachments:
+                subject = resend_attachments[0][0]
+            else:
+                subject = "(без темы)"
 
-        orig_subj = (parent_mail.subject or "").strip()
-        subj = orig_subj if re.match(r"^re\s*:", orig_subj, re.I) else f"Re: {orig_subj or '(без темы)'}"
-
-        rfc_headers: dict[str, str] = {}
         out_msg_id = f"<{uuid.uuid4()}@{MAIL_DOMAIN}>"
-        rfc_headers["Message-ID"] = out_msg_id
-        if parent_mail.rfc_message_id:
-            rfc_headers["In-Reply-To"] = parent_mail.rfc_message_id
-            refs = f"{parent_mail.references_hdr} {parent_mail.rfc_message_id}".strip()
-            rfc_headers["References"] = refs
+        rfc_headers: dict[str, str] = {"Message-ID": out_msg_id}
+        in_reply_hdr = ""
+        refs_hdr = ""
+        if parent_mail and parent_mail.rfc_message_id:
+            in_reply_hdr = parent_mail.rfc_message_id
+            refs_hdr = f"{parent_mail.references_hdr} {parent_mail.rfc_message_id}".strip()
+            rfc_headers["In-Reply-To"] = in_reply_hdr
+            rfc_headers["References"] = refs_hdr
 
         from_formatted = f"{disp_name} <{from_addr}>" if disp_name else from_addr
         try:
@@ -1074,170 +1453,146 @@ def _process_user_message_job(message_id: str, profile_id: str) -> None:
                 from_formatted=from_formatted,
                 reply_to=from_addr,
                 to_list=to_list,
-                cc_list=None,
-                subject=subj,
-                text_body=body_text or (f"Вложение: {attachment[0]}" if attachment else ""),
+                cc_list=cc_list or None,
+                subject=subject,
+                text_body=body_text or (f"Вложение: {resend_attachments[0][0]}" if resend_attachments else " "),
                 headers=rfc_headers,
-                attachment=attachment,
+                attachments=resend_attachments or None,
             )
         except Exception as e:
-            _bot_send(profile, f"❌ Не удалось отправить ответ\n{e}", reply_to=msg)
-            return
+            return Response({"error": str(e) or "Не удалось отправить письмо"}, status=502)
 
-        confirm = _bot_send(
-            profile,
-            f"✅ Ответ отправлен\nКому: {', '.join(to_list)}\nОт: {from_formatted}\nТема: {subj}"
-            + (f"\nФайл: {attachment[0]}" if attachment else ""),
-            reply_to=msg,
+        primary_peer = to_list[0].lower()
+        existing_name = (
+            WyxMailMessage.objects.filter(profile=profile, correspondent=primary_peer)
+            .exclude(correspondent_name="")
+            .values_list("correspondent_name", flat=True)
+            .first()
+            or ""
         )
-        WyxMailMessage.objects.create(
+
+        row = WyxMailMessage.objects.create(
             profile=profile,
             mailbox=mb,
             direction=WyxMailMessage.DIRECTION_OUT,
+            correspondent=primary_peer[:254],
+            correspondent_name=existing_name[:160],
+            is_read=True,
+            is_archived=False,
             resend_id=resend_id,
             rfc_message_id=out_msg_id,
-            in_reply_to=parent_mail.rfc_message_id,
-            references_hdr=rfc_headers.get("References", ""),
-            from_email=from_formatted,
-            from_address=from_addr,
-            reply_to_address=from_addr,
-            delivered_to=from_addr,
+            in_reply_to=in_reply_hdr[:512],
+            references_hdr=refs_hdr,
+            from_email=from_formatted[:320],
+            from_address=from_addr[:254],
+            reply_to_address=from_addr[:254],
+            delivered_to=from_addr[:254],
             to_addresses=to_list,
-            subject=subj,
+            cc_addresses=cc_list,
+            subject=subject[:998],
             text_body=body_text,
-            chat_message=confirm,
-            chat_messages=[str(msg.id), str(confirm.id)],
+            html_body=_plain_to_html(body_text) if body_text else "",
+            attachments_meta=stored_meta,
         )
-        return
 
-    # 3. Новое письмо без реплая
-    draft = _parse_new_email_draft(raw_text)
-    if not draft:
-        _bot_send(
-            profile,
-            "✍️ Как отправить письмо\n\n"
-            "• Чтобы ответить — смахните «Ответить» на нужное письмо.\n"
-            "• Чтобы написать новое:\n"
-            "`кому@домен.рф | Тема письма`\n"
-            "`Текст письма…`\n\n"
-            "Или отправьте `/help` для всех команд.",
-            reply_to=msg,
+        WyxMailMessage.objects.filter(profile=profile, correspondent=primary_peer, is_archived=True).update(is_archived=False)
+
+        serialized = serialize_mail_message(row, include_html=True)
+        _broadcast_mail_ws(
+            profile.id,
+            {
+                "type": "wyx_mail",
+                "action": "sent",
+                "unread_count": _unread_mail_count(profile),
+                "correspondent": row.correspondent,
+                "message": serialize_mail_message(row, include_html=False),
+            },
         )
-        return
+        return Response({"ok": True, "message": serialized}, status=201)
 
-    if not draft["body"] and not attachment:
-        _bot_send(
-            profile,
-            "⚠️ Добавьте текст письма со второй строки (или прикрепите файл):\n"
-            f"`{draft['to'][0]} | {draft['subject'] or 'Тема'}`\n`Текст письма…`",
-            reply_to=msg,
+
+class WyxMailActionView(APIView):
+    """POST /api/mail/actions/ — архив, прочтение, удаление, синхронизация и имя отправителя."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        profile = _get_profile(request)
+        if not profile or not is_mail_eligible(profile):
+            return Response({"error": "Нет доступа к почте"}, status=403)
+
+        data = request.data if isinstance(request.data, dict) else {}
+        action = str(data.get("action") or "").strip().lower()
+        peer = str(data.get("peer") or "").strip().lower()
+        msg_id = str(data.get("message_id") or "").strip()
+
+        if action == "sync":
+            added = sync_recent_resend_inbox(25)
+            unread = _unread_mail_count(profile)
+            return Response({"ok": True, "added": added, "unread_count": unread})
+
+        if action == "set_name":
+            new_name = " ".join(str(data.get("display_name") or "").split())[:80]
+            if not new_name:
+                return Response({"error": "Укажите имя отправителя"}, status=400)
+            WyxMailbox.objects.filter(profile=profile, domain=MAIL_DOMAIN).update(display_name=new_name)
+            return Response({"ok": True, "display_name": new_name})
+
+        if action == "set_mode":
+            mode = str(data.get("mode") or "").strip()
+            if mode not in VALID_MAIL_MODES:
+                return Response({"error": "Недопустимый режим отображения"}, status=400)
+            profile.wyx_mail_mode = mode
+            profile.wyx_mail_onboarded = True
+            profile.save(update_fields=["wyx_mail_mode", "wyx_mail_onboarded"])
+            return Response({"ok": True, "mode": mode, "onboarded": True})
+
+        if action == "mark_all_read":
+            WyxMailMessage.objects.filter(
+                profile=profile, direction=WyxMailMessage.DIRECTION_IN, is_read=False
+            ).update(is_read=True)
+            _broadcast_mail_ws(profile.id, {"type": "wyx_mail", "action": "read_all", "unread_count": 0})
+            return Response({"ok": True, "unread_count": 0})
+
+        qs = WyxMailMessage.objects.filter(profile=profile)
+        if msg_id and len(msg_id) == 36:
+            qs = qs.filter(id=msg_id)
+        elif peer:
+            qs = qs.filter(Q(correspondent=peer) | Q(correspondent="", from_address=peer))
+        else:
+            return Response({"error": "Укажите peer или message_id"}, status=400)
+
+        if action == "archive":
+            updated = qs.update(is_archived=True, is_read=True)
+        elif action == "unarchive":
+            updated = qs.update(is_archived=False)
+        elif action == "mark_read":
+            updated = qs.filter(direction=WyxMailMessage.DIRECTION_IN, is_read=False).update(is_read=True)
+        elif action == "mark_unread":
+            latest_in = qs.filter(direction=WyxMailMessage.DIRECTION_IN).order_by("-created_at").first()
+            if latest_in:
+                latest_in.is_read = False
+                latest_in.save(update_fields=["is_read"])
+                updated = 1
+            else:
+                updated = 0
+        elif action == "delete":
+            updated, _ = qs.delete()
+        else:
+            return Response({"error": "Неизвестное действие"}, status=400)
+
+        unread = _unread_mail_count(profile)
+        _broadcast_mail_ws(
+            profile.id,
+            {
+                "type": "wyx_mail",
+                "action": action,
+                "correspondent": peer,
+                "message_id": msg_id,
+                "unread_count": unread,
+            },
         )
-        return
-
-    from_addr, disp_name, mb = _allowed_from_address(profile, draft.get("from"))
-    if not from_addr or not mb:
-        _bot_send(profile, "❌ Нет активного адреса @wyx.su для отправки", reply_to=msg)
-        return
-
-    subj = draft["subject"] or (attachment[0] if attachment else f"Сообщение от {disp_name}")
-    out_msg_id = f"<{uuid.uuid4()}@{MAIL_DOMAIN}>"
-    from_formatted = f"{disp_name} <{from_addr}>" if disp_name else from_addr
-    try:
-        resend_id = _send_via_resend(
-            from_formatted=from_formatted,
-            reply_to=from_addr,
-            to_list=draft["to"],
-            cc_list=draft["cc"] or None,
-            subject=subj,
-            text_body=draft["body"] or (f"Вложение: {attachment[0]}" if attachment else ""),
-            headers={"Message-ID": out_msg_id},
-            attachment=attachment,
-        )
-    except Exception as e:
-        _bot_send(profile, f"❌ Не удалось отправить письмо\n{e}", reply_to=msg)
-        return
-
-    confirm = _bot_send(
-        profile,
-        f"✅ Письмо отправлено\nКому: {', '.join(draft['to'])}"
-        + (f"\nКопия: {', '.join(draft['cc'])}" if draft["cc"] else "")
-        + f"\nОт: {from_formatted}\nТема: {subj}"
-        + (f"\nФайл: {attachment[0]}" if attachment else ""),
-        reply_to=msg,
-    )
-    WyxMailMessage.objects.create(
-        profile=profile,
-        mailbox=mb,
-        direction=WyxMailMessage.DIRECTION_OUT,
-        resend_id=resend_id,
-        rfc_message_id=out_msg_id,
-        from_email=from_formatted,
-        from_address=from_addr,
-        reply_to_address=from_addr,
-        delivered_to=from_addr,
-        to_addresses=draft["to"],
-        cc_addresses=draft["cc"],
-        subject=subj,
-        text_body=draft["body"],
-        chat_message=confirm,
-        chat_messages=[str(msg.id), str(confirm.id)],
-    )
-
-
-def maybe_handle_mail_bot_chat_message(message: Message, sender_profile: Profile) -> bool:
-    """Вызывается из MessageViewSet.perform_create: если человек написал в личку боту «Почта WYX»."""
-    if not message or not sender_profile or sender_profile.is_bot:
-        return False
-    chat = message.chat
-    if not chat or chat.kind != "direct" or chat.is_group:
-        return False
-    bot_user = User.objects.filter(username=BOT_LOGIN).only("id").first()
-    if not bot_user:
-        return False
-    if not ChatParticipant.objects.filter(chat=chat, user__user_id=bot_user.id, user__is_bot=True).exists():
-        return False
-    spawn(_process_user_message_job, str(message.id), str(sender_profile.id))
-    return True
-
-
-def handle_mail_press(msg: Message, profile: Profile, data: str, request=None) -> dict:
-    """Обработка кнопок «📄 HTML-оригинал» и «📜 Весь текст» под сообщением бота «Почта WYX»."""
-    parts = (data or "").split(":")
-    if len(parts) != 3 or parts[0] != "wm" or parts[1] not in ("html", "txt"):
-        return {"error": "Такой кнопки нет"}
-    kind, mail_id = parts[1], parts[2]
-    mail_row = WyxMailMessage.objects.filter(id=mail_id, profile=profile).first() if len(mail_id) == 36 else None
-    if not mail_row:
-        return {"error": "Письмо не найдено"}
-
-    slug = re.sub(r"[^a-zA-Zа-яА-ЯёЁ0-9._-]+", "_", (mail_row.subject or "email").strip())[:50].strip("_") or "email"
-    if kind == "html":
-        if not mail_row.html_body:
-            return {"ok": True, "toast": "У этого письма нет HTML-версии", "toast_kind": "error"}
-        raw = mail_row.html_body
-        if "<meta charset" not in raw.lower():
-            raw = f"<!doctype html><html><head><meta charset=\"utf-8\"><title>{html_mod.escape(mail_row.subject or 'Письмо')}</title></head><body>{raw}</body></html>"
-        stored = _store_bytes_as_chat_file(raw.encode("utf-8"), f"{slug}.html", "text/html; charset=utf-8")
-        label = "HTML-оригинал отправлен файлом"
-    else:
-        raw = (mail_row.text_body or "").encode("utf-8")
-        stored = _store_bytes_as_chat_file(raw, f"{slug}.txt", "text/plain; charset=utf-8")
-        label = "Полный текст отправлен файлом"
-
-    sent = _bot_send(
-        profile,
-        None,
-        entities=[],
-        reply_to=msg,
-        file_url=stored["file_url"],
-        file_name=stored["file_name"],
-        file_size=stored["file_size"],
-    )
-    ids = list(mail_row.chat_messages or [])
-    ids.append(str(sent.id))
-    mail_row.chat_messages = ids
-    mail_row.save(update_fields=["chat_messages"])
-    return {"ok": True, "toast": label, "toast_kind": "success"}
+        return Response({"ok": True, "updated": updated, "unread_count": unread})
 
 
 # ---------------------------------------------------------------------------

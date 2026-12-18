@@ -38,6 +38,14 @@ import { playSfx } from "@/lib/sfx";
 import { rovOn, rovOff, onRovState } from "@/lib/rov";
 import { ensureNotifyPermission, showDesktopNotification } from "@/lib/desktopNotify";
 import { isMutedNow, CHAT_MUTED_EVENT, type ChatMutedDetail } from "@/lib/chatMute";
+import { setMailUnreadCount, useMailPrefs } from "@/lib/wyxMail";
+import {
+  MailDesktopEmpty,
+  MailModals,
+  MailSidebarPane,
+  MailThreadPane,
+  useMailController,
+} from "@/components/mail/MailWorkspace";
 import { toast } from "sonner";
 import { FirebaseMessaging } from '@capacitor-firebase/messaging';
 import { Capacitor } from '@capacitor/core';
@@ -128,7 +136,7 @@ function readSidebarCollapsed() {
   catch { return false; }
 }
 
-const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { savedMode?: boolean; wallMode?: boolean; screenActive?: boolean } = {}) => {
+const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenActive = true }: { savedMode?: boolean; wallMode?: boolean; mailMode?: boolean; screenActive?: boolean } = {}) => {
   const isMobile = useIsMobile();
   const mintDesktop = useMint() && isMobile === false;
   const glassTransparency = useDesktopGlassTransparency();
@@ -250,9 +258,9 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
   };
   const [selectedChatId, setSelectedChatId] = useState<string | null>(() => initialOpen()?.id ?? null);
   useEffect(() => {
-    setChatRowTiltPaused(!screenActive || (isMobile === true && (!!selectedChatId || wallMode || savedMode)));
+    setChatRowTiltPaused(!screenActive || (isMobile === true && (!!selectedChatId || wallMode || savedMode || mailMode)));
     return () => setChatRowTiltPaused(false);
-  }, [screenActive, isMobile, selectedChatId, wallMode, savedMode]);
+  }, [screenActive, isMobile, selectedChatId, wallMode, savedMode, mailMode]);
   // Имя собеседника для шапки: приходит из сайдбара, он единственный, кто его
   // вычисляет — участники грузятся отдельно от списка чатов.
   const [selectedChatTitle, setSelectedChatTitle] = useState<string>(() => initialOpen()?.title ?? tr("Чат"));
@@ -499,7 +507,24 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
   const refreshWallStable = useStable(() => { void refreshWall(); });
   const openChannelFromWallNav = useStable((id: string, title?: string) => navigate("/chat", { state: { chatId: id, kind: "channel", title } }));
   const openProfile = useStable(() => navigate("/profile"));
-  const tab: "wall" | "saved" | "chat" = wallMode ? "wall" : savedMode ? "saved" : "chat";
+  const mailPrefs = useMailPrefs();
+  const [chatHeaderMailOpen, setChatHeaderMailOpen] = useState(false);
+  const tab: "wall" | "saved" | "mail" | "chat" = wallMode ? "wall" : savedMode ? "saved" : mailMode ? "mail" : "chat";
+  const locationForMail = useLocation();
+  const openMailPeerFromState = (locationForMail.state as { openMailPeer?: string } | null)?.openMailPeer || null;
+  useEffect(() => {
+    if (tab !== "chat" || !mailPrefs.inChatsHeader) setChatHeaderMailOpen(false);
+  }, [tab, mailPrefs.inChatsHeader]);
+  const mailActive = screenActive && (tab === "mail" || (tab === "chat" && chatHeaderMailOpen));
+  const mailCtrl = useMailController({
+    active: mailActive,
+    username: user?.username,
+    initialPeer: openMailPeerFromState,
+    onUnauthorized: () => {
+      if (tab === "mail") navigate("/profile", { replace: true });
+      else setChatHeaderMailOpen(false);
+    },
+  });
   // Пул недавних переписок: последние POOL_SIZE чатов остаются смонтированными
   // скрытыми слоями — повторное переключение мгновенное, без пересборки ленты
   // (PERF_PLAN.md, п. 4). Каналы и Стена — не в пуле.
@@ -974,6 +999,29 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
         // Сигнал живёт, только пока приложение открыто: в истории его нет.
         if (msg.data.on) rovOn(msg.data.from_username);
         else rovOff();
+      } else if (msg?.data?.type === "wyx_mail") {
+        if (typeof msg.data.unread_count === "number") {
+          setMailUnreadCount(msg.data.unread_count);
+        }
+        window.dispatchEvent(new CustomEvent("hyax:mail-event", { detail: msg.data }));
+        if (msg.data.action === "received") {
+          const fromTitle = String(msg.data.correspondent_name || msg.data.correspondent || tr("Новое письмо"));
+          const subj = String(msg.data.subject || tr("(без темы)"));
+          const otp = msg.data.otp_code ? `🔑 ${msg.data.otp_code} · ` : "";
+          const silent = !!readCache<{ notify_silent?: boolean }>("user")?.notify_silent;
+          showDesktopNotification({
+            silent: true,
+            title: `✉️ ${fromTitle}`,
+            body: `${otp}${subj}`.slice(0, 150),
+            tag: `wyx_mail:${msg.data.correspondent || ""}`,
+            onClick: () => {
+              navigate("/mail", { state: msg.data.correspondent ? { openMailPeer: String(msg.data.correspondent) } : undefined });
+            },
+          });
+          if (!Capacitor.isNativePlatform() && !silent) {
+            try { void playSfx("/sounds/receive.mp3", { volume: 0.6 }); } catch { /* ignore */ }
+          }
+        }
       } else if (msg?.data?.type === "chat_changed") {
         // Правка или удаление последнего сообщения — превью в списке.
         refreshChats();
@@ -1326,7 +1374,32 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
               )}
             </div>
           ))}
-          {layer("chat", tab === "chat", (
+          {(visitedTabs.has("mail") || chatHeaderMailOpen) && layer("mail", mailActive, (
+            <div className="flex-1 min-w-0 min-h-0 relative flex">
+              <div
+                className={`absolute inset-0 flex min-h-0 ${mailCtrl.selectedPeer ? "invisible pointer-events-none" : ""}`}
+                aria-hidden={!!mailCtrl.selectedPeer}
+                {...(mailCtrl.selectedPeer ? { inert: "" as unknown as boolean } : {})}
+              >
+                <MailSidebarPane
+                  ctrl={mailCtrl}
+                  showChatsSwitch={mailPrefs.inChatsHeader}
+                  onSwitchToChats={() => {
+                    setChatHeaderMailOpen(false);
+                    if (tab === "mail") navigate("/chat");
+                  }}
+                  onBack={!mailPrefs.inDock && !mailPrefs.inChatsHeader ? () => navigate("/profile") : undefined}
+                />
+              </div>
+              {mailCtrl.selectedPeer && (
+                <div className="absolute inset-0 flex min-h-0 isolate bg-background screen-push">
+                  <MailThreadPane ctrl={mailCtrl} mobile />
+                </div>
+              )}
+              <MailModals ctrl={mailCtrl} username={user.username} />
+            </div>
+          ))}
+          {visitedTabs.has("chat") && layer("chat", tab === "chat" && !chatHeaderMailOpen, (
             <div className="flex-1 min-w-0 min-h-0 relative"
               onTouchStart={onEdgeStart} onTouchMove={onEdgeMove} onTouchEnd={onEdgeEnd} onTouchCancel={onEdgeEnd}>
               {/* Список — всегда смонтирован; виден, когда переписка не открыта. */}
@@ -1339,6 +1412,12 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
           <MemoSidebar
             ideabox={ideaboxChat ? { id: ideaboxChat.id, unread: (ideaboxChat as any).unread_count || 0, avatar_url: ideaboxChat.participants?.find((p) => (p as { is_bot?: boolean }).is_bot)?.avatar_url } : null}
             onOpenIdeabox={openIdeabox}
+            showMailSwitch={mailPrefs.inChatsHeader}
+            mailUnread={mailPrefs.unread}
+            onSwitchToMail={() => {
+              if (mailPrefs.inDock) navigate("/mail");
+              else setChatHeaderMailOpen(true);
+            }}
             userId={user.id}
             username={user.username}
             chats={listChats}
@@ -1404,18 +1483,34 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
             </div>
           ))}
         </div>
-        {/* Панель вкладок — только над списком и вкладками: при открытой переписке
-            или канале она закрывала поле ввода (баг-репорт 94e2ce74). */}
-        {!(tab === "chat" && selectedChatId) && <BottomNav />}
+        {/* Панель вкладок — только над списком и вкладками: при открытой переписке,
+            канале или открытом письме она закрывала поле ввода (баг-репорт 94e2ce74). */}
+        {!((tab === "chat" && !chatHeaderMailOpen && selectedChatId) || (mailActive && mailCtrl.selectedPeer)) && <BottomNav />}
         <EmailPrompt />
       </div>
     );
   }
 
-  const desktopSidebar = (
+  const desktopSidebar = mailActive ? (
+    <MailSidebarPane
+      ctrl={mailCtrl}
+      showChatsSwitch={mailPrefs.inChatsHeader}
+      onSwitchToChats={() => {
+        setChatHeaderMailOpen(false);
+        if (tab === "mail") navigate("/chat");
+      }}
+      onBack={!mailPrefs.inDock && !mailPrefs.inChatsHeader ? () => navigate("/profile") : undefined}
+    />
+  ) : (
     <MemoSidebar
       ideabox={ideaboxChat ? { id: ideaboxChat.id, unread: (ideaboxChat as any).unread_count || 0, avatar_url: ideaboxChat.participants?.find((p) => (p as { is_bot?: boolean }).is_bot)?.avatar_url } : null}
       onOpenIdeabox={openIdeabox}
+      showMailSwitch={mailPrefs.inChatsHeader}
+      mailUnread={mailPrefs.unread}
+      onSwitchToMail={() => {
+        if (mailPrefs.inDock) navigate("/mail");
+        else setChatHeaderMailOpen(true);
+      }}
       userId={user.id}
       desktopCollapsed={mintDesktop && sidebarCompact}
       chats={listChats}
@@ -1539,7 +1634,23 @@ const Chat = ({ savedMode = false, wallMode = false, screenActive = true }: { sa
             /></Suspense>
           </div>
         )}
-        {!selectedChatId && (
+        {mailActive ? (
+          <>
+            {mailCtrl.selectedPeer ? (
+              <div className="absolute inset-0 z-20 flex min-h-0 bg-background">
+                <MailThreadPane ctrl={mailCtrl} />
+              </div>
+            ) : (
+              <MailDesktopEmpty
+                hasMailbox={!!mailCtrl.overview?.has_mailbox}
+                address={mailCtrl.overview?.default_from || mailPrefs.address}
+                onCompose={() => mailCtrl.setComposeState({ open: true, to: "" })}
+                onSetup={() => mailCtrl.setModalMode("onboarding")}
+              />
+            )}
+            <MailModals ctrl={mailCtrl} username={user.username} />
+          </>
+        ) : !selectedChatId && (
           <div className="wyx-desktop-empty absolute inset-0 z-10 flex items-center justify-center bg-gradient-to-br from-background to-primary/5">
             <div className="text-center p-8">
               {/* Логотип, как на экране входа (раньше — пустая заглушка аватара). */}

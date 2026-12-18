@@ -114,6 +114,10 @@ interface ChatSidebarProps {
   /** «Долгий ящик»: чат с ботом идей (если уже есть) и открытие. */
   ideabox?: { id: string; unread: number; avatar_url?: string | null } | null;
   onOpenIdeabox?: () => void;
+  /** Переключатель «Чаты / Почта» сверху списка чатов (режим wyx_mail_mode: chats | both). */
+  showMailSwitch?: boolean;
+  mailUnread?: number;
+  onSwitchToMail?: () => void;
 }
 
 // Кеш участников переживает перезапуск приложения: имена в списке чатов
@@ -191,6 +195,9 @@ const ChatSidebar = ({
   wallNew,
   ideabox,
   onOpenIdeabox,
+  showMailSwitch,
+  mailUnread,
+  onSwitchToMail,
 }: ChatSidebarProps) => {
   const isMobileLayout = useIsMobile();
   const mintTheme = useMint();
@@ -1113,6 +1120,34 @@ const ChatSidebar = ({
           </Dialog>
         )}
         </div>
+        {showMailSwitch && onSwitchToMail && (
+          <div className={mint
+            ? "mt-[10px] p-1 rounded-full mint-card grid grid-cols-2 gap-1"
+            : "mt-2 p-0.5 rounded-full bg-surface-2/90 border border-border grid grid-cols-2 gap-1"}>
+            <button
+              type="button"
+              className={mint
+                ? "h-[28px] rounded-full text-[12.7px] font-semibold mint-lime inline-flex items-center justify-center"
+                : "h-7 rounded-full text-small font-semibold bg-primary text-primary-foreground inline-flex items-center justify-center"}
+            >
+              {t("Чаты")}
+            </button>
+            <button
+              type="button"
+              onClick={onSwitchToMail}
+              className={mint
+                ? "h-[28px] rounded-full text-[12.7px] font-medium mint-ink inline-flex items-center justify-center gap-1.5 active:opacity-75"
+                : "h-7 rounded-full text-small font-medium text-subtle hover:text-foreground inline-flex items-center justify-center gap-1.5"}
+            >
+              <span>{t("Почта")}</span>
+              {(mailUnread || 0) > 0 && (
+                <span className="min-w-[17px] h-[17px] px-1 rounded-full bg-primary text-primary-foreground text-[10.5px] font-bold inline-flex items-center justify-center">
+                  {(mailUnread || 0) > 99 ? "99+" : mailUnread}
+                </span>
+              )}
+            </button>
+          </div>
+        )}
         {(
           <label className={mint
             ? "mint-pill mt-[11px] flex items-center gap-[12px] h-[42px] px-[14px] mint-muted"
