@@ -2426,3 +2426,80 @@ class RoomTorrentJob(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+
+class WyxMailbox(models.Model):
+    """Личный почтовый ящик @wyx.su, привязанный к профилю WYX (chat/wyx_mail.py).
+    Для catch-all ящика local_part='*' и is_catch_all=True."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    profile = models.ForeignKey("Profile", on_delete=models.CASCADE, related_name="wyx_mailboxes")
+    local_part = models.CharField(max_length=128, db_index=True)
+    domain = models.CharField(max_length=128, default="wyx.su")
+    display_name = models.CharField(max_length=120, blank=True, default="")
+    is_catch_all = models.BooleanField(default=False, db_index=True)
+    is_default_from = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-is_default_from", "is_catch_all", "local_part"]
+        constraints = [
+            models.UniqueConstraint(fields=["local_part", "domain"], name="uniq_wyx_mailbox_addr"),
+        ]
+
+    @property
+    def address(self) -> str:
+        return f"{self.local_part}@{self.domain}"
+
+    def __str__(self) -> str:
+        return f"{self.address} -> {self.profile_id}"
+
+
+class WyxMailMessage(models.Model):
+    """Входящее или исходящее письмо @wyx.su, доставленное через бота «Почта WYX»."""
+
+    DIRECTION_IN = "in"
+    DIRECTION_OUT = "out"
+    DIRECTION_CHOICES = [
+        (DIRECTION_IN, "Входящее"),
+        (DIRECTION_OUT, "Исходящее"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    profile = models.ForeignKey("Profile", on_delete=models.CASCADE, related_name="wyx_mail_messages")
+    mailbox = models.ForeignKey(WyxMailbox, null=True, blank=True, on_delete=models.SET_NULL, related_name="messages")
+    direction = models.CharField(max_length=8, choices=DIRECTION_CHOICES, db_index=True)
+    resend_id = models.CharField(max_length=128, blank=True, default="", db_index=True)
+    rfc_message_id = models.CharField(max_length=512, blank=True, default="", db_index=True)
+    in_reply_to = models.CharField(max_length=512, blank=True, default="")
+    references_hdr = models.TextField(blank=True, default="")
+    from_email = models.CharField(max_length=320, blank=True, default="")
+    from_address = models.CharField(max_length=254, blank=True, default="", db_index=True)
+    reply_to_address = models.CharField(max_length=254, blank=True, default="")
+    delivered_to = models.CharField(max_length=254, blank=True, default="")
+    to_addresses = models.JSONField(default=list, blank=True)
+    cc_addresses = models.JSONField(default=list, blank=True)
+    subject = models.CharField(max_length=998, blank=True, default="")
+    text_body = models.TextField(blank=True, default="")
+    html_body = models.TextField(blank=True, default="")
+    attachments_meta = models.JSONField(default=list, blank=True)
+    auth_results = models.JSONField(default=dict, blank=True)
+    chat_message = models.ForeignKey(
+        "Message", null=True, blank=True, on_delete=models.SET_NULL, related_name="wyx_mail_entries"
+    )
+    chat_messages = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["direction", "resend_id", "profile"],
+                condition=~models.Q(resend_id=""),
+                name="uniq_wyx_mail_resend_per_profile",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"[{self.direction}] {self.from_address} -> {self.delivered_to or self.to_addresses}: {self.subject[:40]}"

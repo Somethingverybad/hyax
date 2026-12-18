@@ -11,6 +11,7 @@ from .models import (
     AppIconEdition, AppIconGift, ChatAction,
     Block, BugReport, Channel, Chat, ChatParticipant, Friendship, Message, NotificationSound,
     PremiumOrder, Profile, Referral, ReferralClick, Report, SoundPack, StickerPack, TgLeave, Theme,
+    WyxMailbox, WyxMailMessage,
 )
 
 
@@ -479,4 +480,21 @@ class ReferralClickAdmin(admin.ModelAdmin):
     list_filter = ("os_family",)
     search_fields = ("inviter__username", "ip", "ua_hint")
     raw_id_fields = ("inviter", "consumed_by")
+    date_hierarchy = "created_at"
+
+
+@admin.register(WyxMailbox)
+class WyxMailboxAdmin(admin.ModelAdmin):
+    list_display = ("local_part", "domain", "profile", "display_name", "is_default_from", "is_catch_all", "is_active", "created_at")
+    list_filter = ("domain", "is_catch_all", "is_default_from", "is_active")
+    search_fields = ("local_part", "profile__username", "display_name")
+    raw_id_fields = ("profile",)
+
+
+@admin.register(WyxMailMessage)
+class WyxMailMessageAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "direction", "profile", "from_address", "delivered_to", "subject")
+    list_filter = ("direction",)
+    search_fields = ("profile__username", "from_address", "delivered_to", "subject", "resend_id", "rfc_message_id")
+    raw_id_fields = ("profile", "mailbox", "chat_message")
     date_hierarchy = "created_at"

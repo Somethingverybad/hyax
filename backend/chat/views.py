@@ -1784,6 +1784,12 @@ class MessageViewSet(viewsets.ModelViewSet):
             if is_bypen_bot(msg.sender):
                 out = bypen_press(msg, profile, data, request)
                 return Response(out, status=400 if out.get("error") else 200)
+        # «Почта WYX» — выгрузка HTML/текста входящего письма (chat/wyx_mail.py).
+        if data.startswith('wm:'):
+            from .wyx_mail import handle_mail_press, is_mail_bot
+            if is_mail_bot(msg.sender):
+                out = handle_mail_press(msg, profile, data, request)
+                return Response(out, status=400 if out.get("error") else 200)
         # «Долгий ящик» — наш бот: кнопки обрабатываем здесь же, а не сокетом.
         if msg.chat.kind == 'ideabox':
             from .ideabox import handle_press
@@ -2488,6 +2494,13 @@ class MessageViewSet(viewsets.ModelViewSet):
                 relay_staff_reply(message)
             except Exception:
                 logger.exception("ideabox: ответ %s не доставлен автору", message.id)
+        # «Почта WYX»: ответ реплаем на письмо или отправка нового письма @wyx.su.
+        elif getattr(message.chat, 'kind', '') == 'direct' and not profile.is_bot:
+            from .wyx_mail import maybe_handle_mail_bot_chat_message
+            try:
+                maybe_handle_mail_bot_chat_message(message, profile)
+            except Exception:
+                logger.exception("wyx_mail: ошибка обработки сообщения %s", message.id)
 
         headers = self.get_success_headers(serializer.data)
         return Response(serializer.data, status=201, headers=headers)

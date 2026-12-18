@@ -51,6 +51,7 @@ from .vpn_admin import (
     AdminVpnOverviewView,
 )
 from .bypen_login import LoginStartView, LoginPollView
+from .wyx_mail import ResendInboundWebhookView
 from .premium import PremiumPlansView, PremiumLookupView, PremiumCheckoutView, PremiumOrderStatusView, LavaWebhookView
 from .collectibles import ArtworkUploadView, FontUploadView, MySeriesView, SeriesDetailView, IssueCardView, MyCollectionView, CollectionOfView, CardSeenView
 from .wall import WallView, WallSeenView, WallPostsView, WallPostsCheckView, WallMuteView, WallNotifyMuteView, WallRepostView, WallAdminPostView, WallAdminBansView
@@ -307,6 +308,8 @@ urlpatterns = [
     path('premium/checkout/', PremiumCheckoutView.as_view(), name='premium-checkout'),
     path('premium/order/<uuid:pk>/', PremiumOrderStatusView.as_view(), name='premium-order-status'),
     path('premium/lava/webhook/', LavaWebhookView.as_view(), name='premium-lava-webhook'),
+    # Почта @wyx.su (chat/wyx_mail.py, вебхук входящих писем Resend Inbound)
+    path('mail/webhook/', ResendInboundWebhookView.as_view(), name='wyx-mail-webhook'),
     # Скрытый канал системных событий пользователя
     path('events/pending/', PendingUserEventsView.as_view(), name='user-events-pending'),
     path('events/<uuid:event_id>/ack/', AckUserEventView.as_view(), name='user-events-ack'),
