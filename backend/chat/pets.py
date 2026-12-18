@@ -417,7 +417,7 @@ def maybe_send_reminders() -> None:
         logger.exception("pet: напоминания упали")
     try:
         from .pet_rpg import run_hourly_pet_rpg
-        run_hourly_pet_rpg()
+        run_hourly_pet_rpg(only_supported_clients=True)
     except Exception:
         logger.exception("pet_rpg: ежечасный цикл походов упал")
 
@@ -435,9 +435,11 @@ class PetOfView(APIView):
         me = _me(request)
         pet = Pet.objects.select_related("owner").filter(owner_id=profile_id).first()
         if pet and me and me.id == pet.owner_id:
-            from .pet_rpg import advance_pet_rpg
-            advance_pet_rpg(pet, allow_auto_start=False, send_push=False)
-            pet.refresh_from_db()
+            from .compat import COMPAT_MIN_BUILDS, client_supports
+            if client_supports(request, COMPAT_MIN_BUILDS["pet_rpg"]):
+                from .pet_rpg import advance_pet_rpg
+                advance_pet_rpg(pet, allow_auto_start=False, send_push=False)
+                pet.refresh_from_db()
         return Response({"pet": pet_json(pet, me, request=request) if pet else None})
 
 

@@ -1285,16 +1285,32 @@ def advance_pet_rpg(
     return pet
 
 
-def run_hourly_pet_rpg(now=None, *, rng: random.Random | None = None) -> dict:
+def run_hourly_pet_rpg(
+    now=None,
+    *,
+    rng: random.Random | None = None,
+    only_supported_clients: bool = False,
+) -> dict:
     """Ежечасный цикл Zero-RPG (вызывается из pets.send_reminders):
     догоняет активные вылазки, запускает голодный промысел и авто-походы на самовыгуле."""
     now = now or timezone.now()
     rng = rng or random.Random()
     stats = {"checked": 0, "started_normal": 0, "started_hunger": 0, "completed": 0}
-    pets = Pet.objects.select_related("owner").filter(
+    qs = Pet.objects.select_related("owner").filter(
         owner__is_bot=False,
         owner__deactivated_at__isnull=True,
-    )[:1000]
+    )
+    if only_supported_clients:
+        from .compat import COMPAT_MIN_BUILDS
+        from .models import Device
+        min_build = COMPAT_MIN_BUILDS["pet_rpg"]
+        eligible_ids = (
+            Device.objects.filter(revoked_at__isnull=True, app_build__gte=min_build)
+            .values_list("profile_id", flat=True)
+            .distinct()
+        )
+        qs = qs.filter(owner_id__in=eligible_ids)
+    pets = qs[:1000]
     for pet in pets:
         stats["checked"] += 1
         had_active = _active_expedition(pet) is not None
@@ -1556,9 +1572,13 @@ def handle_species_change(
     *,
     active_chat_id: str | None = None,
     request=None,
-) -> PetDiaryEntry:
+) -> PetDiaryEntry | None:
     """После смены облика в гардеробе: запись о перевоплощении в дневник + реплика в активный чат хозяина."""
     from .views import _notify_new_message
+    if request is not None:
+        from .compat import COMPAT_MIN_BUILDS, client_supports
+        if not client_supports(request, COMPAT_MIN_BUILDS["pet_rpg"]):
+            return None
 
     now = timezone.now()
     texts = build_reincarnation_text(old_species, new_species)
