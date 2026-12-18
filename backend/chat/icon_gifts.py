@@ -156,6 +156,15 @@ def auto_give_icons(profile: Profile | None, notify: bool = False) -> list[AppIc
 
 def _push_icon_gift_ws(profile_id, gift_data: dict) -> None:
     try:
+        from .models import Device
+        unsafe_live_android = Device.objects.filter(
+            profile_id=profile_id,
+            platform="android",
+            revoked_at__isnull=True,
+            app_build__lt=1483,
+        ).exclude(native_build="").values_list("native_build", flat=True)
+        if any((nb or "").isdigit() and 1450 <= int(nb) < 1483 for nb in unsafe_live_android):
+            return
         from asgiref.sync import async_to_sync
         from channels.layers import get_channel_layer
         layer = get_channel_layer()
@@ -247,8 +256,27 @@ class AppIconGiftsView(APIView):
                 item["target_owned"] = e.icon_id in target_have
             editions.append(item)
 
+        ua = (request.META.get("HTTP_USER_AGENT") or "").lower()
+        is_android_wv = "android" in ua and ("; wv)" in ua or "wv/" in ua)
+        hide_unseen_on_unsafe_android = False
+        if is_android_wv:
+            from .models import Device
+            has_safe_apk = any(
+                (nb or "").isdigit() and int(nb) >= 1483
+                for nb in Device.objects.filter(profile=me, platform="android", revoked_at__isnull=True).values_list("native_build", flat=True)
+            )
+            if not has_safe_apk:
+                hide_unseen_on_unsafe_android = True
+
+        serialized_gifts = []
+        for g in gifts:
+            item = gift_json(g)
+            if hide_unseen_on_unsafe_android and not item["seen"]:
+                item["seen"] = True
+            serialized_gifts.append(item)
+
         return Response({
-            "gifts": [gift_json(g) for g in gifts],
+            "gifts": serialized_gifts,
             "editions": editions,
             "is_admin": is_admin,
         })
