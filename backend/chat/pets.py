@@ -397,8 +397,18 @@ def send_reminders() -> int:
 
 
 def maybe_send_reminders() -> None:
-    """Из минутного цикла метрик: один воркер раз в час."""
-    hour = timezone.now().strftime("%Y%m%d%H")
+    """Из минутного цикла метрик: раз в 2 мин живые мысли в дневнике для пользователей в сети,
+    и раз в час напоминания об уходе + ежечасный цикл походов."""
+    now = timezone.now()
+    bucket_2m = int(now.timestamp() // 120)
+    if cache.add(f"pets:thoughts:{bucket_2m}", 1, 180):
+        try:
+            from .pet_rpg import run_pet_thoughts_tick
+            run_pet_thoughts_tick(now=now, only_online=True)
+        except Exception:
+            logger.exception("pet_rpg: тик мыслей дневника упал")
+
+    hour = now.strftime("%Y%m%d%H")
     if not cache.add(f"pets:remind:{hour}", 1, 7200):
         return
     try:

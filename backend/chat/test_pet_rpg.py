@@ -593,3 +593,55 @@ class PetZeroRpgTests(TestCase):
         self.pet.refresh_from_db()
         self.assertEqual(self.pet.chat_id, dm.id)
         self.assertEqual(self.pet.last_chat_id, dm.id)
+
+    # ── 15. Спокойные мысли раз в 2 минуты (без спама, без повторов, с лимитом) ──
+
+    def test_pet_thoughts_every_two_minutes_non_repeating_and_capped(self):
+        from .pet_rpg import MAX_THOUGHT_ENTRIES_PER_PET, maybe_post_pet_thought, run_pet_thoughts_tick
+
+        t0 = timezone.now()
+        rng = random.Random(7)
+
+        # Первая мысль создаётся сразу, если дневник пустой
+        e1 = maybe_post_pet_thought(self.pet, now=t0, emit_ws=False, rng=rng)
+        self.assertIsNotNone(e1)
+        self.assertEqual(e1.kind, "thought")
+        self.assertTrue(e1.texts.get("ru") and e1.texts.get("en") and e1.texts.get("ko"))
+
+        # Через 1 минуту новой мысли быть не должно (кулдаун 2 мин)
+        self.assertIsNone(maybe_post_pet_thought(self.pet, now=t0 + timedelta(seconds=60), emit_ws=False, rng=rng))
+
+        # Через 2 минуты появляется следующая мысль, отличная от предыдущей
+        e2 = maybe_post_pet_thought(self.pet, now=t0 + timedelta(minutes=2), emit_ws=False, rng=rng)
+        self.assertIsNotNone(e2)
+        self.assertNotEqual(e2.text, e1.text)
+
+        # Тик only_online=True пропускает офлайн-хозяина и постит, когда хозяин онлайн
+        with mock.patch("chat.presence.is_online", return_value=False):
+            posted_off = run_pet_thoughts_tick(now=t0 + timedelta(minutes=5), only_online=True, rng=rng)
+        self.assertEqual(posted_off, 0)
+
+        with mock.patch("chat.presence.is_online", return_value=True), \
+             mock.patch("chat.fcm.notify_profiles") as m_push:
+            posted_on = run_pet_thoughts_tick(now=t0 + timedelta(minutes=5), only_online=True, rng=rng)
+        self.assertEqual(posted_on, 1)
+        self.assertEqual(m_push.call_count, 0)  # мысли никогда не шлют пуш-уведомления
+
+        # Проверка авто-обрезки старых мыслей свыше MAX_THOUGHT_ENTRIES_PER_PET (экспедиционные события не трогаются)
+        PetDiaryEntry.objects.create(
+            pet=self.pet, kind="depart", species=self.pet.species,
+            text="Пошёл в поход", texts={"ru": "Пошёл в поход", "en": "Off", "ko": "출발"},
+            created_at=t0 - timedelta(days=2),
+        )
+        bulk = [
+            PetDiaryEntry(
+                pet=self.pet, kind="thought", species=self.pet.species,
+                text=f"Мысль #{i}", texts={"ru": f"Мысль #{i}"},
+                created_at=t0 - timedelta(minutes=300 - i),
+            )
+            for i in range(MAX_THOUGHT_ENTRIES_PER_PET + 10)
+        ]
+        PetDiaryEntry.objects.bulk_create(bulk)
+        maybe_post_pet_thought(self.pet, now=t0 + timedelta(minutes=10), emit_ws=False, rng=rng)
+        self.assertEqual(PetDiaryEntry.objects.filter(pet=self.pet, kind="thought").count(), MAX_THOUGHT_ENTRIES_PER_PET)
+        self.assertEqual(PetDiaryEntry.objects.filter(pet=self.pet, kind="depart").count(), 1)

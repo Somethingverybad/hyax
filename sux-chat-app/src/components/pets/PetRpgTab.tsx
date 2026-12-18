@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   Backpack,
   Clock,
@@ -7,6 +8,7 @@ import {
   Heart,
   Mail,
   Package,
+  Radio,
   RefreshCw,
   Send,
   Share2,
@@ -20,7 +22,11 @@ import PetSprite from "@/components/pets/PetSprite";
 import { getLang, t } from "@/lib/i18n";
 import {
   formatPetDiaryShareText,
+  markPetDiaryRead,
+  PET_DIARY_CHAT_ID,
   PET_RPG_EVENT,
+  petDiaryKindBadge,
+  pushPetDiaryState,
   rememberMyPet,
   savePetFollow,
   storePetOf,
@@ -60,26 +66,6 @@ function formatEntryTime(iso: string, lang: string): string {
   }
 }
 
-function diaryKindBadge(kind: string): { label: string; tone: string } {
-  switch (kind) {
-    case "depart": return { label: t("Старт"), tone: "bg-sky-500/15 text-sky-300" };
-    case "hunger_depart":
-    case "hunger_event":
-    case "hunger_return": return { label: t("Голодный рейд"), tone: "bg-orange-500/18 text-orange-300" };
-    case "loot": return { label: t("Находка"), tone: "bg-amber-500/18 text-amber-300" };
-    case "bag_upgrade": return { label: t("Рюкзак+"), tone: "bg-purple-500/20 text-purple-300" };
-    case "encounter": return { label: t("Встреча"), tone: "bg-emerald-500/18 text-emerald-300" };
-    case "parcel": return { label: t("Посылка"), tone: "bg-pink-500/18 text-pink-300" };
-    case "letter": return { label: t("Весточка"), tone: "bg-indigo-500/18 text-indigo-300" };
-    case "reincarnation": return { label: t("Перевоплощение"), tone: "bg-fuchsia-500/18 text-fuchsia-300" };
-    case "level_up": return { label: t("Уровень+"), tone: "bg-yellow-500/20 text-yellow-300" };
-    case "recall": return { label: t("Возврат"), tone: "bg-teal-500/18 text-teal-300" };
-    case "return": return { label: t("Финиш"), tone: "bg-emerald-500/20 text-emerald-300" };
-    case "item_use": return { label: t("Карманы"), tone: "bg-surface-2 text-subtle" };
-    default: return { label: t("В пути"), tone: "bg-surface-2 text-subtle" };
-  }
-}
-
 interface PetRpgTabProps {
   pet: Pet | null;
   onPetUpdated: (pet: Pet) => void;
@@ -87,6 +73,7 @@ interface PetRpgTabProps {
 }
 
 export default function PetRpgTab({ pet, onPetUpdated, onOpenWardrobe }: PetRpgTabProps) {
+  const navigate = useNavigate();
   const lang = getLang();
   const me = readCache<{ id?: string }>("user");
 
@@ -102,6 +89,8 @@ export default function PetRpgTab({ pet, onPetUpdated, onOpenWardrobe }: PetRpgT
   const applyState = useCallback((next: PetRpgState) => {
     setState(next);
     setHasMoreDiary(next.diary.length >= 40);
+    pushPetDiaryState(next);
+    if (next.diary[0]?.created_at) markPetDiaryRead(next.diary[0].created_at);
     if (next.pet) {
       onPetUpdated(next.pet);
       rememberMyPet(next.pet);
@@ -142,6 +131,17 @@ export default function PetRpgTab({ pet, onPetUpdated, onOpenWardrobe }: PetRpgT
     }, 1000);
     return () => window.clearInterval(id);
   }, [activeExp?.id, activeExp?.ends_at, reload]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Обновление раз в 2 минуты для спокойных мыслей питомца в дневнике
+  useEffect(() => {
+    if (!pet) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void reload(true);
+      }
+    }, 122_000);
+    return () => window.clearInterval(id);
+  }, [pet?.id, reload]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!pet) {
     return (
@@ -542,9 +542,16 @@ export default function PetRpgTab({ pet, onPetUpdated, onOpenWardrobe }: PetRpgT
 
       {/* 4. Лента дневника */}
       <div className="rounded-2xl bg-surface-4 p-4 space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <span className="text-body font-semibold">{t("Дневник похода")}</span>
-          <span className="text-caption text-subtle">{t("В духе Годвиля")}</span>
+          <button
+            type="button"
+            onClick={() => navigate("/chat", { state: { chatId: PET_DIARY_CHAT_ID, kind: "pet_diary" } })}
+            className="inline-flex items-center gap-1 text-caption text-primary hover:underline active:opacity-75"
+          >
+            <Radio className="w-3.5 h-3.5" />
+            <span>{t("Открыть как канал")}</span>
+          </button>
         </div>
 
         {diary.length === 0 ? (
@@ -554,7 +561,7 @@ export default function PetRpgTab({ pet, onPetUpdated, onOpenWardrobe }: PetRpgT
         ) : (
           <div className="space-y-2.5">
             {diary.map((entry) => {
-              const badge = diaryKindBadge(entry.kind);
+              const badge = petDiaryKindBadge(entry.kind);
               const entryText = entry.texts?.[lang] || entry.texts?.ru || entry.text;
               const loc = entry.location_name?.[lang] || entry.location_name?.ru;
               return (

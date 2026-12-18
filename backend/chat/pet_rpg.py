@@ -63,6 +63,7 @@ from .pet_rpg_text import (
     build_parcel_text,
     build_reincarnation_text,
     build_return_text,
+    build_thought_text,
     build_trail_event_text,
     build_trophy_found_text,
     generate_letter_reply,
@@ -84,6 +85,8 @@ NORMAL_DURATION_MIN = (90, 180)      # 1,5–3 часа
 HUNGER_DURATION_MIN = (240, 360)     # 4–6 часов
 STEP_INTERVAL_MIN = (22, 36)         # шаг дневника каждые ~25–35 мин
 MAX_STEPS_PER_TRIP = 8
+THOUGHT_INTERVAL = timedelta(minutes=2)  # спокойные мысли в дневнике раз в 2 минуты
+MAX_THOUGHT_ENTRIES_PER_PET = 100        # авто-чистка старых мыслей (экспедиционные события хранятся всегда)
 
 AUTO_EXPEDITIONS_DAILY_CAP = 3
 MANUAL_EXPEDITIONS_DAILY_CAP = 12
@@ -1310,6 +1313,111 @@ def run_hourly_pet_rpg(now=None, *, rng: random.Random | None = None) -> dict:
     return stats
 
 
+def _trim_old_thoughts(pet: Pet) -> None:
+    """Оставить не больше MAX_THOUGHT_ENTRIES_PER_PET спокойных мыслей на питомца,
+    чтобы дневник жил годами без раздувания базы (события походов не трогаем)."""
+    overflow_ids = list(
+        PetDiaryEntry.objects.filter(pet=pet, kind="thought")
+        .order_by("-created_at")
+        .values_list("id", flat=True)[MAX_THOUGHT_ENTRIES_PER_PET:]
+    )
+    if overflow_ids:
+        PetDiaryEntry.objects.filter(id__in=overflow_ids).delete()
+
+
+def maybe_post_pet_thought(
+    pet: Pet,
+    now=None,
+    *,
+    emit_ws: bool = True,
+    rng: random.Random | None = None,
+) -> PetDiaryEntry | None:
+    """Если с последней записи дневника прошло >= 2 минут — добавить короткую
+    спокойную мысль питомца в его характере (без пуша, без накрутки задним числом)."""
+    now = now or timezone.now()
+    rng = rng or random.Random()
+
+    created_entry: PetDiaryEntry | None = None
+    with transaction.atomic():
+        locked = Pet.objects.select_for_update().select_related("owner").filter(id=pet.id).first()
+        if not locked:
+            return None
+        last_entry = PetDiaryEntry.objects.filter(pet=locked).order_by("-created_at").first()
+        if last_entry and (now - last_entry.created_at) < THOUGHT_INTERVAL:
+            return None
+
+        exp = _active_expedition(locked)
+        if exp:
+            mode = "hunger" if exp.kind == PetExpedition.KIND_HUNGER else "expedition"
+            loc_id = exp.location_id
+        else:
+            mode = "follow" if locked.follow_owner else "roam"
+            loc_id = ""
+
+        pockets = _normalize_pockets(locked)
+        own_items = [it for it in pockets if not _is_trophy(it)]
+        pocket_item = rng.choice(own_items) if own_items else None
+        avoid = list(
+            PetDiaryEntry.objects.filter(pet=locked)
+            .order_by("-created_at")
+            .values_list("text", flat=True)[:10]
+        )
+        texts = build_thought_text(
+            locked.species,
+            mode=mode,
+            location_id=loc_id,
+            bag_tier=int(locked.bag_tier or 0),
+            pocket_item=pocket_item,
+            avoid=avoid,
+            rng=rng,
+        )
+        created_entry = _add_diary(
+            locked,
+            kind="thought",
+            texts=texts,
+            exp=exp,
+            location_id=loc_id,
+            meta={"mode": mode},
+            created_at=now,
+        )
+        _trim_old_thoughts(locked)
+
+    if created_entry and emit_ws:
+        pet.refresh_from_db()
+        _push_pet_rpg_ws(pet, {"event": "thought", "entry_id": str(created_entry.id)})
+    return created_entry
+
+
+def run_pet_thoughts_tick(
+    now=None,
+    *,
+    only_online: bool = True,
+    rng: random.Random | None = None,
+) -> int:
+    """Тик раз в 2 минуты (из минутного цикла metrics.py):
+    для питомцев пользователей в сети догоняет шаги похода и постит спокойную мысль в дневник."""
+    from .presence import is_online
+
+    now = now or timezone.now()
+    rng = rng or random.Random()
+    posted = 0
+    pets = Pet.objects.select_related("owner").filter(
+        owner__is_bot=False,
+        owner__deactivated_at__isnull=True,
+    )[:1000]
+    for pet in pets:
+        if only_online and not is_online(pet.owner_id):
+            continue
+        try:
+            advance_pet_rpg(pet, now=now, allow_auto_start=False, send_push=True, rng=rng)
+            pet.refresh_from_db()
+            if maybe_post_pet_thought(pet, now=now, emit_ws=True, rng=rng):
+                posted += 1
+        except Exception:
+            logger.exception("pet_rpg: thought tick failed pet=%s", pet.id)
+    return posted
+
+
 # ── Косвенные действия хозяина: «Посылка» и «Весточка из дома» ──────────────
 
 def send_parcel(pet: Pet, me: Profile, now=None, *, rng: random.Random | None = None) -> dict:
@@ -1686,6 +1794,8 @@ class PetRpgStateView(APIView):
         if not pet:
             return Response({"error": "Питомца нет"}, status=404)
         advance_pet_rpg(pet, allow_auto_start=False, send_push=False)
+        pet.refresh_from_db()
+        maybe_post_pet_thought(pet, emit_ws=False)
         pet.refresh_from_db()
         try:
             limit = max(1, min(100, int(request.query_params.get("limit", 40))))

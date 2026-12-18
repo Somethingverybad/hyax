@@ -5,7 +5,7 @@ import { ESC_BACK } from "@/lib/escape";
 import { appOnScreen, onScreenChange } from "@/lib/onScreen";
 import { startUserSocket, onUserMessage, userSocket, sendViewing } from "@/lib/userSocket";
 import { setOtaRestoreState } from "@/lib/ota";
-import { petsAvailable } from "@/lib/pets";
+import { markPetDiaryRead, PET_DIARY_CHAT_ID, petsAvailable, refreshPetDiaryChannel } from "@/lib/pets";
 import { signedIn } from "@/lib/signedIn";
 import { useStable } from "@/lib/useStable";
 import { startCall as startCallGlobal } from "@/lib/calls";
@@ -112,6 +112,8 @@ const ChatWindow = lazy(() => import("@/components/chat/ChatWindow"));
 const MemoChatWindow = memo(ChatWindow);
 const ChannelView = lazy(() => import("@/components/chat/ChannelView"));
 const MemoChannelView = memo(ChannelView);
+const PetDiaryChannelView = lazy(() => import("@/components/chat/PetDiaryChannelView"));
+const MemoPetDiaryChannelView = memo(PetDiaryChannelView);
 const prefetchChatChunks = () => { void import("@/components/chat/ChatWindow"); void import("@/components/chat/ChannelView"); };
 
 const SIDEBAR_COLLAPSED_KEY = "hyax:desktop-chat-sidebar-collapsed";
@@ -535,7 +537,7 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
   useEffect(() => {
     if (!selectedChatId) return;
     const kind = selectedKind || (chatsRef.current.find((c) => c.id === selectedChatId) as { kind?: string } | undefined)?.kind;
-    if (kind === "channel" || kind === "wall") return;
+    if (kind === "channel" || kind === "wall" || kind === "pet_diary" || selectedChatId === PET_DIARY_CHAT_ID) return;
     if (isMobile && kind === "saved") return;
     setRecentChats((prev) => {
       const next = [...prev.filter((id) => id !== selectedChatId), selectedChatId].slice(-POOL_SIZE);
@@ -605,10 +607,10 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
   useEffect(() => {
     // ttl 15 и подтверждение каждые 10 с: свернули приложение — пуши пойдут
     // через ~15 с, даже если «больше не смотрю» потерялось (chat/presence.py).
-    const tell = (chat: string | null) => sendViewing(chat);
+    const tell = (chat: string | null) => sendViewing(chat === PET_DIARY_CHAT_ID ? null : chat);
     tell(selectedChatId);
     if (viewingTimerRef.current) clearInterval(viewingTimerRef.current);
-    if (selectedChatId) {
+    if (selectedChatId && selectedChatId !== PET_DIARY_CHAT_ID) {
       viewingTimerRef.current = setInterval(() => {
         if (appOnScreen()) tell(selectedChatIdRef.current);
       }, 10000);
@@ -626,7 +628,7 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
     const on = appOnScreen();
     if (on === shownRef.current) return;
     shownRef.current = on;
-    sendViewing(on ? selectedChatIdRef.current : null);
+    sendViewing(on && selectedChatIdRef.current !== PET_DIARY_CHAT_ID ? selectedChatIdRef.current : null);
   }), []);
 
   const rovTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -685,6 +687,10 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
   // При открытии чата помечаем его прочитанным на сервере и гасим бейдж.
   useEffect(() => {
     if (!selectedChatId || !screenActive) return;
+    if (selectedChatId === PET_DIARY_CHAT_ID) {
+      markPetDiaryRead();
+      return;
+    }
     const rowAtOpen = chatsRef.current.find((c) => c.id === selectedChatId);
     if (!rowAtOpen || (rowAtOpen.unread_count || 0) > 0 || rowAtOpen.unread_mention) {
       api.markChatAsRead(selectedChatId).catch(() => {});
@@ -1104,6 +1110,8 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
   const selectedChat = chats.find((c) => c.id === selectedChatId) || (savedChat?.id === selectedChatId ? savedChat : undefined);
   const isChannelOpen = selectedKind === "channel" || (selectedChat as any)?.kind === "channel";
   const isWallOpen = selectedKind === "wall";
+  const isPetDiaryOpen = selectedChatId === PET_DIARY_CHAT_ID || selectedKind === "pet_diary";
+  const openPetProfile = useStable(() => navigate("/profile/pets?tab=rpg"));
   const openChannelFromWall = useStable((id: string, title?: string) => {
     setSelectedChatId(id);
     setSelectedKind("channel");
@@ -1247,6 +1255,7 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
   });
   const refreshChatsNow = async () => {
     if (!user) return;
+    if (petsAvailable()) void refreshPetDiaryChannel(false);
     try {
       const userChats = withLatest(await mergeUnread(await api.getChats()));
       // Сравниваем с тем, что на экране сейчас (chatsRef), а не с chats из
@@ -1432,8 +1441,20 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
               </div>
               {/* Затемнение списка под въезжающей перепиской (lib/navAnim). */}
               {layerNav && <div ref={dimRef} className="absolute inset-0 bg-black pointer-events-none" style={{ opacity: 0 }} aria-hidden />}
+              {/* Канал дневника питомца — поверх списка, как обычный канал. */}
+              {selectedChatId && isPetDiaryOpen && (
+                <div key={`pet-diary-${selectedChatId}`} ref={layerRef(selectedChatId)}
+                  className={`absolute inset-0 flex min-h-0 ${layerNav ? "isolate bg-background" : "screen-push"}`}>
+                  <Suspense fallback={null}><MemoPetDiaryChannelView
+                    userId={user.id}
+                    active={screenActive}
+                    onBack={closeChat}
+                    onOpenPet={openPetProfile}
+                  /></Suspense>
+                </div>
+              )}
               {/* Канал (не в пуле) — поверх списка, как раньше. */}
-              {selectedChatId && (isChannelOpen || isWallOpen) && (
+              {selectedChatId && (isChannelOpen || isWallOpen) && !isPetDiaryOpen && (
                 <div key={`ch-${selectedChatId}`} ref={layerRef(selectedChatId)}
                   className={`absolute inset-0 flex min-h-0 ${layerNav ? "isolate bg-background" : "screen-push"}`}>
             <Suspense fallback={null}><MemoChannelView
@@ -1451,7 +1472,7 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
               )}
               {/* Пул недавних переписок: активная — видна с въездом справа, остальные скрыты. */}
               {recentChats.map((id) => {
-                const activeChat = id === selectedChatId && !isChannelOpen && !isWallOpen;
+                const activeChat = id === selectedChatId && !isChannelOpen && !isWallOpen && !isPetDiaryOpen;
                 const c = chats.find((x) => x.id === id);
                 const p = c?.is_group ? null : c?.participants?.find((x) => x.id !== user.id) || null;
                 return (
@@ -1578,11 +1599,11 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
             мгновенное, без пересборки DOM и перезапуска эффектов; неактивные
             видео-обои автоматически ставятся на паузу через active={false}. */}
         {(() => {
-          const poolIds = selectedChatId && !isChannelOpen && !isWallOpen && !recentChats.includes(selectedChatId)
+          const poolIds = selectedChatId && !isChannelOpen && !isWallOpen && !isPetDiaryOpen && !recentChats.includes(selectedChatId)
             ? [...recentChats, selectedChatId]
             : recentChats;
           return poolIds.map((id) => {
-            const activeChat = id === selectedChatId && !isChannelOpen && !isWallOpen;
+            const activeChat = id === selectedChatId && !isChannelOpen && !isWallOpen && !isPetDiaryOpen;
             const isSavedItem = id === savedChat?.id || (activeChat && isSavedOpen);
             const c = chats.find((x) => x.id === id);
             const p = isSavedItem || c?.is_group ? null : c?.participants?.find((x) => x.id !== user.id) || null;
@@ -1619,7 +1640,16 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
             );
           });
         })()}
-        {selectedChatId && (isChannelOpen || isWallOpen) && (
+        {selectedChatId && isPetDiaryOpen && (
+          <div className={`absolute inset-0 flex min-h-0 z-10 ${mintDesktop ? "wyx-active-chat" : "bg-background"}`}>
+            <Suspense fallback={null}><MemoPetDiaryChannelView
+              userId={user.id}
+              active={screenActive}
+              onOpenPet={openPetProfile}
+            /></Suspense>
+          </div>
+        )}
+        {selectedChatId && (isChannelOpen || isWallOpen) && !isPetDiaryOpen && (
           <div className={`absolute inset-0 flex min-h-0 z-10 ${mintDesktop && wallMode ? "wyx-wall-slot" : mintDesktop ? "wyx-active-chat" : "bg-background"}`}>
             <Suspense fallback={null}><MemoChannelView
               key={isWallOpen ? "wall" : selectedChatId}

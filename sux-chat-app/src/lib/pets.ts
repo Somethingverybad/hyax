@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { api, mediaUrl, type Pet, type PetBrief, type PetDiaryEntryInfo, type PetMood, type PetTrophyEventPayload } from "@/api/client";
+import { api, mediaUrl, type Pet, type PetBrief, type PetDiaryEntryInfo, type PetMood, type PetRpgState, type PetTrophyEventPayload } from "@/api/client";
 import { ACCOUNT_CHANGED_EVENT, accountKey } from "@/lib/accounts";
 import { t } from "@/lib/i18n";
 import { playSfx, onBeforeAudioCapture } from "@/lib/sfx";
@@ -417,7 +417,10 @@ export function rememberMyPet(pet: Pet): void {
 /** Питомца удалили: убрать из чатов и из «моего питомца». */
 export function forgetPet(id: string): void {
   inChats.delete(id);
-  if (myPet && myPet.id === id) myPet = null;
+  if (myPet && myPet.id === id) {
+    myPet = null;
+    clearPetDiaryChannel();
+  }
   emit();
 }
 
@@ -430,6 +433,7 @@ export function resetPets(): void {
   myPet = undefined;
   myPetFor = "";
   lastActiveChatId = null;
+  resetPetDiaryMemory();
   emit();
 }
 
@@ -453,6 +457,7 @@ function bindSocket() {
     else if (msg.data.type === "pet_rpg") {
       rememberPet(msg.data.pet);
       window.dispatchEvent(new CustomEvent(PET_RPG_EVENT, { detail: msg.data }));
+      void refreshPetDiaryChannel(true);
     } else if (msg.data.type === "pet" || msg.data.type === "pet_moved") rememberPet(msg.data.pet);
   });
 }
@@ -967,4 +972,260 @@ export function formatPetTrophyShareText(payload: PetTrophyEventPayload, lang: s
   const locLine = loc ? `\n📍 ${loc}` : "";
   const lootPrefix = lang === "en" ? "🎁 Loot: " : lang === "ko" ? "🎁 획득: " : "🎁 Приволок: ";
   return `${header}${locLine}\n${lootPrefix}${trophyLabels}`;
+}
+
+// ---------- Канал дневника питомца в списке чатов ----------
+
+export const PET_DIARY_CHAT_ID = "__pet_diary__";
+
+export function petDiaryKindBadge(kind: string): { label: string; tone: string } {
+  switch (kind) {
+    case "depart":
+      return { label: t("Старт"), tone: "bg-sky-500/15 text-sky-300" };
+    case "hunger_depart":
+    case "hunger_event":
+    case "hunger_return":
+      return { label: t("Голодный рейд"), tone: "bg-orange-500/18 text-orange-300" };
+    case "loot":
+      return { label: t("Находка"), tone: "bg-amber-500/18 text-amber-300" };
+    case "bag_upgrade":
+      return { label: t("Рюкзак+"), tone: "bg-purple-500/20 text-purple-300" };
+    case "encounter":
+      return { label: t("Встреча"), tone: "bg-emerald-500/18 text-emerald-300" };
+    case "parcel":
+      return { label: t("Посылка"), tone: "bg-pink-500/18 text-pink-300" };
+    case "letter":
+      return { label: t("Весточка"), tone: "bg-indigo-500/18 text-indigo-300" };
+    case "reincarnation":
+      return { label: t("Перевоплощение"), tone: "bg-fuchsia-500/18 text-fuchsia-300" };
+    case "level_up":
+      return { label: t("Уровень+"), tone: "bg-yellow-500/20 text-yellow-300" };
+    case "recall":
+      return { label: t("Возврат"), tone: "bg-teal-500/18 text-teal-300" };
+    case "return":
+      return { label: t("Финиш"), tone: "bg-emerald-500/20 text-emerald-300" };
+    case "item_use":
+      return { label: t("Карманы"), tone: "bg-surface-3 text-subtle" };
+    case "thought":
+      return { label: t("Мысли"), tone: "bg-violet-500/15 text-violet-300" };
+    default:
+      return { label: t("В пути"), tone: "bg-surface-3 text-subtle" };
+  }
+}
+
+export interface PetDiaryChannelSnapshot {
+  state: PetRpgState | null;
+  pet: Pet | null;
+  latestEntry: PetDiaryEntryInfo | null;
+  unreadCount: number;
+  pinnedAt: string | null;
+  loading: boolean;
+}
+
+const diarySubs = new Set<() => void>();
+let diaryStateMem: PetRpgState | null | undefined; // undefined — ещё не загружено
+let diaryForUser = "";
+let diaryFetchedAt = 0;
+let diaryInflight: Promise<PetRpgState | null> | null = null;
+let diarySnapshotCache: PetDiaryChannelSnapshot = {
+  state: null,
+  pet: null,
+  latestEntry: null,
+  unreadCount: 0,
+  pinnedAt: null,
+  loading: false,
+};
+
+function diaryCacheKey() {
+  return accountKey("pet-diary-cache");
+}
+function diarySeenKey() {
+  return accountKey("pet-diary-seen-at");
+}
+function diaryPinKey() {
+  return accountKey("pet-diary-pin");
+}
+
+function readDiarySeenAt(): number {
+  try {
+    const raw = localStorage.getItem(diarySeenKey());
+    return raw ? Date.parse(raw) || 0 : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function getPetDiaryPinnedAt(): string | null {
+  try {
+    return localStorage.getItem(diaryPinKey()) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function togglePetDiaryPin(): string | null {
+  const cur = getPetDiaryPinnedAt();
+  const next = cur ? null : new Date().toISOString();
+  try {
+    if (next) localStorage.setItem(diaryPinKey(), next);
+    else localStorage.removeItem(diaryPinKey());
+  } catch { /* без памяти */ }
+  rebuildDiarySnapshot();
+  return next;
+}
+
+function readDiaryCachedState(): PetRpgState | null {
+  try {
+    const raw = localStorage.getItem(diaryCacheKey());
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PetRpgState;
+    return parsed && parsed.pet ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeDiaryCachedState(st: PetRpgState | null): void {
+  try {
+    if (!st) localStorage.removeItem(diaryCacheKey());
+    else {
+      // В кэш списка чатов кладём последние 20 записей — компактно и мгновенно.
+      const trimmed: PetRpgState = { ...st, diary: (st.diary || []).slice(0, 20) };
+      localStorage.setItem(diaryCacheKey(), JSON.stringify(trimmed));
+    }
+  } catch { /* без памяти */ }
+}
+
+function computeDiaryUnread(entries: PetDiaryEntryInfo[]): number {
+  if (!entries.length) return 0;
+  const seenMs = readDiarySeenAt();
+  if (!seenMs) {
+    // Первый показ канала: показываем аккуратный индикатор, если есть свежие записи за последние 24 ч.
+    const cutoff = Date.now() - 24 * 3600_000;
+    const recent = entries.filter((e) => (Date.parse(e.created_at) || 0) > cutoff).length;
+    return Math.min(recent, 3);
+  }
+  return entries.filter((e) => (Date.parse(e.created_at) || 0) > seenMs).length;
+}
+
+function rebuildDiarySnapshot(): void {
+  const st = diaryStateMem ?? null;
+  const entries = st?.diary || [];
+  const latestEntry = entries[0] ?? null;
+  const fallbackPet = (myPet && "rpg" in myPet ? (myPet as Pet) : null) || null;
+  const pet = st?.pet ?? fallbackPet;
+  diarySnapshotCache = {
+    state: st,
+    pet,
+    latestEntry,
+    unreadCount: pet ? computeDiaryUnread(entries) : 0,
+    pinnedAt: getPetDiaryPinnedAt(),
+    loading: !!diaryInflight && !st,
+  };
+  diarySubs.forEach((f) => f());
+}
+
+function resetPetDiaryMemory(): void {
+  diaryStateMem = undefined;
+  diaryForUser = "";
+  diaryFetchedAt = 0;
+  diaryInflight = null;
+  rebuildDiarySnapshot();
+}
+
+function clearPetDiaryChannel(): void {
+  diaryStateMem = null;
+  diaryFetchedAt = Date.now();
+  writeDiaryCachedState(null);
+  rebuildDiarySnapshot();
+}
+
+export function pushPetDiaryState(st: PetRpgState): void {
+  diaryStateMem = st;
+  diaryFetchedAt = Date.now();
+  if (st.pet) {
+    rememberMyPet(st.pet);
+  }
+  writeDiaryCachedState(st);
+  rebuildDiarySnapshot();
+}
+
+export function markPetDiaryRead(iso?: string | null): void {
+  const latestIso = iso || diaryStateMem?.diary?.[0]?.created_at || new Date().toISOString();
+  const prevMs = readDiarySeenAt();
+  const nextMs = Math.max(prevMs, Date.parse(latestIso) || Date.now());
+  try {
+    localStorage.setItem(diarySeenKey(), new Date(nextMs).toISOString());
+  } catch { /* без памяти */ }
+  rebuildDiarySnapshot();
+}
+
+export function refreshPetDiaryChannel(force = false, limit = 25): Promise<PetRpgState | null> {
+  if (!force && diaryInflight) return diaryInflight;
+  if (!force && diaryStateMem !== undefined && Date.now() - diaryFetchedAt < 30_000) {
+    return Promise.resolve(diaryStateMem ?? null);
+  }
+  diaryInflight = api.getPetRpg(limit)
+    .then((st) => {
+      diaryStateMem = st;
+      diaryFetchedAt = Date.now();
+      if (st.pet) rememberMyPet(st.pet);
+      writeDiaryCachedState(st);
+      return st;
+    })
+    .catch((err: unknown) => {
+      const msg = String((err as { message?: string } | null)?.message || "");
+      if (msg.includes("404")) {
+        diaryStateMem = null;
+        diaryFetchedAt = Date.now();
+        writeDiaryCachedState(null);
+      }
+      return diaryStateMem ?? null;
+    })
+    .finally(() => {
+      diaryInflight = null;
+      rebuildDiarySnapshot();
+    });
+  rebuildDiarySnapshot();
+  return diaryInflight;
+}
+
+function subscribeDiary(f: () => void) {
+  bindSocket();
+  diarySubs.add(f);
+  const onAcct = () => {
+    resetPetDiaryMemory();
+  };
+  window.addEventListener(ACCOUNT_CHANGED_EVENT, onAcct);
+  return () => {
+    diarySubs.delete(f);
+    window.removeEventListener(ACCOUNT_CHANGED_EVENT, onAcct);
+  };
+}
+
+/** Реактивное состояние канала «Дневник питомца» для списка чатов и экрана канала. */
+export function usePetDiaryChannel(userId: string | null | undefined): PetDiaryChannelSnapshot {
+  const petBrief = useMyPet(userId);
+  const snap = useSyncExternalStore(subscribeDiary, () => diarySnapshotCache, () => diarySnapshotCache);
+
+  useEffect(() => {
+    if (!userId) return;
+    if (diaryForUser !== userId) {
+      diaryForUser = userId;
+      diaryFetchedAt = 0;
+      const cached = readDiaryCachedState();
+      diaryStateMem = cached ?? undefined;
+      rebuildDiarySnapshot();
+    }
+    if (petBrief === null && myPetFor === userId && myPet === null) {
+      // У пользователя нет питомца — не шлём лишний 404.
+      if (diaryStateMem !== null) clearPetDiaryChannel();
+      return;
+    }
+    if (petBrief) {
+      void refreshPetDiaryChannel(false);
+    }
+  }, [userId, petBrief?.id, petBrief?.species, petBrief?.name]);
+
+  return snap;
 }

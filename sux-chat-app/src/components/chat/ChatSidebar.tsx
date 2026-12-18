@@ -18,7 +18,8 @@ import { ACCOUNT_CHANGED_EVENT, accountKey, openAccountSwitcher, useAccounts } f
 import { applyMute, isMutedNow, muteLabel, CHAT_MUTED_EVENT, MUTE_SPANS, type ChatMutedDetail, type MuteSpan, type MuteState } from "@/lib/chatMute";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useNavTabs, type NavTab } from "@/lib/navTabs";
-import { usePetChats, usePetsAvailable } from "@/lib/pets";
+import { PET_DIARY_CHAT_ID, petRpgStatusLine, speciesTitle, togglePetDiaryPin, usePetChats, usePetDiaryChannel, usePetsAvailable } from "@/lib/pets";
+import PetSprite from "@/components/pets/PetSprite";
 import { useSections, setSection, type SectionKey } from "@/lib/sections";
 import { shareProfile } from "@/lib/share";
 import { toast as sonnerToast } from "sonner";
@@ -288,7 +289,36 @@ const ChatSidebar = ({
     window.addEventListener("hyax:drafts", on);
     return () => window.removeEventListener("hyax:drafts", on);
   }, []);
-  const unreadChats = chats.filter((c) => ((c as any).unread_count || 0) > 0).length;
+  // Лапка у чата, где сейчас чей-то питомец (свой или собеседника), и канал «Дневник питомца».
+  const petsOn = usePetsAvailable();
+  const petChatsAll = usePetChats();
+  const petChats = petsOn ? petChatsAll : new Set<string>();
+  const petDiary = usePetDiaryChannel(userId);
+  const currentLang = getLang();
+  const petDiaryChat = useMemo<(Chat & { kind: "pet_diary" }) | null>(() => {
+    if (!petsOn || !petDiary.pet) return null;
+    const p = petDiary.pet;
+    const petName = p.name || speciesTitle(p.species, currentLang);
+    const latest = petDiary.latestEntry;
+    const previewText = latest
+      ? `${latest.location_emoji ? `${latest.location_emoji} ` : ""}${latest.texts?.[currentLang] || latest.texts?.ru || latest.text}`
+      : petRpgStatusLine(p, currentLang);
+    const lastAt = latest?.created_at || p.rpg?.active_expedition?.started_at || null;
+    return {
+      id: PET_DIARY_CHAT_ID,
+      kind: "pet_diary",
+      name: t("Дневник · {name}", { name: petName }),
+      pinned_at: petDiary.pinnedAt,
+      last_message_at: lastAt,
+      created_at: lastAt || undefined,
+      unread_count: selectedChatId === PET_DIARY_CHAT_ID ? 0 : petDiary.unreadCount,
+      last_message: { text: previewText, sender_id: "" },
+    } as Chat & { kind: "pet_diary" };
+  }, [petsOn, petDiary, currentLang, selectedChatId]);
+
+  const unreadChats = chats.filter((c) => ((c as any).unread_count || 0) > 0).length
+    + (petDiaryChat && !archivedIds.has(PET_DIARY_CHAT_ID) && (petDiaryChat.unread_count || 0) > 0 ? 1 : 0);
+
   // Режим диалога «Новый чат»: личный · группа · канал.
   const [mode, setMode] = useState<"user" | "group" | "channel">("user");
   const groupMode = mode === "group";
@@ -465,7 +495,8 @@ const ChatSidebar = ({
   const pinnedAt = (c: Chat) => (c.id in pinOverride ? pinOverride[c.id] : c.pinned_at ?? null);
   const visibleChats = useMemo(() => {
     const query = listFilter.trim().toLowerCase();
-    return [...chats].sort((x, y) => {
+    const allChats = petDiaryChat ? [...chats, petDiaryChat] : chats;
+    return [...allChats].sort((x, y) => {
       // Стена остаётся первой; закрепление применяется сразу после жеста.
       const wx = x.kind === "wall", wy = y.kind === "wall";
       if (wx !== wy) return wx ? -1 : 1;
@@ -482,7 +513,7 @@ const ChatSidebar = ({
       } else {
         if (isArch) return false;
         if (listTab === "unread" && !((chat.unread_count || 0) > 0)) return false;
-        if (listTab === "channels" && chat.kind !== "channel" && chat.kind !== "wall") return false;
+        if (listTab === "channels" && chat.kind !== "channel" && chat.kind !== "wall" && chat.kind !== "pet_diary") return false;
         if (listTab.startsWith("folder:")) {
           const fid = listTab.slice(7);
           const folder = chatFolders.find((f) => f.id === fid);
@@ -491,9 +522,12 @@ const ChatSidebar = ({
       }
       if (!query) return true;
       if ((chat.name || "").toLowerCase().includes(query)) return true;
+      if (chat.kind === "pet_diary") {
+        return ["дневник", "питомец", "diary", "pet", "일기"].some((kw) => kw.includes(query) || query.includes(kw));
+      }
       return (chatParticipants[chat.id] || []).some((p) => (p.username || "").toLowerCase().includes(query));
     });
-  }, [chats, pinOverride, listTab, listFilter, chatParticipants, archivedIds, chatFolders]);
+  }, [chats, petDiaryChat, pinOverride, listTab, listFilter, chatParticipants, archivedIds, chatFolders]);
   // Уведомления чата у меня (lib/chatMute): ответ сервера — сразу, до обновления списка.
   const [muteOverride, setMuteOverride] = useState<Record<string, MuteState>>({});
   const muteOf = (c: Chat): MuteState => (c.id in muteOverride ? muteOverride[c.id] : c);
@@ -511,12 +545,13 @@ const ChatSidebar = ({
     return () => window.removeEventListener(CHAT_MUTED_EVENT, on);
   }, []);
 
-  // Лапка у чата, где сейчас чей-то питомец (свой или собеседника).
-  const petsOn = usePetsAvailable();
-  const petChatsAll = usePetChats();
-  const petChats = petsOn ? petChatsAll : new Set<string>();
   const togglePin = async (chat: Chat) => {
     if ((chat as any).kind === "wall") { setPinSwipedId(null); return; }
+    if (chat.id === PET_DIARY_CHAT_ID) {
+      setPinSwipedId(null);
+      togglePetDiaryPin();
+      return;
+    }
     const next = pinnedAt(chat) ? null : new Date().toISOString();
     setPinSwipedId(null);
     setPinOverride((p) => ({ ...p, [chat.id]: next }));
@@ -1336,7 +1371,7 @@ const ChatSidebar = ({
               <ArrowRightIcon className="w-5 h-5 md:w-4 md:h-4 text-subtle shrink-0" />
             </button>
           )}
-          {chats.length > 0 ? (
+          {(chats.length > 0 || !!petDiaryChat) ? (
             // ui-chat-list — общая подложка строк: в стиле «мягкие карточки»
             // список лежит в одной белой карточке (index.css).
             <div className={mint ? undefined : "ui-chat-list"}>{visibleChats.map((chat) => {
@@ -1344,16 +1379,17 @@ const ChatSidebar = ({
               // Два источника имён: отдельный кеш участников и сам список чатов
               // (сервер кладёт участников прямо в него, и он тоже кешируется).
               // Без второго при первом запуске мелькало «Чат 32aec835…».
-              const cachedPeople = getChatParticipants(chat.id);
+              const isPetDiary = (chat as any).kind === "pet_diary";
+              const cachedPeople = isPetDiary ? [] : getChatParticipants(chat.id);
               const participants = cachedPeople.length ? cachedPeople : (chat.participants || []);
-              const isLoading = isLoadingParticipants(chat.id);
-              const isDeleting = isDeletingChat(chat.id);
+              const isLoading = !isPetDiary && isLoadingParticipants(chat.id);
+              const isDeleting = !isPetDiary && isDeletingChat(chat.id);
               const isArchiving = archivingIds.has(chat.id);
               const otherParticipants = participants.filter(p => p.id !== currentUser?.id);
               const displayParticipants = otherParticipants.length > 0 ? otherParticipants : participants;
               
               const isWall = (chat as any).kind === "wall";
-              const isChannel = (chat as any).kind === "channel" || isWall;
+              const isChannel = (chat as any).kind === "channel" || isWall || isPetDiary;
               const rowBg = !chat.is_group && !isWall && !isChannel
                 ? ((otherParticipants[0] ?? displayParticipants[0])?.chat_row_bg || null)
                 : null;
@@ -1405,16 +1441,29 @@ const ChatSidebar = ({
                     <span className="text-[10px] font-semibold">{pinnedAt(chat) ? t("Открепить") : t("Закрепить")}</span>
                   </button>
 
-                  {/* Красная кнопка удаления — открывается свайпом влево (телефон) */}
-                  <button
-                    type="button"
-                    onClick={() => deleteChat(chat.id, chatTitle, true)}
-                    className="absolute inset-y-0 right-0 w-20 bg-destructive text-white flex items-center justify-center md:hidden"
-                    tabIndex={swipedChatId === chat.id ? 0 : -1}
-                    aria-label={t("Удалить чат")}
-                  >
-                    <Trash2 className="w-5 h-5" />
-                  </button>
+                  {/* Красная кнопка удаления (или «Архив» для дневника питомца) — открывается свайпом влево (телефон) */}
+                  {isPetDiary ? (
+                    <button
+                      type="button"
+                      onClick={() => { setSwipedChatId(null); animateArchiveToggle(chat.id); }}
+                      className="absolute inset-y-0 right-0 w-20 bg-surface-3 text-foreground flex flex-col items-center justify-center gap-0.5 md:hidden"
+                      tabIndex={swipedChatId === chat.id ? 0 : -1}
+                      aria-label={archivedIds.has(chat.id) ? t("Из архива") : t("В архив")}
+                    >
+                      {archivedIds.has(chat.id) ? <ArchiveRestore className="w-5 h-5" /> : <Archive className="w-5 h-5" />}
+                      <span className="text-[10px] font-semibold">{archivedIds.has(chat.id) ? t("Вернуть") : t("Архив")}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => deleteChat(chat.id, chatTitle, true)}
+                      className="absolute inset-y-0 right-0 w-20 bg-destructive text-white flex items-center justify-center md:hidden"
+                      tabIndex={swipedChatId === chat.id ? 0 : -1}
+                      aria-label={t("Удалить чат")}
+                    >
+                      <Trash2 className="w-5 h-5" />
+                    </button>
+                  )}
 
                   {/* Содержимое строки: ездит по свайпу, правый клик → меню */}
                   <div
@@ -1488,7 +1537,26 @@ const ChatSidebar = ({
                     }`}
                     disabled={isDeleting}
                   >
-                    {isWall ? (
+                    {isPetDiary && petDiary.pet ? (
+                      <div className={cn(
+                        "w-[46px] h-[46px] md:w-9 md:h-9 shrink-0 rounded-full bg-surface-3 flex items-center justify-center overflow-hidden",
+                        petDiary.pet.rpg?.active_expedition && (
+                          petDiary.pet.rpg.active_expedition.kind === "hunger"
+                            ? "ring-2 ring-orange-400/75"
+                            : "ring-2 ring-primary/65"
+                        ),
+                      )}>
+                        <PetSprite
+                          species={petDiary.pet.species}
+                          pose="sit"
+                          coat={petDiary.pet.color}
+                          sex={petDiary.pet.sex}
+                          acc={petDiary.pet.accessories}
+                          scale={0.17}
+                          paused
+                        />
+                      </div>
+                    ) : isWall ? (
                       <div className="w-[46px] h-[46px] md:w-9 md:h-9 shrink-0 rounded-full bg-surface-3 flex items-center justify-center">
                         <Newspaper className="w-6 h-6 md:w-5 md:h-5 text-primary" />
                       </div>
@@ -1537,8 +1605,13 @@ const ChatSidebar = ({
                             {isChannel && !isWall && <Radio className="w-3.5 h-3.5 text-primary shrink-0" />}
                             {(chat as any).kind === "secret" && <Lock className="w-3.5 h-3.5 text-online shrink-0" aria-label={t("Секретный чат")} />}
                             <span className="truncate">{chatTitle}</span>
-                            {isMutedNow(muteOf(chat)) && <BellOff className="w-3.5 h-3.5 text-subtle shrink-0" aria-label={t("Без уведомлений")} />}
-                            {petChats.has(chat.id) && <PawPrint className="w-3.5 h-3.5 text-primary shrink-0" aria-label={t("Здесь питомец")} />}
+                            {isPetDiary && petDiary.pet && (
+                              <span className="shrink-0 inline-flex items-center px-1.5 h-4 rounded-full bg-primary/15 text-primary text-[10px] font-bold tabular-nums">
+                                {t("Ур. {n}", { n: petDiary.pet.rpg?.rpg_level ?? petDiary.pet.rpg_level ?? 1 })}
+                              </span>
+                            )}
+                            {!isPetDiary && isMutedNow(muteOf(chat)) && <BellOff className="w-3.5 h-3.5 text-subtle shrink-0" aria-label={t("Без уведомлений")} />}
+                            {!isPetDiary && petChats.has(chat.id) && <PawPrint className="w-3.5 h-3.5 text-primary shrink-0" aria-label={t("Здесь питомец")} />}
                           </p>
                           {mint && editMode ? (
                             <span className="shrink-0 flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
@@ -1547,11 +1620,13 @@ const ChatSidebar = ({
                                 className={`mint-round !w-8 !h-8 ${pinnedAt(chat) ? "mint-lime" : "mint-pill mint-ink"}`}>
                                 <Pin className="w-4 h-4" />
                               </span>
-                              <span role="button" tabIndex={0} aria-label={t("Удалить чат")}
-                                onClick={(e) => { e.stopPropagation(); void deleteChat(chat.id, chatTitle); }}
-                                className="mint-round !w-8 !h-8 mint-pill text-destructive">
-                                <Trash2 className="w-4 h-4" />
-                              </span>
+                              {!isPetDiary && (
+                                <span role="button" tabIndex={0} aria-label={t("Удалить чат")}
+                                  onClick={(e) => { e.stopPropagation(); void deleteChat(chat.id, chatTitle); }}
+                                  className="mint-round !w-8 !h-8 mint-pill text-destructive">
+                                  <Trash2 className="w-4 h-4" />
+                                </span>
+                              )}
                             </span>
                           ) : (() => {
                             // Время последнего сообщения, а не изменения чата:
@@ -1723,16 +1798,20 @@ const ChatSidebar = ({
         </div>
       )}
       {chatMenu && (() => {
-        const c = chats.find((x) => x.id === chatMenu.chatId) as (Chat & { kind?: string; is_group?: boolean; creator?: string | null }) | undefined;
+        const isPetDiaryMenu = chatMenu.chatId === PET_DIARY_CHAT_ID;
+        const c = isPetDiaryMenu
+          ? (petDiaryChat as (Chat & { kind?: string; is_group?: boolean; creator?: string | null }) | null) ?? undefined
+          : chats.find((x) => x.id === chatMenu.chatId) as (Chat & { kind?: string; is_group?: boolean; creator?: string | null }) | undefined;
         const owner = String(c?.creator ?? "") === String(currentUser?.id ?? "");
-        const muted = c ? isMutedNow(muteOf(c)) : false;
+        const muted = !isPetDiaryMenu && c ? isMutedNow(muteOf(c)) : false;
         // Закрепить и уведомления — не для Стены и не для «Избранного».
         const canPin = !!c && c.kind !== "wall";
-        const canMute = !!c && c.kind !== "wall" && c.kind !== "saved";
-        const canClear = !!c && c.kind !== "wall" && ((!c.is_group && c.kind !== "channel") || owner);
+        const canMute = !!c && c.kind !== "wall" && c.kind !== "saved" && !isPetDiaryMenu;
+        const canClear = !!c && c.kind !== "wall" && !isPetDiaryMenu && ((!c.is_group && c.kind !== "channel") || owner);
+        const canDelete = !isPetDiaryMenu;
         const isArch = archivedIds.has(chatMenu.chatId);
         const item = "w-full px-4 py-2.5 text-left text-sm hover:bg-secondary active:bg-secondary flex items-center gap-2";
-        const rows = muteMenu ? MUTE_SPANS.length + 1 : 3 + (canPin ? 1 : 0) + (canMute ? 1 : 0) + (canClear ? 1 : 0);
+        const rows = muteMenu ? MUTE_SPANS.length + 1 : 2 + (canPin ? 1 : 0) + (canMute ? 1 : 0) + (canClear ? 1 : 0) + (canDelete ? 1 : 0) + (isPetDiaryMenu ? 1 : 0);
         const deleteLabel = c?.kind === "channel" && !owner ? t("Отписаться") : c?.is_group && !owner ? t("Выйти из группы") : t("Удалить чат");
         const doClearChat = async (id: string, title: string) => {
           setChatMenu(null);
@@ -1754,18 +1833,19 @@ const ChatSidebar = ({
               onClose={() => setChatMenu(null)}
               // Мини-окно с последними сообщениями (как в Telegram) — у лички и
               // групп; у канала и Стены вместо сообщений посты, там только меню.
-              peek={c && c.kind !== "channel" && c.kind !== "wall" && currentUser?.id
+              peek={c && c.kind !== "channel" && c.kind !== "wall" && c.kind !== "pet_diary" && currentUser?.id
                 ? <ChatPeek chatId={chatMenu.chatId} myId={String(currentUser.id)} group={!!c.is_group} /> : undefined}
               onOpen={() => { const m = chatMenu; setChatMenu(null); handleSelectChat(m.chatId, m.title, c?.kind); }}
               items={[
                 ...(canPin && c ? [{ label: pinnedAt(c) ? t("Открепить") : t("Закрепить"), icon: pinnedAt(c) ? <PinOff className="w-5 h-5" /> : <Pin className="w-5 h-5" />, onClick: () => { setChatMenu(null); void togglePin(c); } }] : []),
+                ...(isPetDiaryMenu ? [{ label: t("Питомец и рюкзак"), icon: <PawPrint className="w-5 h-5" />, onClick: () => { setChatMenu(null); navigateTo("/profile/pets?tab=rpg"); } }] : []),
                 { label: isArch ? t("Из архива") : t("В архив"), icon: isArch ? <ArchiveRestore className="w-5 h-5" /> : <Archive className="w-5 h-5" />, onClick: () => animateArchiveToggle(chatMenu.chatId) },
                 { label: t("В папку…"), icon: <FolderPlus className="w-5 h-5" />, onClick: () => { const id = chatMenu.chatId; setChatMenu(null); setFolderPickChatId(id); } },
                 ...(canMute ? [muted
                   ? { label: t("Включить уведомления"), hint: c ? muteLabel(muteOf(c)) : undefined, icon: <Bell className="w-5 h-5" />, onClick: () => void setMute(chatMenu.chatId, "off") }
                   : { label: t("Выключить уведомления"), icon: <BellOff className="w-5 h-5" />, sub: MUTE_SPANS.map(({ span, label }) => ({ label: t(label), onClick: () => void setMute(chatMenu.chatId, span) })) }] : []),
                 ...(canClear ? [{ label: t("Очистить историю"), icon: <Eraser className="w-5 h-5" />, danger: true, onClick: () => void doClearChat(chatMenu.chatId, chatMenu.title) }] : []),
-                { label: deleteLabel, icon: <Trash2 className="w-5 h-5" />, danger: true, onClick: () => deleteChat(chatMenu.chatId, chatMenu.title) },
+                ...(canDelete ? [{ label: deleteLabel, icon: <Trash2 className="w-5 h-5" />, danger: true, onClick: () => deleteChat(chatMenu.chatId, chatMenu.title) }] : []),
               ]}
             />
           );
@@ -1801,6 +1881,11 @@ const ChatSidebar = ({
                     <button type="button" onClick={() => { setChatMenu(null); void togglePin(c); }} className={item}>
                       {pinnedAt(c) ? <PinOff className="w-4 h-4" /> : <Pin className="w-4 h-4" />}
                       {pinnedAt(c) ? t("Открепить") : t("Закрепить")}</button>
+                  )}
+                  {isPetDiaryMenu && (
+                    <button type="button" onClick={() => { setChatMenu(null); navigateTo("/profile/pets?tab=rpg"); }} className={item}>
+                      <PawPrint className="w-4 h-4" />{t("Питомец и рюкзак")}
+                    </button>
                   )}
                   {canMute && (
                     muted ? (
@@ -1840,12 +1925,14 @@ const ChatSidebar = ({
                       <Eraser className="w-4 h-4" />{t("Очистить историю")}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => deleteChat(chatMenu.chatId, chatMenu.title)}
-                    className={`${item} text-destructive`}
-                  >
-                    <Trash2 className="w-4 h-4" />{deleteLabel}</button>
+                  {canDelete && (
+                    <button
+                      type="button"
+                      onClick={() => deleteChat(chatMenu.chatId, chatMenu.title)}
+                      className={`${item} text-destructive`}
+                    >
+                      <Trash2 className="w-4 h-4" />{deleteLabel}</button>
+                  )}
                 </>
               )}
             </div>
