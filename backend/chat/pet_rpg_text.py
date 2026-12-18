@@ -227,6 +227,7 @@ SPECIES_NAMES: dict[str, dict[str, str]] = {
     "popoi": {"ru": "Попои", "en": "Popoi", "ko": "포포이"},
     "snowman": {"ru": "Снеговик", "en": "Snowman", "ko": "눈사람"},
     "tree": {"ru": "Ёлка", "en": "Christmas Tree", "ko": "크리스마스 트리"},
+    "strawberry": {"ru": "Клубничная фея", "en": "Strawberry Fairy", "ko": "딸기 요정"},
 }
 
 SPECIES_VOICES: dict[str, dict] = {
@@ -444,6 +445,24 @@ SPECIES_VOICES: dict[str, dict] = {
             "ru": ["«{note}» — ох, аж лампочки переливаются! Пошла трясти ветками на удачу!", "Приняла «{note}», поправила мишуру и сияю дальше!"],
             "en": ["“{note}” — oh, my fairy lights are glowing! Shaking my branches for extra luck!", "Got “{note}”, fluffed my tinsel, and shining onward!"],
             "ko": ["「{note}」라니 전구가 더 밝아졌어! 행운을 위해 가지를 흔들며 출발!", "「{note}」 접수, 반짝이 장식 가다듬고 계속 빛난다!"],
+        },
+    },
+    "strawberry": {
+        "persona": "Sweet yet cheeky Strawberry Fairy (Straw / Berry) wearing a berry hat, fluttering gossamer wings, sprinkling strawberry sparkles and hunting for pastries and shiny trinkets.",
+        "tags": {
+            "ru": ["Взмахнул крылышками и рассыпал горсть клубничных искорок на удачу!", "Поправил клубничную шляпку — впереди точно пахнет сладким тортиком.", "Пропорхнул над лужей, даже сапожки не испачкал!"],
+            "en": ["Fluttered my wings and sprinkled strawberry sparkles for good luck!", "Adjusted my berry cap — smells like shortcake up ahead.", "Floated right over the puddle without dirtying my fairy boots!"],
+            "ko": ["날개를 팔랑이며 행운의 딸기 반짝이를 흩뿌렸다!", "딸기 모자를 고쳐 썼다 — 저 앞에서 달콤한 케이크 냄새가 난다.", "물웅덩이 위를 사뿐히 날아 장화도 안 젖었지!"],
+        },
+        "reincarnate": {
+            "ru": "Дзинь-дзинь! Позади «{old}» — теперь у меня крылышки, клубничная шляпка и запас волшебной пыльцы!",
+            "en": "Sparkle-poof! Farewell {old} — now I've got fairy wings, a strawberry hat, and pockets full of berry magic!",
+            "ko": "반짝! {old}은(는) 안녕 — 이제 요정 날개에 딸기 모자, 마법 가루까지 장착 완료!",
+        },
+        "letter_fallback": {
+            "ru": ["«{note}» — принесла сорока вместе с запахом клубники! Порхаю искать сокровища!", "Поймал весточку «{note}», рассыпал искорки и лечу дальше на удачу!"],
+            "en": ["“{note}” — arrived on a sweet berry breeze! Fluttering onward for shiny loot!", "Caught your note “{note}”, sprinkled sparkles, and off I flutter!"],
+            "ko": ["「{note}」 — 달콤한 딸기 바람에 실려 왔어! 반짝이는 보물 찾으러 날아간다!", "「{note}」 쪽지 받았어, 반짝이 뿌리고 행운을 향해 출발!"],
         },
     },
 }

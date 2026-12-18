@@ -41,6 +41,7 @@ PET_DISPLAY_NAMES = {
     "tree": "Ёлка",
     "worm": "Червяк",
     "bloodsucker": "Кровосос",
+    "strawberry": "Клубничная фея",
 }
 ACC_DISPLAY_NAMES = {
     "santa_hat": "Новогодняя шапка",
@@ -55,10 +56,13 @@ ACC_DISPLAY_NAMES = {
     "headphones": "Наушники",
     "bandana": "Бандана",
     "ushanka": "Ушанка",
+    "berry_hat": "Клубничная шляпка",
+    "flower_crown": "Цветочный венок",
 }
 HEAD_ACCESSORIES = {
     "bow_head", "flower", "crown", "hat", "headband",
-    "top_hat", "star", "cap", "headphones", "bandana", "ushanka", "santa_hat",
+    "top_hat", "star", "cap", "headphones", "bandana", "ushanka",
+    "berry_hat", "flower_crown", "santa_hat",
 }
 SANTA_HAT_UNSUPPORTED = {"worm"}
 

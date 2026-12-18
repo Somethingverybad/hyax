@@ -54,6 +54,7 @@ SPECIES_ANCHOR_TUNING = {
     "popoi":  {"width": 56.0, "dy": 7.0,  "tilt": -3.0, "sw": 3.2},
     "tree":   {"width": 52.0, "dy": 8.0,  "tilt": -3.0, "sw": 3.2},
     "bloodsucker": {"width": 80.0, "dy": 9.0, "tilt": -7.0, "sw": 3.2},
+    "strawberry":  {"width": 88.0, "dy": 6.0, "tilt": -6.0, "sw": 3.2},
 }
 
 

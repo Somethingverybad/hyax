@@ -16,6 +16,7 @@ export interface ParsedPetRpgCard {
 }
 
 const SPECIES_BY_NAME: Record<string, string> = {
+  "клубничная фея": "strawberry", "strawberry fairy": "strawberry", "strawberry": "strawberry", "딸기 요정": "strawberry",
   "кровосос": "bloodsucker", "bloodsucker": "bloodsucker", "블러드서커": "bloodsucker",
   "червяк": "worm", "worm": "worm", "지렁이": "worm",
   "кот": "cat", "cat": "cat", "고양이": "cat",

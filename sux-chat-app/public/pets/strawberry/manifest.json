@@ -1,0 +1,305 @@
+{
+  "format": 2,
+  "species": "strawberry",
+  "rev": 1,
+  "name": {
+    "ru": "Клубничная фея",
+    "en": "Strawberry Fairy",
+    "ko": "딸기 요정"
+  },
+  "defaultName": {
+    "ru": "Страв",
+    "en": "Straw",
+    "ko": "스트로"
+  },
+  "sexes": [
+    "m",
+    "f"
+  ],
+  "defaultNameBySex": {
+    "f": {
+      "ru": "Берри",
+      "en": "Berry",
+      "ko": "베리"
+    }
+  },
+  "accessories": {
+    "berry_hat": {
+      "name": {
+        "ru": "Клубничная шляпка",
+        "en": "Strawberry hat",
+        "ko": "딸기 모자"
+      },
+      "slot": "head",
+      "default": true
+    },
+    "santa_hat": {
+      "name": {
+        "ru": "Новогодний колпак",
+        "en": "Santa hat",
+        "ko": "산타 모자"
+      },
+      "slot": "head",
+      "sex": [
+        "m",
+        "f"
+      ],
+      "default": false
+    },
+    "flower_crown": {
+      "name": {
+        "ru": "Цветочный венок",
+        "en": "Blossom crown",
+        "ko": "꽃 화관"
+      },
+      "slot": "head"
+    },
+    "shades": {
+      "name": {
+        "ru": "Тёмные очки",
+        "en": "Shades",
+        "ko": "선글라스"
+      },
+      "slot": "face"
+    },
+    "wand": {
+      "name": {
+        "ru": "Ягодная палочка",
+        "en": "Berry wand",
+        "ko": "딸기 요술봉"
+      },
+      "slot": "extra"
+    }
+  },
+  "texts": {
+    "tap": {
+      "ru": {
+        "m": "{name} рассыпал клубничные искорки — +1 к вайбу",
+        "f": "{name} рассыпала клубничные искорки — +1 к вайбу"
+      },
+      "en": "{name} sprinkles strawberry sparkles — +1 vibe",
+      "ko": "{name}이(가) 딸기 반짝이를 뿌렸어요 — 바이브 +1"
+    }
+  },
+  "canvas": [
+    200,
+    240
+  ],
+  "anchor": [
+    100,
+    200
+  ],
+  "scale": 0.3,
+  "author": "WYX",
+  "sounds": {
+    "tap": "tap.mp3"
+  },
+  "palette": {
+    "ink": "#3A1F23",
+    "berry": "#DF3E35",
+    "berry_hi": "#F36A55",
+    "berry_dk": "#B82924",
+    "seed": "#FCE07B",
+    "hair": "#FFB8C6",
+    "hair_hi": "#FFD9E1",
+    "hair_dk": "#EC92A6",
+    "leaf": "#8BB954",
+    "leaf_hi": "#A4CF68",
+    "leaf_dk": "#6A9638",
+    "wing": "#F2EEFF",
+    "wing_hi": "#D9D1FA",
+    "eye": "#421F26",
+    "eye_hi": "#9C4650"
+  },
+  "swatch": [
+    "berry",
+    "hair"
+  ],
+  "defaultCoat": "strawberry",
+  "coats": {
+    "strawberry": {
+      "name": {
+        "ru": "Клубника",
+        "en": "Strawberry",
+        "ko": "딸기"
+      },
+      "colors": {}
+    },
+    "pineberry": {
+      "name": {
+        "ru": "Белая клубника",
+        "en": "Pineberry",
+        "ko": "만년설 딸기"
+      },
+      "colors": {
+        "berry": "#FFF2EC",
+        "berry_hi": "#FFFFFF",
+        "berry_dk": "#E8CEC6",
+        "seed": "#E4545A",
+        "hair": "#FFE3EC",
+        "hair_hi": "#FFF5F8",
+        "hair_dk": "#EFAEC2",
+        "leaf": "#7FC282",
+        "leaf_hi": "#9ED89E",
+        "leaf_dk": "#59985E"
+      }
+    },
+    "blueberry": {
+      "name": {
+        "ru": "Черника",
+        "en": "Blueberry",
+        "ko": "블루베리"
+      },
+      "colors": {
+        "berry": "#4E67CB",
+        "berry_hi": "#728BE6",
+        "berry_dk": "#364AA0",
+        "seed": "#DCE8FF",
+        "hair": "#B4D4FF",
+        "hair_hi": "#D9EAFF",
+        "hair_dk": "#87B0EE",
+        "leaf": "#5BA98B",
+        "leaf_hi": "#7DC6A9",
+        "leaf_dk": "#3F8269",
+        "eye": "#272C54",
+        "eye_hi": "#5C68B2"
+      }
+    },
+    "matcha": {
+      "name": {
+        "ru": "Матча",
+        "en": "Matcha",
+        "ko": "말차"
+      },
+      "colors": {
+        "berry": "#78AE56",
+        "berry_hi": "#99CA76",
+        "berry_dk": "#56853A",
+        "seed": "#FFF2A6",
+        "hair": "#D5F0BE",
+        "hair_hi": "#EBFAD9",
+        "hair_dk": "#A5CE88",
+        "leaf": "#4E8342",
+        "leaf_hi": "#6BA15B",
+        "leaf_dk": "#365F2D",
+        "eye": "#2D3D24",
+        "eye_hi": "#6A8C4E"
+      }
+    },
+    "golden": {
+      "name": {
+        "ru": "Золотая ягода",
+        "en": "Golden Berry",
+        "ko": "황금 딸기"
+      },
+      "colors": {
+        "berry": "#E8A22C",
+        "berry_hi": "#F9C259",
+        "berry_dk": "#BD7918",
+        "seed": "#FFF4BF",
+        "hair": "#FFE0A3",
+        "hair_hi": "#FFF1CE",
+        "hair_dk": "#E8B96B",
+        "leaf": "#8FB545",
+        "leaf_hi": "#AED160",
+        "leaf_dk": "#68882C",
+        "eye": "#4A2E1A",
+        "eye_hi": "#A86D38"
+      }
+    },
+    "blackberry": {
+      "name": {
+        "ru": "Ежевика",
+        "en": "Blackberry",
+        "ko": "블랙베리"
+      },
+      "colors": {
+        "berry": "#62387A",
+        "berry_hi": "#8454A0",
+        "berry_dk": "#422156",
+        "seed": "#E4C7FF",
+        "hair": "#D5B5F5",
+        "hair_hi": "#EAD9FF",
+        "hair_dk": "#AE85DB",
+        "leaf": "#5F9C6C",
+        "leaf_hi": "#7FB98B",
+        "leaf_dk": "#42734E",
+        "eye": "#2E1C42",
+        "eye_hi": "#7C4DA8"
+      }
+    },
+    "choco": {
+      "name": {
+        "ru": "В шоколаде",
+        "en": "Choco-Berry",
+        "ko": "초코 딸기"
+      },
+      "colors": {
+        "berry": "#7D483A",
+        "berry_hi": "#A16655",
+        "berry_dk": "#572E24",
+        "seed": "#FFD4DC",
+        "hair": "#F2B8B0",
+        "hair_hi": "#FAD8D2",
+        "hair_dk": "#D28E86",
+        "leaf": "#7EB052",
+        "leaf_hi": "#9BC96B",
+        "leaf_dk": "#5B8738",
+        "eye": "#38201A",
+        "eye_hi": "#8C5242"
+      }
+    }
+  },
+  "poses": {
+    "sit": {
+      "file": "sit.json",
+      "loop": true
+    },
+    "purr": {
+      "file": "purr.json",
+      "loop": true
+    },
+    "walk": {
+      "file": "walk.json",
+      "loop": true,
+      "speed": 26,
+      "facing": "right"
+    },
+    "lie": {
+      "file": "lie.json",
+      "loop": true
+    },
+    "sleep": {
+      "file": "sleep.json",
+      "loop": true
+    },
+    "belly": {
+      "file": "belly.json",
+      "loop": true
+    },
+    "scratch": {
+      "file": "scratch.json",
+      "loop": true
+    },
+    "bury": {
+      "file": "bury.json",
+      "loop": true
+    },
+    "eat": {
+      "file": "eat.json",
+      "loop": true
+    },
+    "sad": {
+      "file": "sad.json",
+      "loop": true
+    },
+    "sick": {
+      "file": "sick.json",
+      "loop": true
+    },
+    "sulk": {
+      "file": "sulk.json",
+      "loop": true
+    }
+  }
+}

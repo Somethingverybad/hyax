@@ -19,6 +19,7 @@ const ORDER_KEY = "wyx-pzd-pending-order";
 const emailPattern = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 const PET_LABELS: Record<string, string> = {
+  strawberry: "Клубничная фея",
   bloodsucker: "Кровосос",
   worm: "Червяк",
   misa: "Миса-Миса",

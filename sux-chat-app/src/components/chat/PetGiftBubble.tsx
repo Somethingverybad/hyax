@@ -197,6 +197,10 @@ export interface ParsedPetGift {
 }
 
 const NAME_TO_SPECIES: Record<string, string> = {
+  "клубничная фея": "strawberry",
+  "strawberry fairy": "strawberry",
+  "strawberry": "strawberry",
+  "딸기 요정": "strawberry",
   "кровосос": "bloodsucker",
   "bloodsucker": "bloodsucker",
   "червяк": "worm",

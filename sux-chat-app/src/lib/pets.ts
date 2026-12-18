@@ -85,9 +85,9 @@ export interface PetCoat {
 }
 
 /** Все виды по порядку витрины (pages/PetCatalog). Новый вид — пак в public/pets и строка здесь и в SPECIES (chat/pets.py). */
-export const PET_KINDS = ["misa", "popoi", "snowman", "tree", "worm", "bloodsucker", "cat", "kitty", "rabbit", "bunny", "dog", "frog"] as const;
+export const PET_KINDS = ["strawberry", "misa", "popoi", "snowman", "tree", "worm", "bloodsucker", "cat", "kitty", "rabbit", "bunny", "dog", "frog"] as const;
 /** Лимитированные: выбрать может только владелец экземпляра (chat/pet_editions.py). */
-export const LIMITED_KINDS: readonly string[] = ["misa", "popoi", "snowman", "tree", "worm", "bloodsucker"];
+export const LIMITED_KINDS: readonly string[] = ["strawberry", "misa", "popoi", "snowman", "tree", "worm", "bloodsucker"];
 /** Лимитированные украшения: надеть может только владелец подарка (acc:<id> в PetUnlock). */
 export const LIMITED_ACCESSORIES: readonly string[] = ["santa_hat"];
 
@@ -885,6 +885,7 @@ export function schedulePetFollowLeave(chatId: string | null | undefined, delayM
 }
 
 const SPECIES_SHARE_NAMES: Record<string, Record<string, string>> = {
+  strawberry: { ru: "Клубничная фея", en: "Strawberry Fairy", ko: "딸기 요정" },
   bloodsucker: { ru: "Кровосос", en: "Bloodsucker", ko: "블러드서커" },
   worm: { ru: "Червяк", en: "Worm", ko: "지렁이" },
   cat: { ru: "Кот", en: "Cat", ko: "고양이" },

@@ -26,7 +26,7 @@ import "./CollectibleGiftHost.css";
 
 const seenId = (card: CollectibleCardInfo) => card.reveal_revision ? `${card.id}:${card.reveal_revision}` : card.id;
 const isAccGift = (species: string) => species.startsWith("acc:");
-const SANTA_HAT_SPECIES = new Set(["bunny", "cat", "dog", "frog", "kitty", "misa", "popoi", "rabbit", "snowman", "tree", "bloodsucker"]);
+const SANTA_HAT_SPECIES = new Set(["bunny", "cat", "dog", "frog", "kitty", "misa", "popoi", "rabbit", "snowman", "tree", "bloodsucker", "strawberry"]);
 
 /** Подарок в очереди: коллекционная карточка, лимитированный питомец (chat/pet_editions.py),
  *  аура (chat/aura_gifts.py) или иконка приложения (chat/icon_gifts.py). */
