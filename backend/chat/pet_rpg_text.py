@@ -1845,6 +1845,8 @@ def build_battle_text(
     xp_gain: int,
     location_id: str = "",
     sex: str | None = None,
+    loot_item: dict | None = None,
+    bag_tier: int = 0,
     rng: random.Random | None = None,
 ) -> dict[str, str]:
     """Собрать короткий ироничный отчёт о битве с монстром (RU / EN / KO)."""
@@ -1856,7 +1858,7 @@ def build_battle_text(
     if won:
         templates = (
             {
-                "ru": "На пути {выскочил|выскочил} {emoji} {name}. {Сразился|Сразилась} с ним взглядом и парой аргументов — враг {отступил|отступил} (+{xp} XP)!",
+                "ru": "На пути выскочил {emoji} {name}. {Сразился|Сразилась} с ним взглядом и парой аргументов — враг отступил (+{xp} XP)!",
                 "en": "Encountered {emoji} {name}. Won using a tactical stare and two sharp arguments (+{xp} XP)!",
                 "ko": "{emoji} {name}과(와) 마주쳤다. 매서운 눈빛과 논리로 당당히 제압했다 (+{xp} XP)!",
             },
@@ -1866,7 +1868,7 @@ def build_battle_text(
                 "ko": "{emoji} {name}과(와) 길목의 주인을 두고 결투를 벌였다. 승리했다 (+{xp} XP)!",
             },
             {
-                "ru": "{emoji} {name} {попытался|попытался} меня напугать, но я {чихнул|чихнула} в самый драматичный момент — победа (+{xp} XP)!",
+                "ru": "{emoji} {name} попытался меня напугать, но я {чихнул|чихнула} в самый драматичный момент — победа (+{xp} XP)!",
                 "en": "{emoji} {name} tried to intimidate me, but I sneezed at the dramatic peak and won (+{xp} XP)!",
                 "ko": "{emoji} {name}이(가) 겁을 주려 했지만 결정적인 순간에 재채기를 해서 이겼다 (+{xp} XP)!",
             },
@@ -1894,6 +1896,22 @@ def build_battle_text(
         )
         for lang in LANGS
     }
+    if won and loot_item:
+        i_emoji = str(loot_item.get("emoji") or "🎒")
+        i_name = loot_item.get("name") or {}
+        drop_tpl = {
+            "ru": "Трофей с боя: {emoji} «{item}» — {убрал|убрала} {bag_into}.",
+            "en": "Battle loot: {emoji} “{item}” — tucked {bag_into}.",
+            "ko": "전투 전리품: {emoji} 「{item}」 — {bag_into} 챙겼다.",
+        }
+        for lang in LANGS:
+            nm = i_name.get(lang) or i_name.get("ru") or "loot"
+            suffix = (resolve_ru_gender(drop_tpl[lang], fem) if lang == "ru" else drop_tpl[lang]).format(
+                emoji=i_emoji,
+                item=nm,
+                **bag_forms(bag_tier, lang),
+            )
+            base[lang] = f"{base[lang]} {suffix}"
     return _add_tag(base, species, rng, prob=0.45, sex=sex)
 
 

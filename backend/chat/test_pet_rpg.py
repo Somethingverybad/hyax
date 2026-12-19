@@ -934,3 +934,22 @@ class PetZeroRpgTests(TestCase):
         r_del = client.delete(f"/api/pets/rpg/studio/pool/{th_id}/")
         self.assertEqual(r_del.status_code, 200)
         self.assertFalse(PetRpgPoolEntry.objects.filter(id=th_id).exists())
+
+    def test_expedition_guarantees_at_least_one_monster_battle(self):
+        """Каждый полный поход гарантированно включает хотя бы одну стычку с монстром."""
+        self.pet.follow_owner = False
+        self.pet.save(update_fields=["follow_owner"])
+        base_now = timezone.now()
+        for seed in range(1, 6):
+            rng = random.Random(seed * 17)
+            t0 = base_now + timedelta(hours=seed * 5)
+            self.pet.level = 90.0
+            self.pet.level_at = t0
+            self.pet.save(update_fields=["level", "level_at"])
+            exp = start_expedition(self.pet, trigger="manual", now=t0, rng=rng)
+            advance_pet_rpg(self.pet, now=exp.ends_at + timedelta(minutes=1), allow_auto_start=False, send_push=False, rng=rng)
+            battles = PetDiaryEntry.objects.filter(expedition=exp, kind="battle")
+            self.assertGreaterEqual(battles.count(), 1, f"Expedition seed={seed} had no battle!")
+            for b in battles:
+                self.assertNotIn("{", b.text)
+                self.assertNotIn("|", b.text)

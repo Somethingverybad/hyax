@@ -973,12 +973,7 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
                 )
                 handled = True
 
-    # 4. Самоуправление собственными вещами питомца
-    if not handled and rng.random() < 0.30:
-        handled = _try_autonomous_item_action(pet, exp, now, rng)
-
-    # 5. Находка собственного предмета питомца (встроенные + добавленные в Студии)
-    if not handled and rng.random() < (0.25 if is_hunger else 0.45):
+    def _roll_pet_item() -> dict:
         from .pet_rpg_pool import get_dynamic_items
         all_items = list(PET_ITEMS) + get_dynamic_items()
         pool = [it for it in all_items if (not is_hunger or it["category"] in ("junk", "snack"))]
@@ -986,8 +981,67 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
             45 if it["rarity"] == "common" else (28 if it["rarity"] == "uncommon" else (14 if it["rarity"] == "rare" else 5))
             for it in pool
         ]
-        chosen = rng.choices(pool, weights=weights, k=1)[0]
-        item = make_pet_item(chosen, now=now)
+        return make_pet_item(rng.choices(pool, weights=weights, k=1)[0], now=now)
+
+    # 3b. Битва с монстром (встроенные + добавленные в Студии).
+    # Гарантируем минимум 1 стычку за поход: если к 2-му шагу (или к финальному шагу)
+    # боя ещё не было — запускаем его обязательно.
+    if not handled:
+        has_battle = PetDiaryEntry.objects.filter(expedition=exp, kind="battle").exists()
+        is_last_step = (now + timedelta(minutes=STEP_INTERVAL_MIN[1])) >= exp.ends_at
+        force_battle = (not has_battle) and (exp.steps_done >= 2 or is_last_step)
+        if has_battle:
+            battle_chance = 0.10 if is_hunger else 0.16
+        else:
+            battle_chance = 0.20 if is_hunger else 0.32
+        if force_battle or rng.random() < battle_chance:
+            from .pet_rpg_pool import get_dynamic_entries
+            monster_pool = list(MONSTERS) + get_dynamic_entries("monster", 200)
+            monster = rng.choice(monster_pool)
+            win_chance = 0.55 if is_hunger else min(0.88, 0.72 + float(exp.luck_bonus or 0.0) * 0.25)
+            won = rng.random() < win_chance
+            battle_xp = rng.randint(14, 26) if won else rng.randint(5, 8)
+            add_xp(pet, battle_xp, exp=exp, now=now, rng=rng)
+            loot_item = None
+            if won and not is_hunger and rng.random() < 0.35:
+                cand = _roll_pet_item()
+                added, _evicted = try_add_to_pockets(pet, cand, allow_evict_junk=True)
+                if added:
+                    loot_item = cand
+            _add_diary(
+                pet,
+                "battle",
+                build_battle_text(
+                    pet.species,
+                    monster,
+                    won=won,
+                    xp_gain=battle_xp,
+                    location_id=exp.location_id,
+                    sex=pet.sex,
+                    loot_item=loot_item,
+                    bag_tier=int(pet.bag_tier or 0),
+                    rng=rng,
+                ),
+                exp=exp,
+                location_id=exp.location_id,
+                meta={
+                    "monster": monster.get("name"),
+                    "emoji": monster.get("emoji"),
+                    "won": won,
+                    "xp": battle_xp,
+                    **({"item_code": loot_item["code"]} if loot_item else {}),
+                },
+                created_at=now,
+            )
+            handled = True
+
+    # 4. Самоуправление собственными вещами питомца
+    if not handled and rng.random() < 0.30:
+        handled = _try_autonomous_item_action(pet, exp, now, rng)
+
+    # 5. Находка собственного предмета питомца (встроенные + добавленные в Студии)
+    if not handled and rng.random() < (0.25 if is_hunger else 0.45):
+        item = _roll_pet_item()
         added, evicted = try_add_to_pockets(pet, item, allow_evict_junk=True)
         if added:
             _add_diary(
@@ -1007,26 +1061,6 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
                 created_at=now,
             )
             handled = True
-
-    # 5b. Битва с монстром (встроенные + добавленные в Студии)
-    if not handled and rng.random() < (0.12 if is_hunger else 0.28):
-        from .pet_rpg_pool import get_dynamic_entries
-        monster_pool = list(MONSTERS) + get_dynamic_entries("monster", 200)
-        monster = rng.choice(monster_pool)
-        win_chance = 0.55 if is_hunger else min(0.88, 0.72 + float(exp.luck_bonus or 0.0) * 0.25)
-        won = rng.random() < win_chance
-        battle_xp = rng.randint(14, 26) if won else rng.randint(5, 8)
-        add_xp(pet, battle_xp, exp=exp, now=now, rng=rng)
-        _add_diary(
-            pet,
-            "battle",
-            build_battle_text(pet.species, monster, won=won, xp_gain=battle_xp, location_id=exp.location_id, sex=pet.sex, rng=rng),
-            exp=exp,
-            location_id=exp.location_id,
-            meta={"monster": monster.get("name"), "emoji": monster.get("emoji"), "won": won, "xp": battle_xp},
-            created_at=now,
-        )
-        handled = True
 
     # 6. Обычное приключение / ворчание в дневнике
     if not handled:
