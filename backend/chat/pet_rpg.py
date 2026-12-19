@@ -89,7 +89,7 @@ HUNGER_DURATION_MIN = (240, 360)     # 4–6 часов
 STEP_INTERVAL_MIN = (22, 36)         # шаг дневника каждые ~25–35 мин
 MAX_STEPS_PER_TRIP = 8
 THOUGHT_INTERVAL = timedelta(minutes=2)  # спокойные мысли в дневнике раз в 2 минуты
-MAX_THOUGHT_ENTRIES_PER_PET = 100        # авто-чистка старых мыслей (экспедиционные события хранятся всегда)
+MAX_THOUGHT_ENTRIES_PER_PET = 20         # храним и показываем только 20 последних мыслей (события походов хранятся всегда)
 
 AUTO_EXPEDITIONS_DAILY_CAP = 3
 MANUAL_EXPEDITIONS_DAILY_CAP = 12
