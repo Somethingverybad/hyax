@@ -1449,7 +1449,7 @@ def maybe_post_pet_thought(
         avoid = list(
             PetDiaryEntry.objects.filter(pet=locked)
             .order_by("-created_at")
-            .values_list("text", flat=True)[:10]
+            .values_list("text", flat=True)[:25]
         )
         texts = build_thought_text(
             locked.species,

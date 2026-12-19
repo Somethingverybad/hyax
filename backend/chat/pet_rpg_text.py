@@ -1548,8 +1548,183 @@ THOUGHT_BY_MODE: dict[str, list[dict[str, str]]] = {
             "en": "Found a cozy spot with a nice view, sitting back in no rush at all.",
             "ko": "전망 좋은 아늑한 자리를 찾아서 느긋하게 쉬는 중.",
         },
+        {
+            "ru": "На всякий случай {обошёл|обошла} большую лужу по кругу — вдруг там вход в секретный уровень.",
+            "en": "Walked carefully around a big puddle just in case it leads to a secret level.",
+            "ko": "혹시 숨겨진 레벨 입구일지 몰라서 큰 물웅덩이를 조심히 돌아갔다.",
+        },
+        {
+            "ru": "{Постоял|Постояла} у витрины, {посмотрел|посмотрела} на своё отражение и {одобрил|одобрила}: всё при мне.",
+            "en": "Paused by a shop window, checked my reflection, and approved: looking solid.",
+            "ko": "가게 유리창에 비친 내 모습을 보고 만족스럽게 고개를 끄덕였다.",
+        },
     ],
 }
+
+# Общий большой словарь спокойных, ироничных и абсурдных мыслей (RU / EN / KO),
+# чтобы дневник долго не повторялся даже при записях раз в 2 минуты.
+THOUGHT_COMMON: tuple[dict[str, str], ...] = (
+    {
+        "ru": "{Решил|Решила} проверить гравитацию, уронив камешек. Работает. Лапа подтверждает.",
+        "en": "Decided to test gravity by dropping a pebble. It works. My paw confirms.",
+        "ko": "돌멩이를 떨어뜨려 중력을 테스트했다. 잘 작동한다. 발가락이 증인이다.",
+    },
+    {
+        "ru": "{Пытался|Пыталась} мыслить нестандартно, но {понял|поняла}, что я и есть та самая коробка, и в ней уютно.",
+        "en": "Tried to think outside the box, then realized I am the box and it is quite cozy.",
+        "ko": "틀 밖에서 생각해보려 했지만 내가 바로 그 상자라는 걸 깨달았다. 꽤 아늑하다.",
+    },
+    {
+        "ru": "Моё расписание на сегодня: немного походить, немного подумать и много не спешить.",
+        "en": "Today's schedule: walk a bit, think a bit, and take my sweet time doing both.",
+        "ko": "오늘 일정: 조금 걷기, 조금 생각하기, 그리고 아주 느긋하게 있기.",
+    },
+    {
+        "ru": "Ветер сдул с лапы пылинку. Буду считать это великой победой дня.",
+        "en": "A breeze blew a speck of dust off my paw. Counting this as today's major victory.",
+        "ko": "바람이 발에 묻은 먼지를 날려 줬다. 오늘의 대승리로 기록한다.",
+    },
+    {
+        "ru": "{Смотрел|Смотрела} на облако. Оно сначала было похоже на рыбу, потом на тапок, потом просто растаяло.",
+        "en": "Watched a cloud. First it looked like a fish, then a slipper, then it just dissolved.",
+        "ko": "구름을 봤다. 처음엔 물고기, 다음엔 슬리퍼 같더니 그냥 사라져 버렸다.",
+    },
+    {
+        "ru": "Есть подозрение, что кто-то сверху читает этот дневник. Передаю привет!",
+        "en": "I suspect someone up above is reading this diary. Sending a quick wave!",
+        "ko": "위에서 누군가 이 일기를 읽고 있는 것 같다. 안녕하세요!",
+    },
+    {
+        "ru": "{Задумался|Задумалась}: если выучить все дороги, станет ли короче путь к миске?",
+        "en": "Wondering if learning every road actually makes the walk to the food bowl shorter.",
+        "ko": "모든 길을 다 외우면 밥그릇으로 가는 길이 진짜 짧아질까?",
+    },
+    {
+        "ru": "{Провёл|Провела} переговоры с собственной тенью. Пока ничья, но она подозрительно повторяет мои движения.",
+        "en": "Held negotiations with my own shadow. Currently a tie, though it keeps copying my moves.",
+        "ko": "내 그림자와 협상했다. 아직 무승부지만 자꾸 내 동작을 따라 해서 수상하다.",
+    },
+    {
+        "ru": "Если идти медленно, мир кажется подробнее. Если бежать — веселее. Выбираю золотую середину.",
+        "en": "Walk slow and the world looks detailed. Run fast and it feels fun. Picking the middle.",
+        "ko": "천천히 걸으면 세상이 자세히 보이고, 뛰면 신난다. 적당히 중간으로 간다.",
+    },
+    {
+        "ru": "{Поймал|Поймала} себя на мысли, что уже три минуты считаю плитки на тротуаре. Счёт: 42.",
+        "en": "Caught myself counting sidewalk tiles for three minutes straight. Current total: 42.",
+        "ko": "어느새 3분째 보도블록 개수를 세고 있었다. 현재 기록: 42개.",
+    },
+    {
+        "ru": "Где-то вдалеке пролетел голубь с таким важным видом, будто несёт секретный пакет.",
+        "en": "A pigeon flew past looking so serious you'd swear it's carrying a secret parcel.",
+        "ko": "비둘기 한 마리가 무슨 일급 기밀 소포라도 든 것처럼 진지하게 날아갔다.",
+    },
+    {
+        "ru": "Хорошо бы сейчас найти кнопку «поставить усталость на паузу».",
+        "en": "Would love to find a button that puts tiredness on pause right now.",
+        "ko": "지금 피곤함을 일시정지하는 버튼이 있으면 딱 좋겠다.",
+    },
+    {
+        "ru": "{Проверил|Проверила} {bag_acc} на наличие внезапных сокровищ. Сокровищ нет, зато порядок.",
+        "en": "Checked {bag_acc} for surprise treasures. No treasures, but very tidy.",
+        "ko": "혹시 깜짝 보물이 있나 {bag_acc}을(를) 확인했다. 보물은 없지만 깔끔하다.",
+    },
+    {
+        "ru": "Иногда лучшая стратегия — сделать вид, что ты просто гуляешь по делам.",
+        "en": "Sometimes the best strategy is acting like you're simply out on important errands.",
+        "ko": "가끔은 그냥 중요한 볼일 보러 나온 척하는 게 최고의 전략이다.",
+    },
+    {
+        "ru": "{Послушал|Послушала} тишину. В ней отчётливо слышно, как тикает время и зовут приключения.",
+        "en": "Listened to the silence. You can clearly hear time ticking and adventure calling.",
+        "ko": "고요함에 귀를 기울였다. 시간 가는 소리와 모험의 부름이 똑똑히 들린다.",
+    },
+    {
+        "ru": "Интересно, существует ли обратная сторона радуги, и есть ли там печеньки?",
+        "en": "Wonder if there's a back side to a rainbow, and whether they have cookies there.",
+        "ko": "무지개 뒷면이 있을까? 거기엔 쿠키도 있을까?",
+    },
+    {
+        "ru": "{Захотел|Захотела} придумать себе героический девиз, но {остановился|остановилась} на «и так сойдёт».",
+        "en": "Tried inventing a heroic motto, ended up settling on 'good enough for now'.",
+        "ko": "멋진 영웅 좌우명을 지어보려다가 그냥 '이 정도면 됐지'로 정했다.",
+    },
+    {
+        "ru": "Если вдруг {стану|стану} легендой, пусть в учебниках напишут, что я всегда вовремя {отдыхал|отдыхала}.",
+        "en": "If I ever become a legend, let the history books note I always took breaks on time.",
+        "ko": "나중에 전설이 된다면 역사책에 제때 잘 쉬었다고 꼭 적어 줬으면 좋겠다.",
+    },
+    {
+        "ru": "На миг показалось, что {услышал|услышала} звук уведомления. Нет, это просто ветер в листьях.",
+        "en": "Thought I heard a notification ping for a second. Nope, just wind in the leaves.",
+        "ko": "잠깐 알림음이 들린 줄 알았다. 아니네, 그냥 나뭇잎 스치는 바람 소리였다.",
+    },
+    {
+        "ru": "{Придумал|Придумала} отличный план на завтра, но уже {забыл|забыла} его. Значит, будет импровизация.",
+        "en": "Came up with a brilliant plan for tomorrow and already forgot it. Improvisation it is.",
+        "ko": "내일을 위한 완벽한 계획을 세웠는데 벌써 까먹었다. 그냥 즉흥으로 가자.",
+    },
+    {
+        "ru": "Если долго смотреть на закрытую дверь, она всё равно не откроется. Зато думать не мешает.",
+        "en": "Staring at a closed door still won't open it. Great for thinking, though.",
+        "ko": "닫힌 문을 오래 쳐다봐도 열리진 않는다. 그래도 생각 정리엔 좋다.",
+    },
+    {
+        "ru": "Стараюсь держать нос по ветру — главное, чтобы ветер не передумал в последний момент.",
+        "en": "Trying to keep my nose to the wind — hoping the wind doesn't change its mind last second.",
+        "ko": "바람 방향을 잘 살피는 중 — 막판에 바람이 변덕만 안 부리면 된다.",
+    },
+    {
+        "ru": "Сегодня отличный день, чтобы ни с кем не спорить и просто радоваться мелочам.",
+        "en": "Today's a great day to argue with nobody and enjoy the little things.",
+        "ko": "오늘은 아무와도 다투지 않고 소소한 것들에 기뻐하기 좋은 날이다.",
+    },
+    {
+        "ru": "{Поймал|Поймала} дзен прямо на ровном месте. Сижу, берегу, чтобы не спугнуть.",
+        "en": "Caught a moment of pure zen out of nowhere. Sitting still so I don't scare it away.",
+        "ko": "평범한 길에서 순수한 평온을 발견했다. 도망갈까 봐 가만히 지켜보는 중.",
+    },
+    {
+        "ru": "Проведя ревизию {bag_in}, {обнаружил|обнаружила} только воздух и здоровый оптимизм.",
+        "en": "Took inventory {bag_in} and found nothing but air and healthy optimism.",
+        "ko": "{bag_type} 안을 점검해 보니 공기와 건전한 낙관주의뿐이었다.",
+    },
+    {
+        "ru": "Мне кажется, или деревья сегодня особенно внимательно следят за прохожими?",
+        "en": "Is it just me, or are the trees watching passersby extra carefully today?",
+        "ko": "기분 탓인가, 오늘 나무들이 지나가는 사람들을 유심히 지켜보는 것 같다.",
+    },
+    {
+        "ru": "Когда не знаешь, что делать, просто поправь осанку и иди с загадочным видом.",
+        "en": "When unsure what to do, fix your posture and stroll on mysteriously.",
+        "ko": "뭘 해야 할지 모를 땐 자세를 바로 세우고 미스터리한 표정으로 걸으면 된다.",
+    },
+    {
+        "ru": "Моё внутреннее чувство юмора только что пошутило. {Усмехнулся|Усмехнулась} про себя.",
+        "en": "My inner sense of humor just cracked a joke. Quietly chuckled to myself.",
+        "ko": "내 안의 유머 감각이 방금 농담을 던졌다. 혼자 피식 웃었다.",
+    },
+    {
+        "ru": "Пора бы уже изобрести самораспаковывающийся бутерброд. Надо запомнить идею.",
+        "en": "Someone should invent a self-unwrapping sandwich already. Filing that idea away.",
+        "ko": "누가 자동으로 포장지가 벗겨지는 샌드위치 좀 발명해 줬으면 좋겠다.",
+    },
+    {
+        "ru": "Мир полон загадок. Например, куда всегда исчезают вторые носки?",
+        "en": "The world is full of mysteries. Like where single socks keep disappearing to.",
+        "ko": "세상은 수수께끼투성이다. 예를 들어 한쪽 양말들은 대체 어디로 사라지는 걸까?",
+    },
+    {
+        "ru": "Слегка {задумался|задумалась} о смысле жизни, но меня отвлёк симпатичный листик.",
+        "en": "Briefly pondered the meaning of life, then got distracted by a cool leaf.",
+        "ko": "인생의 의미를 잠깐 고민했는데 예쁜 나뭇잎에 정신이 팔렸다.",
+    },
+    {
+        "ru": "Иногда даже просто ничего не делать — это очень важное дело.",
+        "en": "Sometimes doing absolutely nothing is a very important task.",
+        "ko": "가끔은 아무것도 안 하는 것도 아주 중요한 일이다.",
+    },
+)
 
 
 def build_thought_text(
@@ -1565,7 +1740,8 @@ def build_thought_text(
 ) -> dict[str, str]:
     """Собрать короткую спокойную мысль/размышление питомца (RU / EN / KO) без повторов."""
     rng = rng or random.Random()
-    avoid_set = {str(a).strip() for a in (avoid or ()) if a}
+    avoid_list = [str(a).strip() for a in (avoid or ()) if a]
+    avoid_set = set(avoid_list)
     fem = is_feminine(species, sex)
 
     loc = location_info(location_id) if location_id else location_info("courtyard")
@@ -1591,9 +1767,15 @@ def build_thought_text(
             )
         return out
 
-    # Сначала пробуем выбранный пул (~60% голос вида, ~40% контекст режима), затем второй пул.
-    prefer_species = rng.random() < 0.60
-    ordered_pools = [species_pool, mode_pool] if prefer_species else [mode_pool, species_pool]
+    # Чередуем голос вида, контекст режима и большой общий словарь, чтобы не было повторов.
+    roll = rng.random()
+    if roll < 0.30:
+        ordered_pools = [species_pool, mode_pool, THOUGHT_COMMON]
+    elif roll < 0.55:
+        ordered_pools = [mode_pool, THOUGHT_COMMON, species_pool]
+    else:
+        ordered_pools = [THOUGHT_COMMON, species_pool, mode_pool]
+
     candidates: list[dict[str, str]] = []
     for pool in ordered_pools:
         shuffled = list(pool)
@@ -1605,4 +1787,13 @@ def build_thought_text(
             candidates.append(rendered)
             if rendered["ru"] not in avoid_set:
                 return rendered
+
+    # Если вдруг все фразы уже встречались в окне avoid — берём ту, что была ДАВНЕЕ всего (а не свежую).
+    if candidates and avoid_list:
+        def _recency(cand: dict[str, str]) -> int:
+            try:
+                return avoid_list.index(cand["ru"])
+            except ValueError:
+                return len(avoid_list) + 1
+        return max(candidates, key=_recency)
     return candidates[0] if candidates else _render(THOUGHT_SPECIES["cat"][0])
