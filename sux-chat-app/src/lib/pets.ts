@@ -958,6 +958,10 @@ export function formatPetTrophyShareText(payload: PetTrophyEventPayload, lang: s
   const lv = payload.rpg_level || 1;
   const loc = payload.location_name?.[lang] || payload.location_name?.ru || "";
   const trophyLabels = (payload.trophies || []).map((tr) => {
+    if (tr.kind === "pet") {
+      const spName = tr.name?.[lang] || tr.name?.ru || tr.title || (tr.species ? speciesTitle(tr.species, lang) : "");
+      return `🐾 ${spName}${tr.serial && tr.edition_size ? ` №${tr.serial}` : ""}`;
+    }
     if (tr.kind === "pzd") return `+${tr.amount || 1} PZD`;
     if (tr.kind === "card") return `${tr.title || t("Карточка")}${tr.serial ? ` №${tr.serial}` : ""}`;
     if (tr.kind === "acc") return tr.title || tr.acc_id || t("Украшение");

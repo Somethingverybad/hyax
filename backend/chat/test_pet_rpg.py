@@ -453,13 +453,96 @@ class PetZeroRpgTests(TestCase):
         res = run_hourly_pet_rpg(now=day_msk, rng=AlwaysStartRng(2))
         self.assertEqual(res["started_normal"], 0)
 
-        # Днём с notify_pet=True и офлайн-хозяином пуш уходит
+        # Днём авто-старт похода НЕ шлёт пуш: пуши уходят только за реальные трофеи (PZD / предмет / карточка / новый друг)
         self.pet.auto_expeditions_count = 0
         self.pet.rpg_push_at = None
         self.pet.save(update_fields=["auto_expeditions_count", "rpg_push_at"])
         with mock.patch("chat.fcm.notify_profiles") as m_push, mock.patch("chat.presence.is_online", return_value=False):
             run_hourly_pet_rpg(now=day_msk, rng=AlwaysStartRng(3))
+            self.assertEqual(m_push.call_count, 0)
+
+        # Завершение без трофеев (или только с апгрейдом сумки) тоже НЕ шлёт пуш
+        exp = PetExpedition.objects.filter(pet=self.pet, status=PetExpedition.STATUS_ACTIVE).first()
+        self.assertIsNotNone(exp)
+        exp.loot_summary = [{"kind": "bag_upgrade", "tier": 1, "slots": 4, "emoji": "🪵", "name": {"ru": "Узелок"}}]
+        exp.save(update_fields=["loot_summary"])
+        with mock.patch("chat.fcm.notify_profiles") as m_push:
+            complete_expedition(self.pet, exp, now=day_msk, send_push=True)
+            self.assertEqual(m_push.call_count, 0)
+
+        # А возвращение с PZD-трофеем днём ШЛЁТ пуш (но в ночные тихие часы — нет)
+        self.pet.refresh_from_db()
+        exp_pzd = start_expedition(self.pet, kind=PetExpedition.KIND_NORMAL, trigger="manual", now=day_msk)
+        self.pet.pockets = [{
+            "id": "tp1", "kind": "trophy_pzd", "code": "pzd_1",
+            "category": "trophy", "rarity": "legendary", "emoji": "🪙",
+            "value": 999, "name": {"ru": "1 PZD", "en": "1 PZD", "ko": "1 PZD"},
+            "meta": {"amount": 1},
+        }]
+        self.pet.save(update_fields=["pockets"])
+        with mock.patch("chat.fcm.notify_profiles") as m_push:
+            complete_expedition(self.pet, exp_pzd, now=night_msk, send_push=True)
+            self.assertEqual(m_push.call_count, 0)
+
+        self.pet.refresh_from_db()
+        exp_pzd2 = start_expedition(self.pet, kind=PetExpedition.KIND_NORMAL, trigger="manual", now=day_msk)
+        self.pet.pockets = [{
+            "id": "tp2", "kind": "trophy_pzd", "code": "pzd_1",
+            "category": "trophy", "rarity": "legendary", "emoji": "🪙",
+            "value": 999, "name": {"ru": "1 PZD", "en": "1 PZD", "ko": "1 PZD"},
+            "meta": {"amount": 1},
+        }]
+        self.pet.save(update_fields=["pockets"])
+        with mock.patch("chat.fcm.notify_profiles") as m_push:
+            complete_expedition(self.pet, exp_pzd2, now=day_msk, send_push=True)
             self.assertEqual(m_push.call_count, 1)
+
+    def test_pet_friend_trophy_unlocks_paid_or_limited_pet_with_cooldown_and_push(self):
+        from .models import PetUnlock
+        from .pet_editions import pick_expedition_pet_friend
+
+        day_msk = datetime(2026, 12, 18, 14, 0, tzinfo=MSK)
+        # Бесплатный безлимитный и украшение НЕ должны попадать в пул друзей
+        PetEdition.objects.update_or_create(species="tree", defaults={"edition_size": 0, "price_pzd": 0, "auto": "manual", "active": True})
+        PetEdition.objects.update_or_create(species="acc:santa_hat", defaults={"edition_size": 0, "price_pzd": 0, "auto": "manual", "active": True})
+        # Платный безлимитный и лимитный — попадают
+        PetEdition.objects.update_or_create(species="strawberry", defaults={"edition_size": 0, "price_pzd": 20, "auto": "manual", "active": True})
+        PetEdition.objects.update_or_create(species="misa", defaults={"edition_size": 100, "issued_count": 5, "price_pzd": 0, "auto": "premium", "active": True})
+        # Распроданный лимитный — НЕ попадает
+        PetEdition.objects.update_or_create(species="popoi", defaults={"edition_size": 10, "issued_count": 10, "price_pzd": 0, "auto": "manual", "active": True})
+
+        picked = {pick_expedition_pet_friend(self.owner, exclude_species=self.pet.species, rng=random.Random(i)).species for i in range(30)}
+        self.assertTrue(picked.issubset({"strawberry", "misa"}))
+        self.assertEqual(picked, {"strawberry", "misa"})
+
+        exp = start_expedition(self.pet, kind=PetExpedition.KIND_NORMAL, trigger="manual", now=day_msk)
+
+        class AlwaysLowRng(random.Random):
+            def random(self):
+                return 0.0001
+
+        trophy = _roll_trophy_for_step(self.pet, exp, day_msk, AlwaysLowRng(7))
+        self.assertIsNotNone(trophy)
+        self.assertEqual(trophy["kind"], "trophy_pet")
+        friend_sp = trophy["meta"]["species"]
+        self.assertIn(friend_sp, ("strawberry", "misa"))
+
+        self.pet.pockets = [trophy]
+        self.pet.save(update_fields=["pockets"])
+        with mock.patch("chat.fcm.notify_profiles") as m_push:
+            res = complete_expedition(self.pet, exp, now=day_msk, send_push=True, rng=random.Random(1))
+            self.assertEqual(m_push.call_count, 1)
+
+        self.assertTrue(any(tr.get("kind") == "pet" and tr.get("species") == friend_sp for tr in res["trophies"]))
+        unlock = PetUnlock.objects.filter(owner=self.owner, edition__species=friend_sp, source="expedition").first()
+        self.assertIsNotNone(unlock)
+        self.assertIsNotNone(unlock.seen_at)
+
+        # Кулдаун 14 дней не даёт сразу выбить второго питомца-друга
+        self.pet.refresh_from_db()
+        exp2 = start_expedition(self.pet, kind=PetExpedition.KIND_NORMAL, trigger="manual", now=day_msk)
+        trophy2 = _roll_trophy_for_step(self.pet, exp2, day_msk, AlwaysLowRng(8))
+        self.assertTrue(trophy2 is None or trophy2["kind"] != "trophy_pet")
 
     def test_compat_hides_rpg_fields_and_trophy_events_from_old_clients(self):
         UserEvent.objects.create(user=self.owner, kind="pet_trophy", payload={"pet_name": "МС Червь", "trophies": [{"kind": "pzd", "amount": 1}]})

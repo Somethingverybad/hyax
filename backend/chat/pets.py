@@ -404,7 +404,7 @@ def maybe_send_reminders() -> None:
     if cache.add(f"pets:thoughts:{bucket_2m}", 1, 180):
         try:
             from .pet_rpg import run_pet_thoughts_tick
-            run_pet_thoughts_tick(now=now, only_online=True)
+            run_pet_thoughts_tick(now=now, only_online=True, only_supported_clients=True)
         except Exception:
             logger.exception("pet_rpg: тик мыслей дневника упал")
 

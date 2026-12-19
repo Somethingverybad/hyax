@@ -518,7 +518,9 @@ export default function PetRpgTab({ pet, onPetUpdated, onOpenWardrobe }: PetRpgT
                 <div className="min-w-0 flex-1">
                   <span className="block text-[13px] font-semibold leading-snug break-words">{itemName}</span>
                   <span className={cn("block text-[11px] leading-snug mt-0.5", isTrophy ? "text-amber-300 font-medium" : "text-subtle")}>
-                    {isTrophy
+                    {item.kind === "trophy_pet"
+                      ? t("Новый друг — приведёт домой")
+                      : isTrophy
                       ? t("Трофей — отдаст дома")
                       : item.category === "snack"
                         ? t("Заначка еды")

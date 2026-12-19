@@ -2970,5 +2970,10 @@ const en: Record<string, string> = {
   "Питомец слишком голоден для обычного похода": "Your pet is too hungry for a regular expedition",
   "Питомец сейчас не в походе": "Your pet isn't on an expedition right now",
   "Напишите короткую фразу для питомца": "Write a short note for your pet",
+  "Новый друг — приведёт домой": "New friend — coming home",
+  "Питомец привёл нового друга!": "Your pet brought a new friend!",
+  "Подружился в «{loc}» — новый питомец уже в вашей коллекции": "Made friends in “{loc}” — the new pet is now in your collection",
+  "Новый питомец уже в вашей коллекции": "The new pet is now in your collection",
+  "Открыть в питомцах": "Open in Pets",
 };
 export default en;

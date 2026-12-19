@@ -826,6 +826,26 @@ def build_trophy_found_text(
     return _add_tag(base, species, rng, prob=0.6, sex=sex)
 
 
+def build_pet_friend_found_text(
+    species: str,
+    friend_name: dict[str, str],
+    rng: random.Random,
+    *,
+    sex: str | None = None,
+) -> dict[str, str]:
+    fem = is_feminine(species, sex)
+    ru = resolve_ru_gender(
+        f"Невероятно! В походе {{подружился|подружилась}} с новым товарищем — 🐾 «{friend_name['ru']}»! У нас так здорово совпали вайбы, что веду его знакомиться с хозяином!",
+        fem,
+    )
+    base = {
+        "ru": ru,
+        "en": f"Unbelievable! Made a new buddy on the trail — 🐾 “{friend_name['en']}”! We vibed so hard that I'm bringing them home to meet you!",
+        "ko": f"대박! 모험 중에 새 친구 🐾 「{friend_name['ko']}」과(와) 절친이 됐어! 주인한테 소개해 주려고 같이 데려가는 중!",
+    }
+    return _add_tag(base, species, rng, prob=0.7, sex=sex)
+
+
 def build_item_use_text(
     species: str,
     action: str,

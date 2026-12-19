@@ -123,6 +123,7 @@ export default function PetTrophyHost() {
 
   const lang = getLang();
   const locName = current.location_name?.[lang] || current.location_name?.ru || "";
+  const petFriend = current.trophies.find((tr) => tr.kind === "pet" && tr.species);
   const firstCard = current.trophies.find((tr) => tr.kind === "card" && tr.card)?.card;
   const firstAcc = current.trophies.find((tr) => tr.kind === "acc" && tr.acc_id);
   const pzdTrophy = current.trophies.find((tr) => tr.kind === "pzd");
@@ -184,15 +185,25 @@ export default function PetTrophyHost() {
           <div className="cc-gift-kicker">
             <Trophy size={15} /> {current.pet_name} · {t("Ур. {n}", { n: current.rpg_level })}
           </div>
-          <h2>{t("Питомец кое-что приволок!")}</h2>
+          <h2>{petFriend ? t("Питомец привёл нового друга!") : t("Питомец кое-что приволок!")}</h2>
           <p>
-            {locName
-              ? t("Вернулся из «{loc}» с добычей", { loc: locName })
-              : t("Добыча из похода уже в вашем профиле")}
+            {petFriend
+              ? (locName
+                ? t("Подружился в «{loc}» — новый питомец уже в вашей коллекции", { loc: locName })
+                : t("Новый питомец уже в вашей коллекции"))
+              : (locName
+                ? t("Вернулся из «{loc}» с добычей", { loc: locName })
+                : t("Добыча из похода уже в вашем профиле"))}
           </p>
 
           <div className="cc-gift-reveal cc-gift-pet">
-            {firstCard ? (
+            {petFriend?.species ? (
+              <div className="cc-gift-pet-stage flex items-center justify-center gap-2">
+                <PetSprite species={current.species} pose="purr" coat={current.color} sex={current.sex} acc={current.accessories} scale={0.62} />
+                <span className="text-2xl leading-none">❤️</span>
+                <PetSprite species={petFriend.species} pose="purr" scale={0.78} />
+              </div>
+            ) : firstCard ? (
               <div className="mb-2">
                 <CollectibleCard card={firstCard} />
               </div>
@@ -222,13 +233,15 @@ export default function PetTrophyHost() {
             <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5">
               {current.trophies.map((tr, i) => {
                 const label =
-                  tr.kind === "pzd"
-                    ? `+${tr.amount || 1} PZD`
-                    : tr.kind === "card"
-                      ? `${tr.title || t("Карточка")}${tr.serial ? ` №${tr.serial}` : ""}`
-                      : tr.kind === "acc"
-                        ? tr.title || tr.acc_id || t("Украшение")
-                        : tr.name?.[lang] || tr.name?.ru || t("Новый рюкзак");
+                  tr.kind === "pet"
+                    ? `${tr.name?.[lang] || tr.name?.ru || tr.title || tr.species}${tr.serial && tr.edition_size ? ` №${tr.serial}` : ""}`
+                    : tr.kind === "pzd"
+                      ? `+${tr.amount || 1} PZD`
+                      : tr.kind === "card"
+                        ? `${tr.title || t("Карточка")}${tr.serial ? ` №${tr.serial}` : ""}`
+                        : tr.kind === "acc"
+                          ? tr.title || tr.acc_id || t("Украшение")
+                          : tr.name?.[lang] || tr.name?.ru || t("Новый рюкзак");
                 return (
                   <span
                     key={`${tr.kind}-${i}`}
@@ -248,7 +261,11 @@ export default function PetTrophyHost() {
           </div>
 
           <div className="cc-gift-actions">
-            {firstAcc?.acc_id ? (
+            {petFriend?.species ? (
+              <button type="button" className="cc-gift-action" onClick={() => dismiss("/profile/pets")}>
+                {t("Открыть в питомцах")}
+              </button>
+            ) : firstAcc?.acc_id ? (
               <button type="button" className="cc-gift-action" disabled={wearing} onClick={() => void wearAccessory()}>
                 {wearing ? `${t("Надеть на питомца")}…` : t("Надеть на питомца")}
               </button>

@@ -217,6 +217,70 @@ def mint_expedition_accessory(profile: Profile, *, species: str | None = None, p
     return u
 
 
+def pick_expedition_pet_friend(profile: Profile, *, exclude_species: str | None = None, rng=None) -> PetEdition | None:
+    """Выбрать случайного платного или лимитного питомца (не acc:*), которого ещё нет у хозяина
+    и у которого не кончился тираж — для редкой находки «подружился и привёл домой»."""
+    import random as _random
+    from django.db.models import Q
+    if not profile or profile.is_bot:
+        return None
+    have = owned_species(profile)
+    if exclude_species:
+        have.add(exclude_species)
+    candidates = list(
+        PetEdition.objects
+        .filter(active=True)
+        .exclude(species__startswith="acc:")
+        .filter(Q(price_pzd__gt=0) | Q(edition_size__gt=0))
+        .filter(Q(edition_size=0) | Q(issued_count__lt=F("edition_size")))
+        .exclude(species__in=have)
+    )
+    if not candidates:
+        return None
+    r = rng or _random
+    return r.choice(candidates)
+
+
+def mint_expedition_pet_friend(
+    profile: Profile,
+    *,
+    species: str | None = None,
+    pet_name: str = "",
+    mark_seen: bool = True,
+    rng=None,
+) -> PetUnlock | None:
+    """Разблокировать хозяину платного/лимитного питомца, которого привёл из похода его питомец."""
+    from django.db.models import Q
+    if not profile or profile.is_bot:
+        return None
+    if not species:
+        picked = pick_expedition_pet_friend(profile, rng=rng)
+        if not picked:
+            return None
+        species = picked.species
+    if not species or species.startswith("acc:"):
+        return None
+    ed = (
+        PetEdition.objects
+        .filter(active=True, species=species)
+        .filter(Q(price_pzd__gt=0) | Q(edition_size__gt=0))
+        .first()
+    )
+    if not ed:
+        return None
+    if PetUnlock.objects.filter(edition=ed, owner=profile).exists():
+        return None
+    note = f"Подружился в походе и привёл {pet_name}" if pet_name else "Приведён из похода питомца"
+    try:
+        u = issue(ed, profile, source="expedition", note=note, notify=False)
+    except SoldOut:
+        return None
+    if mark_seen and u.seen_at is None:
+        u.seen_at = timezone.now()
+        u.save(update_fields=["seen_at"])
+    return u
+
+
 def _me(request):
     return getattr(request.user, "profile", None)
 

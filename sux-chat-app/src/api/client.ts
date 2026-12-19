@@ -723,7 +723,7 @@ export interface PetBagTierInfo {
 
 export interface PetPocketItem {
   id: string;
-  kind: "pet_item" | "trophy_card" | "trophy_acc" | "trophy_pzd";
+  kind: "pet_item" | "trophy_card" | "trophy_acc" | "trophy_pzd" | "trophy_pet";
   code: string;
   category: string;
   rarity: string;
@@ -788,12 +788,13 @@ export interface PetDiaryEntryInfo {
 }
 
 export interface PetTrophyItem {
-  kind: "card" | "acc" | "pzd" | "bag_upgrade";
+  kind: "card" | "acc" | "pzd" | "bag_upgrade" | "pet";
   emoji?: string;
   title?: string;
   card?: CollectibleCardInfo;
   species?: string;
   acc_id?: string;
+  unlock_id?: string;
   serial?: number;
   edition_size?: number;
   amount?: number;

@@ -61,6 +61,7 @@ from .pet_rpg_text import (
     build_letter_entry_texts,
     build_level_up_text,
     build_parcel_text,
+    build_pet_friend_found_text,
     build_reincarnation_text,
     build_return_text,
     build_thought_text,
@@ -96,6 +97,10 @@ AUTO_START_CHANCE = 0.42             # шанс авто-старта в еже�
 PZD_WEEKLY_CAP = 3                   # жёсткий кап PZD в неделю на аккаунт
 PZD_MIN_CARE_LEVEL = 65.0            # PZD падает только при хорошем уходе
 PZD_STEP_BASE_CHANCE = 0.014         # ~5–6% за полный сытый поход из 4 шагов
+PET_FRIEND_MIN_CARE_LEVEL = 65.0     # привести нового друга может только ухоженный питомец
+PET_FRIEND_STEP_BASE_CHANCE = 0.004  # ~1,6% за сытый поход (до ~3,5% при макс. удаче)
+PET_FRIEND_STEP_MAX_CHANCE = 0.009
+PET_FRIEND_COOLDOWN_DAYS = 14        # не чаще 1 нового питомца из похода раз в 14 дней
 CARD_STEP_BASE_CHANCE = 0.06
 ACC_STEP_BASE_CHANCE = 0.05
 BAG_UPGRADE_STEP_CHANCE = 0.07
@@ -679,28 +684,28 @@ def start_expedition(
 
     _leave_chat_silently(pet)
     _push_pet_rpg_ws(pet, {"event": "expedition_started", "expedition_id": str(exp.id)})
-
-    if send_push:
-        name = pet_display_name(pet, owner_lang(pet))
-        if is_hunger:
-            _maybe_send_rpg_push(
-                pet,
-                title=L("Питомец"),
-                body=L("{name} проголодался и сбежал на поиски еды!", name=name),
-                kind="hunger_depart",
-                now=now,
-                require_offline=False,
-            )
-        else:
-            _maybe_send_rpg_push(
-                pet,
-                title=L("Питомец"),
-                body=L("{name} отправился в поход — загляните в дневник", name=name),
-                kind="auto_depart",
-                now=now,
-                require_offline=True,
-            )
+    # Пуши о старте/голодном побеге отключены: пушим только реальные находки для хозяина
+    # (PZD, карточка, украшение или новый приведённый питомец) при возвращении.
     return exp
+
+
+def _can_befriend_pet(owner: Profile | None, now) -> bool:
+    """Анти-смурф и кулдаун на редкую находку платного/лимитного питомца в походе."""
+    from .models import PetUnlock
+    from .pzd import can_gift_with_pzd
+
+    if not owner or owner.is_bot or owner.deactivated_at is not None:
+        return False
+    ok, _ = can_gift_with_pzd(owner)
+    if not ok:
+        return False
+    since = now - timedelta(days=PET_FRIEND_COOLDOWN_DAYS)
+    return not (
+        PetUnlock.objects
+        .filter(owner=owner, source="expedition", issued_at__gte=since)
+        .exclude(edition__species__startswith="acc:")
+        .exists()
+    )
 
 
 def _has_trophy_kind(pockets: list[dict], kind: str) -> bool:
@@ -711,7 +716,7 @@ def _roll_trophy_for_step(pet: Pet, exp: PetExpedition, now, rng: random.Random)
     """Попробовать найти трофей для хозяина в обычном (сытом!) походе.
     В голодном рейде (kind='hunger') ВСЕГДА возвращает None (0%)."""
     from .collectibles import pick_expedition_series
-    from .pet_editions import ACC_DISPLAY_NAMES, pick_expedition_accessory
+    from .pet_editions import ACC_DISPLAY_NAMES, pick_expedition_accessory, pick_expedition_pet_friend
     from .pets import current_level
     from .pzd import can_gift_with_pzd
 
@@ -721,6 +726,35 @@ def _roll_trophy_for_step(pet: Pet, exp: PetExpedition, now, rng: random.Random)
     pockets = _normalize_pockets(pet)
     luck = max(0.0, float(exp.luck_bonus or 0.0)) + _talisman_luck_bonus(pockets)
     lv = current_level(pet, now)
+
+    # 0. Редкий джекпот: подружиться с другим платным/лимитным питомцем и привести к хозяину
+    if not _has_trophy_kind(pockets, "trophy_pet") and lv >= PET_FRIEND_MIN_CARE_LEVEL and _can_befriend_pet(pet.owner, now):
+        pet_chance = min(PET_FRIEND_STEP_MAX_CHANCE, PET_FRIEND_STEP_BASE_CHANCE + luck * 0.015)
+        if rng.random() < pet_chance:
+            ed = pick_expedition_pet_friend(pet.owner, exclude_species=pet.species, rng=rng)
+            if ed:
+                names = {lang: species_label(ed.species, lang) for lang in ("ru", "en", "ko")}
+                return {
+                    "id": uuid.uuid4().hex[:12],
+                    "kind": "trophy_pet",
+                    "code": f"pet:{ed.species}",
+                    "category": "trophy",
+                    "rarity": "legendary",
+                    "emoji": "🐾",
+                    "value": 1000,
+                    "name": {
+                        "ru": f"Новый друг: {names['ru']}",
+                        "en": f"New friend: {names['en']}",
+                        "ko": f"새 친구: {names['ko']}",
+                    },
+                    "meta": {
+                        "species": ed.species,
+                        "name": names,
+                        "edition_size": ed.edition_size,
+                        "price_pzd": ed.price_pzd,
+                    },
+                    "acquired_at": now.isoformat(),
+                }
 
     # 1. Коллекционная карточка из Студии (auto='expedition')
     if not _has_trophy_kind(pockets, "trophy_card"):
@@ -913,10 +947,19 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
         if trophy:
             added, _ = try_add_to_pockets(pet, trophy, allow_evict_junk=True)
             if added:
+                if trophy["kind"] == "trophy_pet":
+                    diary_texts = build_pet_friend_found_text(
+                        pet.species,
+                        trophy["meta"]["name"],
+                        rng,
+                        sex=pet.sex,
+                    )
+                else:
+                    diary_texts = build_trophy_found_text(pet.species, trophy["name"], trophy["emoji"], rng, sex=pet.sex)
                 _add_diary(
                     pet,
                     "loot",
-                    build_trophy_found_text(pet.species, trophy["name"], trophy["emoji"], rng, sex=pet.sex),
+                    diary_texts,
                     exp=exp,
                     meta={"trophy_kind": trophy["kind"], "trophy": trophy["meta"]},
                     created_at=now,
@@ -977,7 +1020,7 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
 def _deliver_pockets_trophies(pet: Pet, exp: PetExpedition, now, rng: random.Random) -> list[dict]:
     """Передать хозяину все трофеи из карманов, начислить в профиль и освободить слоты."""
     from .collectibles import card_data, mint_expedition_card
-    from .pet_editions import ACC_DISPLAY_NAMES, mint_expedition_accessory
+    from .pet_editions import ACC_DISPLAY_NAMES, mint_expedition_accessory, mint_expedition_pet_friend
     from .pzd import _push_pzd_ws, can_gift_with_pzd
 
     pockets = _normalize_pockets(pet)
@@ -1064,6 +1107,30 @@ def _deliver_pockets_trophies(pet: Pet, exp: PetExpedition, now, rng: random.Ran
                     "amount": grant,
                     "balance": new_bal,
                     "title": f"+{grant} PZD",
+                })
+        elif kind == "trophy_pet":
+            if not _can_befriend_pet(pet.owner, now):
+                continue
+            friend_sp = str(meta.get("species") or "")
+            unlock = mint_expedition_pet_friend(
+                pet.owner,
+                species=friend_sp,
+                pet_name=pet_name,
+                mark_seen=True,
+                rng=rng,
+            )
+            if unlock:
+                sp = unlock.edition.species
+                names = {lang: species_label(sp, lang) for lang in ("ru", "en", "ko")}
+                delivered.append({
+                    "kind": "pet",
+                    "emoji": "🐾",
+                    "species": sp,
+                    "title": names.get(owner_lang(pet)) or names["ru"],
+                    "name": names,
+                    "serial": unlock.serial if unlock.edition.edition_size else 0,
+                    "edition_size": unlock.edition.edition_size,
+                    "unlock_id": str(unlock.id),
                 })
 
     pet.pockets = kept
@@ -1183,9 +1250,23 @@ def complete_expedition(
 
     _push_pet_rpg_ws(pet, {"event": "expedition_finished", "expedition_id": str(exp.id), "trophies": all_trophies})
 
-    if send_push:
+    # Пуши — только за ценные находки для хозяина: PZD, предмет (украшение),
+    # карточку или нового приведённого питомца. За обычный уход/возврат,
+    # голодный рейд или апгрейд сумки пуш не шлём.
+    notifiable = [tr for tr in delivered if tr.get("kind") in ("pzd", "acc", "card", "pet")]
+    if send_push and notifiable:
         name = pet_display_name(pet, owner_lang(pet))
-        if all_trophies:
+        if any(tr.get("kind") == "pet" for tr in notifiable):
+            _maybe_send_rpg_push(
+                pet,
+                title=L("Питомец привёл нового друга!"),
+                body=L("{name} подружился в походе и привёл нового питомца — загляните познакомиться!", name=name),
+                kind="pet_friend_return",
+                now=now,
+                require_offline=False,
+                bypass_cooldown=True,
+            )
+        else:
             _maybe_send_rpg_push(
                 pet,
                 title=L("Питомец кое-что приволок!"),
@@ -1194,20 +1275,6 @@ def complete_expedition(
                 now=now,
                 require_offline=False,
                 bypass_cooldown=True,
-            )
-        elif is_hunger:
-            body = (
-                L("{name} вернулся с голодного промысла: перекусил сам, но ворчит", name=name)
-                if hunger_found_food
-                else L("{name} вернулся с голодного промысла ни с чем и злится — покормите!", name=name)
-            )
-            _maybe_send_rpg_push(
-                pet,
-                title=L("Питомец"),
-                body=body,
-                kind="hunger_return",
-                now=now,
-                require_offline=False,
             )
     return {"expedition": exp, "trophies": all_trophies}
 
@@ -1415,6 +1482,7 @@ def run_pet_thoughts_tick(
     now=None,
     *,
     only_online: bool = True,
+    only_supported_clients: bool = False,
     rng: random.Random | None = None,
 ) -> int:
     """Тик раз в 2 минуты (из минутного цикла metrics.py):
@@ -1424,10 +1492,21 @@ def run_pet_thoughts_tick(
     now = now or timezone.now()
     rng = rng or random.Random()
     posted = 0
-    pets = Pet.objects.select_related("owner").filter(
+    qs = Pet.objects.select_related("owner").filter(
         owner__is_bot=False,
         owner__deactivated_at__isnull=True,
-    )[:1000]
+    )
+    if only_supported_clients:
+        from .compat import COMPAT_MIN_BUILDS
+        from .models import Device
+        min_build = COMPAT_MIN_BUILDS["pet_rpg"]
+        eligible_ids = (
+            Device.objects.filter(revoked_at__isnull=True, app_build__gte=min_build)
+            .values_list("profile_id", flat=True)
+            .distinct()
+        )
+        qs = qs.filter(owner_id__in=eligible_ids)
+    pets = qs[:1000]
     for pet in pets:
         if only_online and not is_online(pet.owner_id):
             continue
