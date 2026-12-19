@@ -1,9 +1,28 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BookOpen, MapPin, Sparkles, Trophy } from "lucide-react";
+import { api, type Pet } from "@/api/client";
 import PetSprite from "@/components/pets/PetSprite";
 import { t } from "@/lib/i18n";
-import { tapSound, type PetPack } from "@/lib/pets";
+import { cachedPetOf, storePetOf, tapSound, type PetPack } from "@/lib/pets";
 import { cn } from "@/lib/utils";
+
+const inflightPetOf = new Map<string, Promise<Pet | null>>();
+
+function fetchPetLook(ownerId: string, persist: boolean): Promise<Pet | null> {
+  const existing = inflightPetOf.get(ownerId);
+  if (existing) return existing;
+  const p = api.getPetOf(ownerId)
+    .then((pet) => {
+      storePetOf(ownerId, pet, persist);
+      return pet;
+    })
+    .catch(() => null)
+    .finally(() => {
+      inflightPetOf.delete(ownerId);
+    });
+  inflightPetOf.set(ownerId, p);
+  return p;
+}
 
 export interface ParsedPetRpgCard {
   kind: "diary" | "trophy";
@@ -77,16 +96,43 @@ export function parsePetRpgMessage(content: string | null | undefined): ParsedPe
 }
 
 /** Стилизованная интерактивная карточка записи дневника или улова питомца в чате. */
-export default function PetRpgBubble({ card }: { card: ParsedPetRpgCard; own: boolean }) {
+export default function PetRpgBubble({
+  card,
+  own,
+  ownerId,
+}: {
+  card: ParsedPetRpgCard;
+  own: boolean;
+  ownerId?: string | null;
+}) {
   const [pack, setPack] = useState<PetPack | null>(null);
   const [excited, setExcited] = useState(false);
+  const [ownerPet, setOwnerPet] = useState<Pet | null>(() => (ownerId ? (cachedPetOf(ownerId, own) ?? null) : null));
   const timerRef = useRef(0);
 
+  useEffect(() => {
+    if (!ownerId) {
+      setOwnerPet(null);
+      return;
+    }
+    const cached = cachedPetOf(ownerId, own);
+    if (cached !== undefined) {
+      setOwnerPet(cached);
+      return;
+    }
+    let alive = true;
+    void fetchPetLook(ownerId, own).then((pet) => {
+      if (alive) setOwnerPet(pet);
+    });
+    return () => { alive = false; };
+  }, [ownerId, own]);
+
+  const look = ownerPet && ownerPet.species === card.species ? ownerPet : null;
   const isTrophy = card.kind === "trophy";
 
   const onTap = (e: React.MouseEvent) => {
     e.stopPropagation();
-    tapSound(pack);
+    tapSound(pack, look?.tap_sound_url);
     setExcited(true);
     window.clearTimeout(timerRef.current);
     timerRef.current = window.setTimeout(() => setExcited(false), 2200);
@@ -122,7 +168,15 @@ export default function PetRpgBubble({ card }: { card: ParsedPetRpgCard; own: bo
 
       <div className="flex items-center gap-3">
         <div className="w-16 h-16 rounded-xl bg-white/8 border border-white/10 shrink-0 flex items-center justify-center overflow-hidden">
-          <PetSprite species={card.species} pose={excited ? "purr" : "sit"} scale={0.34} onPack={setPack} />
+          <PetSprite
+            species={card.species}
+            pose={excited ? "purr" : "sit"}
+            coat={look?.color}
+            sex={look?.sex}
+            acc={look?.accessories}
+            scale={0.34}
+            onPack={setPack}
+          />
         </div>
         <div className="min-w-0 flex-1">
           <p className="text-[15px] font-bold leading-tight truncate text-white">{card.petName}</p>

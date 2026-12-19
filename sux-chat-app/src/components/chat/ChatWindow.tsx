@@ -6032,7 +6032,13 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                       )}
                       {petGift && <PetGiftBubble gift={petGift} own={isOwn} />}
                       {iconGift && <IconGiftBubble gift={iconGift} own={isOwn} />}
-                      {petRpgCard && <PetRpgBubble card={petRpgCard} own={isOwn} />}
+                      {petRpgCard && (
+                        <PetRpgBubble
+                          card={petRpgCard}
+                          own={isOwn}
+                          ownerId={message.forwarded_from?.id || message.sender?.id}
+                        />
+                      )}
                       {/* Текст сообщения */}
                       {message.content && !bigEmoji && !petGift && !iconGift && !petRpgCard && !albumText.length && message.geo_lat == null && (!isShopCard || !!shownText) && (
                         <p className="text-body break-words whitespace-pre-wrap">
