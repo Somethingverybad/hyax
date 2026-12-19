@@ -21,7 +21,7 @@ from .models import PetRpgPoolEntry
 logger = logging.getLogger(__name__)
 
 MAX_POOL_PER_KIND = 300
-DEFAULT_POOL_MODEL = "anthropic/claude-haiku-4.5"
+DEFAULT_POOL_MODEL = "openai/gpt-4o"
 
 
 def _code_for(kind: str, ru_text: str) -> str:
@@ -35,6 +35,15 @@ def _clean_text(s: object, max_len: int = 220) -> str:
     txt = re.sub(r"<[^>]+>", "", txt)
     txt = " ".join(txt.split())
     return txt[:max_len]
+
+
+def _bad_ru(ru: str) -> bool:
+    """Отсеиваем кривые формы вроде забыл(а), нашёл(ла) и непарные скобки."""
+    if "(а)" in ru or "(ла)" in ru or "/а)" in ru:
+        return True
+    if ru.count("{") != ru.count("}"):
+        return True
+    return False
 
 
 def _extract_json(raw: str) -> dict:
@@ -73,7 +82,6 @@ def refill_rpg_pool(
 
     model = (
         os.environ.get("PET_RPG_POOL_MODEL")
-        or os.environ.get("OPENROUTER_MODEL")
         or DEFAULT_POOL_MODEL
     )
     base = (os.environ.get("OPENROUTER_BASE_URL") or "https://openrouter.ai/api/v1").rstrip("/")
@@ -84,10 +92,13 @@ def refill_rpg_pool(
         headers["X-Relay-Token"] = os.environ["OPENROUTER_RELAY_TOKEN"]
 
     system = (
-        "You are a witty writer for a cozy humorous idle Zero-RPG pet diary inside a messenger app. "
-        "Generate fresh, short, clever, non-repetitive content inspired by absurd everyday life, internet culture, "
-        "and playful RPG parody. Do NOT mention 'Godville' or any copyrighted game names. No profanity, no politics. "
-        "For Russian past-tense verbs referring to the pet itself, use gender tokens like {пошёл|пошла}, {думал|думала}, {нашёл|нашла}. "
+        "You are a sharp, genuinely funny Russian comedy writer creating short idle Zero-RPG pet diary lines "
+        "for a messenger app. Think crisp, witty, absurd everyday humor in natural idiomatic Russian (not stiff translated English). "
+        "Avoid clichés like 'статистика говорит', 'новый скилл', 'система достижений'. Make each line punchy and memorable. "
+        "Do NOT mention 'Godville' or copyrighted game names. No profanity, no politics. "
+        "CRITICAL Russian grammar rule: NEVER write (а) or (ла) or /(а). "
+        "If a Russian past-tense verb refers to the pet itself, ALWAYS use ONLY curly tokens {муж|жен}, e.g. {пошёл|пошла}, {думал|думала}, {нашёл|нашла}, {решил|решила}. "
+        "Do NOT apply {муж|жен} to inanimate objects (e.g. write 'сундук был пуст', NOT 'сундук {был|была} пуст'). "
         "Reply with STRICT valid JSON only, no markdown fences."
     )
     user = (
@@ -128,7 +139,7 @@ def refill_rpg_pool(
         ru = _clean_text(item.get("ru"), 180)
         en = _clean_text(item.get("en"), 180)
         ko = _clean_text(item.get("ko"), 180)
-        if len(ru) < 8 or not en or not ko:
+        if len(ru) < 8 or not en or not ko or _bad_ru(ru):
             continue
         code = _code_for("thought", ru)
         _, created = PetRpgPoolEntry.objects.get_or_create(
@@ -171,7 +182,7 @@ def refill_rpg_pool(
         ru = _clean_text(item.get("ru"), 180)
         en = _clean_text(item.get("en"), 180)
         ko = _clean_text(item.get("ko"), 180)
-        if len(ru) < 8 or not en or not ko:
+        if len(ru) < 8 or not en or not ko or _bad_ru(ru):
             continue
         code = _code_for("event", ru)
         _, created = PetRpgPoolEntry.objects.get_or_create(
