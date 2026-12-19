@@ -44,14 +44,20 @@ def parse_build(value) -> int:
 
 
 def client_build(request) -> int:
-    """Номер сборки клиента из request (кэш DeviceJWTAuthentication или X-App-Build)."""
+    """Номер сборки клиента из request (кэш DeviceJWTAuthentication, X-App-Build или X-Requested-With)."""
     if request is None:
         return 0
     cached = parse_build(getattr(request, "client_build", 0))
     if cached > 0:
         return cached
     meta = getattr(request, "META", None) or {}
-    return parse_build(meta.get("HTTP_X_APP_BUILD"))
+    from_hdr = parse_build(meta.get("HTTP_X_APP_BUILD"))
+    if from_hdr > 0:
+        return from_hdr
+    xrw = str(meta.get("HTTP_X_REQUESTED_WITH") or "").strip()
+    if xrw.startswith("wyx-build-"):
+        return parse_build(xrw[len("wyx-build-"):])
+    return 0
 
 
 def client_supports(request, min_build: int, *, allow_unknown: bool = False) -> bool:

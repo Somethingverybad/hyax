@@ -1592,7 +1592,11 @@ function authHeaders() {
     "Content-Type": "application/json",
     Authorization: token ? `Bearer ${token}` : "",
   };
-  if (APP_BUILD && APP_BUILD !== "0") h["X-App-Build"] = APP_BUILD;
+  // Передаём номер сборки через X-Requested-With, а не X-App-Build:
+  // Selectel CDN (cdn.hyax.ru) отвечает на OPTIONS фиксированным списком
+  // Access-Control-Allow-Headers, где X-Requested-With есть, а X-App-Build — нет
+  // (баг-репорт 305f7ace). На сервере chat/compat.py понимает оба заголовка.
+  if (APP_BUILD && APP_BUILD !== "0") h["X-Requested-With"] = `wyx-build-${APP_BUILD}`;
   return h;
 }
 

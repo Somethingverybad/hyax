@@ -1377,7 +1377,7 @@ def maybe_post_pet_thought(
             loc_id = ""
 
         pockets = _normalize_pockets(locked)
-        own_items = [it for it in pockets if not _is_trophy(it)]
+        own_items = [it for it in pockets if not str(it.get("kind", "")).startswith("trophy_")]
         pocket_item = rng.choice(own_items) if own_items else None
         avoid = list(
             PetDiaryEntry.objects.filter(pet=locked)

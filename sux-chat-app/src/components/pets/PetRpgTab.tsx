@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Backpack,
@@ -85,6 +85,9 @@ export default function PetRpgTab({ pet, onPetUpdated, onOpenWardrobe }: PetRpgT
   const [shareText, setShareText] = useState("");
   const [hasMoreDiary, setHasMoreDiary] = useState(false);
   const [, setTick] = useState(0);
+  const onPetUpdatedRef = useRef(onPetUpdated);
+  onPetUpdatedRef.current = onPetUpdated;
+  const endReloadAtRef = useRef(0);
 
   const applyState = useCallback((next: PetRpgState) => {
     setState(next);
@@ -92,11 +95,11 @@ export default function PetRpgTab({ pet, onPetUpdated, onOpenWardrobe }: PetRpgT
     pushPetDiaryState(next);
     if (next.diary[0]?.created_at) markPetDiaryRead(next.diary[0].created_at);
     if (next.pet) {
-      onPetUpdated(next.pet);
+      onPetUpdatedRef.current(next.pet);
       rememberMyPet(next.pet);
       if (me?.id) storePetOf(me.id, next.pet, true);
     }
-  }, [me?.id, onPetUpdated]);
+  }, [me?.id]);
 
   const reload = useCallback(async (quiet = false) => {
     if (!pet) { setLoading(false); return; }
@@ -125,7 +128,9 @@ export default function PetRpgTab({ pet, onPetUpdated, onOpenWardrobe }: PetRpgT
     if (!activeExp) return;
     const id = window.setInterval(() => {
       setTick((n) => n + 1);
-      if (new Date(activeExp.ends_at).getTime() <= Date.now()) {
+      const now = Date.now();
+      if (new Date(activeExp.ends_at).getTime() <= now && now - endReloadAtRef.current >= 5000) {
+        endReloadAtRef.current = now;
         void reload(true);
       }
     }, 1000);

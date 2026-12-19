@@ -29,10 +29,17 @@ const READY_TIMEOUT_MS = 60 * 1000;
 
 let DIST = '';
 let ROOT = '';
+let RELOAD_URL = 'app://hyax/';
 let log = () => {};
 let builtin = { version: '', build: 0 };
 let state = null;
 let readyTimer = null;
+
+/** Перезагрузка окна с корня: вложенные SPA-маршруты (/profile/pets) не должны
+ *  ломать загрузку бандла при откате/обновлении; otaRestoreRoute() вернёт экран. */
+function loadAppRoot(win) {
+  if (win && !win.isDestroyed()) win.loadURL(RELOAD_URL);
+}
 
 const stateFile = () => path.join(ROOT, 'state.json');
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
@@ -66,6 +73,7 @@ function prune() {
 function init(opts) {
   DIST = opts.dist;
   log = opts.log || log;
+  if (opts.url) RELOAD_URL = opts.url;
   ROOT = path.join(app.getPath('userData'), 'ota');
   builtin = builtinInfo();
   state = readJson(stateFile()) || {};
@@ -124,7 +132,7 @@ function watch(win) {
     log('ota: нет подтверждения за ' + Math.round(READY_TIMEOUT_MS / 1000) + ' с — откат', state.current && state.current.version,
       { drawn, url: wc ? wc.getURL() : null, loading: wc ? wc.isLoading() : null, crashed: wc ? wc.isCrashed() : null, visible: win && !win.isDestroyed() ? win.isVisible() : null });
     fail();
-    if (win && !win.isDestroyed()) win.reload();
+    loadAppRoot(win);
   }, READY_TIMEOUT_MS);
 }
 
@@ -279,7 +287,7 @@ function applyNow(win) {
   state.trial = !!state.current;
   save();
   log('ota: применён на лету', state.current ? state.current.version : 'встроенный');
-  if (win && !win.isDestroyed()) { win.reload(); watch(win); }
+  if (win && !win.isDestroyed()) { loadAppRoot(win); watch(win); }
   return true;
 }
 
@@ -289,7 +297,7 @@ function rollbackNow(win) {
   log('ota: аварийный откат после падения экрана', state.current.version);
   fail();
   prune();
-  if (win && !win.isDestroyed()) win.reload();
+  loadAppRoot(win);
   return true;
 }
 

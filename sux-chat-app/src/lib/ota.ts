@@ -85,6 +85,9 @@ export const isTestOtaBundle = () => BUILT_CHANNEL === "test";
 export async function rollbackOtaOnCrash(): Promise<boolean> {
   const desktop = (window as { electronAPI?: { otaRollback?: () => Promise<boolean> } }).electronAPI;
   if (desktop?.otaRollback) {
+    // Старые оболочки Electron делают win.reload() текущего URL: возвращаем путь в корень,
+    // чтобы старый бандл с относительным base './' не словил белый экран на вложенном маршруте.
+    try { if (location.pathname !== "/") history.replaceState(null, "", "/"); } catch { /* ignore */ }
     try { return await desktop.otaRollback(); } catch { return false; }
   }
   if (Capacitor.isNativePlatform()) {
@@ -385,7 +388,12 @@ export async function otaApplyNow(why: string): Promise<boolean> {
   applog.info(`ota: применяю на лету (${why})`);
   rememberRoute();
   const d = desktopOta();
-  if (d?.otaApply) return d.otaApply().catch(() => false);
+  if (d?.otaApply) {
+    // Уже установленные оболочки Electron вызывают win.reload() текущего URL: сбрасываем
+    // путь на '/', а после перезагрузки otaRestoreRoute() вернёт сохранённый экран.
+    try { if (location.pathname !== "/") history.replaceState(null, "", "/"); } catch { /* ignore */ }
+    return d.otaApply().catch(() => false);
+  }
   const p = read<Pending>(PENDING_KEY);
   return p ? switchTo(p) : false;
 }

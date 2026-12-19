@@ -93,10 +93,10 @@
         setTimeout(function () { ended = true; ready = true; done(); }, 10000);
         if (animOff) { finish(); return; }
         var s = document.createElement("script");
-        s.src = "./lottie_light.min.js";
+        s.src = "/lottie_light.min.js";
         s.onerror = finish;
         s.onload = function () {
-          fetch("./splash.json").then(function (r) { return r.json(); }).then(function (data) {
+          fetch("/splash.json").then(function (r) { return r.json(); }).then(function (data) {
             var marks = (data.markers || []).filter(function (m) { return /^haptic:/.test(m.cm || ""); });
             var a = window.lottie.loadAnimation({ container: document.getElementById("boot-anim"), renderer: "svg", loop: false, autoplay: true, animationData: recolor(data) });
             var last = -1;

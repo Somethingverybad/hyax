@@ -20,6 +20,7 @@ let getMain = () => null;
 let otaInfo = () => ({});
 let preload = '';
 let lang = () => 'ru';
+let reloadUrl = 'app://hyax/';
 
 const pageErrors = [];
 let errWindowAt = 0, errInWindow = 0;
@@ -92,11 +93,16 @@ async function open() {
 
 function reloadMain() {
   const win = getMain();
-  if (win && !win.isDestroyed()) { logLine('report: перезагрузка окна из меню'); win.webContents.reload(); win.show(); }
+  if (win && !win.isDestroyed()) {
+    logLine('report: перезагрузка окна из меню');
+    win.loadURL(reloadUrl);
+    win.show();
+  }
 }
 
 function init(o) {
   logLine = o.log; logFile = o.logFile; getMain = o.getMain; otaInfo = o.otaInfo; preload = o.preload; lang = o.lang;
+  if (o.url) reloadUrl = o.url;
   ipcMain.handle('report-info', () => info());
   ipcMain.on('report-reload-main', () => reloadMain());
   ipcMain.on('report-sent', (_e, id) => logLine('report: отправлен из оболочки', id || ''));
@@ -153,8 +159,13 @@ $("s").onclick = async () => {
     + "\\n\\n=== журнал оболочки (main.log) ===\\n" + (info.mainLog || "");
   const note = "Отчёт из меню компьютера: окно WYX не отвечало (электронная оболочка)";
   const text = $("d").value.trim();
+  const ota = info.ota || {};
+  const verParts = typeof ota.version === "string" ? ota.version.split("-") : [];
+  const appVersion = verParts[0] || ota.builtinVersion || "?";
+  const appBuild = verParts[1] || (ota.builtinBuild ? String(ota.builtinBuild) : "?");
+  const nativeBuild = ota.builtinBuild ? String(ota.builtinBuild) : undefined;
   const fd = () => { const f = new FormData(); f.append("description", text ? text + "\\n\\n" + note : note); f.append("log", log);
-    f.append("meta", JSON.stringify({ platform: "desktop", via: "shell-menu", ua: navigator.userAgent, ota: info.ota || null, window: info.window || null })); return f; };
+    f.append("meta", JSON.stringify({ platform: "desktop", via: "shell-menu", app_version: appVersion, app_build: appBuild, native_build: nativeBuild, device: navigator.userAgent, ua: navigator.userAgent, ota: info.ota || null, window: info.window || null })); return f; };
   let token = localStorage.getItem("access_token");
   let lastErr = "";
   for (const origin of ORIGINS) {

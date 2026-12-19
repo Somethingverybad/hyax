@@ -172,10 +172,14 @@ function serveDist() {
     // Аварийная страница отчёта — от оболочки, не из бандла (electron/report.cjs).
     if (rel === '__report.html') return new Response(report.REPORT_HTML, { headers: { 'content-type': 'text/html; charset=utf-8' } });
     // Веб-часть — встроенная или пришедшая по воздуху (electron/ota.cjs).
-    const base = ota.root();
-    let full = path.join(base, rel);
-    // SPA: любой маршрут без файла на диске — это index.html.
-    if (!rel || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
+    const base = path.resolve(ota.root());
+    let full = path.resolve(base, rel);
+    const inside = full === base || full.startsWith(base + path.sep);
+    const isAsset = rel.startsWith('assets/') || /\.(?:js|mjs|css|map|json|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|otf|mp3|wav|ogg|m4a|mp4|webm|wasm)$/i.test(rel);
+    // SPA: любой маршрут без файла на диске — это index.html, НО не пропавший
+    // статический файл/скрипт (иначе Chromium получает text/html вместо JS).
+    if (!rel || !inside || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
+      if (isAsset) return new Response('Not Found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
       full = path.join(base, 'index.html');
     }
     const res = net.fetch(pathToFileURL(full).toString());
@@ -268,7 +272,7 @@ function createWindow() {
     if (!mainWindow || mainWindow.isDestroyed() || details?.reason === 'clean-exit') return;
     if (Date.now() - crashReloadAt < 10000) return;
     crashReloadAt = Date.now();
-    mainWindow.reload();
+    mainWindow.loadURL(isDev ? DEV_URL : 'app://hyax/');
   });
   // Зависло — спросить: подождать или перезагрузить (журнал зависшего
   // запуска crashGuard тоже предложит отправить).
@@ -282,7 +286,7 @@ function createWindow() {
         type: 'warning', buttons: [tr('Подождать'), tr('Перезагрузить')], defaultId: 1, cancelId: 0,
         message: tr('WYX не отвечает'), detail: tr('Можно подождать или перезагрузить окно.'),
       });
-      if (response === 1 && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.reload();
+      if (response === 1 && mainWindow && !mainWindow.isDestroyed()) mainWindow.loadURL(isDev ? DEV_URL : 'app://hyax/');
     } finally { hangAsked = false; }
   });
   mainWindow.on('responsive', () => logLine('window responsive again'));
@@ -874,10 +878,11 @@ if (!gotLock) {
     logLine('ready');
     // Обновление веб-части по воздуху: до первой страницы — решить, из какого
     // бандла её отдавать; проверка нового — в фоне.
-    if (!isDev) { ota.init({ dist: DIST, log: logLine }); serveDist(); }
+    const appRootUrl = isDev ? DEV_URL : 'app://hyax/';
+    if (!isDev) { ota.init({ dist: DIST, log: logLine, url: appRootUrl }); serveDist(); }
     report.init({
       log: logLine, logFile, getMain: () => mainWindow, otaInfo: () => (isDev ? {} : ota.info()),
-      preload: path.join(__dirname, 'preload.cjs'), lang: getShellLang,
+      preload: path.join(__dirname, 'preload.cjs'), lang: getShellLang, url: appRootUrl,
     });
     allowMediaPermissions();
     setupScreenShare();

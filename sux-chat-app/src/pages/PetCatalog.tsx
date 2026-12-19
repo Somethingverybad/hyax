@@ -596,7 +596,7 @@ const PetCatalog = () => {
         {tab === "rpg" ? (
           <PetRpgTab
             pet={pet}
-            onPetUpdated={(p) => setPet(p)}
+            onPetUpdated={setPet}
             onOpenWardrobe={() => setTab("wardrobe")}
           />
         ) : (

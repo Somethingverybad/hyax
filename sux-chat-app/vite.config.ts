@@ -59,6 +59,10 @@ export default defineConfig(({ mode }) => ({
       },
     },
   },
-  // Для корректного определения base path в Capacitor
-  base: './',
+  // Абсолютный base ('/'): все платформы работают от корня своего origin
+  // (web: https://huyax.e-tree.su/, Electron: app://hyax/, Capacitor: https://localhost/).
+  // Относительный './' ломает перезагрузку на вложенных маршрутах вроде /profile/pets —
+  // браузер/Electron запрашивает /profile/assets/index-*.js, получает index.html и падает
+  // с MIME-ошибкой в белый экран (баг-репорт 305f7ace).
+  base: '/',
 }));
