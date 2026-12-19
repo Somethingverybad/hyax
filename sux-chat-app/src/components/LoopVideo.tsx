@@ -64,10 +64,16 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
   }, []);
   const { videoAvatars } = usePerfEffects();
   const freezePoster = !videoAvatars && !!poster;
+  const hasWebpVariant = /\.mp4(\?.*)?$/i.test(src);
+  const showWebp = hasWebpVariant && !freezePoster && (preferWebp || denied) && !noWebp;
   const blockHiddenOrAudioVideo = pageHidden || !videoAvatars || (IS_IOS && preferWebp && noWebp && musicPlaying);
   useEffect(() => {
     const v = video.current;
-    if (!visible || !v || (preferWebp && !noWebp) || blockHiddenOrAudioVideo) { setPlaying(false); return; }
+    if (!visible || !v || showWebp || blockHiddenOrAudioVideo) {
+      if (v) { try { v.pause(); } catch { /* ignore */ } }
+      setPlaying(false);
+      return;
+    }
     // iOS запускает автовоспроизведение только у беззвучного видео — и
     // проверяет атрибуты, а React ставит лишь свойства.
     v.muted = true;
@@ -76,7 +82,9 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
     v.setAttribute("playsinline", "");
     let alive = true;
     const tryPlay = () => {
-      if (loop && v.duration > 0 && Number.isFinite(v.duration)) {
+      // На iOS принудительный seek в свежесмонтированном <video> может
+      // подвесить аппаратный декодер при массовом открытии списка.
+      if (!IS_IOS && loop && v.duration > 0 && Number.isFinite(v.duration)) {
         let startedAt = syncEpoch.get(src);
         const now = performance.now();
         if (startedAt === undefined) { startedAt = now; syncEpoch.set(src, now); }
@@ -93,17 +101,25 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
       });
     };
     if (v.readyState >= 2) tryPlay(); else v.addEventListener("loadeddata", tryPlay, { once: true });
-    return () => { alive = false; v.removeEventListener("loadeddata", tryPlay); };
-  }, [visible, src, denied, preferWebp, noWebp, blockHiddenOrAudioVideo]);
-  const showWebp = !freezePoster && (preferWebp || denied) && !noWebp;
-  // Постер, WebP и короткий .mp4 стикера/аватара кэшируются в IndexedDB (hyax-img):
-  // при повторном открытии панели стикеров или чата отдаются мгновенно из памяти без сети.
+    return () => {
+      alive = false;
+      v.removeEventListener("loadeddata", tryPlay);
+      try { v.pause(); } catch { /* ignore */ }
+    };
+  }, [visible, src, showWebp, blockHiddenOrAudioVideo, loop]);
+  // Постер и WebP кэшируются в IndexedDB (hyax-img). Для <video> на iOS
+  // принципиально НЕ используем blob:-URL: в iOS 18 WKWebView несколько
+  // одновременных <video src="blob:..."> вызывают зависание WebKit.GPU.
   const cachedPoster = useCachedImage(poster || null);
   const posterUrl = cachedPoster || poster;
   const cachedWebp = useCachedImage(showWebp && visible ? webpSrc : null);
   const netVideoUrl = preferWebp ? directMediaUrl(src) ?? src : src;
-  const [videoSrc, setVideoSrc] = useState(() => cachedImage(netVideoUrl) || netVideoUrl);
+  const [videoSrc, setVideoSrc] = useState(() => (IS_IOS ? netVideoUrl : cachedImage(netVideoUrl) || netVideoUrl));
   useEffect(() => {
+    if (IS_IOS) {
+      setVideoSrc(netVideoUrl);
+      return;
+    }
     const hit = cachedImage(netVideoUrl);
     if (hit) {
       setVideoSrc(hit);
@@ -112,19 +128,32 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
       if (visible) preloadImage(netVideoUrl);
     }
   }, [netVideoUrl, visible]);
+  const shouldRenderVideo = visible && !denied && !freezePoster && (!blockHiddenOrAudioVideo || !poster) && (!showWebp);
+  // Освобождаем аппаратный видеодекодер сразу при размонтировании или уходе с экрана.
+  useEffect(() => {
+    const v = video.current;
+    if (!shouldRenderVideo || !v) return;
+    return () => {
+      try {
+        v.pause();
+        v.removeAttribute("src");
+        v.load();
+      } catch { /* ignore */ }
+    };
+  }, [shouldRenderVideo]);
   return (
     <span ref={box} className={className} style={{ display: "inline-block", overflow: "hidden", position: "relative" }} aria-label={alt}>
-      {posterUrl && <img src={posterUrl} alt="" decoding="sync" draggable={false} className="absolute inset-0 w-full h-full object-cover" style={{ objectFit: "inherit" }} />}
-      {/* В компактном списке сначала используем WebP, затем видео. */}
+      {posterUrl && <img src={posterUrl} alt="" decoding="async" draggable={false} className="absolute inset-0 w-full h-full object-cover" style={{ objectFit: "inherit" }} />}
+      {/* В компактном списке и на iOS сначала используем анимированный WebP, затем видео. */}
       {showWebp && visible && (
-        <img src={cachedWebp || webpSrc} alt="" draggable={false} onError={() => {
+        <img src={cachedWebp || webpSrc} alt="" decoding="async" draggable={false} onError={() => {
           const alternate = directMediaUrl(webpSrc);
           if (alternate && alternate !== webpSrc) setWebpSrc(alternate);
           else { setNoWebp(true); applog.warn(`loop webp: не загрузился ${webpSrc.split("/")[2] || "?"}`); }
         }}
           className="absolute inset-0 w-full h-full object-cover" style={{ objectFit: "inherit" }} />
       )}
-      {visible && !denied && !freezePoster && (!blockHiddenOrAudioVideo || !poster) && (!preferWebp || noWebp) && (
+      {shouldRenderVideo && (
         <video
           ref={video}
           src={videoSrc}
@@ -133,7 +162,7 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
           loop={loop}
           muted
           playsInline
-          preload="auto"
+          preload={IS_IOS ? "metadata" : "auto"}
           disablePictureInPicture
           onPlaying={() => setPlaying(true)}
           onPause={() => setPlaying(false)}

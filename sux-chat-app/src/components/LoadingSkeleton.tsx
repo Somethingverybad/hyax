@@ -59,9 +59,17 @@ export function LoadingSkeleton({ className, style }: { className?: string; styl
       // десятков узлов внутри прокручиваемой ленты, и на iOS это совпадало с
       // залипанием кадра ленты после клавиатуры (баг появлялся после отправки
       // фото и треугольников — как раз там, где крутится скелетон).
-      anim = lottie.loadAnimation({ container: host, renderer: "canvas", loop: !still, autoplay: visible && !still, animationData: themed(), rendererSettings: { clearCanvas: true } });
+      const dpr = typeof window !== "undefined" ? Math.min(2, window.devicePixelRatio || 1) : 1;
+      anim = lottie.loadAnimation({ container: host, renderer: "canvas", loop: !still, autoplay: visible && !still, animationData: themed(), rendererSettings: { clearCanvas: true, dpr } });
     });
-    return () => { alive = false; io?.disconnect(); anim?.destroy(); };
+    return () => {
+      alive = false;
+      io?.disconnect();
+      const canvases = Array.from(host.querySelectorAll("canvas"));
+      try { anim?.destroy(); } catch { /* ignore */ }
+      for (const c of canvases) { c.width = 0; c.height = 0; }
+      host.innerHTML = "";
+    };
   }, [big]);
 
   const size = Math.min(120, Math.round(side * 0.8));

@@ -123,6 +123,8 @@ function useProfileSwitcherProps() {
 /** Панель живёт внутри каждого экрана и при переключении создаётся заново —
  *  помним, где стояла подсветка, чтобы она переплыла оттуда на новую вкладку. */
 let lastMintIndex = -1;
+let lastMintNavSpace = "";
+let clearMintNavRaf = 0;
 
 const MintIsland = () => {
   const { pathname } = useLocation();
@@ -140,15 +142,35 @@ const MintIsland = () => {
   useEffect(() => {
     const el = wrapRef.current, root = document.documentElement;
     if (!el) return;
+    if (clearMintNavRaf) { cancelAnimationFrame(clearMintNavRaf); clearMintNavRaf = 0; }
     // Отступ меняется уже после отрисовки (эффект и его уборка) — сообщаем
     // о нём событием: панели ввода чатов перемеряют своё место по нему
     // (ChatWindow, «Мята»), иначе в открытом чате оставался отступ острова.
     const changed = () => window.dispatchEvent(new Event("hyax:nav-space"));
-    const set = () => { root.style.setProperty("--mint-nav-space", `${Math.ceil(el.getBoundingClientRect().height)}px`); changed(); };
+    const set = () => {
+      const next = `${Math.ceil(el.getBoundingClientRect().height)}px`;
+      if (next === lastMintNavSpace) return;
+      lastMintNavSpace = next;
+      root.style.setProperty("--mint-nav-space", next);
+      changed();
+    };
     set();
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(set) : null;
     ro?.observe(el);
-    return () => { ro?.disconnect(); root.style.removeProperty("--mint-nav-space"); changed(); };
+    return () => {
+      ro?.disconnect();
+      // При переключении между вкладками (Профиль → Чаты/Стена) новый MintIsland
+      // монтируется сразу же: не сбрасываем --mint-nav-space, пока не убедимся,
+      // что острова действительно нет на экране (иначе лишний перерасчёт всего DOM).
+      clearMintNavRaf = requestAnimationFrame(() => {
+        clearMintNavRaf = 0;
+        if (document.querySelector(".mint-nav-wrap")) return;
+        if (!lastMintNavSpace) return;
+        lastMintNavSpace = "";
+        root.style.removeProperty("--mint-nav-space");
+        changed();
+      });
+    };
   }, []);
   useLayoutEffect(() => {
     if (idx < 0) return;

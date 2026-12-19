@@ -186,8 +186,12 @@ async function switchTo(pending: Pending): Promise<boolean> {
   }
 }
 
-async function nativeBuild(): Promise<number> {
-  try { return parseInt((await App.getInfo()).build, 10) || 0; } catch { return 0; }
+let nativeBuildCache: Promise<number> | null = null;
+function nativeBuild(): Promise<number> {
+  if (!nativeBuildCache) {
+    nativeBuildCache = App.getInfo().then((i) => parseInt(i.build, 10) || 0).catch(() => 0);
+  }
+  return nativeBuildCache;
 }
 
 /** Номер сборки встроенного бандла этой нативной сборки: запоминаем, пока
@@ -296,23 +300,35 @@ export function otaCheck(force = false): Promise<boolean> {
 export function startOtaChecks() {
   if (!otaEnabled()) return;
   window.setTimeout(() => void otaCheck(true), 8000);
-  void App.addListener("appStateChange", ({ isActive }) => { if (isActive) void otaCheck(); });
+  void App.addListener("appStateChange", ({ isActive }) => {
+    if (!isActive) return;
+    // В @capgo/capacitor-updater 7.x на iOS возврат из фона запускает
+    // sendReadyToJs() с 20-секундным семафором — подтверждаем готовность сразу.
+    if (Capacitor.getPlatform() === "ios") {
+      void CapacitorUpdater.notifyAppReady().catch(() => {});
+    }
+    void otaCheck();
+  });
 }
 
+let otaInfoCache: Promise<{ ota: boolean; native: string } | null> | null = null;
+
 /** Для строки версии в профиле: работаем ли на бандле, пришедшем по воздуху. */
-export async function otaInfo(): Promise<{ ota: boolean; native: string } | null> {
+export function otaInfo(): Promise<{ ota: boolean; native: string } | null> {
   const desktop = (window as { electronAPI?: { otaInfo?: () => Promise<{ ota: boolean; builtinBuild: number } | null> } }).electronAPI;
   if (desktop?.otaInfo) {
-    const i = await desktop.otaInfo().catch(() => null);
-    return i ? { ota: i.ota, native: String(i.builtinBuild) } : null;
+    return desktop.otaInfo().then((i) => (i ? { ota: i.ota, native: String(i.builtinBuild) } : null)).catch(() => null);
   }
-  if (!otaEnabled()) return null;
-  try {
-    const [cur, info] = await Promise.all([CapacitorUpdater.current(), App.getInfo()]);
-    return { ota: cur.bundle.id !== "builtin", native: info.build };
-  } catch {
-    return null;
+  if (!otaEnabled()) return Promise.resolve(null);
+  if (!otaInfoCache) {
+    otaInfoCache = Promise.all([CapacitorUpdater.current(), App.getInfo()])
+      .then(([cur, info]) => ({ ota: cur.bundle.id !== "builtin", native: info.build }))
+      .catch(() => {
+        otaInfoCache = null;
+        return null;
+      });
   }
+  return otaInfoCache;
 }
 
 // ---- Применить на лету ----

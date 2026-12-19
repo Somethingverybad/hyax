@@ -98,6 +98,9 @@ export interface Profile {
  * не меняется: он живёт отдельно и используется только для входа.
  */
 const OTA_TEST_ALLOWLIST = new Set(["eviltree", "knopech", "cerffy831"]);
+const IS_IOS = typeof navigator !== "undefined" && /iPhone|iPad|iPod/i.test(navigator.userAgent);
+const PROFILE_OTA_GAP = 2 * 60 * 1000;
+let lastProfileOtaCheck = 0;
 
 const ProfilePage = () => {
   const t = useT();
@@ -252,10 +255,13 @@ const ProfilePage = () => {
   useEffect(() => {
     const check = () => void otaPending().then(setOtaReady);
     check();
-    // Зашли в настройки — проверяем обновление сразу, не дожидаясь планового
-    // окна: иначе за новой сборкой приходилось перезапускать приложение, а
-    // «Обновить сейчас» внизу появлялось только после этого.
-    void otaCheck(true).then(check).catch(() => {});
+    // Зашли в настройки — проверяем обновление, но не чаще раза в 2 минуты,
+    // чтобы частые возвраты из «Питомцев» и подэкранов не дёргали нативный мост.
+    const now = Date.now();
+    if (now - lastProfileOtaCheck >= PROFILE_OTA_GAP) {
+      lastProfileOtaCheck = now;
+      void otaCheck(true).then(check).catch(() => {});
+    }
     window.addEventListener("hyax:ota-pending", check);
     // Компьютер скачивает в main-процессе — спрашиваем время от времени.
     const t = window.setInterval(check, 60 * 1000);
@@ -263,9 +269,12 @@ const ProfilePage = () => {
   }, []);
   useEffect(() => {
     // «По воздуху» — и на компьютере (electron/ota.cjs), не только на телефоне.
-    void otaInfo().then((i) => setViaOta(!!i?.ota));
+    void otaInfo().then((i) => {
+      setViaOta(!!i?.ota);
+      if (i?.native && Capacitor.isNativePlatform()) setNativeBuild(i.native);
+    });
     void otaReadTestChannel().then(setOtaTest);
-    if (!Capacitor.isNativePlatform()) return;
+    if (!Capacitor.isNativePlatform() || otaEnabled()) return;
     App.getInfo().then((i) => setNativeBuild(i.build)).catch(() => {});
   }, []);
   const platformLabel = Capacitor.getPlatform() === "ios" ? "iOS" : "Android";
@@ -508,7 +517,7 @@ const ProfilePage = () => {
                   // Размер явный: обёртка ауры высотой по содержимому, а у FadeImg
                   // содержимое абсолютное — с h-full аватар схлопывался в ноль.
                   animVideo(profile.avatar_url)
-                    ? <LoopVideo src={mediaUrl(animVideo(profile.avatar_url)!)} poster={mediaUrl(profile.avatar_url)} className={`${mint ? "w-[89px] h-[89px] rounded-[15px]" : "w-20 h-20 rounded-[6px]"} object-cover`} />
+                    ? <LoopVideo src={mediaUrl(animVideo(profile.avatar_url)!)} poster={mediaUrl(profile.avatar_url)} preferWebp={IS_IOS} className={`${mint ? "w-[89px] h-[89px] rounded-[15px]" : "w-20 h-20 rounded-[6px]"} object-cover`} />
                     : <FadeImg src={mediaUrl(profile.avatar_url)} className={mint ? "w-[89px] h-[89px] rounded-[15px]" : "w-20 h-20 rounded-[6px]"} />
                 ) : (
                   <span className="w-full h-full flex items-center justify-center text-4xl font-bold text-primary">

@@ -376,7 +376,9 @@ function renderOffscreenPoster(src: string, text: string, minCssPx: number): Pro
     } catch {
       return null;
     } finally {
+      const canvases = Array.from(box.querySelectorAll("canvas"));
       try { cleanup?.(); } catch { /* ignore */ }
+      for (const c of canvases) { c.width = 0; c.height = 0; }
       box.remove();
     }
   })();
@@ -616,7 +618,7 @@ class Player {
       if (this.state !== "live" || this.kill) return;
       const c = canvasIn(this.el);
       const a = new DL(thorConfig(c, text, this.loop, true));
-      this.kill = () => { a.destroy(); c.remove(); };
+      this.kill = () => { a.destroy(); c.width = 0; c.height = 0; c.remove(); };
       this.pauser = (on) => (on ? a.pause() : a.play());
       // Первый кадр нарисован — сохраняем постер в постоянный кэш и убираем подложку.
       const first = () => {
@@ -652,7 +654,11 @@ class Player {
     void loadLottie().then((lottie) => {
       if (this.state !== "live" || this.kill) return;
       const a: AnimationItem = lottie.loadAnimation({ container: this.el, renderer: this.renderer, loop: this.loop, autoplay: true, animationData: JSON.parse(text) });
-      this.kill = () => a.destroy();
+      this.kill = () => {
+        const canvases = Array.from(this.el.querySelectorAll("canvas"));
+        a.destroy();
+        for (const c of canvases) { c.width = 0; c.height = 0; }
+      };
       this.pauser = (on) => (on ? a.pause() : a.play());
       const onReady = () => {
         if (this.renderer === "canvas") {

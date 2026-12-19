@@ -130,23 +130,55 @@ function show(o: ReportOptions = {}) {
   ok.onclick = () => void go();
 }
 
+let silentVolumeBusy = false;
+
+/** Фоновая отправка отчёта без модалок (для совместимости со старыми нативными сборками). */
+function sendSilentVolumeReport() {
+  if (silentVolumeBusy) return;
+  silentVolumeBusy = true;
+  void send("", {
+    note: "Отчёт по кнопкам громкости (↑↓): фоновая отправка",
+    meta: { via: "volume-combo-silent", hotkey: true },
+  }).then(() => {
+    applog.info("bugreport: отправлен фоном по кнопкам громкости");
+    void import("sonner").then(({ toast }) => toast.success(t("Отчёт отправлен, спасибо!"))).catch(() => {});
+  }).catch((e) => {
+    applog.warn(`bugreport: фоновая отправка не удалась: ${(e as Error)?.message || e}`);
+    void import("sonner").then(({ toast }) => toast.error(t("Не удалось отправить отчёт"))).catch(() => {});
+  }).finally(() => {
+    window.setTimeout(() => { silentVolumeBusy = false; }, 3000);
+  });
+}
+
 /** Повесить хоткей. Вызвать один раз из main.tsx — до React. */
 export function installBugHotkey() {
-  // Пункт меню оболочки компьютера (electron/report.cjs) и комбинация кнопок
-  // громкости ↑→↓ на телефонах (Android VolumeBugReport / iOS VolumeBugReport):
-  // если страница жива, открываем обычное окно отчёта с актуальным журналом из
-  // памяти. Возвращаем "open", если окно уже открыто (тогда нативная оболочка
-  // при повторном нажатии покажет аварийный диалог с кнопкой «Перезагрузить»).
-  (window as unknown as { __hyaxReport?: (via?: string) => string }).__hyaxReport = (via?: string) => {
-    if (open) return "open";
-    if (via === "volume") {
-      show({
-        note: "Отправлено кнопками громкости (↑↓)",
-        meta: { via: "volume-combo", hotkey: true },
+  const win = window as unknown as {
+    __hyaxReport?: (via?: string) => string;
+    __hyaxGrabLog?: () => string;
+  };
+  // Быстрый снимок свежего журнала из памяти для нативной фоновой отправки
+  // по кнопкам громкости ↑→↓ (Android / iOS VolumeBugReport) — без модалок.
+  win.__hyaxGrabLog = () => {
+    try {
+      return JSON.stringify({
+        log: dumpLog(400),
+        route: location.pathname + location.search,
+        appVersion: APP_VERSION,
+        appBuild: APP_BUILD,
       });
-    } else {
-      show();
+    } catch {
+      return "";
     }
+  };
+  // Пункт меню оболочки компьютера (electron/report.cjs) открывает окно отчёта;
+  // комбинация кнопок громкости на телефонах шлёт отчёт тихо в фоне без модалок.
+  win.__hyaxReport = (via?: string) => {
+    if (via === "volume") {
+      sendSilentVolumeReport();
+      return "ok";
+    }
+    if (open) return "open";
+    show();
     return "ok";
   };
   // На телефонах клавиатуры с Ctrl нет — слушатель клавиш не нужен.

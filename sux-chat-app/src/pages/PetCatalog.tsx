@@ -15,7 +15,7 @@ import { hasPremiumProfile } from "@/lib/accounts";
 import { canSeePurchases } from "@/lib/device";
 import { confirmDialog } from "@/lib/confirm";
 import { getLang, t } from "@/lib/i18n";
-import { bySex, cachedPetOf, forgetPet, getLastActiveChatId, LIMITED_ACCESSORIES, LIMITED_KINDS, loadPack, moodInfo, packText, PET_KINDS, petDisplayName, petRpgStatusLine, rememberMyPet, rememberPet, savePetFollow, storePetOf, tapSound, usePetFollow, wornAccessories, type PetPack, type PetSex, type PoseName } from "@/lib/pets";
+import { bySex, cachedPetOf, forgetPet, getLastActiveChatId, LIMITED_ACCESSORIES, LIMITED_KINDS, loadPack, moodInfo, packText, peekPack, PET_KINDS, petDisplayName, petRpgStatusLine, rememberMyPet, rememberPet, savePetFollow, storePetOf, tapSound, usePetFollow, wornAccessories, type PetPack, type PetSex, type PoseName } from "@/lib/pets";
 import { readCache, writeCache } from "@/lib/session-cache";
 import { cn } from "@/lib/utils";
 
@@ -70,7 +70,14 @@ const PetCatalog = () => {
   const petFollow = usePetFollow();
   const [followBusy, setFollowBusy] = useState(false);
 
-  const [packs, setPacks] = useState<Record<string, PetPack>>({});
+  const [packs, setPacks] = useState<Record<string, PetPack>>(() => {
+    const init: Record<string, PetPack> = {};
+    for (const sp of PET_KINDS) {
+      const p = peekPack(sp);
+      if (p) init[sp] = p;
+    }
+    return init;
+  });
   const [pet, setPet] = useState<Pet | null>(() => (me?.id ? cachedPetOf(me.id, true) ?? null : null));
   const [editions, setEditions] = useState<Record<string, PetEditionInfo>>({});
   const [ownedGifts, setOwnedGifts] = useState<Set<string>>(() => new Set());
@@ -106,7 +113,7 @@ const PetCatalog = () => {
   const [acc, setAcc] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [careBusy, setCareBusy] = useState(false);
-  const [posesBySpecies, setPosesBySpecies] = useState<Record<string, PoseName>>({});
+  const [activePose, setActivePose] = useState<PoseName>("purr");
 
   const [naming, setNaming] = useState(false);
   const [nameInput, setNameInput] = useState("");
@@ -115,13 +122,23 @@ const PetCatalog = () => {
   const soundInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    for (const sp of PET_KINDS) loadPack(sp).then((p) => setPacks((m) => ({ ...m, [sp]: p }))).catch(() => {});
+    let alive = true;
+    void Promise.allSettled(PET_KINDS.map((sp) => loadPack(sp).then((p) => [sp, p] as const))).then((results) => {
+      if (!alive) return;
+      const loaded: Record<string, PetPack> = {};
+      for (const r of results) {
+        if (r.status === "fulfilled") loaded[r.value[0]] = r.value[1];
+      }
+      if (Object.keys(loaded).length) setPacks((m) => ({ ...m, ...loaded }));
+    });
     api.listPetGifts().then(({ editions: list }) => {
+      if (!alive) return;
       setEditions(Object.fromEntries(list.map((e) => [e.species, e])));
       setOwnedGifts(new Set(list.filter((e) => e.owned).map((e) => e.species)));
     }).catch(() => {});
     if (showPurchases) {
       api.getPzdWallet().then((w) => {
+        if (!alive) return;
         setPzdBalance(w.balance);
         const cur = readCache<Record<string, unknown>>("user");
         if (cur) writeCache("user", { ...cur, pzd_balance: w.balance, vibe: w.vibe });
@@ -129,6 +146,7 @@ const PetCatalog = () => {
     }
     if (me?.id) {
       api.getPetOf(me.id).then((p) => {
+        if (!alive) return;
         setPet(p);
         storePetOf(me.id!, p, true);
         if (p?.species) {
@@ -137,7 +155,7 @@ const PetCatalog = () => {
         }
       }).catch(() => {});
     }
-    return () => { window.clearTimeout(timer.current); };
+    return () => { alive = false; window.clearTimeout(timer.current); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const n = PET_KINDS.length;
@@ -158,29 +176,15 @@ const PetCatalog = () => {
     setAcc(nextAcc);
   }, [species, pack]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Меняем позу только у активной центральной карточки (а не у всех 13 видов разом).
   useEffect(() => {
-    const entries = Object.entries(packs);
-    if (!entries.length) return;
-    setPosesBySpecies((prev) => {
-      let changed = false;
-      const next = { ...prev };
-      for (const [sp, p] of entries) {
-        if (!next[sp]) {
-          next[sp] = pickRandomPose(p);
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
+    if (tab !== "wardrobe" || !pack) return;
+    setActivePose(pickRandomPose(pack));
     const id = window.setInterval(() => {
-      setPosesBySpecies((prev) => {
-        const next: Record<string, PoseName> = { ...prev };
-        for (const [sp, p] of entries) next[sp] = pickRandomPose(p, prev[sp]);
-        return next;
-      });
+      setActivePose((prev) => pickRandomPose(pack, prev));
     }, 4000);
     return () => window.clearInterval(id);
-  }, [packs]);
+  }, [species, pack, tab]);
 
   const applyAngleToDom = useCallback((angleOffset: number) => {
     OFFSETS.forEach((offset, idx) => {
@@ -190,6 +194,7 @@ const PetCatalog = () => {
       const abs = Math.abs(angle);
       const scale = Math.max(0.76, 1 - abs * 0.008);
       const opacity = Math.max(0, 1 - abs / (STEP * 2));
+      el.style.willChange = "transform, opacity";
       el.style.transition = "none";
       el.style.transform = `translate3d(0,0,0) rotate(${angle}deg) scale(${scale})`;
       el.style.opacity = String(opacity);
@@ -315,7 +320,7 @@ const PetCatalog = () => {
       el.removeEventListener("touchend", onTouchEnd);
       el.removeEventListener("touchcancel", onTouchEnd);
     };
-  }, [n, applyAngleToDom, commitPendingSpin, settle, spin]);
+  }, [n, tab, applyAngleToDom, commitPendingSpin, settle, spin]);
 
   // Мышь на десктопе
   const onPointerDown = (e: ReactPointerEvent) => {
@@ -388,10 +393,10 @@ const PetCatalog = () => {
     const abs = Math.abs(angle);
     return {
       transformOrigin: ORIGIN,
-      transform: `translate3d(0,0,0) rotate(${angle}deg) scale(${Math.max(0.76, 1 - abs * 0.008)})`,
+      transform: `rotate(${angle}deg) scale(${Math.max(0.76, 1 - abs * 0.008)})`,
       opacity: Math.max(0, 1 - abs / (STEP * 2)),
       zIndex: Math.round(50 - abs),
-      willChange: "transform, opacity",
+      willChange: spinning ? "transform, opacity" : undefined,
       transition: spinning ? `transform ${SPIN_MS}ms cubic-bezier(.22,1,.36,1), opacity ${SPIN_MS}ms ease` : "none",
       pointerEvents: spinning ? "none" : undefined,
     };
@@ -649,11 +654,12 @@ const PetCatalog = () => {
                 <div className="relative flex-1 flex items-center justify-center">
                   <PetSprite
                     species={sp}
-                    pose={posesBySpecies[sp] || (isCenter ? "purr" : "sit")}
+                    pose={isCenter ? activePose : "sit"}
                     sex={isCenter ? sex : undefined}
                     coat={isCenter ? coat : undefined}
                     acc={isCenter ? acc : undefined}
                     scale={0.58}
+                    paused={!isCenter}
                   />
                 </div>
                 <span className="relative text-body font-semibold truncate max-w-full">{name(p) || "…"}</span>
@@ -956,7 +962,7 @@ const PetCatalog = () => {
               >
                 {isMine && <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-primary" aria-hidden />}
                 <div className="h-12 flex items-center justify-center">
-                  <PetSprite species={sp} pose="sit" scale={0.26} />
+                  <PetSprite species={sp} pose="sit" scale={0.26} paused />
                 </div>
                 <span className="text-[11px] font-medium truncate w-full text-center">{name(p) || "…"}</span>
               </button>

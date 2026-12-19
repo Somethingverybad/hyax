@@ -546,7 +546,7 @@ export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
                             className="w-full rounded-xl bg-surface-2 p-3 flex items-center gap-3 text-left active:scale-[0.99] transition-transform disabled:opacity-60 disabled:cursor-not-allowed"
                           >
                             <div className="w-14 h-14 rounded-xl bg-surface-3/70 flex items-center justify-center shrink-0 overflow-hidden">
-                              <PetSprite species={ed.species} pose="sit" scale={0.28} />
+                              <PetSprite species={ed.species} pose="sit" scale={0.28} paused />
                             </div>
                             <div className="flex-1 min-w-0">
                               <div className="flex items-center gap-1.5">
@@ -607,7 +607,7 @@ export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
                           className="w-full rounded-xl bg-surface-2 p-3 flex items-center gap-3 text-left active:scale-[0.99] transition-transform disabled:opacity-60 disabled:cursor-not-allowed"
                         >
                           <div className="w-14 h-14 rounded-xl bg-surface-3/70 flex items-center justify-center shrink-0 overflow-hidden">
-                            <PetSprite species="cat" pose="sit" sex="f" acc={[accId]} scale={0.28} />
+                            <PetSprite species="cat" pose="sit" sex="f" acc={[accId]} scale={0.28} paused />
                           </div>
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-1.5">

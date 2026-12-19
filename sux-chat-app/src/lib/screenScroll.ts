@@ -52,32 +52,43 @@ export function useScreenScroll(box: RefObject<HTMLElement | null>, key: string,
   }, [box, key, path, skip]);
 
   // Вернулись — ставим на место. Содержимое может догружаться (список с
-  // сервера), поэтому пробуем по кадрам до секунды; палец или колесо — стоп.
+  // сервера), поэтому пробуем по кадрам до 400 мс; касание или колесо — стоп.
   useLayoutEffect(() => {
     if (skip || !back) return;
     const spots = byKey.get(key) || byPath.get(path);
     if (!spots?.length) return;
+    const MAX_MS = 400;
     const started = performance.now();
-    restoringUntil = started + 1000;
+    restoringUntil = started + MAX_MS;
     let raf = 0, stop = false;
-    const quit = () => { stop = true; restoringUntil = 0; };
+    const quit = () => { stop = true; restoringUntil = 0; if (raf) { cancelAnimationFrame(raf); raf = 0; } };
+    window.addEventListener("pointerdown", quit, { passive: true, once: true });
     window.addEventListener("touchstart", quit, { passive: true, once: true });
     window.addEventListener("wheel", quit, { passive: true, once: true });
     const tick = () => {
+      raf = 0;
       if (stop) return;
       const els = box.current?.querySelectorAll<HTMLElement>(SCROLLERS);
       let left = 0;
       for (const s of spots) {
         const el = els?.[s.idx];
         if (!el) { left++; continue; }
-        const max = el.scrollHeight - el.clientHeight;
-        el.scrollTop = Math.min(s.top, max);
+        const max = Math.max(0, el.scrollHeight - el.clientHeight);
+        const target = Math.min(s.top, max);
+        if (Math.abs(el.scrollTop - target) >= 2) el.scrollTop = target;
         if (max + 1 < s.top) left++;
       }
-      if (left && performance.now() - started < 1000) raf = requestAnimationFrame(tick);
+      if (left && performance.now() - started < MAX_MS) raf = requestAnimationFrame(tick);
       else restoringUntil = 0;
     };
     tick();
-    return () => { stop = true; restoringUntil = 0; if (raf) cancelAnimationFrame(raf); window.removeEventListener("touchstart", quit); window.removeEventListener("wheel", quit); };
+    return () => {
+      stop = true;
+      restoringUntil = 0;
+      if (raf) cancelAnimationFrame(raf);
+      window.removeEventListener("pointerdown", quit);
+      window.removeEventListener("touchstart", quit);
+      window.removeEventListener("wheel", quit);
+    };
   }, [box, key, path, back, skip]);
 }

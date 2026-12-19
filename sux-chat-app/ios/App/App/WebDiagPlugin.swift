@@ -174,21 +174,21 @@ final class WebProcessWatch: NSObject, WKNavigationDelegate {
     }
 }
 
-/// Аварийная отправка баг-репорта комбинацией кнопок громкости «вверх → вниз».
+/// Аварийная фоновая отправка баг-репорта комбинацией кнопок громкости «вверх → вниз».
 ///
 /// Наблюдает за AVAudioSession.outputVolume через KVO, поэтому работает нативно,
-/// даже когда WKWebView завис или остался на белом экране:
-///   1) Сначала пробуем вызвать window.__hyaxReport('volume') с таймаутом 1.2 с.
-///   2) Если страница не ответила или её окно уже открыто (например, не работают
-///      касания) — показываем нативный UIAlertController с полем комментария,
-///      кнопкой «Отправить» (шлёт сохранённый снимок + диагностику iOS через
-///      URLSession) и кнопкой «Перезагрузить» (возвращает WKWebView на корень).
+/// даже когда WKWebView завис или остался на белом экране — без модальных окон:
+///   1) Даём короткий тактильный отклик и до 0.45 с пробуем забрать самый свежий
+///      журнал из памяти через window.__hyaxGrabLog().
+///   2) Если WebView не ответил — сразу берём последний сохранённый снимок из WebDiag.
+///   3) Тихо отправляем отчёт + диагностику iOS фоном через URLSession и
+///      показываем лёгкую неблокирующую плашку-уведомление вверху экрана.
 final class VolumeBugReport: NSObject {
     static let shared = VolumeBugReport()
 
-    private static let comboWindow: TimeInterval = 0.8
-    private static let cooldown: TimeInterval = 2.0
-    private static let jsProbeTimeout: TimeInterval = 1.2
+    private static let comboWindow: TimeInterval = 0.85
+    private static let cooldown: TimeInterval = 3.0
+    private static let jsProbeTimeout: TimeInterval = 0.45
     private static let origins = [
         "https://huyax.e-tree.su",
         "https://hyax.ru",
@@ -196,12 +196,13 @@ final class VolumeBugReport: NSObject {
     ]
 
     private weak var controller: CAPBridgeViewController?
+    private weak var toastView: UIView?
     private var volumeObs: NSKeyValueObservation?
     private var started = false
     private var lastVolUpAt: TimeInterval = 0
     private var lastTriggerAt: TimeInterval = 0
     private var ignoreUntil: TimeInterval = 0
-    private var showingDialog = false
+    private var sending = false
 
     private override init() { super.init() }
 
@@ -227,6 +228,14 @@ final class VolumeBugReport: NSObject {
             // Смена Bluetooth/наушников часто меняет громкость сама — не считаем это комбинацией.
             self?.lastVolUpAt = 0
             self?.ignoreUntil = ProcessInfo.processInfo.systemUptime + 1.0
+        }
+        nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw),
+                  type == .ended else { return }
+            self?.lastVolUpAt = 0
+            self?.ignoreUntil = ProcessInfo.processInfo.systemUptime + 0.8
+            self?.activateSessionIfIdle()
         }
         nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             self?.lastVolUpAt = 0
@@ -260,17 +269,19 @@ final class VolumeBugReport: NSObject {
         }
         let hit = lastVolUpAt > 0 && (now - lastVolUpAt) <= Self.comboWindow
         lastVolUpAt = 0
-        if hit && !showingDialog && (now - lastTriggerAt) >= Self.cooldown {
+        if hit && !sending && (now - lastTriggerAt) >= Self.cooldown {
             lastTriggerAt = now
             trigger()
         }
     }
 
     private func trigger() {
+        sending = true
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
 
+        let currentUrl = controller?.webView?.url?.absoluteString
         guard let webView = controller?.webView else {
-            showNativeDialog(webUnresponsive: true)
+            sendInBackground(liveLog: nil, liveRoute: nil, liveVersion: nil, liveBuild: nil, webUnresponsive: true, currentUrl: currentUrl)
             return
         }
 
@@ -278,85 +289,53 @@ final class VolumeBugReport: NSObject {
         let timeout = DispatchWorkItem { [weak self] in
             guard !handled else { return }
             handled = true
-            self?.showNativeDialog(webUnresponsive: true)
+            self?.sendInBackground(liveLog: nil, liveRoute: nil, liveVersion: nil, liveBuild: nil, webUnresponsive: true, currentUrl: currentUrl)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.jsProbeTimeout, execute: timeout)
 
-        webView.evaluateJavaScript("window.__hyaxReport ? window.__hyaxReport('volume') : 'none'") { [weak self] result, _ in
+        webView.evaluateJavaScript("window.__hyaxGrabLog ? window.__hyaxGrabLog() : ''") { [weak self] result, error in
             guard !handled else { return }
             handled = true
             timeout.cancel()
-            let res = result as? String
-            if res == "ok" { return }
-            self?.showNativeDialog(webUnresponsive: res != "open")
-        }
-    }
-
-    private func topPresenter() -> UIViewController? {
-        var vc: UIViewController? = controller
-        if vc == nil {
-            vc = UIApplication.shared.connectedScenes
-                .compactMap { $0 as? UIWindowScene }
-                .flatMap { $0.windows }
-                .first(where: { $0.isKeyWindow })?.rootViewController
-        }
-        while let presented = vc?.presentedViewController {
-            vc = presented
-        }
-        return vc
-    }
-
-    private func showNativeDialog(webUnresponsive: Bool) {
-        guard !showingDialog, let presenter = topPresenter() else { return }
-        showingDialog = true
-
-        let title = AppLang.t("bug.title", "Отправить отчёт об ошибке")
-        let message = webUnresponsive
-            ? AppLang.t("bug.hint_frozen", "WYX не отвечает. Отправим разработчику сохранённый журнал — можно написать, что случилось (необязательно).")
-            : AppLang.t("bug.hint_native", "Отправим разработчику сохранённый журнал приложения — можно написать, что случилось (необязательно).")
-        let currentUrl = controller?.webView?.url?.absoluteString
-
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addTextField { tf in
-            tf.placeholder = AppLang.t("bug.placeholder", "Что случилось?")
-            tf.autocapitalizationType = .sentences
-        }
-
-        alert.addAction(UIAlertAction(title: AppLang.t("bug.send", "Отправить"), style: .default) { [weak self] _ in
-            let comment = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            self?.finishDialog()
-            self?.sendInBackground(comment: comment, webUnresponsive: webUnresponsive, currentUrl: currentUrl)
-        })
-        alert.addAction(UIAlertAction(title: AppLang.t("bug.reload", "Перезагрузить"), style: .destructive) { [weak self] _ in
-            self?.finishDialog()
-            self?.reloadWebView()
-        })
-        alert.addAction(UIAlertAction(title: AppLang.t("bug.cancel", "Отмена"), style: .cancel) { [weak self] _ in
-            self?.finishDialog()
-        })
-
-        presenter.present(alert, animated: true)
-    }
-
-    private func finishDialog() {
-        showingDialog = false
-        lastTriggerAt = ProcessInfo.processInfo.systemUptime
-    }
-
-    private func reloadWebView() {
-        guard let webView = controller?.webView else { return }
-        var root = URL(string: "https://localhost/")!
-        if let cur = webView.url, let scheme = cur.scheme, let host = cur.host {
-            let port = cur.port.map { ":\($0)" } ?? ""
-            if let parsed = URL(string: "\(scheme)://\(host)\(port)/") {
-                root = parsed
+            var liveLog: String?
+            var liveRoute: String?
+            var liveVersion: String?
+            var liveBuild: String?
+            if error == nil, let str = result as? String, !str.isEmpty,
+               let data = str.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                liveLog = obj["log"] as? String
+                liveRoute = obj["route"] as? String
+                liveVersion = obj["appVersion"] as? String
+                liveBuild = obj["appBuild"] as? String
             }
+            self?.sendInBackground(
+                liveLog: liveLog,
+                liveRoute: liveRoute,
+                liveVersion: liveVersion,
+                liveBuild: liveBuild,
+                webUnresponsive: error != nil,
+                currentUrl: currentUrl
+            )
         }
-        webView.stopLoading()
-        webView.load(URLRequest(url: root))
     }
 
-    private func sendInBackground(comment: String, webUnresponsive: Bool, currentUrl: String?) {
+    private func activeWindow() -> UIWindow? {
+        if let w = controller?.view.window { return w }
+        return UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .first(where: { $0.isKeyWindow })
+    }
+
+    private func sendInBackground(
+        liveLog: String?,
+        liveRoute: String?,
+        liveVersion: String?,
+        liveBuild: String?,
+        webUnresponsive: Bool,
+        currentUrl: String?
+    ) {
         let screen = controller?.view.window?.screen ?? UIScreen.main
         let bounds = screen.bounds
         let scale = screen.scale
@@ -365,35 +344,88 @@ final class VolumeBugReport: NSObject {
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let err = Self.upload(
-                comment: comment,
+                liveLog: liveLog,
+                liveRoute: liveRoute,
+                liveVersion: liveVersion,
+                liveBuild: liveBuild,
                 webUnresponsive: webUnresponsive,
                 currentUrl: currentUrl,
                 screenDesc: screenDesc,
                 deviceDesc: deviceDesc
             )
             DispatchQueue.main.async {
-                self?.showResultNotice(error: err)
+                guard let self else { return }
+                self.sending = false
+                self.lastTriggerAt = ProcessInfo.processInfo.systemUptime
+                UINotificationFeedbackGenerator().notificationOccurred(err == nil ? .success : .error)
+                self.showToast(error: err)
             }
         }
     }
 
-    private func showResultNotice(error: String?) {
-        guard let presenter = topPresenter() else { return }
-        let title = error == nil
+    /// Лёгкая неблокирующая плашка вверху экрана (без модалок и перехвата касаний).
+    private func showToast(error: String?) {
+        guard let window = activeWindow() else { return }
+        toastView?.removeFromSuperview()
+
+        let text = error == nil
             ? AppLang.t("bug.sent", "Отчёт отправлен, спасибо!")
             : AppLang.t("bug.failed", "Не удалось отправить отчёт")
-        let alert = UIAlertController(title: title, message: error, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "OK", style: .default))
-        presenter.present(alert, animated: true)
-        if error == nil {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
-                alert.dismiss(animated: true)
+
+        let pill = UIView()
+        pill.isUserInteractionEnabled = false
+        pill.backgroundColor = error == nil
+            ? UIColor(white: 0.12, alpha: 0.92)
+            : UIColor(red: 0.65, green: 0.14, blue: 0.14, alpha: 0.94)
+        pill.layer.cornerRadius = 18
+        pill.layer.shadowColor = UIColor.black.cgColor
+        pill.layer.shadowOpacity = 0.25
+        pill.layer.shadowRadius = 8
+        pill.layer.shadowOffset = CGSize(width: 0, height: 3)
+        pill.alpha = 0
+        pill.translatesAutoresizingMaskIntoConstraints = false
+
+        let label = UILabel()
+        label.text = text
+        label.textColor = .white
+        label.font = .systemFont(ofSize: 13, weight: .semibold)
+        label.numberOfLines = 2
+        label.textAlignment = .center
+        label.translatesAutoresizingMaskIntoConstraints = false
+
+        pill.addSubview(label)
+        window.addSubview(pill)
+        toastView = pill
+
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: pill.topAnchor, constant: 9),
+            label.bottomAnchor.constraint(equalTo: pill.bottomAnchor, constant: -9),
+            label.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 16),
+            label.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -16),
+            pill.centerXAnchor.constraint(equalTo: window.centerXAnchor),
+            pill.topAnchor.constraint(equalTo: window.safeAreaLayoutGuide.topAnchor, constant: 10),
+            pill.widthAnchor.constraint(lessThanOrEqualTo: window.widthAnchor, constant: -32),
+        ])
+
+        UIView.animate(withDuration: 0.2) {
+            pill.alpha = 1
+        } completion: { _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak pill] in
+                guard let pill else { return }
+                UIView.animate(withDuration: 0.28, animations: {
+                    pill.alpha = 0
+                }, completion: { _ in
+                    pill.removeFromSuperview()
+                })
             }
         }
     }
 
     private static func upload(
-        comment: String,
+        liveLog: String?,
+        liveRoute: String?,
+        liveVersion: String?,
+        liveBuild: String?,
         webUnresponsive: Bool,
         currentUrl: String?,
         screenDesc: String,
@@ -403,9 +435,9 @@ final class VolumeBugReport: NSObject {
         let metaSnap = snap.meta
         var access = (metaSnap["accessToken"] as? String) ?? ""
         let refresh = (metaSnap["refreshToken"] as? String) ?? ""
-        let jsVersion = (metaSnap["appVersion"] as? String) ?? ""
-        let jsBuild = (metaSnap["appBuild"] as? String) ?? ""
-        let route = (metaSnap["route"] as? String) ?? ""
+        let jsVersion = (liveVersion?.isEmpty == false ? liveVersion : nil) ?? (metaSnap["appVersion"] as? String) ?? ""
+        let jsBuild = (liveBuild?.isEmpty == false ? liveBuild : nil) ?? (metaSnap["appBuild"] as? String) ?? ""
+        let route = (liveRoute?.isEmpty == false ? liveRoute : nil) ?? (metaSnap["route"] as? String) ?? ""
         let updatedAt = (metaSnap["updatedAt"] as? TimeInterval) ?? 0
 
         let info = Bundle.main.infoDictionary
@@ -415,11 +447,13 @@ final class VolumeBugReport: NSObject {
         let appBuild = !jsBuild.isEmpty ? jsBuild : nativeBuild
 
         var logParts: [String] = []
-        if !snap.log.isEmpty {
+        if let liveLog, !liveLog.isEmpty {
+            logParts.append("=== журнал страницы (живой) ===\n\(liveLog)")
+        } else if !snap.log.isEmpty {
             logParts.append("=== журнал страницы (последний сохранённый) ===\n\(snap.log)")
         }
         var diagLines: [String] = [
-            "=== нативная диагностика iOS (кнопки громкости ↑↓) ===",
+            "=== нативная диагностика iOS (кнопки громкости ↑↓, фон) ===",
             "time=\(ISO8601DateFormatter().string(from: Date()))",
             "webUnresponsive=\(webUnresponsive)",
             "device=\(deviceDesc)",
@@ -442,14 +476,13 @@ final class VolumeBugReport: NSObject {
         logParts.append(diagLines.joined(separator: "\n"))
         let fullLog = logParts.joined(separator: "\n\n")
 
-        let note = webUnresponsive
-            ? "Отчёт по кнопкам громкости (↑↓): экран WYX не отвечал (нативная оболочка iOS)"
-            : "Отчёт по кнопкам громкости (↑↓): нативная оболочка iOS"
-        let description = comment.isEmpty ? note : "\(comment)\n\n\(note)"
+        let description = webUnresponsive
+            ? "Отчёт по кнопкам громкости (↑↓): экран WYX не отвечал (фоновая отправка iOS)"
+            : "Отчёт по кнопкам громкости (↑↓): фоновая отправка iOS"
 
         var metaObj: [String: Any] = [
             "platform": "ios",
-            "via": "volume-combo-native",
+            "via": "volume-combo-silent",
             "hotkey": true,
             "web_unresponsive": webUnresponsive,
             "app_version": appVersion,
