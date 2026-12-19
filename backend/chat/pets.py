@@ -400,16 +400,6 @@ def maybe_send_reminders() -> None:
     """Из минутного цикла метрик: раз в 2 мин живые мысли в дневнике для пользователей в сети,
     и раз в час напоминания об уходе + ежечасный цикл походов."""
     now = timezone.now()
-    # Еженедельное автопополнение словаря (мысли, монстры, события) через OpenRouter в фоне.
-    week_key = now.strftime("%G%V")
-    if cache.add(f"pets:rpg_pool_refill:{week_key}", 1, 8 * 86400):
-        try:
-            from .bgthread import spawn
-            from .pet_rpg_pool import refill_rpg_pool
-            spawn(refill_rpg_pool, name="pet-rpg-pool-refill")
-        except Exception:
-            logger.exception("pet_rpg_pool: не удалось запустить еженедельное пополнение")
-
     bucket_2m = int(now.timestamp() // 120)
     if cache.add(f"pets:thoughts:{bucket_2m}", 1, 180):
         try:

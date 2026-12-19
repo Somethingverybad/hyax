@@ -521,7 +521,28 @@ def bag_info(tier: int) -> dict:
 
 
 def location_info(loc_id: str) -> dict:
-    return LOCATION_BY_ID.get(loc_id) or LOCATIONS[0]
+    static = LOCATION_BY_ID.get(loc_id)
+    if static:
+        return static
+    if loc_id:
+        try:
+            from .pet_rpg_pool import resolve_custom_location
+            custom = resolve_custom_location(loc_id)
+            if custom:
+                return custom
+        except Exception:
+            pass
+    return LOCATIONS[0]
+
+
+def _safe_format(tpl: str, **kwargs) -> str:
+    try:
+        return tpl.format(**kwargs)
+    except (KeyError, ValueError, IndexError):
+        out = tpl
+        for k, v in kwargs.items():
+            out = out.replace("{" + k + "}", str(v))
+        return out
 
 
 def species_label(species: str, lang: str = "ru") -> str:
@@ -652,6 +673,45 @@ def build_depart_text(
     return _add_tag(base, species, rng, prob=0.7, sex=sex)
 
 
+BUILTIN_TRAIL_EVENTS: tuple[dict, ...] = (
+    {
+        "ru": "{поспорил|поспорила} с говорящей вороной о курсе PZD и {остался|осталась} при своём мнении.",
+        "en": "debated PZD economics with a talking crow and walked away undefeated.",
+        "ko": "말하는 까마귀와 PZD 시세로 토론하고 당당히 판정승을 거뒀다.",
+    },
+    {
+        "ru": "{нашёл|нашла} нацарапанную карту сокровищ, которая вела ровно к ближайшей лавочке.",
+        "en": "discovered a scratched treasure map leading straight to a park bench.",
+        "ko": "보물 지도를 발견했는데 따라가 보니 동네 벤치였다.",
+    },
+    {
+        "ru": "{устроил|устроила} гляделки с бродячим роботом-пылесосом — робот моргнул первым.",
+        "en": "had a staring contest with a feral robot vacuum — it blinked first.",
+        "ko": "야생 로봇청소기와 눈싸움을 벌였다 — 청소기가 먼저 깜빡였다.",
+    },
+    {
+        "ru": "{подслушал|подслушала} сплетни про редкий дроп и {записал|записала} координаты на лапе.",
+        "en": "overheard rumors of rare loot and jotted the coordinates on a paw.",
+        "ko": "희귀 전리품 소문을 엿듣고 발바닥에 좌표를 적어 뒀다.",
+    },
+    {
+        "ru": "{обошёл|обошла} три лужи по паркурной траектории, почувствовав себя легендой.",
+        "en": "parkoured around three puddles and felt like an absolute legend.",
+        "ko": "물웅덩이 세 개를 파쿠르로 피하며 전설이 된 기분을 느꼈다.",
+    },
+    {
+        "ru": "{помог|помогла} заблудившемуся ёжику найти Wi-Fi и {получил|получила} +100 к карме.",
+        "en": "helped a lost hedgehog find Wi-Fi and earned +100 karma.",
+        "ko": "길 잃은 고슴도치에게 와이파이를 찾아 주고 카르마 +100을 얻었다.",
+    },
+    {
+        "ru": "{встретил|встретила} бродячего старьёвщика, {послушал|послушала} байки и {пошёл|пошла} дальше налегке.",
+        "en": "chatted with a wandering junk peddler, swapped tales, and pressed onward.",
+        "ko": "떠돌이 고물상과 수다를 떨고 가벼운 발걸음으로 다시 출발했다.",
+    },
+)
+
+
 def build_trail_event_text(
     species: str,
     location_id: str,
@@ -660,6 +720,8 @@ def build_trail_event_text(
     rng: random.Random,
     *,
     sex: str | None = None,
+    bag_tier: int = 0,
+    extra_events: list[dict] | None = None,
 ) -> dict[str, str]:
     loc = location_info(location_id)
     fem = is_feminine(species, sex)
@@ -688,7 +750,7 @@ def build_trail_event_text(
         )
         tpl = _pick(pool, rng)
         base = {
-            lang: (resolve_ru_gender(tpl[lang], fem) if lang == "ru" else tpl[lang]).format(loc=loc["name"][lang])
+            lang: _safe_format(resolve_ru_gender(tpl[lang], fem) if lang == "ru" else tpl[lang], loc=loc["name"][lang])
             for lang in LANGS
         }
         if softened:
@@ -700,6 +762,22 @@ def build_trail_event_text(
             return {lang: f"{base[lang]} {soft[lang]}" for lang in LANGS}
         return _add_tag(base, species, rng, prob=0.55, sex=sex)
 
+    # Если в Студии добавлены свои события — подмешиваем их наравне со встроенными.
+    custom = [e for e in (extra_events or []) if isinstance(e, dict) and e.get("ru")]
+    if custom:
+        share = max(0.35, len(custom) / (len(custom) + len(BUILTIN_TRAIL_EVENTS)))
+        if rng.random() < share:
+            ev = _pick(custom, rng)
+            base = {
+                lang: _safe_format(
+                    resolve_ru_gender(ev.get(lang) or ev["ru"], fem) if lang == "ru" else (ev.get(lang) or ev["ru"]),
+                    loc=loc["name"][lang],
+                    **bag_forms(bag_tier, lang),
+                )
+                for lang in LANGS
+            }
+            return _add_tag(base, species, rng, prob=0.45, sex=sex)
+
     # Обычные события: модульный конструктор (завязка + развязка)
     openers = (
         {"ru": "На тропе в «{loc}»", "en": "Along the trail in “{loc}”,", "ko": "「{loc}」 길목에서"},
@@ -708,45 +786,8 @@ def build_trail_event_text(
         {"ru": "На привале посреди «{loc}»", "en": "During a quick break in “{loc}”,", "ko": "「{loc}」 한가운데서 쉬다가"},
         {"ru": "Свернув не туда в «{loc}»", "en": "After taking a wrong turn in “{loc}”,", "ko": "「{loc}」에서 길을 살짝 잘못 들어서"},
     )
-    events = (
-        {
-            "ru": "{поспорил|поспорила} с говорящей вороной о курсе PZD и {остался|осталась} при своём мнении.",
-            "en": "debated PZD economics with a talking crow and walked away undefeated.",
-            "ko": "말하는 까마귀와 PZD 시세로 토론하고 당당히 판정승을 거뒀다.",
-        },
-        {
-            "ru": "{нашёл|нашла} нацарапанную карту сокровищ, которая вела ровно к ближайшей лавочке.",
-            "en": "discovered a scratched treasure map leading straight to a park bench.",
-            "ko": "보물 지도를 발견했는데 따라가 보니 동네 벤치였다.",
-        },
-        {
-            "ru": "{устроил|устроила} гляделки с бродячим роботом-пылесосом — робот моргнул первым.",
-            "en": "had a staring contest with a feral robot vacuum — it blinked first.",
-            "ko": "야생 로봇청소기와 눈싸움을 벌였다 — 청소기가 먼저 깜빡였다.",
-        },
-        {
-            "ru": "{подслушал|подслушала} сплетни про редкий дроп и {записал|записала} координаты на лапе.",
-            "en": "overheard rumors of rare loot and jotted the coordinates on a paw.",
-            "ko": "희귀 전리품 소문을 엿듣고 발바닥에 좌표를 적어 뒀다.",
-        },
-        {
-            "ru": "{обошёл|обошла} три лужи по паркурной траектории, почувствовав себя легендой.",
-            "en": "parkoured around three puddles and felt like an absolute legend.",
-            "ko": "물웅덩이 세 개를 파쿠르로 피하며 전설이 된 기분을 느꼈다.",
-        },
-        {
-            "ru": "{помог|помогла} заблудившемуся ёжику найти Wi-Fi и {получил|получила} +100 к карме.",
-            "en": "helped a lost hedgehog find Wi-Fi and earned +100 karma.",
-            "ko": "길 잃은 고슴도치에게 와이파이를 찾아 주고 카르마 +100을 얻었다.",
-        },
-        {
-            "ru": "{встретил|встретила} бродячего старьёвщика, {послушал|послушала} байки и {пошёл|пошла} дальше налегке.",
-            "en": "chatted with a wandering junk peddler, swapped tales, and pressed onward.",
-            "ko": "떠돌이 고물상과 수다를 떨고 가벼운 발걸음으로 다시 출발했다.",
-        },
-    )
     op = _pick(openers, rng)
-    ev = _pick(events, rng)
+    ev = _pick(BUILTIN_TRAIL_EVENTS, rng)
     base = {
         lang: f"{op[lang].format(loc=loc['name'][lang])} {resolve_ru_gender(ev[lang], fem) if lang == 'ru' else ev[lang]}"
         for lang in LANGS
@@ -1866,6 +1907,7 @@ def build_thought_text(
     sex: str | None = None,
     avoid: list[str] | tuple[str, ...] = (),
     extra_pool: list[dict] | None = None,
+    extra_species_pool: list[dict] | None = None,
     rng: random.Random | None = None,
 ) -> dict[str, str]:
     """Собрать короткую спокойную мысль/размышление питомца (RU / EN / KO) без повторов."""
@@ -1876,7 +1918,9 @@ def build_thought_text(
 
     loc = location_info(location_id) if location_id else location_info("courtyard")
 
-    species_pool = THOUGHT_SPECIES.get(species) or THOUGHT_SPECIES["cat"]
+    species_pool = list(THOUGHT_SPECIES.get(species) or THOUGHT_SPECIES["cat"]) + (
+        list(extra_species_pool) if extra_species_pool else []
+    )
     mode_pool = THOUGHT_BY_MODE.get(mode) or THOUGHT_BY_MODE["roam"]
     common_pool = list(THOUGHT_COMMON) + (list(extra_pool) if extra_pool else [])
 
@@ -1891,7 +1935,8 @@ def build_thought_text(
                 nm = pocket_item.get("name")
                 item_name = (nm.get(lang) or nm.get("ru") or "") if isinstance(nm, dict) else str(nm or "")
             pre = resolve_ru_gender(raw, fem) if lang == "ru" else raw
-            out[lang] = pre.format(
+            out[lang] = _safe_format(
+                pre,
                 loc=loc["name"][lang],
                 item=item_name,
                 **bag_forms(bag_tier, lang),

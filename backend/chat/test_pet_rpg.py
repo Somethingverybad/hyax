@@ -828,3 +828,109 @@ class PetZeroRpgTests(TestCase):
                         else:
                             for bad in fem_leaks:
                                 self.assertNotIn(bad, ru, f"Feminine verb '{bad}' leaked for masculine {sp}/{sex}: {ru}")
+
+    def test_studio_rpg_pool_crud_and_engine_integration(self):
+        """Студия словаря Zero-RPG: права админа, CRUD по всем 5 таблицам и работа в движке."""
+        from .models import PetRpgPoolEntry, Profile
+        from .pet_rpg_pool import get_dynamic_items, get_dynamic_locations, get_dynamic_thoughts, invalidate_pool_cache
+        from .pet_rpg_text import build_trail_event_text, location_info
+
+        invalidate_pool_cache()
+        regular = make_user("regular_studio_user")
+        admin_p = make_user("admin_studio_user")
+        admin_p.role = Profile.ROLE_ADMIN
+        admin_p.save(update_fields=["role"])
+
+        client = client_for(regular)
+        r_denied = client.get("/api/pets/rpg/studio/pool/")
+        self.assertEqual(r_denied.status_code, 403)
+        r_post_denied = client.post("/api/pets/rpg/studio/pool/", {"kind": "thought", "ru": "Тестовая мысль"}, format="json")
+        self.assertEqual(r_post_denied.status_code, 403)
+
+        client = client_for(admin_p)
+
+        # Проверка валидации кривой разметки (а) и неизвестных переменных
+        r_bad = client.post("/api/pets/rpg/studio/pool/", {"kind": "thought", "ru": "Пошёл(а) гулять"}, format="json")
+        self.assertEqual(r_bad.status_code, 400)
+        r_bad2 = client.post("/api/pets/rpg/studio/pool/", {"kind": "thought", "ru": "Нашёл {unknown_var}"}, format="json")
+        self.assertEqual(r_bad2.status_code, 400)
+
+        # 1. Мысль (только RU — EN/KO автоподставляются, species='cat')
+        r_th = client.post(
+            "/api/pets/rpg/studio/pool/",
+            {"kind": "thought", "species": "cat", "ru": "{Решил|Решила} проверить {bag_in}, а там пусто."},
+            format="json",
+        )
+        self.assertEqual(r_th.status_code, 201, r_th.data)
+        th_id = r_th.data["entry"]["id"]
+        self.assertEqual(r_th.data["entry"]["payload"]["en"], r_th.data["entry"]["payload"]["ru"])
+
+        # 2. Локация
+        r_loc = client.post(
+            "/api/pets/rpg/studio/pool/",
+            {"kind": "location", "emoji": "🏰", "hunger_ok": True, "ru": "Цитадель пустых мисок"},
+            format="json",
+        )
+        self.assertEqual(r_loc.status_code, 201, r_loc.data)
+        loc_entry = r_loc.data["entry"]
+        loc_code = loc_entry["payload"]["id"]
+        self.assertEqual(location_info(loc_code)["name"]["ru"], "Цитадель пустых мисок")
+        self.assertTrue(any(x["id"] == loc_code for x in get_dynamic_locations()))
+
+        # 3. Монстр
+        r_mon = client.post(
+            "/api/pets/rpg/studio/pool/",
+            {"kind": "monster", "emoji": "🦖", "tier": "rare", "ru": "Динозавр Дедлайнов"},
+            format="json",
+        )
+        self.assertEqual(r_mon.status_code, 201, r_mon.data)
+
+        # 4. Событие
+        r_ev = client.post(
+            "/api/pets/rpg/studio/pool/",
+            {"kind": "event", "ru": "В «{loc}» {увидел|увидела} тень бутерброда."},
+            format="json",
+        )
+        self.assertEqual(r_ev.status_code, 201, r_ev.data)
+
+        # 5. Предмет
+        r_it = client.post(
+            "/api/pets/rpg/studio/pool/",
+            {"kind": "item", "emoji": "🧀", "category": "snack", "rarity": "rare", "value": 33, "ru": "Сыр судьбы"},
+            format="json",
+        )
+        self.assertEqual(r_it.status_code, 201, r_it.data)
+        self.assertTrue(any(x["name"]["ru"] == "Сыр судьбы" and x["value"] == 33 for x in get_dynamic_items()))
+
+        # GET возвращает все 5 записей и справочник встроенных
+        r_list = client.get("/api/pets/rpg/studio/pool/")
+        self.assertEqual(r_list.status_code, 200)
+        self.assertEqual(len(r_list.data["entries"]), 5)
+        self.assertTrue(len(r_list.data["builtins"]["location"]) >= 10)
+        self.assertTrue(len(r_list.data["builtins"]["thought"]) >= 30)
+
+        # PATCH обновляет запись и сбрасывает кэш
+        r_patch = client.patch(
+            f"/api/pets/rpg/studio/pool/{loc_entry['id']}/",
+            {"emoji": "🏯", "hunger_ok": False, "ru": "Замок полных мисок"},
+            format="json",
+        )
+        self.assertEqual(r_patch.status_code, 200)
+        self.assertEqual(r_patch.data["entry"]["payload"]["id"], loc_code)
+        self.assertEqual(location_info(loc_code)["name"]["ru"], "Замок полных мисок")
+
+        # Интеграция мыслей и событий с гендером и сумками
+        sp_th, common_th = get_dynamic_thoughts("cat")
+        self.assertEqual(len(sp_th), 1)
+        self.assertEqual(len(common_th), 0)
+        rendered_ev = build_trail_event_text(
+            "tree", loc_code, False, False, random.Random(1), sex="f",
+            extra_events=[r_ev.data["entry"]["payload"]],
+        )
+        self.assertNotIn("{", rendered_ev["ru"])
+        self.assertNotIn("|", rendered_ev["ru"])
+
+        # DELETE удаляет запись
+        r_del = client.delete(f"/api/pets/rpg/studio/pool/{th_id}/")
+        self.assertEqual(r_del.status_code, 200)
+        self.assertFalse(PetRpgPoolEntry.objects.filter(id=th_id).exists())

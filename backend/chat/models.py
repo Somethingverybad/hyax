@@ -1340,21 +1340,25 @@ class PetDiaryEntry(models.Model):
 
 
 class PetRpgPoolEntry(models.Model):
-    """Автопополняемый словарь Zero-RPG (мысли, монстры, события) через OpenRouter."""
+    """Ручной словарь Zero-RPG из Студии (локации, мысли, монстры, события, предметы)."""
     KIND_THOUGHT = "thought"
     KIND_MONSTER = "monster"
     KIND_EVENT = "event"
+    KIND_LOCATION = "location"
+    KIND_ITEM = "item"
     KINDS = (
         (KIND_THOUGHT, "Мысль"),
+        (KIND_LOCATION, "Локация"),
         (KIND_MONSTER, "Монстр"),
         (KIND_EVENT, "Событие"),
+        (KIND_ITEM, "Предмет"),
     )
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     kind = models.CharField(max_length=16, choices=KINDS, db_index=True)
     code = models.CharField(max_length=64, unique=True)
     payload = models.JSONField(default=dict)
-    source = models.CharField(max_length=24, default="openrouter")
+    source = models.CharField(max_length=24, default="studio")
     created_at = models.DateTimeField(default=timezone.now, db_index=True)
 
     class Meta:

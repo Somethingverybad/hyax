@@ -417,12 +417,17 @@ def _leave_chat_silently(pet: Pet) -> None:
 
 
 def _pick_location(hunger: bool, rng: random.Random) -> dict:
+    from .pet_rpg_pool import get_dynamic_locations
+
+    all_locs = list(LOCATIONS) + get_dynamic_locations()
     if hunger:
-        pool = [loc for loc in LOCATIONS if loc.get("hunger_ok")]
+        pool = [loc for loc in all_locs if loc.get("hunger_ok")]
+        if not pool:
+            pool = [loc for loc in LOCATIONS if loc.get("hunger_ok")]
         # Переулок холодильников выпадает чаще в голодном рейде
         weights = [3 if loc["id"] == "fridge_alley" else 1 for loc in pool]
         return rng.choices(pool, weights=weights, k=1)[0]
-    return rng.choice(LOCATIONS)
+    return rng.choice(all_locs)
 
 
 # ── Социальные встречи с питомцами друзей и участников общих чатов ──────────
@@ -972,9 +977,11 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
     if not handled and rng.random() < 0.30:
         handled = _try_autonomous_item_action(pet, exp, now, rng)
 
-    # 5. Находка собственного предмета питомца
+    # 5. Находка собственного предмета питомца (встроенные + добавленные в Студии)
     if not handled and rng.random() < (0.25 if is_hunger else 0.45):
-        pool = [it for it in PET_ITEMS if (not is_hunger or it["category"] in ("junk", "snack"))]
+        from .pet_rpg_pool import get_dynamic_items
+        all_items = list(PET_ITEMS) + get_dynamic_items()
+        pool = [it for it in all_items if (not is_hunger or it["category"] in ("junk", "snack"))]
         weights = [
             45 if it["rarity"] == "common" else (28 if it["rarity"] == "uncommon" else (14 if it["rarity"] == "rare" else 5))
             for it in pool
@@ -1001,10 +1008,10 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
             )
             handled = True
 
-    # 5b. Битва с монстром (встроенные + автосгенерированные через OpenRouter)
+    # 5b. Битва с монстром (встроенные + добавленные в Студии)
     if not handled and rng.random() < (0.12 if is_hunger else 0.28):
         from .pet_rpg_pool import get_dynamic_entries
-        monster_pool = list(MONSTERS) + get_dynamic_entries("monster", 60)
+        monster_pool = list(MONSTERS) + get_dynamic_entries("monster", 200)
         monster = rng.choice(monster_pool)
         win_chance = 0.55 if is_hunger else min(0.88, 0.72 + float(exp.luck_bonus or 0.0) * 0.25)
         won = rng.random() < win_chance
@@ -1023,10 +1030,20 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
 
     # 6. Обычное приключение / ворчание в дневнике
     if not handled:
+        from .pet_rpg_pool import get_dynamic_entries
         _add_diary(
             pet,
             "hunger_event" if is_hunger else "event",
-            build_trail_event_text(pet.species, exp.location_id, is_hunger, exp.parcel_count > 0, rng, sex=pet.sex),
+            build_trail_event_text(
+                pet.species,
+                exp.location_id,
+                is_hunger,
+                exp.parcel_count > 0,
+                rng,
+                sex=pet.sex,
+                bag_tier=int(pet.bag_tier or 0),
+                extra_events=None if is_hunger else get_dynamic_entries("event", 200),
+            ),
             exp=exp,
             meta={"xp": xp_gain},
             created_at=now,
@@ -1473,7 +1490,8 @@ def maybe_post_pet_thought(
             .order_by("-created_at")
             .values_list("text", flat=True)[:25]
         )
-        from .pet_rpg_pool import get_dynamic_entries
+        from .pet_rpg_pool import get_dynamic_thoughts
+        extra_sp, extra_common = get_dynamic_thoughts(locked.species)
         texts = build_thought_text(
             locked.species,
             mode=mode,
@@ -1482,7 +1500,8 @@ def maybe_post_pet_thought(
             pocket_item=pocket_item,
             sex=locked.sex,
             avoid=avoid,
-            extra_pool=get_dynamic_entries("thought", 80),
+            extra_pool=extra_common,
+            extra_species_pool=extra_sp,
             rng=rng,
         )
         created_entry = _add_diary(

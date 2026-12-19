@@ -1,209 +1,414 @@
-"""Автопополнение словаря Zero-RPG (мысли, монстры, события) через OpenRouter.
+"""Ручной словарь Zero-RPG из Студии (локации, мысли, монстры, события, предметы).
 
-Раз в неделю (из минутного цикла pets.maybe_send_reminders в фоновом потоке
-bgthread.spawn) запрашивает 20 новых коротких записей в ироничном стиле:
-- 10 спокойных мыслей для дневника (`kind="thought"`)
-- 6 абсурдных монстров для битв в походах (`kind="monster"`)
-- 4 дорожных события (`kind="event"`)
+Хранится в модели PetRpgPoolEntry и управляется администраторами через
+/studio#/pet-rpg (API /api/pets/rpg/studio/pool/).
 """
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
-import os
 import re
+import uuid
 
-import httpx
+from django.core.cache import cache
+from django.db import IntegrityError
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from .models import PetRpgPoolEntry
+from .serializers import is_admin_profile
 
 logger = logging.getLogger(__name__)
 
-MAX_POOL_PER_KIND = 300
-DEFAULT_POOL_MODEL = "openai/gpt-4o"
+VALID_KINDS = (
+    PetRpgPoolEntry.KIND_THOUGHT,
+    PetRpgPoolEntry.KIND_LOCATION,
+    PetRpgPoolEntry.KIND_MONSTER,
+    PetRpgPoolEntry.KIND_EVENT,
+    PetRpgPoolEntry.KIND_ITEM,
+)
+VALID_TIERS = ("common", "uncommon", "rare")
+VALID_ITEM_CATEGORIES = ("snack", "talisman", "artifact", "junk")
+VALID_ITEM_RARITIES = ("common", "uncommon", "rare", "epic")
+DEFAULT_ITEM_VALUE = {"common": 8, "uncommon": 18, "rare": 30, "epic": 45}
+ALLOWED_VARS = frozenset({"loc", "bag", "bag_type", "bag_acc", "bag_in", "bag_into", "Bag_in", "item"})
+_BRACE_RE = re.compile(r"\{([^{}]*)\}")
+
+POOL_CACHE_TTL = 60
 
 
-def _code_for(kind: str, ru_text: str) -> str:
-    norm = " ".join((ru_text or "").lower().split())
-    h = hashlib.sha1(f"{kind}:{norm}".encode("utf-8")).hexdigest()[:16]
-    return f"{kind[:2]}_{h}"
+def _cache_key(kind: str) -> str:
+    return f"pet:rpg:pool:v2:{kind}"
 
 
-def _clean_text(s: object, max_len: int = 220) -> str:
+def invalidate_pool_cache(kind: str | None = None) -> None:
+    kinds = (kind,) if kind else VALID_KINDS
+    for k in kinds:
+        cache.delete(_cache_key(k))
+    cache.delete("pet:rpg:pool:v2:loc_map")
+
+
+def _clean_text(s: object, max_len: int = 240) -> str:
     txt = str(s or "").strip()
     txt = re.sub(r"<[^>]+>", "", txt)
     txt = " ".join(txt.split())
     return txt[:max_len]
 
 
-def _bad_ru(ru: str) -> bool:
-    """Отсеиваем кривые формы вроде забыл(а), нашёл(ла) и непарные скобки."""
+def _validate_ru_template(ru: str, *, allow_vars: bool = True) -> str | None:
+    """Проверить русскую строку на (а)/(ла), непарные скобки и неизвестные переменные."""
     if "(а)" in ru or "(ла)" in ru or "/а)" in ru:
-        return True
+        return "Вместо (а)/(ла) используйте разметку {муж|жен}, например {пошёл|пошла}"
     if ru.count("{") != ru.count("}"):
-        return True
-    return False
+        return "Непарные фигурные скобки { }"
+    for m in _BRACE_RE.finditer(ru):
+        inner = m.group(1)
+        if "|" in inner:
+            parts = inner.split("|")
+            if len(parts) != 2 or not parts[0].strip() or not parts[1].strip():
+                return f"Некорректная форма рода {{{inner}}} — используйте {{муж|жен}}"
+        elif allow_vars:
+            if inner not in ALLOWED_VARS:
+                return f"Неизвестная переменная {{{inner}}}. Доступны: {{loc}}, {{bag_acc}}, {{bag_in}}, {{bag_into}}, {{муж|жен}}"
+        else:
+            return f"Неизвестная вставка {{{inner}}}"
+    return None
 
 
-def _extract_json(raw: str) -> dict:
-    s = (raw or "").strip()
-    if s.startswith("```"):
-        s = re.sub(r"^```(?:json)?\s*|\s*```$", "", s, flags=re.I | re.S).strip()
-    m = re.search(r"\{.*\}", s, flags=re.S)
-    if not m:
-        raise ValueError("no JSON object in OpenRouter response")
-    return json.loads(m.group(0))
+def _code_for(kind: str, ru_text: str) -> str:
+    norm = " ".join((ru_text or "").lower().split())
+    h = hashlib.sha1(f"{kind}:{norm}".encode("utf-8")).hexdigest()[:12]
+    prefix = {"thought": "th", "location": "loc", "monster": "mn", "event": "ev", "item": "it"}.get(kind, kind[:2])
+    return f"{prefix}_{h}"
 
 
-def _trim_pool(kind: str) -> None:
-    overflow = list(
-        PetRpgPoolEntry.objects.filter(kind=kind)
-        .order_by("-created_at")
-        .values_list("id", flat=True)[MAX_POOL_PER_KIND:]
-    )
-    if overflow:
-        PetRpgPoolEntry.objects.filter(id__in=overflow).delete()
+def _serialize_entry(entry: PetRpgPoolEntry) -> dict:
+    return {
+        "id": str(entry.id),
+        "kind": entry.kind,
+        "code": entry.code,
+        "payload": entry.payload if isinstance(entry.payload, dict) else {},
+        "source": entry.source,
+        "created_at": entry.created_at.isoformat(),
+    }
 
 
-def refill_rpg_pool(
-    *,
-    thoughts_count: int = 10,
-    monsters_count: int = 6,
-    events_count: int = 4,
-    timeout: float = 25.0,
-) -> dict:
-    """Сгенерировать и сохранить в БД новую пачку мыслей, монстров и событий через OpenRouter."""
-    from .translate import _openrouter_key, _openrouter_on, _ssl_for
+def _clean_payload(kind: str, data: dict, existing: PetRpgPoolEntry | None = None) -> tuple[dict | None, str | None, str | None]:
+    """Валидация входа из Студии для любого типа записи.
+    Возвращает (payload, code, error)."""
+    from .pet_rpg_text import SPECIES_NAMES
 
-    if not _openrouter_on():
-        logger.info("pet_rpg_pool: OpenRouter not configured, skipping refill")
-        return {"ok": False, "reason": "not_configured", "added": 0}
+    raw = data.get("payload") if isinstance(data.get("payload"), dict) else data
+    if not isinstance(raw, dict):
+        return None, None, "Некорректные данные"
 
-    model = (
-        os.environ.get("PET_RPG_POOL_MODEL")
-        or DEFAULT_POOL_MODEL
-    )
-    base = (os.environ.get("OPENROUTER_BASE_URL") or "https://openrouter.ai/api/v1").rstrip("/")
-    headers = {"HTTP-Referer": "https://wyx.su", "X-Title": "WYX"}
-    if _openrouter_key():
-        headers["Authorization"] = f"Bearer {_openrouter_key()}"
-    if os.environ.get("OPENROUTER_RELAY_TOKEN"):
-        headers["X-Relay-Token"] = os.environ["OPENROUTER_RELAY_TOKEN"]
+    if kind in (PetRpgPoolEntry.KIND_THOUGHT, PetRpgPoolEntry.KIND_EVENT):
+        ru = _clean_text(raw.get("ru"), 220)
+        if len(ru) < 3:
+            return None, None, "Введите текст на русском (минимум 3 символа)"
+        err = _validate_ru_template(ru, allow_vars=True)
+        if err:
+            return None, None, err
+        en = _clean_text(raw.get("en"), 220) or ru
+        ko = _clean_text(raw.get("ko"), 220) or ru
+        payload: dict = {"ru": ru, "en": en, "ko": ko}
+        if kind == PetRpgPoolEntry.KIND_THOUGHT:
+            sp = _clean_text(raw.get("species") or "all", 24).lower() or "all"
+            if sp != "all" and sp not in SPECIES_NAMES:
+                return None, None, "Неизвестный вид питомца"
+            payload["species"] = sp
+        code = existing.code if existing else _code_for(kind, f"{payload.get('species', '')}:{ru}")
+        return payload, code, None
 
-    system = (
-        "You are a sharp, genuinely funny Russian comedy writer creating short idle Zero-RPG pet diary lines "
-        "for a messenger app. Think crisp, witty, absurd everyday humor in natural idiomatic Russian (not stiff translated English). "
-        "Avoid clichés like 'статистика говорит', 'новый скилл', 'система достижений'. Make each line punchy and memorable. "
-        "Do NOT mention 'Godville' or copyrighted game names. No profanity, no politics. "
-        "CRITICAL Russian grammar rule: NEVER write (а) or (ла) or /(а). "
-        "If a Russian past-tense verb refers to the pet itself, ALWAYS use ONLY curly tokens {муж|жен}, e.g. {пошёл|пошла}, {думал|думала}, {нашёл|нашла}, {решил|решила}. "
-        "Do NOT apply {муж|жен} to inanimate objects (e.g. write 'сундук был пуст', NOT 'сундук {был|была} пуст'). "
-        "Reply with STRICT valid JSON only, no markdown fences."
-    )
-    user = (
-        f"Generate exactly:\n"
-        f"- {thoughts_count} entries in \"thoughts\": array of {{\"ru\": \"...\", \"en\": \"...\", \"ko\": \"...\"}} (short 1-2 sentence diary thoughts, max 160 chars)\n"
-        f"- {monsters_count} entries in \"monsters\": array of {{\"emoji\": \"1 emoji\", \"tier\": \"common|uncommon|rare\", \"name\": {{\"ru\": \"...\", \"en\": \"...\", \"ko\": \"...\"}}}} (funny absurd monster names)\n"
-        f"- {events_count} entries in \"events\": array of {{\"ru\": \"...\", \"en\": \"...\", \"ko\": \"...\"}} (short trail encounter events, max 160 chars)\n"
-    )
+    if kind == PetRpgPoolEntry.KIND_LOCATION:
+        name_raw = raw.get("name") if isinstance(raw.get("name"), dict) else raw
+        ru = _clean_text(name_raw.get("ru"), 80)
+        if len(ru) < 2:
+            return None, None, "Введите название локации (минимум 2 символа)"
+        en = _clean_text(name_raw.get("en"), 80) or ru
+        ko = _clean_text(name_raw.get("ko"), 80) or ru
+        emoji = _clean_text(raw.get("emoji"), 8) or "📍"
+        hunger_ok = bool(raw.get("hunger_ok"))
+        code = existing.code if existing else _code_for(kind, ru)
+        payload = {
+            "id": code,
+            "emoji": emoji,
+            "hunger_ok": hunger_ok,
+            "name": {"ru": ru, "en": en, "ko": ko},
+        }
+        return payload, code, None
 
-    try:
-        r = httpx.post(
-            f"{base}/chat/completions",
-            headers=headers,
-            json={
-                "model": model,
-                "temperature": 0.95,
-                "max_tokens": 2200,
-                "messages": [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user},
-                ],
-            },
-            timeout=timeout,
-            verify=_ssl_for(os.environ.get("OPENROUTER_RELAY_CA") or ""),
-        )
-        r.raise_for_status()
-        content = r.json()["choices"][0]["message"]["content"]
-        data = _extract_json(content)
-    except Exception as e:
-        logger.warning("pet_rpg_pool: refill failed (%s: %s)", type(e).__name__, e)
-        return {"ok": False, "reason": type(e).__name__, "added": 0}
-
-    added = {"thought": 0, "monster": 0, "event": 0}
-
-    for item in (data.get("thoughts") or [])[:thoughts_count]:
-        if not isinstance(item, dict):
-            continue
-        ru = _clean_text(item.get("ru"), 180)
-        en = _clean_text(item.get("en"), 180)
-        ko = _clean_text(item.get("ko"), 180)
-        if len(ru) < 8 or not en or not ko or _bad_ru(ru):
-            continue
-        code = _code_for("thought", ru)
-        _, created = PetRpgPoolEntry.objects.get_or_create(
-            code=code,
-            defaults={"kind": PetRpgPoolEntry.KIND_THOUGHT, "payload": {"ru": ru, "en": en, "ko": ko}, "source": "openrouter"},
-        )
-        if created:
-            added["thought"] += 1
-
-    for item in (data.get("monsters") or [])[:monsters_count]:
-        if not isinstance(item, dict):
-            continue
-        name = item.get("name")
-        if not isinstance(name, dict):
-            continue
-        ru = _clean_text(name.get("ru"), 60)
-        en = _clean_text(name.get("en"), 60)
-        ko = _clean_text(name.get("ko"), 60)
-        emoji = _clean_text(item.get("emoji"), 8) or "👾"
-        tier = str(item.get("tier") or "common").lower()
-        if tier not in ("common", "uncommon", "rare"):
+    if kind == PetRpgPoolEntry.KIND_MONSTER:
+        name_raw = raw.get("name") if isinstance(raw.get("name"), dict) else raw
+        ru = _clean_text(name_raw.get("ru"), 80)
+        if len(ru) < 2:
+            return None, None, "Введите имя монстра (минимум 2 символа)"
+        en = _clean_text(name_raw.get("en"), 80) or ru
+        ko = _clean_text(name_raw.get("ko"), 80) or ru
+        emoji = _clean_text(raw.get("emoji"), 8) or "👾"
+        tier = _clean_text(raw.get("tier") or "common", 16).lower()
+        if tier not in VALID_TIERS:
             tier = "common"
-        if len(ru) < 3 or not en or not ko:
-            continue
-        code = _code_for("monster", ru)
-        _, created = PetRpgPoolEntry.objects.get_or_create(
-            code=code,
-            defaults={
-                "kind": PetRpgPoolEntry.KIND_MONSTER,
-                "payload": {"emoji": emoji, "tier": tier, "name": {"ru": ru, "en": en, "ko": ko}},
-                "source": "openrouter",
-            },
+        code = existing.code if existing else _code_for(kind, ru)
+        payload = {
+            "code": code,
+            "emoji": emoji,
+            "tier": tier,
+            "name": {"ru": ru, "en": en, "ko": ko},
+        }
+        return payload, code, None
+
+    if kind == PetRpgPoolEntry.KIND_ITEM:
+        name_raw = raw.get("name") if isinstance(raw.get("name"), dict) else raw
+        ru = _clean_text(name_raw.get("ru"), 80)
+        if len(ru) < 2:
+            return None, None, "Введите название предмета (минимум 2 символа)"
+        en = _clean_text(name_raw.get("en"), 80) or ru
+        ko = _clean_text(name_raw.get("ko"), 80) or ru
+        emoji = _clean_text(raw.get("emoji"), 8) or "🎒"
+        category = _clean_text(raw.get("category") or "junk", 16).lower()
+        if category not in VALID_ITEM_CATEGORIES:
+            category = "junk"
+        rarity = _clean_text(raw.get("rarity") or "common", 16).lower()
+        if rarity not in VALID_ITEM_RARITIES:
+            rarity = "common"
+        try:
+            value = int(raw.get("value")) if raw.get("value") not in (None, "") else DEFAULT_ITEM_VALUE[rarity]
+        except (TypeError, ValueError):
+            value = DEFAULT_ITEM_VALUE[rarity]
+        value = max(1, min(100, value))
+        code = existing.code if existing else _code_for(kind, ru)
+        payload = {
+            "code": code,
+            "emoji": emoji,
+            "category": category,
+            "rarity": rarity,
+            "value": value,
+            "name": {"ru": ru, "en": en, "ko": ko},
+        }
+        return payload, code, None
+
+    return None, None, "Неизвестный тип таблицы"
+
+
+# ── Кэшируемые выборки для движка Zero-RPG ──────────────────────────────────
+
+def get_dynamic_entries(kind: str, limit: int = 200) -> list[dict]:
+    """Вернуть записи указанного типа из таблицы Студии (с коротким кэшем)."""
+    key = _cache_key(kind)
+    cached = cache.get(key)
+    if cached is not None:
+        return cached[:limit]
+    try:
+        rows = list(
+            PetRpgPoolEntry.objects.filter(kind=kind)
+            .order_by("-created_at")
+            .values("code", "payload")[:500]
         )
-        if created:
-            added["monster"] += 1
-
-    for item in (data.get("events") or [])[:events_count]:
-        if not isinstance(item, dict):
+    except Exception:
+        return []
+    out: list[dict] = []
+    for row in rows:
+        p = row["payload"]
+        if not isinstance(p, dict):
             continue
-        ru = _clean_text(item.get("ru"), 180)
-        en = _clean_text(item.get("en"), 180)
-        ko = _clean_text(item.get("ko"), 180)
-        if len(ru) < 8 or not en or not ko or _bad_ru(ru):
+        item = dict(p)
+        if kind == PetRpgPoolEntry.KIND_LOCATION and not item.get("id"):
+            item["id"] = row["code"]
+        if kind in (PetRpgPoolEntry.KIND_MONSTER, PetRpgPoolEntry.KIND_ITEM) and not item.get("code"):
+            item["code"] = row["code"]
+        out.append(item)
+    cache.set(key, out, POOL_CACHE_TTL)
+    return out[:limit]
+
+
+def get_dynamic_locations() -> list[dict]:
+    out = []
+    for loc in get_dynamic_entries(PetRpgPoolEntry.KIND_LOCATION, 200):
+        nm = loc.get("name")
+        if isinstance(nm, dict) and nm.get("ru") and loc.get("id"):
+            ru = nm["ru"]
+            out.append({
+                "id": str(loc["id"]),
+                "emoji": str(loc.get("emoji") or "📍"),
+                "hunger_ok": bool(loc.get("hunger_ok")),
+                "name": {"ru": ru, "en": nm.get("en") or ru, "ko": nm.get("ko") or ru},
+            })
+    return out
+
+
+def resolve_custom_location(loc_id: str) -> dict | None:
+    if not loc_id:
+        return None
+    lmap = cache.get("pet:rpg:pool:v2:loc_map")
+    if lmap is None:
+        lmap = {loc["id"]: loc for loc in get_dynamic_locations()}
+        cache.set("pet:rpg:pool:v2:loc_map", lmap, POOL_CACHE_TTL)
+    return lmap.get(loc_id)
+
+
+def get_dynamic_items() -> list[dict]:
+    out = []
+    for it in get_dynamic_entries(PetRpgPoolEntry.KIND_ITEM, 200):
+        nm = it.get("name")
+        if isinstance(nm, dict) and nm.get("ru") and it.get("code"):
+            ru = nm["ru"]
+            cat = it.get("category") if it.get("category") in VALID_ITEM_CATEGORIES else "junk"
+            rar = it.get("rarity") if it.get("rarity") in VALID_ITEM_RARITIES else "common"
+            out.append({
+                "code": str(it["code"]),
+                "category": cat,
+                "rarity": rar,
+                "emoji": str(it.get("emoji") or "🎒"),
+                "value": max(1, min(100, int(it.get("value") or DEFAULT_ITEM_VALUE[rar]))),
+                "name": {"ru": ru, "en": nm.get("en") or ru, "ko": nm.get("ko") or ru},
+            })
+    return out
+
+
+def get_dynamic_thoughts(species: str | None = None) -> tuple[list[dict], list[dict]]:
+    """Разделяет мысли из Студии на (под конкретный вид, общие для всех видов)."""
+    sp_list: list[dict] = []
+    common_list: list[dict] = []
+    for th in get_dynamic_entries(PetRpgPoolEntry.KIND_THOUGHT, 300):
+        ru = th.get("ru")
+        if not ru:
             continue
-        code = _code_for("event", ru)
-        _, created = PetRpgPoolEntry.objects.get_or_create(
-            code=code,
-            defaults={"kind": PetRpgPoolEntry.KIND_EVENT, "payload": {"ru": ru, "en": en, "ko": ko}, "source": "openrouter"},
-        )
-        if created:
-            added["event"] += 1
-
-    for k in ("thought", "monster", "event"):
-        _trim_pool(k)
-
-    total = sum(added.values())
-    logger.info("pet_rpg_pool: refilled %s items via %s (%s)", total, model, added)
-    return {"ok": True, "model": model, "added": total, "breakdown": added}
+        item = {"ru": ru, "en": th.get("en") or ru, "ko": th.get("ko") or ru}
+        sp = str(th.get("species") or "all").lower()
+        if sp and sp != "all":
+            if species and sp == species:
+                sp_list.append(item)
+        else:
+            common_list.append(item)
+    return sp_list, common_list
 
 
-def get_dynamic_entries(kind: str, limit: int = 80) -> list[dict]:
-    """Вернуть свежие записи указанного типа из автопополняемого пула."""
-    return list(
-        PetRpgPoolEntry.objects.filter(kind=kind)
-        .order_by("-created_at")
-        .values_list("payload", flat=True)[:limit]
+def _builtins_snapshot() -> dict:
+    from .pet_rpg_text import (
+        BUILTIN_TRAIL_EVENTS,
+        LOCATIONS,
+        MONSTERS,
+        PET_ITEMS,
+        SPECIES_NAMES,
+        THOUGHT_COMMON,
+        THOUGHT_SPECIES,
     )
+
+    thoughts = [{"species": "all", **t} for t in THOUGHT_COMMON]
+    for sp, items in THOUGHT_SPECIES.items():
+        for t in items:
+            thoughts.append({"species": sp, **t})
+
+    return {
+        "thought": thoughts,
+        "location": list(LOCATIONS),
+        "monster": list(MONSTERS),
+        "event": list(BUILTIN_TRAIL_EVENTS),
+        "item": list(PET_ITEMS),
+        "species": [{"id": "all", "label": "Все виды"}] + [
+            {"id": k, "label": v["ru"]} for k, v in SPECIES_NAMES.items()
+        ],
+    }
+
+
+# ── API для Студии (/studio#/pet-rpg) ───────────────────────────────────────
+
+class PetRpgStudioPoolView(APIView):
+    """GET / POST /api/pets/rpg/studio/pool/ — управление таблицами словаря Zero-RPG (только админ)."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        me = getattr(request.user, "profile", None)
+        if not me or not is_admin_profile(me):
+            return Response({"error": "Редактор словаря питомцев доступен только администратору"}, status=403)
+        kind = (request.query_params.get("kind") or "").strip().lower()
+        qs = PetRpgPoolEntry.objects.all().order_by("-created_at")
+        if kind in VALID_KINDS:
+            qs = qs.filter(kind=kind)
+        entries = [_serialize_entry(e) for e in qs[:1000]]
+        counts = {k: 0 for k in VALID_KINDS}
+        for e in entries:
+            if e["kind"] in counts:
+                counts[e["kind"]] += 1
+        snap = _builtins_snapshot()
+        return Response({
+            "entries": entries,
+            "counts": counts,
+            "species": snap["species"],
+            "builtins": {
+                "thought": snap["thought"],
+                "location": snap["location"],
+                "monster": snap["monster"],
+                "event": snap["event"],
+                "item": snap["item"],
+            },
+        })
+
+    def post(self, request):
+        me = getattr(request.user, "profile", None)
+        if not me or not is_admin_profile(me):
+            return Response({"error": "Редактор словаря питомцев доступен только администратору"}, status=403)
+        kind = _clean_text(request.data.get("kind"), 16).lower()
+        if kind not in VALID_KINDS:
+            return Response({"error": "Укажите тип записи (thought, location, monster, event, item)"}, status=400)
+        payload, code, err = _clean_payload(kind, request.data)
+        if err or payload is None or not code:
+            return Response({"error": err or "Некорректные данные"}, status=400)
+        if PetRpgPoolEntry.objects.filter(code=code).exists():
+            return Response({"error": "Такая запись уже есть в таблице"}, status=409)
+        try:
+            entry = PetRpgPoolEntry.objects.create(
+                kind=kind,
+                code=code,
+                payload=payload,
+                source="studio",
+            )
+        except IntegrityError:
+            code = f"{code}_{uuid.uuid4().hex[:4]}"
+            if kind == PetRpgPoolEntry.KIND_LOCATION:
+                payload["id"] = code
+            elif kind in (PetRpgPoolEntry.KIND_MONSTER, PetRpgPoolEntry.KIND_ITEM):
+                payload["code"] = code
+            entry = PetRpgPoolEntry.objects.create(
+                kind=kind,
+                code=code,
+                payload=payload,
+                source="studio",
+            )
+        invalidate_pool_cache(kind)
+        return Response({"entry": _serialize_entry(entry)}, status=201)
+
+
+class PetRpgStudioPoolDetailView(APIView):
+    """PATCH / DELETE /api/pets/rpg/studio/pool/<uuid:pk>/ — редактирование и удаление записи."""
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request, pk):
+        me = getattr(request.user, "profile", None)
+        if not me or not is_admin_profile(me):
+            return Response({"error": "Редактор словаря питомцев доступен только администратору"}, status=403)
+        entry = PetRpgPoolEntry.objects.filter(pk=pk).first()
+        if not entry:
+            return Response({"error": "Запись не найдена"}, status=404)
+        payload, _code, err = _clean_payload(entry.kind, request.data, existing=entry)
+        if err or payload is None:
+            return Response({"error": err or "Некорректные данные"}, status=400)
+        entry.payload = payload
+        entry.source = "studio"
+        entry.save(update_fields=["payload", "source"])
+        invalidate_pool_cache(entry.kind)
+        return Response({"entry": _serialize_entry(entry)})
+
+    def delete(self, request, pk):
+        me = getattr(request.user, "profile", None)
+        if not me or not is_admin_profile(me):
+            return Response({"error": "Редактор словаря питомцев доступен только администратору"}, status=403)
+        entry = PetRpgPoolEntry.objects.filter(pk=pk).first()
+        if not entry:
+            return Response({"error": "Запись не найдена"}, status=404)
+        kind = entry.kind
+        entry.delete()
+        invalidate_pool_cache(kind)
+        return Response({"ok": True})

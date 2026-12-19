@@ -44,6 +44,7 @@ from .pet_rpg import (
     PetRpgVisitView,
 )
 from .pet_editions import PetGiftsView, PetGiftAcceptView, PetGiftGrantView, PetEditionBuyView
+from .pet_rpg_pool import PetRpgStudioPoolView, PetRpgStudioPoolDetailView
 from .pzd import PzdPacksView, PzdCheckoutView, PzdOrderStatusView
 from .ideabox import IdeaboxView, IdeasListView, IdeaActionView, VibeView, VibeHistoryView, VibeLevelsView, VibeAdjustView, VibeReasonsView
 from .polls import PollVoteView, PollVotersView
@@ -128,6 +129,8 @@ urlpatterns = [
     path('pets/rpg/letter/', PetRpgLetterView.as_view(), name='pet-rpg-letter'),
     path('pets/rpg/visit/', PetRpgVisitView.as_view(), name='pet-rpg-visit'),
     path('pets/rpg/diary/', PetRpgDiaryView.as_view(), name='pet-rpg-diary'),
+    path('pets/rpg/studio/pool/', PetRpgStudioPoolView.as_view(), name='pet-rpg-studio-pool'),
+    path('pets/rpg/studio/pool/<uuid:pk>/', PetRpgStudioPoolDetailView.as_view(), name='pet-rpg-studio-pool-detail'),
     path('pets/grant/', PetGrantView.as_view(), name='pet-grant'),
     path('pets/gifts/', PetGiftsView.as_view(), name='pet-gifts'),
     path('pets/editions/buy/', PetEditionBuyView.as_view(), name='pet-edition-buy'),

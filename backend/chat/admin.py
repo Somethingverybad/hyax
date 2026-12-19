@@ -10,7 +10,7 @@ from django.db.models import Count, Q
 from .models import (
     AppIconEdition, AppIconGift, ChatAction, CollectibleSeries,
     Block, BugReport, Channel, Chat, ChatParticipant, Friendship, Message, NotificationSound,
-    Pet, PetDiaryEntry, PetEdition, PetExpedition,
+    Pet, PetDiaryEntry, PetEdition, PetExpedition, PetRpgPoolEntry,
     PremiumOrder, Profile, Referral, ReferralClick, Report, SoundPack, StickerPack, TgLeave, Theme,
     WyxMailbox, WyxMailMessage,
 )
@@ -594,4 +594,12 @@ class PetDiaryEntryAdmin(admin.ModelAdmin):
     list_filter = ("kind", "species")
     search_fields = ("pet__name", "pet__owner__username", "text")
     raw_id_fields = ("pet", "expedition")
+    date_hierarchy = "created_at"
+
+
+@admin.register(PetRpgPoolEntry)
+class PetRpgPoolEntryAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "kind", "code", "source")
+    list_filter = ("kind", "source")
+    search_fields = ("code",)
     date_hierarchy = "created_at"
