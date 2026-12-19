@@ -52,6 +52,12 @@ export interface UpdateManifest {
    *  сборки идти каждый день — без сравнения сборок тестировщики сидели на
    *  старой и видели «установлена последняя версия». */
   build?: number;
+  /** Отдельные номера сборок для десктоп-платформ, чтобы обновление Mac/Win/Linux
+   *  без пересборки Android APK не заставляло телефоны перекачивать старый APK. */
+  desktop_build?: number;
+  mac_build?: number;
+  win_build?: number;
+  linux_build?: number;
   notes?: string;
   files?: { mac?: string; win?: string; linux?: string; linux_deb?: string; android?: string; ios?: string };
 }
@@ -104,18 +110,26 @@ export async function checkForUpdate(): Promise<UpdateInfo | null> {
     if (ed?.otaInfo) {
       try { const i = await ed.otaInfo(); if (i?.builtinBuild) { version = i.builtinVersion || version; build = String(i.builtinBuild); } } catch { /* по бандлу */ }
     }
+    const isDesktop = !!(window as any).electronAPI;
+    const os = desktopOs();
+    const targetBuild = isDesktop
+      ? (os === "mac"
+          ? (m.mac_build ?? m.desktop_build ?? m.build)
+          : os === "win"
+            ? (m.win_build ?? m.desktop_build ?? m.build)
+            : (m.linux_build ?? m.desktop_build ?? m.build))
+      : m.build;
     const byVersion = cmp(m.version, version);
     const localBuild = parseInt(build, 10) || 0;
-    const newer = byVersion > 0 || (byVersion === 0 && typeof m.build === "number" && localBuild > 0 && m.build > localBuild);
+    const newerByBuild = byVersion === 0 && typeof targetBuild === "number" && localBuild > 0 && targetBuild > localBuild;
+    const newer = byVersion > 0 || newerByBuild;
     if (!newer) return null;
 
-    const isDesktop = !!(window as any).electronAPI;
     const platform = Capacitor.getPlatform(); // ios | android | web
     let fileUrl: string | undefined;
     let fileName: string | undefined;
 
     if (isDesktop) {
-      const os = desktopOs();
       fileUrl = m.files?.[os];
       // Linux из .deb обновляется только новым .deb: AppImage ему бесполезен.
       if (os === "linux" && m.files?.linux_deb) {
@@ -135,7 +149,7 @@ export async function checkForUpdate(): Promise<UpdateInfo | null> {
     }
 
     return {
-      version: m.version,
+      version: newerByBuild ? `${m.version} (${targetBuild})` : m.version,
       notes: m.notes,
       fileUrl,
       fileName,

@@ -48,14 +48,14 @@ const UpdateBanner = ({ rounded }: { rounded?: boolean } = {}) => {
       return;
     }
     void ensureDesktopUpdateChecked().then((r) => {
-      // dev-сборка или апдейтер недоступен — как раньше, по манифесту.
-      if (!r?.ok) checkManifest();
+      // dev-сборка, ошибка фида или релиз только по номеру билда без подъёма semver — проверяем version.json.
+      if (!r?.ok || !r.version) checkManifest();
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
-    if (upd?.state === "error") {
+    if (upd?.state === "error" || upd?.state === "none") {
       checkManifest();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

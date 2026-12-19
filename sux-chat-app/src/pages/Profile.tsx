@@ -331,10 +331,8 @@ const ProfilePage = () => {
             if (!dl.ok) toast.error(t("Не удалось скачать обновление"));
             return;
           }
-          if (res.ok) {
-            toast.success(t("Установлена последняя версия"));
-            return;
-          }
+          // Если semver не менялся (например, 1.1.55), но вышел новый нативный билд
+          // в version.json или свежий OTA-бандл — проверяем их ниже.
         }
       } finally {
         setChecking(false);
@@ -344,6 +342,17 @@ const ProfilePage = () => {
     try {
       const found = await checkForUpdate();
       if (!found) {
+        if (otaEnabled() || window.electronAPI) {
+          const otaRes = await otaCheckNow().catch(() => null);
+          if (otaRes) {
+            setOtaTest(otaRes.test);
+            setOtaReady(otaRes.pending);
+            if (otaRes.pending) {
+              toast.success(t("Обновление скачано. Можно установить сейчас"));
+              return;
+            }
+          }
+        }
         toast.success(
           Capacitor.getPlatform() === "ios"
             ? t("Установлена последняя версия. Обновления для iOS приходят через TestFlight")
