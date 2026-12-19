@@ -39,6 +39,15 @@ from rest_framework.views import APIView
 from .models import PremiumOrder, Profile
 from .serializers import is_premium_profile
 from .premium_notifications import deliver_purchase_notification
+from .yookassa import (
+    YOOKASSA_METHODS,
+    create_yookassa_payment,
+    fetch_yookassa_payment,
+    fetch_yookassa_refund,
+    is_yookassa_configured,
+    is_yookassa_ip,
+    payment_methods_catalog,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -274,16 +283,21 @@ def _notify_premium_change(profile: Profile) -> None:
 
 
 class PremiumPlansView(APIView):
-    """GET /api/premium/plans/ — тарифы и доступность оплаты."""
+    """GET /api/premium/plans/ — тарифы и доступность оплаты (ЮKassa СБП / T-Pay + резервный Lava)."""
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
         product_id = _env("LAVA_PREMIUM_PRODUCT_ID")
         offer_id = _env("LAVA_PREMIUM_OFFER_ID")
-        enabled = bool(_env("LAVA_API_KEY") and (offer_id or ONE_TIME_OFFER_ID))
+        lava_ok = bool(_env("LAVA_API_KEY") and (offer_id or ONE_TIME_OFFER_ID))
+        yookassa_ok = is_yookassa_configured()
+        methods, default_method = payment_methods_catalog(yookassa_ok=yookassa_ok, lava_ok=lava_ok)
         direct_url = f"https://app.lava.top/products/{product_id}/{offer_id}" if (product_id and offer_id) else ""
         return Response({
-            "enabled": enabled,
+            "enabled": bool(yookassa_ok or lava_ok),
+            "providers": {"yookassa": yookassa_ok, "lava": lava_ok},
+            "payment_methods": methods,
+            "default_method": default_method,
             "currencies": list(CURRENCIES),
             "plans": PLANS,
             "direct_url": direct_url,
@@ -310,8 +324,122 @@ class PremiumLookupView(APIView):
         })
 
 
+def _activate_premium_order_in_tx(
+    order: PremiumOrder,
+    *,
+    event_key: str,
+    event_type: str,
+    raw_data: dict,
+    amount: Decimal | None = None,
+    currency: str = "",
+    buyer_email: str = "",
+    periodicity_override: str | None = None,
+) -> str:
+    """Активирует/продлевает WYX Premium по заказу (внутри transaction.atomic с select_for_update на order)."""
+    applied = list(order.applied_events or [])
+    if event_key in applied or order.status == PremiumOrder.PAID:
+        return "duplicate"
+
+    now = timezone.now()
+    periodicity = periodicity_override or order.periodicity or "MONTHLY"
+    days = PERIOD_DAYS.get(periodicity, 31)
+
+    profile = Profile.objects.select_for_update().select_related("user").get(pk=order.profile_id)
+    base_time = profile.premium_until if (profile.premium_until and profile.premium_until > now) else now
+    profile.premium_until = base_time + timedelta(days=days)
+    profile.allow_adult = True
+    profile.save(update_fields=["premium_until", "allow_adult"])
+    transaction.on_commit(lambda pid=profile.pk: _premium_pet_gifts(pid))
+
+    applied.append(event_key)
+    order.applied_events = applied[-50:]
+    order.status = PremiumOrder.PAID
+    order.periodicity = periodicity
+    if amount is not None:
+        order.amount = amount
+    if currency:
+        order.currency = currency
+    if buyer_email and not order.buyer_email:
+        order.buyer_email = buyer_email
+    order.paid_at = now
+    order.entitlement_until = profile.premium_until
+    order.purchase_notified_at = None
+    order.reminder_sent_at = None
+    order.last_event = event_type[:64]
+    order.raw_webhook = raw_data
+    order.save()
+
+    if order.buyer_id and order.buyer_id != order.profile_id and not order.gift_vibe_awarded:
+        award_premium_gift_vibe(order.pk)
+
+    transaction.on_commit(lambda p=profile: _notify_premium_change(p))
+    transaction.on_commit(lambda oid=order.pk: deliver_purchase_notification(oid))
+    logger.info(
+        "premium activated (%s): %s until %s (%s)",
+        order.provider, profile.username, profile.premium_until.isoformat(), periodicity,
+    )
+    return "activated"
+
+
+def _revoke_premium_order_in_tx(order: PremiumOrder, *, event_type: str, raw_data: dict) -> None:
+    profile = Profile.objects.select_for_update().select_related("user").get(pk=order.profile_id)
+    profile.premium_until = None
+    update_fields = ["premium_until"]
+    if profile.role == Profile.ROLE_PREMIUM:
+        profile.role = Profile.ROLE_USER
+        update_fields.append("role")
+    profile.save(update_fields=update_fields)
+
+    order.status = PremiumOrder.REFUNDED
+    order.last_event = event_type[:64]
+    order.raw_webhook = raw_data
+    order.save(update_fields=["status", "last_event", "raw_webhook", "updated_at"])
+    transaction.on_commit(lambda p=profile: _notify_premium_change(p))
+    logger.info("premium revoked (%s): %s (%s)", order.provider, profile.username, event_type)
+
+
+def sync_yookassa_premium_order(order_id) -> None:
+    """Сверяет статус ожидающего заказа ЮKassa через GET /v3/payments/<id> (с защитой от частых опросов)."""
+    ck = f"yk:sync:prem:{order_id}"
+    if cache.get(ck):
+        return
+    cache.set(ck, 1, 3)
+
+    cand = PremiumOrder.objects.filter(pk=order_id).only("id", "provider", "status", "contract_id").first()
+    if not cand or cand.status != PremiumOrder.PENDING or not (cand.provider or "").startswith("yookassa") or not cand.contract_id:
+        return
+
+    payment = fetch_yookassa_payment(cand.contract_id)
+    if not isinstance(payment, dict):
+        return
+    yk_status = str(payment.get("status") or "").strip().lower()
+    yk_paid = bool(payment.get("paid"))
+    amt_obj = payment.get("amount") if isinstance(payment.get("amount"), dict) else {}
+    amt_dec = _to_decimal(amt_obj.get("value"))
+    cur_str = str(amt_obj.get("currency") or "RUB").strip().upper()[:8]
+
+    with transaction.atomic():
+        order = PremiumOrder.objects.select_for_update().filter(pk=order_id).first()
+        if not order:
+            return
+        if yk_status == "succeeded" and yk_paid:
+            _activate_premium_order_in_tx(
+                order,
+                event_key=f"payment.succeeded:{order.contract_id}",
+                event_type="payment.succeeded",
+                raw_data=payment,
+                amount=amt_dec,
+                currency=cur_str,
+            )
+        elif yk_status == "canceled" and order.status == PremiumOrder.PENDING:
+            order.status = PremiumOrder.CANCELLED
+            order.last_event = "payment.canceled"
+            order.raw_webhook = payment
+            order.save(update_fields=["status", "last_event", "raw_webhook", "updated_at"])
+
+
 class PremiumCheckoutView(APIView):
-    """POST /api/premium/checkout/ — создать счёт в lava.top и вернуть payment_url."""
+    """POST /api/premium/checkout/ — создать платёж в ЮKassa (СБП / T-Pay) или счёт в lava.top (резерв)."""
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
@@ -332,6 +460,10 @@ class PremiumCheckoutView(APIView):
             currency = "RUB"
 
         lang = str(d.get("lang") or "ru").strip().lower()[:2]
+        raw_method = str(d.get("payment_method") or "").strip().lower()
+        yk_ok = is_yookassa_configured()
+        if not raw_method:
+            raw_method = "sbp" if (yk_ok and currency == "RUB") else "lava"
 
         # Если запрос авторизован JWT — запоминаем дарителя (buyer); получателя берём из username или самого дарителя.
         buyer_profile = None
@@ -344,6 +476,63 @@ class PremiumCheckoutView(APIView):
             profile = _find_profile_by_handle(str(d.get("username") or ""))
         if not profile:
             return Response({"error": "Укажите существующий ник или логин WYX"}, status=404)
+
+        if raw_method in YOOKASSA_METHODS:
+            if currency != "RUB":
+                return Response(
+                    {"error": "СБП и T-Pay работают в рублях (RUB). Для оплаты в USD/EUR выберите резервный способ (Lava)."},
+                    status=400,
+                )
+            if not yk_ok:
+                return Response(
+                    {"error": "Оплата через ЮKassa сейчас настраивается — воспользуйтесь резервным способом (Lava)"},
+                    status=503,
+                )
+            plan_obj = next((p for p in PLANS if p["periodicity"] == periodicity), PLANS[0])
+            rub_amount = Decimal(str(plan_obj["rub"]))
+            months = int(plan_obj.get("months") or 1)
+            period_label = "1 год" if months == 12 else f"{months} мес."
+            import uuid as _uuid
+            order_uuid = _uuid.uuid4()
+            try:
+                yk = create_yookassa_payment(
+                    amount_rub=rub_amount,
+                    method=raw_method,
+                    description=f"WYX Premium ({period_label}) для @{profile.username}",
+                    return_url=f"https://wyx.su/premium?status=success&order_id={order_uuid}",
+                    email=email,
+                    metadata={
+                        "kind": "premium",
+                        "order_id": str(order_uuid),
+                        "profile_id": str(profile.id),
+                        "periodicity": periodicity,
+                        "method": raw_method,
+                    },
+                )
+            except RuntimeError as exc:
+                return Response({"error": str(exc)}, status=502)
+
+            prov_name = f"yookassa_{raw_method}" if raw_method in ("sbp", "tpay") else "yookassa"
+            order = PremiumOrder.objects.create(
+                id=order_uuid,
+                profile=profile,
+                buyer=buyer_profile,
+                provider=prov_name,
+                contract_id=yk["id"],
+                offer_id=raw_method,
+                periodicity=periodicity,
+                currency="RUB",
+                amount=yk["amount"],
+                buyer_email=email,
+                status=PremiumOrder.PENDING,
+                payment_url=yk["payment_url"],
+            )
+            return Response({
+                "order_id": str(order.id),
+                "contract_id": yk["id"],
+                "payment_url": yk["payment_url"],
+                "provider": prov_name,
+            }, status=201)
 
         offer_id = ONE_TIME_OFFER_ID if periodicity == "ONE_TIME" else _env("LAVA_PREMIUM_OFFER_ID")
         if not offer_id or not _env("LAVA_API_KEY"):
@@ -386,6 +575,7 @@ class PremiumCheckoutView(APIView):
             "order_id": str(order.id),
             "contract_id": contract_id,
             "payment_url": payment_url,
+            "provider": "lava",
         }, status=201)
 
 
@@ -397,10 +587,14 @@ class PremiumOrderStatusView(APIView):
         order = PremiumOrder.objects.select_related("profile", "profile__user").filter(id=pk).first()
         if not order:
             return Response({"error": "Заказ не найден"}, status=404)
+        if order.status == PremiumOrder.PENDING and (order.provider or "").startswith("yookassa"):
+            sync_yookassa_premium_order(order.id)
+            order = PremiumOrder.objects.select_related("profile", "profile__user").filter(id=pk).first() or order
         p = order.profile
         return Response({
             "order_id": str(order.id),
             "status": order.status,
+            "provider": order.provider,
             "periodicity": order.periodicity,
             "username": p.username,
             "is_premium": is_premium_profile(p),
@@ -576,6 +770,116 @@ class LavaWebhookView(APIView):
 
             order.last_event = event_type[:64]
             order.raw_webhook = data
+            order.save(update_fields=["last_event", "raw_webhook", "updated_at"])
+            return Response({"ok": True, "ignored": event_type})
+
+
+class YooKassaWebhookView(APIView):
+    """POST /api/premium/yookassa/webhook/ — приём HTTP-уведомлений ЮKassa (Premium + PZD).
+
+    Подлинность проверяется двумя слоями:
+    1) сверка IP отправителя с официальными подсетями ЮKassa (предупреждение в лог);
+    2) обязательный прямой запрос GET https://api.yookassa.ru/v3/payments/<id> (или /refunds/<id>)
+       с серверной Basic-авторизацией shopId:secretKey перед любым изменением баланса или подписки.
+    """
+    authentication_classes = []
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        ip = _client_ip(request)
+        if not is_yookassa_configured():
+            logger.warning("yookassa webhook received while not configured (ip=%s)", ip)
+            return Response({"error": "Not configured"}, status=503)
+        if not is_yookassa_ip(ip):
+            logger.warning("yookassa webhook from non-allowlisted IP %s — verifying via API", ip)
+
+        data = request.data if isinstance(request.data, dict) else {}
+        event_type = str(data.get("event") or "").strip().lower()
+        obj = data.get("object") if isinstance(data.get("object"), dict) else {}
+        obj_id = str(obj.get("id") or "").strip()
+
+        if not event_type or not obj_id:
+            return Response({"ok": True, "ignored": "empty"})
+
+        if event_type == "refund.succeeded":
+            verified_refund = fetch_yookassa_refund(obj_id)
+            if not isinstance(verified_refund, dict) or str(verified_refund.get("status") or "").lower() != "succeeded":
+                logger.warning("yookassa refund webhook verification failed for refund=%s ip=%s", obj_id, ip)
+                return Response({"error": "Verification failed"}, status=400)
+            payment_id = str(verified_refund.get("payment_id") or obj.get("payment_id") or "").strip()
+            if not payment_id:
+                return Response({"ok": True, "ignored": "no payment_id"})
+
+            from .pzd import handle_yookassa_pzd_event
+            pzd_resp = handle_yookassa_pzd_event("refund.succeeded", payment_id, verified_refund, refund_id=obj_id)
+            if pzd_resp is not None:
+                return pzd_resp
+
+            with transaction.atomic():
+                order = PremiumOrder.objects.select_for_update().filter(contract_id=payment_id).first()
+                if not order:
+                    return Response({"ok": True, "unmatched": True})
+                event_key = f"refund.succeeded:{obj_id}"
+                applied = list(order.applied_events or [])
+                if event_key in applied:
+                    return Response({"ok": True, "duplicate": True})
+                applied.append(event_key)
+                order.applied_events = applied[-50:]
+                _revoke_premium_order_in_tx(order, event_type="refund.succeeded", raw_data=verified_refund)
+                return Response({"ok": True, "status": "refunded"})
+
+        # События платежа: payment.succeeded / payment.canceled / payment.waiting_for_capture
+        verified_payment = fetch_yookassa_payment(obj_id)
+        if not isinstance(verified_payment, dict):
+            logger.warning("yookassa payment webhook verification failed for payment=%s ip=%s", obj_id, ip)
+            return Response({"error": "Verification failed"}, status=400)
+
+        real_status = str(verified_payment.get("status") or "").strip().lower()
+        real_paid = bool(verified_payment.get("paid"))
+        amt_obj = verified_payment.get("amount") if isinstance(verified_payment.get("amount"), dict) else {}
+        amt_dec = _to_decimal(amt_obj.get("value"))
+        cur_str = str(amt_obj.get("currency") or "RUB").strip().upper()[:8]
+
+        from .pzd import handle_yookassa_pzd_event
+        pzd_resp = handle_yookassa_pzd_event(event_type, obj_id, verified_payment)
+        if pzd_resp is not None:
+            return pzd_resp
+
+        with transaction.atomic():
+            order = PremiumOrder.objects.select_for_update().filter(contract_id=obj_id).first()
+            if not order:
+                meta = verified_payment.get("metadata") if isinstance(verified_payment.get("metadata"), dict) else {}
+                meta_oid = str(meta.get("order_id") or "").strip()
+                if meta_oid:
+                    try:
+                        order = PremiumOrder.objects.select_for_update().filter(pk=meta_oid).first()
+                    except Exception:
+                        order = None
+            if not order:
+                logger.warning("yookassa webhook: order not found payment=%s event=%s", obj_id, event_type)
+                return Response({"ok": True, "unmatched": True})
+
+            if real_status == "succeeded" and real_paid:
+                res_state = _activate_premium_order_in_tx(
+                    order,
+                    event_key=f"payment.succeeded:{obj_id}",
+                    event_type="payment.succeeded",
+                    raw_data=verified_payment,
+                    amount=amt_dec,
+                    currency=cur_str,
+                )
+                return Response({"ok": True, "status": res_state})
+
+            if real_status == "canceled":
+                if order.status == PremiumOrder.PENDING:
+                    order.status = PremiumOrder.CANCELLED
+                order.last_event = "payment.canceled"
+                order.raw_webhook = verified_payment
+                order.save(update_fields=["status", "last_event", "raw_webhook", "updated_at"])
+                return Response({"ok": True, "status": "cancelled"})
+
+            order.last_event = event_type[:64]
+            order.raw_webhook = verified_payment
             order.save(update_fields=["last_event", "raw_webhook", "updated_at"])
             return Response({"ok": True, "ignored": event_type})
 

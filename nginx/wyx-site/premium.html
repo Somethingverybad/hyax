@@ -257,6 +257,21 @@
   .field input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(199, 249, 100, .25); }
   .field .hint { margin-top: 6px; font-size: 12.5px; color: var(--muted); }
 
+  .pay-methods { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+  .pay-method {
+    padding: 11px 13px; border-radius: 14px; border: 1.5px solid var(--divider);
+    background: var(--surface3); color: var(--fg); font: inherit; text-align: left; cursor: pointer;
+    display: flex; flex-direction: column; gap: 3px; transition: border-color .15s ease, background .15s ease;
+  }
+  .pay-method:hover { border-color: rgba(114, 210, 175, .55); }
+  .pay-method[aria-pressed="true"] {
+    border-color: var(--primary); background: var(--surface4);
+    box-shadow: 0 0 0 1px var(--primary);
+  }
+  .pay-method-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 13.5px; font-weight: 700; color: var(--title); }
+  .pay-method-tag { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: rgba(199, 249, 100, .22); color: var(--title); }
+  .pay-method small { font-size: 11.5px; color: var(--muted); line-height: 1.3; }
+
   .acct-preview {
     margin-top: 10px; padding: 10px 12px; border-radius: 14px; background: var(--surface3);
     display: flex; align-items: center; gap: 10px; font-size: 14px;
@@ -438,15 +453,20 @@
       </div>
 
       <div class="field">
-        <label for="wyx-email">Email для чека и управления подпиской</label>
+        <label for="wyx-email">Email для чека</label>
         <input id="wyx-email" name="email" type="email" placeholder="you@example.com" autocomplete="email" required>
-        <p class="hint">На эту почту lava.top пришлёт чек и ссылку для отмены автопродления в любой момент.</p>
+        <p id="email-hint" class="hint">На эту почту придёт электронный чек об оплате.</p>
+      </div>
+
+      <div id="methods-field" class="field" hidden>
+        <label>Способ оплаты</label>
+        <div id="pay-methods" class="pay-methods" role="radiogroup" aria-label="Способ оплаты"></div>
       </div>
 
       <button id="pay-btn" type="submit" class="pay-btn">Перейти к оплате</button>
       <p id="form-err" class="form-err" hidden></p>
       <p class="foot-note">
-        Оплата обрабатывается через защищённый шлюз lava.top. Нажимая кнопку, вы соглашаетесь с
+        Оплата обрабатывается через защищённый платёжный шлюз (<span id="gateway-name">ЮKassa / lava.top</span>). Нажимая кнопку, вы соглашаетесь с
         <a href="/terms">правилами сервиса</a> и <a href="/privacy">политикой конфиденциальности</a>.
       </p>
     </form>
@@ -676,13 +696,17 @@
   }
 
   var API = "/api/premium";
-  var state = { period: "MONTHLY", currency: "RUB", profile: null };
+  var state = { period: "MONTHLY", currency: "RUB", method: "lava", methods: [], profile: null };
   var RUB_PRICES = { MONTHLY: "149 ₽", PERIOD_90_DAYS: "400 ₽", PERIOD_180_DAYS: "600 ₽", PERIOD_YEAR: "1 000 ₽" };
   var PERIOD_LABELS = { MONTHLY: "1 месяц", PERIOD_90_DAYS: "3 месяца", PERIOD_180_DAYS: "6 месяцев", PERIOD_YEAR: "1 год" };
 
   var form = document.getElementById("checkout-form");
   var userInput = document.getElementById("wyx-username");
   var emailInput = document.getElementById("wyx-email");
+  var emailHint = document.getElementById("email-hint");
+  var methodsField = document.getElementById("methods-field");
+  var methodsWrap = document.getElementById("pay-methods");
+  var gatewayName = document.getElementById("gateway-name");
   var preview = document.getElementById("acct-preview");
   var payBtn = document.getElementById("pay-btn");
   var formErr = document.getElementById("form-err");
@@ -690,6 +714,70 @@
   var passHolder = document.getElementById("pass-holder");
   var passPlanLabel = document.getElementById("pass-plan-label");
   var passPlanPrice = document.getElementById("pass-plan-price");
+
+  function renderMethods() {
+    var avail = (state.methods || []).filter(function (m) {
+      return m && m.enabled && (!m.currencies || m.currencies.indexOf(state.currency) >= 0);
+    });
+    if (!avail.length) {
+      methodsField.hidden = true;
+      return;
+    }
+    if (!avail.some(function (m) { return m.id === state.method; })) {
+      state.method = avail[0].id;
+    }
+    methodsField.hidden = avail.length === 0;
+    methodsWrap.innerHTML = "";
+    avail.forEach(function (m) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "pay-method";
+      btn.setAttribute("aria-pressed", state.method === m.id ? "true" : "false");
+      var top = document.createElement("span");
+      top.className = "pay-method-top";
+      var titleSpan = document.createElement("span");
+      titleSpan.textContent = m.label;
+      var tag = document.createElement("span");
+      tag.className = "pay-method-tag";
+      tag.textContent = m.provider === "yookassa" ? "ЮKassa" : "Резерв";
+      top.appendChild(titleSpan);
+      top.appendChild(tag);
+      var sub = document.createElement("small");
+      sub.textContent = m.sub || "";
+      btn.appendChild(top);
+      btn.appendChild(sub);
+      btn.addEventListener("click", function () {
+        state.method = m.id;
+        renderMethods();
+      });
+      methodsWrap.appendChild(btn);
+    });
+    if (gatewayName) {
+      gatewayName.textContent = state.method === "lava" ? "lava.top" : "ЮKassa (СБП / T-Pay)";
+    }
+    if (emailHint) {
+      emailHint.textContent = state.method === "lava"
+        ? "На эту почту lava.top пришлёт чек и ссылку для отмены автопродления."
+        : "На эту почту придёт электронный чек об оплате. За 3 дня до окончания срока бот WYX_premium напомнит о продлении.";
+    }
+    if (payBtn && !payBtn.disabled) {
+      payBtn.textContent = state.method === "sbp"
+        ? "Оплатить через СБП"
+        : state.method === "tpay"
+          ? "Оплатить через T-Pay"
+          : "Перейти к оплате";
+    }
+  }
+
+  fetch(API + "/plans/", { cache: "no-store" })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (d) {
+      if (!d) return;
+      if (Array.isArray(d.payment_methods)) state.methods = d.payment_methods;
+      if (d.default_method) state.method = d.default_method;
+      renderMethods();
+    })
+    .catch(function () {});
 
   function syncPassCard() {
     var name = (state.profile && state.profile.username) || userInput.value.trim().replace(/^@/, "");
@@ -740,6 +828,7 @@
         b.setAttribute("aria-pressed", b === btn ? "true" : "false");
       });
       updatePrices();
+      renderMethods();
     });
   });
 
@@ -815,11 +904,13 @@
   var preUser = params.get("u");
   if (preUser) { userInput.value = preUser; runLookup(); }
 
-  // Возврат со страницы оплаты lava.top
+  // Возврат со страницы оплаты ЮKassa / lava.top
   var payStatus = params.get("status");
   if (payStatus === "success") {
-    var lastOrder = "";
-    try { lastOrder = sessionStorage.getItem("wyx_premium_order") || ""; } catch (_) {}
+    var lastOrder = params.get("order_id") || "";
+    if (!lastOrder) {
+      try { lastOrder = sessionStorage.getItem("wyx_premium_order") || ""; } catch (_) {}
+    }
     banner.hidden = false;
     banner.className = "msg-box";
     banner.innerHTML = "<h3>Оплата получена</h3><p>Проверяем активацию WYX Premium…</p>";
@@ -872,6 +963,7 @@
         email: email,
         periodicity: state.period,
         currency: state.currency,
+        payment_method: state.method,
         lang: "ru"
       })
     })

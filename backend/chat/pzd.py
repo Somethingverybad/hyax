@@ -20,6 +20,13 @@ from rest_framework.views import APIView
 
 from .models import ChatParticipant, Profile, PzdOrder, PzdTransaction
 from .premium import CURRENCIES, EMAIL_RE, _client_ip, _create_lava_invoice, _rate_limit, _to_decimal
+from .yookassa import (
+    YOOKASSA_METHODS,
+    create_yookassa_payment,
+    fetch_yookassa_payment,
+    is_yookassa_configured,
+    payment_methods_catalog,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -182,17 +189,20 @@ def award_message_vibe(chat, profile: Profile) -> bool:
 
 
 class PzdPacksView(APIView):
-    """GET /api/pzd/packs/ — список тарифов пополнения PZD через lava.top."""
+    """GET /api/pzd/packs/ — список тарифов пополнения PZD (ЮKassa СБП / T-Pay + резервный Lava)."""
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
         me = getattr(request.user, "profile", None)
         if not me or not me.allow_adult:
             return Response({"error": "Недоступно в режиме 4+"}, status=403)
-        has_api = bool(_env("LAVA_API_KEY"))
+        has_lava = bool(_env("LAVA_API_KEY"))
+        has_yookassa = is_yookassa_configured()
+        methods, default_method = payment_methods_catalog(yookassa_ok=has_yookassa, lava_ok=has_lava)
         packs = []
         for p in PZD_PACKS:
-            enabled = bool(has_api and _pack_offer(p))
+            lava_enabled = bool(has_lava and _pack_offer(p))
+            enabled = bool(has_yookassa or lava_enabled)
             packs.append({
                 "id": p["id"],
                 "pzd": p["pzd"],
@@ -201,10 +211,15 @@ class PzdPacksView(APIView):
                 "eur": p["eur"],
                 "badge": p["badge"],
                 "enabled": enabled,
+                "yookassa_enabled": has_yookassa,
+                "lava_enabled": lava_enabled,
             })
         return Response({
             "packs": packs,
             "currencies": list(CURRENCIES),
+            "providers": {"yookassa": has_yookassa, "lava": has_lava},
+            "payment_methods": methods,
+            "default_method": default_method,
             "any_enabled": any(p["enabled"] for p in packs),
             "msg_vibe_step": msg_vibe_step_for(me.vibe if me else 0),
             "msg_vibe_daily_cap": MSG_VIBE_DAILY_CAP,
@@ -212,8 +227,150 @@ class PzdPacksView(APIView):
         })
 
 
+def _credit_pzd_order_in_tx(order: PzdOrder, *, event_key: str, tx_kind: str, raw_data: dict) -> str:
+    applied = list(order.applied_events or [])
+    if event_key in applied or order.status == PzdOrder.PAID:
+        return "duplicate"
+
+    now = timezone.now()
+    profile = Profile.objects.select_for_update().get(pk=order.profile_id)
+    profile.pzd_balance = (profile.pzd_balance or 0) + order.pzd_amount
+    profile.save(update_fields=["pzd_balance"])
+
+    PzdTransaction.objects.create(
+        user=profile,
+        amount=order.pzd_amount,
+        kind=tx_kind,
+        meta={"order_id": str(order.id), "pack_id": order.pack_id, "amount": str(order.amount or ""), "provider": order.provider},
+    )
+    applied.append(event_key)
+    order.status = PzdOrder.PAID
+    order.paid_at = order.paid_at or now
+    order.applied_events = applied[-50:]
+    order.raw_webhook = raw_data
+    order.save(update_fields=["status", "paid_at", "applied_events", "raw_webhook", "updated_at"])
+
+    new_bal = profile.pzd_balance
+    new_vibe = profile.vibe or 0
+    delta = order.pzd_amount
+    pid = profile.id
+    transaction.on_commit(lambda: _push_pzd_ws(pid, new_bal, new_vibe, delta))
+    logger.info("pzd credited (%s): +%s PZD to %s (order=%s)", order.provider, order.pzd_amount, profile.username, order.id)
+    return "paid"
+
+
+def _refund_pzd_order_in_tx(order: PzdOrder, *, event_key: str, tx_kind: str, raw_data: dict) -> str:
+    applied = list(order.applied_events or [])
+    if event_key in applied:
+        return "duplicate"
+    was_paid = order.status == PzdOrder.PAID
+    applied.append(event_key)
+    order.status = PzdOrder.REFUNDED
+    order.applied_events = applied[-50:]
+    order.raw_webhook = raw_data
+    order.save(update_fields=["status", "applied_events", "raw_webhook", "updated_at"])
+    if was_paid:
+        profile = Profile.objects.select_for_update().get(pk=order.profile_id)
+        deduct = min(profile.pzd_balance or 0, order.pzd_amount)
+        if deduct > 0:
+            profile.pzd_balance -= deduct
+            profile.save(update_fields=["pzd_balance"])
+            PzdTransaction.objects.create(
+                user=profile,
+                amount=-deduct,
+                kind=tx_kind,
+                meta={"order_id": str(order.id), "pack_id": order.pack_id, "provider": order.provider},
+            )
+            new_bal = profile.pzd_balance
+            new_vibe = profile.vibe or 0
+            pid = profile.id
+            transaction.on_commit(lambda: _push_pzd_ws(pid, new_bal, new_vibe, -deduct))
+    return "refunded"
+
+
+def sync_yookassa_pzd_order(order_id) -> None:
+    ck = f"yk:sync:pzd:{order_id}"
+    if cache.get(ck):
+        return
+    cache.set(ck, 1, 3)
+
+    cand = PzdOrder.objects.filter(pk=order_id).only("id", "provider", "status", "contract_id").first()
+    if not cand or cand.status != PzdOrder.PENDING or not (cand.provider or "").startswith("yookassa") or not cand.contract_id:
+        return
+
+    payment = fetch_yookassa_payment(cand.contract_id)
+    if not isinstance(payment, dict):
+        return
+    yk_status = str(payment.get("status") or "").strip().lower()
+    yk_paid = bool(payment.get("paid"))
+
+    with transaction.atomic():
+        order = PzdOrder.objects.select_for_update().filter(pk=order_id).first()
+        if not order:
+            return
+        if yk_status == "succeeded" and yk_paid:
+            _credit_pzd_order_in_tx(
+                order,
+                event_key=f"payment.succeeded:{order.contract_id}",
+                tx_kind="yookassa_topup",
+                raw_data=payment,
+            )
+        elif yk_status == "canceled" and order.status == PzdOrder.PENDING:
+            order.status = PzdOrder.CANCELLED
+            order.raw_webhook = payment
+            order.save(update_fields=["status", "raw_webhook", "updated_at"])
+
+
+def handle_yookassa_pzd_event(event_type: str, payment_id: str, verified_data: dict, *, refund_id: str = "") -> Response | None:
+    """Обрабатывает событие ЮKassa, если payment_id относится к заказу PZD. Иначе None."""
+    if not payment_id:
+        return None
+    with transaction.atomic():
+        order = PzdOrder.objects.select_for_update().select_related("profile").filter(contract_id=payment_id).first()
+        if not order:
+            meta = verified_data.get("metadata") if isinstance(verified_data.get("metadata"), dict) else {}
+            if meta.get("kind") == "pzd" and meta.get("order_id"):
+                try:
+                    order = PzdOrder.objects.select_for_update().select_related("profile").filter(pk=meta.get("order_id")).first()
+                except Exception:
+                    order = None
+        if not order:
+            return None
+
+        if event_type == "refund.succeeded":
+            res_state = _refund_pzd_order_in_tx(
+                order,
+                event_key=f"refund.succeeded:{refund_id or payment_id}",
+                tx_kind="yookassa_refund",
+                raw_data=verified_data,
+            )
+            return Response({"ok": True, "kind": "pzd", "status": res_state})
+
+        real_status = str(verified_data.get("status") or "").strip().lower()
+        real_paid = bool(verified_data.get("paid"))
+        if real_status == "succeeded" and real_paid:
+            res_state = _credit_pzd_order_in_tx(
+                order,
+                event_key=f"payment.succeeded:{payment_id}",
+                tx_kind="yookassa_topup",
+                raw_data=verified_data,
+            )
+            return Response({"ok": True, "kind": "pzd", "status": res_state, "pzd_amount": order.pzd_amount})
+
+        if real_status == "canceled":
+            if order.status == PzdOrder.PENDING:
+                order.status = PzdOrder.CANCELLED
+                order.raw_webhook = verified_data
+                order.save(update_fields=["status", "raw_webhook", "updated_at"])
+            return Response({"ok": True, "kind": "pzd", "status": order.status})
+
+        order.raw_webhook = verified_data
+        order.save(update_fields=["raw_webhook", "updated_at"])
+        return Response({"ok": True, "kind": "pzd", "ignored": event_type})
+
+
 class PzdCheckoutView(APIView):
-    """POST /api/pzd/checkout/ {pack_id, email, currency?, lang?} — создать счёт Lava на покупку PZD себе."""
+    """POST /api/pzd/checkout/ {pack_id, email, currency?, lang?, payment_method?} — создать платёж PZD (ЮKassa СБП/T-Pay или резервный Lava)."""
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
@@ -232,10 +389,6 @@ class PzdCheckoutView(APIView):
         if not pack:
             return Response({"error": "Неизвестный пакет PZD"}, status=400)
 
-        offer_id = _pack_offer(pack)
-        if not offer_id or not _env("LAVA_API_KEY"):
-            return Response({"error": "Этот пакет PZD пока не подключён к оплате"}, status=503)
-
         email = str(request.data.get("email") or "").strip()
         if not EMAIL_RE.match(email):
             return Response({"error": "Укажите корректный email для чека"}, status=400)
@@ -246,6 +399,69 @@ class PzdCheckoutView(APIView):
         lang = str(request.data.get("lang") or "RU").strip().upper()
         if lang not in ("RU", "EN", "ES"):
             lang = "RU"
+
+        raw_method = str(request.data.get("payment_method") or "").strip().lower()
+        yk_ok = is_yookassa_configured()
+        if not raw_method:
+            raw_method = "sbp" if (yk_ok and currency == "RUB") else "lava"
+
+        if raw_method in YOOKASSA_METHODS:
+            if currency != "RUB":
+                return Response(
+                    {"error": "СБП и T-Pay доступны только в рублях (RUB). Для оплаты в USD/EUR выберите резервный способ (Lava)."},
+                    status=400,
+                )
+            if not yk_ok:
+                return Response(
+                    {"error": "Оплата через ЮKassa сейчас настраивается — выберите резервный способ (Lava)"},
+                    status=503,
+                )
+            import uuid as _uuid
+            order_uuid = _uuid.uuid4()
+            try:
+                yk = create_yookassa_payment(
+                    amount_rub=Decimal(str(pack["rub"])),
+                    method=raw_method,
+                    description=f"Пополнение {pack['pzd']} PZD в WYX (@{me.username})",
+                    return_url=f"https://hyax.ru/profile/pzd?status=success&order_id={order_uuid}",
+                    email=email,
+                    metadata={
+                        "kind": "pzd",
+                        "order_id": str(order_uuid),
+                        "pack_id": pack["id"],
+                        "profile_id": str(me.id),
+                        "method": raw_method,
+                    },
+                )
+            except RuntimeError as exc:
+                return Response({"error": str(exc)}, status=502)
+
+            prov_name = f"yookassa_{raw_method}" if raw_method in ("sbp", "tpay") else "yookassa"
+            order = PzdOrder.objects.create(
+                id=order_uuid,
+                profile=me,
+                pack_id=pack["id"],
+                pzd_amount=pack["pzd"],
+                provider=prov_name,
+                contract_id=yk["id"],
+                offer_id=raw_method,
+                currency="RUB",
+                amount=yk["amount"],
+                buyer_email=email,
+                status=PzdOrder.PENDING,
+                payment_url=yk["payment_url"],
+            )
+            return Response({
+                "order_id": str(order.id),
+                "payment_url": yk["payment_url"],
+                "pzd_amount": pack["pzd"],
+                "rub": pack["rub"],
+                "provider": prov_name,
+            })
+
+        offer_id = _pack_offer(pack)
+        if not offer_id or not _env("LAVA_API_KEY"):
+            return Response({"error": "Этот пакет PZD пока не подключён к оплате"}, status=503)
 
         try:
             invoice = _create_lava_invoice(
@@ -286,11 +502,12 @@ class PzdCheckoutView(APIView):
             "payment_url": payment_url,
             "pzd_amount": pack["pzd"],
             "rub": pack["rub"],
+            "provider": "lava",
         })
 
 
 class PzdOrderStatusView(APIView):
-    """GET /api/pzd/order/<uuid>/ — проверить статус заказа PZD после возврата из Lava."""
+    """GET /api/pzd/order/<uuid>/ — проверить статус заказа PZD после возврата из ЮKassa или Lava."""
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request, pk):
@@ -298,10 +515,14 @@ class PzdOrderStatusView(APIView):
         order = PzdOrder.objects.filter(id=pk, profile=me).first() if me else None
         if not order:
             return Response({"error": "Заказ не найден"}, status=404)
+        if order.status == PzdOrder.PENDING and (order.provider or "").startswith("yookassa"):
+            sync_yookassa_pzd_order(order.id)
+            order = PzdOrder.objects.filter(id=pk, profile=me).first() or order
         me.refresh_from_db(fields=["pzd_balance"])
         return Response({
             "order_id": str(order.id),
             "status": order.status,
+            "provider": order.provider,
             "pzd_amount": order.pzd_amount,
             "balance": me.pzd_balance,
             "paid_at": order.paid_at.isoformat() if order.paid_at else None,

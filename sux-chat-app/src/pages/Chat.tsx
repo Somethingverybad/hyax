@@ -691,6 +691,7 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
       markPetDiaryRead();
       return;
     }
+    if (selectedChatId === "wall") return;
     const rowAtOpen = chatsRef.current.find((c) => c.id === selectedChatId);
     if (!rowAtOpen || (rowAtOpen.unread_count || 0) > 0 || rowAtOpen.unread_mention) {
       api.markChatAsRead(selectedChatId).catch(() => {});

@@ -204,8 +204,10 @@ function html() {
       let layoutKey = '';
       const btnMap = new Map();
 
-      function svgOf(ic) {
-        const d = ICONS[ic] || ICONS.chat;
+      function svgOf(itOrId) {
+        const custom = itOrId && typeof itOrId === 'object' ? itOrId.svg : null;
+        const ic = itOrId && typeof itOrId === 'object' ? itOrId.id : itOrId;
+        const d = (custom && custom.vb && custom.paths ? custom : null) || ICONS[ic] || ICONS.chat;
         return '<svg width="' + d.w + '" height="' + d.h + '" viewBox="' + d.vb + '" fill="none">' + d.paths + '</svg>';
       }
       playerEl.innerHTML = svgOf('music');
@@ -241,7 +243,7 @@ function html() {
             const b = document.createElement('button');
             b.type = 'button';
             b.className = 'tab';
-            b.innerHTML = svgOf(it.id) + '<span class="badge" style="display:none"></span>';
+            b.innerHTML = svgOf(it) + '<span class="badge" style="display:none"></span>';
             b.onclick = () => ipcRenderer.send('dock-widget-cmd', { type: 'nav', to: it.to });
             tabsEl.appendChild(b);
             btnMap.set(it.to, b);

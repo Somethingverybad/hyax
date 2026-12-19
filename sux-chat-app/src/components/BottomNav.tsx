@@ -208,6 +208,7 @@ const prefetchTab = (to: string) => {
 
 const RAIL_ROUTES = new Set(["/chat", "/saved", "/wall", "/mail", "/music", "/profile"]);
 let lastEarAttached = false;
+let cachedElectronBuiltinBuild: number | null = null;
 
 const NavRail = ({ mint }: { mint: boolean }) => {
   const { pathname } = useLocation();
@@ -222,6 +223,7 @@ const NavRail = ({ mint }: { mint: boolean }) => {
   const idx = items.findIndex((i) => pathname === i.to || pathname.startsWith(i.to + "/"));
   const [pos, setPos] = useState(lastMintIndex >= 0 ? lastMintIndex : idx);
   const [earAttached, setEarAttached] = useState(() => lastEarAttached);
+  const [electronBuiltinBuild, setElectronBuiltinBuild] = useState<number | null>(() => cachedElectronBuiltinBuild);
   const [wallpaper, setWallpaper] = useState<string | null>(
     () => (window as unknown as { __hyaxActiveWallpaper?: string | null }).__hyaxActiveWallpaper ?? null,
   );
@@ -230,6 +232,30 @@ const NavRail = ({ mint }: { mint: boolean }) => {
   const railRef = useRef<HTMLDivElement>(null);
   pathnameRef.current = pathname;
   navigateRef.current = navigate;
+  // В нативных сборках Electron < 1480 выносное «ухо» (electron/dockWidget.cjs) ещё не знало
+  // иконку «Почта» и рисовало второй пузырь чатов вместо конверта. На таких оболочках, если
+  // Почта включена в доке, скрываем старое внешнее «ухо» и рисуем правый док внутри окна.
+  const hasMailItem = items.some((it) => it.id === "mail");
+  const earLacksMailIcon = mint && hasMailItem && electronBuiltinBuild !== null && electronBuiltinBuild > 0 && electronBuiltinBuild < 1480;
+  const effectiveEarAttached = earAttached && !earLacksMailIcon;
+
+  useEffect(() => {
+    const otaInfo = window.electronAPI?.otaInfo;
+    if (cachedElectronBuiltinBuild !== null || typeof otaInfo !== "function") return;
+    let alive = true;
+    otaInfo()
+      .then((info) => {
+        const b = Number(info?.builtinBuild) || 0;
+        cachedElectronBuiltinBuild = b;
+        if (alive) setElectronBuiltinBuild(b);
+      })
+      .catch(() => {
+        cachedElectronBuiltinBuild = 0;
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   useLayoutEffect(() => {
     if (idx < 0) return;
@@ -268,7 +294,7 @@ const NavRail = ({ mint }: { mint: boolean }) => {
 
   useEffect(() => {
     const root = document.documentElement;
-    if (mint && earAttached) {
+    if (mint && effectiveEarAttached) {
       root.dataset.earAttached = "1";
     } else {
       delete root.dataset.earAttached;
@@ -276,7 +302,7 @@ const NavRail = ({ mint }: { mint: boolean }) => {
     return () => {
       delete root.dataset.earAttached;
     };
-  }, [mint, earAttached]);
+  }, [mint, effectiveEarAttached]);
 
   useEffect(() => {
     const onWp = (e: Event) => setWallpaper((e as CustomEvent<{ url?: string | null }>).detail?.url ?? null);
@@ -287,6 +313,10 @@ const NavRail = ({ mint }: { mint: boolean }) => {
   useEffect(() => {
     const api = window.electronAPI;
     if (!mint || !api?.dockState) return;
+    if (earLacksMailIcon) {
+      api.dockState({ visible: false });
+      return;
+    }
     const activeTo = items[idx]?.to || pathname;
     const chatWallpaper = (pathname === "/chat" || pathname === "/saved" || pathname === "/wall" || pathname === "/mail") ? wallpaper : null;
     const send = () => {
@@ -348,13 +378,13 @@ const NavRail = ({ mint }: { mint: boolean }) => {
       document.removeEventListener("visibilitychange", onFocusLike);
       mo.disconnect();
     };
-  }, [mint, pathname, idx, items, wallNew, mailPrefs.unread, wallpaper, glassTransparency]);
+  }, [mint, earLacksMailIcon, pathname, idx, items, wallNew, mailPrefs.unread, wallpaper, glassTransparency]);
 
   return (
     <div
       ref={railRef}
       className={cn("nav-rail-wrap", mint ? "mint-rail-wrap wyx-desktop-dock" : "ui-nav-rail border-r border-border bg-background")}
-      style={mint && earAttached ? { display: "none" } : undefined}
+      style={mint && effectiveEarAttached ? { display: "none" } : undefined}
       data-pos={mint ? "middle" : railPos}
     >
       {accounts.length > 1 && active && (

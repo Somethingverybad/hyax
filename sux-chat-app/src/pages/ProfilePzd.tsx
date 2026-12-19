@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Check, Loader2, MessageSquare, Sparkles, X } from "lucide-react";
 import ScreenHeader from "@/components/ScreenHeader";
 import PzdCoin, { PzdCoin3D } from "@/components/PzdCoin";
-import { api, type PzdPack } from "@/api/client";
+import { api, type PaymentMethodId, type PaymentMethodOption, type PzdPack } from "@/api/client";
 import { onUserMessage } from "@/lib/userSocket";
 import { getLang, t } from "@/lib/i18n";
 import { openExternal } from "@/lib/linkify";
@@ -35,8 +35,10 @@ function txLabel(tx: Tx): string {
   switch (tx.kind) {
     case "vibe_milestone": return t("Награда за вайб");
     case "vibe_convert": return t("Обмен вайба");
-    case "lava_topup": return t("Пополнение PZD");
-    case "lava_refund": return t("Возврат пополнения PZD");
+    case "lava_topup":
+    case "yookassa_topup": return t("Пополнение PZD");
+    case "lava_refund":
+    case "yookassa_refund": return t("Возврат пополнения PZD");
     case "pet_buy": return petName ? t("Покупка питомца «{name}»", { name: petName }) : t("Покупка питомца");
     case "pet_gift": return toUser
       ? t("Подарок «{name}» для @{user}", { name: petName || t("питомец"), user: toUser })
@@ -48,6 +50,7 @@ function txLabel(tx: Tx): string {
 
 export default function ProfilePzd() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const goBack = useCallback(() => navigate(-1), [navigate]);
   useSwipeBack(goBack);
 
@@ -62,6 +65,8 @@ export default function ProfilePzd() {
   const [packs, setPacks] = useState<PzdPack[]>([]);
   const [currencies, setCurrencies] = useState<string[]>(["RUB", "USD", "EUR"]);
   const [currency, setCurrency] = useState<string>(() => (getLang() === "ru" ? "RUB" : "USD"));
+  const [paymentMethods, setPaymentMethods] = useState<PaymentMethodOption[]>([]);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethodId>("sbp");
   const [anyEnabled, setAnyEnabled] = useState(false);
   const [msgStep, setMsgStep] = useState<number | null>(null);
   const [msgDailyCap, setMsgDailyCap] = useState<number>(10);
@@ -69,7 +74,8 @@ export default function ProfilePzd() {
   const [selectedPack, setSelectedPack] = useState<string>("pzd_10");
   const [email, setEmail] = useState(cached?.email || "");
   const [buying, setBuying] = useState(false);
-  const [orderId, setOrderId] = useState(() => sessionStorage.getItem(ORDER_KEY) || "");
+  const urlOrderId = searchParams.get("order_id") || "";
+  const [orderId, setOrderId] = useState(() => urlOrderId || sessionStorage.getItem(ORDER_KEY) || "");
   const [checking, setChecking] = useState(false);
 
   const load = useCallback(() => {
@@ -86,6 +92,8 @@ export default function ProfilePzd() {
     api.getPzdPacks().then((d) => {
       setPacks(d.packs || []);
       if (d.currencies?.length) setCurrencies(d.currencies);
+      if (d.payment_methods?.length) setPaymentMethods(d.payment_methods);
+      if (d.default_method) setPaymentMethod(d.default_method);
       setAnyEnabled(Boolean(d.any_enabled));
       if (typeof d.msg_vibe_step === "number") setMsgStep(d.msg_vibe_step);
       if (typeof d.msg_vibe_daily_cap === "number") setMsgDailyCap(d.msg_vibe_daily_cap);
@@ -147,6 +155,17 @@ export default function ProfilePzd() {
   }, [orderId, checkOrder]);
 
   const activePack = packs.find((p) => p.id === selectedPack) || packs[0] || null;
+  const availableMethods: PaymentMethodOption[] = (paymentMethods.length
+    ? paymentMethods
+    : [{ id: "lava", provider: "lava", label: "Карта / Lava", sub: "Банковские карты", currencies: ["RUB", "USD", "EUR"], enabled: anyEnabled }]
+  ).filter((m) => m.enabled && m.currencies.includes(currency));
+
+  useEffect(() => {
+    if (!availableMethods.length) return;
+    if (!availableMethods.some((m) => m.id === paymentMethod)) {
+      setPaymentMethod(availableMethods[0].id);
+    }
+  }, [availableMethods, paymentMethod]);
 
   const formatPrice = (p: PzdPack) => {
     if (currency === "USD" && typeof p.usd === "number") return `$${p.usd.toFixed(2)}`;
@@ -167,6 +186,7 @@ export default function ProfilePzd() {
         email: email.trim(),
         currency,
         lang: getLang() === "ru" ? "RU" : "EN",
+        payment_method: paymentMethod,
       });
       const url = new URL(res.payment_url);
       if (url.protocol !== "https:") throw new Error("Неверная ссылка оплаты");
@@ -362,6 +382,33 @@ export default function ProfilePzd() {
 
                 {anyEnabled && activePack?.enabled ? (
                   <div className="space-y-2.5 pt-0.5">
+                    {availableMethods.length > 0 && (
+                      <div className="space-y-1.5">
+                        <span className="block text-caption text-subtle font-medium px-0.5">{t("Способ оплаты")}</span>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {availableMethods.map((m) => {
+                            const active = paymentMethod === m.id;
+                            const shortLabel = m.id === "sbp" ? "СБП" : m.id === "tpay" ? "T-Pay" : "Lava";
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() => setPaymentMethod(m.id)}
+                                className={cn(
+                                  "h-10 px-2 rounded-xl text-small font-semibold border transition-all flex flex-col items-center justify-center leading-tight",
+                                  active
+                                    ? "border-amber-400 bg-amber-400/15 text-amber-300"
+                                    : "border-transparent bg-surface-2 text-subtle hover:text-foreground",
+                                )}
+                              >
+                                <span>{shortLabel}</span>
+                                <span className="text-[10px] opacity-75 font-normal">{m.provider === "yookassa" ? "ЮKassa" : t("резерв")}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                     <input
                       type="email"
                       value={email}
@@ -371,12 +418,18 @@ export default function ProfilePzd() {
                     />
                     <button
                       type="button"
-                      disabled={buying}
+                      disabled={buying || !availableMethods.length}
                       onClick={() => void checkout()}
                       className="w-full h-12 rounded-xl bg-amber-400 text-[#231a08] font-semibold flex items-center justify-center gap-2 disabled:opacity-60 active:opacity-90"
                     >
                       {buying ? <Loader2 className="w-4 h-4 animate-spin" /> : <PzdCoin size={18} />}
-                      {buying ? t("Переходим к оплате…") : t("Купить {n} PZD за {price}", { n: activePack.pzd, price: formatPrice(activePack) })}
+                      {buying
+                        ? t("Переходим к оплате…")
+                        : paymentMethod === "sbp"
+                          ? t("СБП · {n} PZD за {price}", { n: activePack.pzd, price: formatPrice(activePack) })
+                          : paymentMethod === "tpay"
+                            ? t("T-Pay · {n} PZD за {price}", { n: activePack.pzd, price: formatPrice(activePack) })
+                            : t("Купить {n} PZD за {price}", { n: activePack.pzd, price: formatPrice(activePack) })}
                     </button>
                     {orderId && (
                       <button

@@ -19,6 +19,7 @@ import { api, type PetDiaryEntryInfo, type PetRpgState } from "@/api/client";
 import ShareToChat from "@/components/ShareToChat";
 import PetSprite from "@/components/pets/PetSprite";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { sendToTargets } from "@/lib/forward";
 import { getLang, t } from "@/lib/i18n";
 import { FEED_READY_EVENT } from "@/lib/navAnim";
 import {
@@ -634,12 +635,18 @@ export default function PetDiaryChannelView({ userId, active = true, onBack, onO
       {/* Шеринг записи дневника в чат */}
       <ShareToChat
         open={!!shareText}
+        text={shareText}
+        includeChannels
         onClose={() => setShareText("")}
         title={t("Переслать запись дневника")}
-        preview={shareText}
-        onSend={async (chatId) => {
-          await api.sendMessage(chatId, shareText);
-        }}
+        onSend={(targets, comment) =>
+          sendToTargets(
+            targets,
+            comment,
+            (chatId) => api.sendMessage(chatId, shareText),
+            (tg) => (tg.kind === "saved" ? t("Добавлено в избранное") : t("Отправлено: {title}", { title: tg.title })),
+          )
+        }
       />
     </div>
   );

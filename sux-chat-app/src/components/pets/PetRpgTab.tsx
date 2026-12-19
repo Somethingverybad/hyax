@@ -19,6 +19,7 @@ import { toast } from "sonner";
 import { api, type Pet, type PetDiaryEntryInfo, type PetRpgState } from "@/api/client";
 import ShareToChat from "@/components/ShareToChat";
 import PetSprite from "@/components/pets/PetSprite";
+import { sendToTargets } from "@/lib/forward";
 import { getLang, t } from "@/lib/i18n";
 import {
   formatPetDiaryShareText,
@@ -618,8 +619,17 @@ export default function PetRpgTab({ pet, onPetUpdated, onOpenWardrobe }: PetRpgT
       <ShareToChat
         open={!!shareText}
         text={shareText}
+        includeChannels
         title={t("Поделиться записью дневника")}
         onClose={() => setShareText("")}
+        onSend={(targets, comment) =>
+          sendToTargets(
+            targets,
+            comment,
+            (chatId) => api.sendMessage(chatId, shareText),
+            (tg) => (tg.kind === "saved" ? t("Добавлено в избранное") : t("Отправлено: {title}", { title: tg.title })),
+          )
+        }
       />
     </div>
   );

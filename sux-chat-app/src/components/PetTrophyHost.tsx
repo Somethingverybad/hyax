@@ -9,6 +9,7 @@ import { PzdCoin3D } from "./PzdCoin";
 import ShareToChat from "./ShareToChat";
 import PetSprite from "./pets/PetSprite";
 import { activateCardMotion } from "@/lib/cardMotion";
+import { sendToTargets } from "@/lib/forward";
 import { getLang, t } from "@/lib/i18n";
 import { formatPetTrophyShareText, rememberMyPet, storePetOf } from "@/lib/pets";
 import { readCache, writeCache } from "@/lib/session-cache";
@@ -297,9 +298,18 @@ export default function PetTrophyHost() {
       <ShareToChat
         open={shareOpen}
         text={shareText}
+        includeChannels
         title={t("Поделиться уловом")}
         zIndex={1500}
         onClose={() => setShareOpen(false)}
+        onSend={(targets, comment) =>
+          sendToTargets(
+            targets,
+            comment,
+            (chatId) => api.sendMessage(chatId, shareText),
+            (tg) => (tg.kind === "saved" ? t("Добавлено в избранное") : t("Отправлено: {title}", { title: tg.title })),
+          )
+        }
       />
     </>
   );

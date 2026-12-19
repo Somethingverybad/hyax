@@ -2232,6 +2232,12 @@ class MessageViewSet(viewsets.ModelViewSet):
         # Канал: публиковать может только owner/admin.
         _chat_id = request.data.get('chat')
         if _chat_id:
+            if not isinstance(_chat_id, str):
+                return Response({"error": "Некорректный ID чата"}, status=400)
+            try:
+                uuid.UUID(_chat_id)
+            except (ValueError, TypeError, AttributeError):
+                return Response({"error": "Некорректный ID чата"}, status=400)
             _ch = Chat.objects.filter(id=_chat_id).only('id', 'kind', 'name', 'pending_for', 'is_group').first()
             if not _ch:
                 return Response({"error": "Чат не найден"}, status=404)

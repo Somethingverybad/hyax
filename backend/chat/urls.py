@@ -68,7 +68,7 @@ from .wyx_mail import (
     WyxMailSetupView,
     WyxMailThreadView,
 )
-from .premium import PremiumPlansView, PremiumLookupView, PremiumCheckoutView, PremiumOrderStatusView, LavaWebhookView
+from .premium import PremiumPlansView, PremiumLookupView, PremiumCheckoutView, PremiumOrderStatusView, LavaWebhookView, YooKassaWebhookView
 from .collectibles import ArtworkUploadView, FontUploadView, MySeriesView, SeriesDetailView, IssueCardView, MyCollectionView, CollectionOfView, CardSeenView
 from .wall import WallView, WallSeenView, WallPostsView, WallPostsCheckView, WallMuteView, WallNotifyMuteView, WallRepostView, WallAdminPostView, WallAdminBansView
 from .stories import PromoStoryViewsView, StoriesView, StoryView, StoryLikeView, StoryCommentsView, StoryCommentView, StoryContactsView, StoryViewsView
@@ -332,6 +332,7 @@ urlpatterns = [
     path('premium/checkout/', PremiumCheckoutView.as_view(), name='premium-checkout'),
     path('premium/order/<uuid:pk>/', PremiumOrderStatusView.as_view(), name='premium-order-status'),
     path('premium/lava/webhook/', LavaWebhookView.as_view(), name='premium-lava-webhook'),
+    path('premium/yookassa/webhook/', YooKassaWebhookView.as_view(), name='premium-yookassa-webhook'),
     # Почта @wyx.su (chat/wyx_mail.py: почтовый модуль + вебхук входящих писем Resend Inbound)
     path('mail/webhook/', ResendInboundWebhookView.as_view(), name='wyx-mail-webhook'),
     path('mail/check-address/', WyxMailCheckAddressView.as_view(), name='wyx-mail-check-address'),

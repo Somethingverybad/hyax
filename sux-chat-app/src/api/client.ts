@@ -1063,7 +1063,26 @@ export interface AuraCatalogItem {
 }
 /** Лимитированный вид на витрине: тираж, сколько выдано, как выдаётся, есть ли у меня. */
 export interface PetEditionInfo { species: string; edition_size: number; issued: number; price_pzd?: number; auto: "premium" | "all" | "manual" | "expedition"; owned: boolean; target_owned?: boolean }
-export interface PzdPack { id: string; pzd: number; rub: number; usd?: number; eur?: number; badge: string; enabled: boolean }
+export type PaymentMethodId = "sbp" | "tpay" | "lava";
+export interface PaymentMethodOption {
+  id: PaymentMethodId;
+  provider: "yookassa" | "lava";
+  label: string;
+  sub: string;
+  currencies: string[];
+  enabled: boolean;
+}
+export interface PzdPack {
+  id: string;
+  pzd: number;
+  rub: number;
+  usd?: number;
+  eur?: number;
+  badge: string;
+  enabled: boolean;
+  yookassa_enabled?: boolean;
+  lava_enabled?: boolean;
+}
 
 export interface VibeEvent {
   kind: "profile" | "saved" | "idea_like" | "idea_vote" | "report" | "playlist_like" | "admin" | "pet_care" | "referral";
@@ -2132,9 +2151,17 @@ export type StoryContact = { id: string; username: string; avatar_url: string | 
 export type StoryViews = { count: number; viewers: (StoryContact & { viewed_at: string; liked?: boolean })[] };
 
 export type PremiumPlan = { periodicity: string; months: number; rub: number; badge: string };
-export type PremiumPlans = { enabled: boolean; currencies: string[]; plans: PremiumPlan[]; direct_url: string };
+export type PremiumPlans = {
+  enabled: boolean;
+  providers?: { yookassa: boolean; lava: boolean };
+  payment_methods?: PaymentMethodOption[];
+  default_method?: PaymentMethodId;
+  currencies: string[];
+  plans: PremiumPlan[];
+  direct_url: string;
+};
 export type PremiumAccount = { id: string; username: string; avatar_url: string | null; is_premium: boolean; premium_until: string | null };
-export type PremiumOrder = { order_id: string; status: string; periodicity: string; username: string; is_premium: boolean; premium_until: string | null };
+export type PremiumOrder = { order_id: string; status: string; provider?: string; periodicity: string; username: string; is_premium: boolean; premium_until: string | null };
 
 export interface LinkPreview {
   url: string;
@@ -2162,7 +2189,7 @@ export const api = {
     if (!res.ok) { const body = await res.json().catch(() => ({})); throw new LError(body.error || "Аккаунт не найден"); }
     return res.json();
   },
-  createPremiumCheckout: async (details: { username: string; email: string; periodicity: string; currency: string; lang: string }): Promise<{ order_id: string; payment_url: string }> => {
+  createPremiumCheckout: async (details: { username: string; email: string; periodicity: string; currency: string; lang: string; payment_method?: PaymentMethodId }): Promise<{ order_id: string; payment_url: string; provider?: string }> => {
     const res = await fetchWithAuth(`${API_URL}/premium/checkout/`, { method: "POST", headers: authHeaders(), body: JSON.stringify(details) });
     if (!res.ok) { const body = await res.json().catch(() => ({})); throw new LError(body.error || "Не удалось создать счёт"); }
     return res.json();
@@ -4724,7 +4751,16 @@ export const api = {
     return res.json();
   },
 
-  getPzdPacks: async (): Promise<{ packs: PzdPack[]; currencies?: string[]; any_enabled: boolean; msg_vibe_step?: number; msg_vibe_daily_cap?: number }> => {
+  getPzdPacks: async (): Promise<{
+    packs: PzdPack[];
+    currencies?: string[];
+    providers?: { yookassa: boolean; lava: boolean };
+    payment_methods?: PaymentMethodOption[];
+    default_method?: PaymentMethodId;
+    any_enabled: boolean;
+    msg_vibe_step?: number;
+    msg_vibe_daily_cap?: number;
+  }> => {
     const res = await fetchWithAuth(`${API_URL}/pzd/packs/`, {
       method: "GET",
       headers: authHeaders(),
@@ -4733,11 +4769,12 @@ export const api = {
     return res.json();
   },
 
-  createPzdCheckout: async (data: { pack_id: string; email: string; currency?: string; lang?: string }): Promise<{
+  createPzdCheckout: async (data: { pack_id: string; email: string; currency?: string; lang?: string; payment_method?: PaymentMethodId }): Promise<{
     order_id: string;
     payment_url: string;
     pzd_amount: number;
     rub: number;
+    provider?: string;
   }> => {
     const res = await fetchWithAuth(`${API_URL}/pzd/checkout/`, {
       method: "POST",
