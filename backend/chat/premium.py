@@ -324,7 +324,7 @@ class PremiumLookupView(APIView):
         if not profile:
             return Response({"error": "Аккаунт с таким ником или логином не найден"}, status=404)
         reconcile_profile_yookassa_premium(profile)
-        profile.refresh_from_db(fields=["is_premium", "premium_until"])
+        profile.refresh_from_db(fields=["premium_until"])
         return Response({
             "id": str(profile.id),
             "username": profile.username,

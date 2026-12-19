@@ -178,7 +178,24 @@ export default function ProfilePremium() {
     setBusy(true);
     setError("");
     try {
-      const verified = account?.username.toLowerCase() === name.toLowerCase() ? account : await api.lookupPremiumAccount(name);
+      let verified = account?.username.toLowerCase() === name.toLowerCase() ? account : null;
+      if (!verified) {
+        try {
+          verified = await api.lookupPremiumAccount(name);
+        } catch (lookupErr) {
+          if (me?.username && me.username.toLowerCase() === name.toLowerCase()) {
+            verified = {
+              id: "",
+              username: me.username,
+              avatar_url: null,
+              is_premium: hasPremiumProfile(me),
+              premium_until: me.premium_until ?? null,
+            };
+          } else {
+            throw lookupErr;
+          }
+        }
+      }
       setAccount(verified);
       const result = await api.createPremiumCheckout({ username: verified.username, email: email.trim(), periodicity: selected, currency, lang: getLang(), payment_method: paymentMethod });
       const url = new URL(result.payment_url);

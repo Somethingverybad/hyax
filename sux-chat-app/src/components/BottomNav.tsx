@@ -208,7 +208,13 @@ const prefetchTab = (to: string) => {
 
 const RAIL_ROUTES = new Set(["/chat", "/saved", "/wall", "/mail", "/music", "/profile"]);
 let lastEarAttached = false;
-let cachedElectronBuiltinBuild: number | null = null;
+
+const EAR_MAIL_SVG = {
+  vb: "0 0 68 52",
+  w: 20,
+  h: 16,
+  paths: '<path d="M12 2H56C62.2 2 66 5.8 66 12V40C66 46.2 62.2 50 56 50H12C5.8 50 2 46.2 2 40V12C2 5.8 5.8 2 12 2Z" stroke="currentColor" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 10L30.2 27.6C32.48 29.18 35.52 29.18 37.8 27.6L63 10" stroke="currentColor" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>',
+};
 
 const NavRail = ({ mint }: { mint: boolean }) => {
   const { pathname } = useLocation();
@@ -223,7 +229,6 @@ const NavRail = ({ mint }: { mint: boolean }) => {
   const idx = items.findIndex((i) => pathname === i.to || pathname.startsWith(i.to + "/"));
   const [pos, setPos] = useState(lastMintIndex >= 0 ? lastMintIndex : idx);
   const [earAttached, setEarAttached] = useState(() => lastEarAttached);
-  const [electronBuiltinBuild, setElectronBuiltinBuild] = useState<number | null>(() => cachedElectronBuiltinBuild);
   const [wallpaper, setWallpaper] = useState<string | null>(
     () => (window as unknown as { __hyaxActiveWallpaper?: string | null }).__hyaxActiveWallpaper ?? null,
   );
@@ -232,30 +237,6 @@ const NavRail = ({ mint }: { mint: boolean }) => {
   const railRef = useRef<HTMLDivElement>(null);
   pathnameRef.current = pathname;
   navigateRef.current = navigate;
-  // В нативных сборках Electron < 1480 выносное «ухо» (electron/dockWidget.cjs) ещё не знало
-  // иконку «Почта» и рисовало второй пузырь чатов вместо конверта. На таких оболочках, если
-  // Почта включена в доке, скрываем старое внешнее «ухо» и рисуем правый док внутри окна.
-  const hasMailItem = items.some((it) => it.id === "mail");
-  const earLacksMailIcon = mint && hasMailItem && electronBuiltinBuild !== null && electronBuiltinBuild > 0 && electronBuiltinBuild < 1480;
-  const effectiveEarAttached = earAttached && !earLacksMailIcon;
-
-  useEffect(() => {
-    const otaInfo = window.electronAPI?.otaInfo;
-    if (cachedElectronBuiltinBuild !== null || typeof otaInfo !== "function") return;
-    let alive = true;
-    otaInfo()
-      .then((info) => {
-        const b = Number(info?.builtinBuild) || 0;
-        cachedElectronBuiltinBuild = b;
-        if (alive) setElectronBuiltinBuild(b);
-      })
-      .catch(() => {
-        cachedElectronBuiltinBuild = 0;
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
 
   useLayoutEffect(() => {
     if (idx < 0) return;
@@ -294,7 +275,7 @@ const NavRail = ({ mint }: { mint: boolean }) => {
 
   useEffect(() => {
     const root = document.documentElement;
-    if (mint && effectiveEarAttached) {
+    if (mint && earAttached) {
       root.dataset.earAttached = "1";
     } else {
       delete root.dataset.earAttached;
@@ -302,7 +283,7 @@ const NavRail = ({ mint }: { mint: boolean }) => {
     return () => {
       delete root.dataset.earAttached;
     };
-  }, [mint, effectiveEarAttached]);
+  }, [mint, earAttached]);
 
   useEffect(() => {
     const onWp = (e: Event) => setWallpaper((e as CustomEvent<{ url?: string | null }>).detail?.url ?? null);
@@ -313,10 +294,6 @@ const NavRail = ({ mint }: { mint: boolean }) => {
   useEffect(() => {
     const api = window.electronAPI;
     if (!mint || !api?.dockState) return;
-    if (earLacksMailIcon) {
-      api.dockState({ visible: false });
-      return;
-    }
     const activeTo = items[idx]?.to || pathname;
     const chatWallpaper = (pathname === "/chat" || pathname === "/saved" || pathname === "/wall" || pathname === "/mail") ? wallpaper : null;
     const send = () => {
@@ -345,6 +322,7 @@ const NavRail = ({ mint }: { mint: boolean }) => {
           to: it.to,
           label: t(it.id === "profile" ? "Профиль" : it.label),
           badge: it.to === "/wall" ? wallNew : it.to === "/mail" ? mailPrefs.unread : 0,
+          ...(it.id === "mail" ? { svg: EAR_MAIL_SVG } : {}),
         })),
         bg,
         fg,
@@ -378,13 +356,13 @@ const NavRail = ({ mint }: { mint: boolean }) => {
       document.removeEventListener("visibilitychange", onFocusLike);
       mo.disconnect();
     };
-  }, [mint, earLacksMailIcon, pathname, idx, items, wallNew, mailPrefs.unread, wallpaper, glassTransparency]);
+  }, [mint, pathname, idx, items, wallNew, mailPrefs.unread, wallpaper, glassTransparency]);
 
   return (
     <div
       ref={railRef}
       className={cn("nav-rail-wrap", mint ? "mint-rail-wrap wyx-desktop-dock" : "ui-nav-rail border-r border-border bg-background")}
-      style={mint && effectiveEarAttached ? { display: "none" } : undefined}
+      style={mint && earAttached ? { display: "none" } : undefined}
       data-pos={mint ? "middle" : railPos}
     >
       {accounts.length > 1 && active && (

@@ -2187,7 +2187,11 @@ export const api = {
   },
   lookupPremiumAccount: async (name: string): Promise<PremiumAccount> => {
     const res = await fetchWithAuth(`${API_URL}/premium/lookup/?q=${encodeURIComponent(name)}`, { headers: authHeaders() });
-    if (!res.ok) { const body = await res.json().catch(() => ({})); throw new LError(body.error || "Аккаунт не найден"); }
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      const fallback = res.status >= 500 ? "Временная ошибка при проверке аккаунта" : "Аккаунт не найден";
+      throw new LError(body.error || fallback);
+    }
     return res.json();
   },
   createPremiumCheckout: async (details: { username: string; email: string; periodicity: string; currency: string; lang: string; payment_method?: PaymentMethodId }): Promise<{ order_id: string; payment_url: string; provider?: string }> => {
