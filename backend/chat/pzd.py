@@ -196,13 +196,16 @@ class PzdPacksView(APIView):
         me = getattr(request.user, "profile", None)
         if not me or not me.allow_adult:
             return Response({"error": "Недоступно в режиме 4+"}, status=403)
+        lang = (request.query_params.get("lang") or "ru").strip().lower()[:2]
+        is_ru = lang == "ru"
         has_lava = bool(_env("LAVA_API_KEY"))
-        has_yookassa = is_yookassa_configured()
-        methods, default_method = payment_methods_catalog(yookassa_ok=has_yookassa, lava_ok=has_lava)
+        has_yookassa = is_yookassa_configured() if is_ru else False
+        methods, default_method = payment_methods_catalog(yookassa_ok=has_yookassa, lava_ok=has_lava, lang=lang)
+        currencies = list(CURRENCIES) if is_ru else ["USD", "EUR"]
         packs = []
         for p in PZD_PACKS:
             lava_enabled = bool(has_lava and _pack_offer(p))
-            enabled = bool(has_yookassa or lava_enabled)
+            enabled = bool(has_yookassa or lava_enabled) if is_ru else lava_enabled
             packs.append({
                 "id": p["id"],
                 "pzd": p["pzd"],
@@ -216,7 +219,7 @@ class PzdPacksView(APIView):
             })
         return Response({
             "packs": packs,
-            "currencies": list(CURRENCIES),
+            "currencies": currencies,
             "providers": {"yookassa": has_yookassa, "lava": has_lava},
             "payment_methods": methods,
             "default_method": default_method,

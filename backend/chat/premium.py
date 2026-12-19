@@ -167,15 +167,17 @@ def _create_lava_invoice(*, email: str, offer_id: str, currency: str, periodicit
     api_key = _env("LAVA_API_KEY")
     if not api_key:
         raise RuntimeError("Оплата временно не настроена")
+    norm_lang = (lang or "ru").strip().lower()[:2]
+    return_base = f"https://wyx.su/{norm_lang}/premium" if norm_lang in ("en", "ko") else "https://wyx.su/premium"
     body = {
         "email": email,
         "offerId": offer_id,
         "currency": currency,
         "periodicity": periodicity,
-        "buyerLanguage": "RU" if lang == "ru" else "EN",
-        "successful_return_url": "https://wyx.su/premium?status=success",
-        "failure_return_url": "https://wyx.su/premium?status=failed",
-        "cancel_return_url": "https://wyx.su/premium?status=cancelled",
+        "buyerLanguage": "RU" if norm_lang == "ru" else "EN",
+        "successful_return_url": f"{return_base}?status=success",
+        "failure_return_url": f"{return_base}?status=failed",
+        "cancel_return_url": f"{return_base}?status=cancelled",
     }
     req = urllib.request.Request(
         f"{LAVA_GATE}/api/v3/invoice",
@@ -287,18 +289,21 @@ class PremiumPlansView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
+        lang = (request.query_params.get("lang") or "ru").strip().lower()[:2]
+        is_ru = lang == "ru"
         product_id = _env("LAVA_PREMIUM_PRODUCT_ID")
         offer_id = _env("LAVA_PREMIUM_OFFER_ID")
         lava_ok = bool(_env("LAVA_API_KEY") and (offer_id or ONE_TIME_OFFER_ID))
-        yookassa_ok = is_yookassa_configured()
-        methods, default_method = payment_methods_catalog(yookassa_ok=yookassa_ok, lava_ok=lava_ok)
+        yookassa_ok = is_yookassa_configured() if is_ru else False
+        methods, default_method = payment_methods_catalog(yookassa_ok=yookassa_ok, lava_ok=lava_ok, lang=lang)
+        currencies = list(CURRENCIES) if is_ru else ["USD", "EUR"]
         direct_url = f"https://app.lava.top/products/{product_id}/{offer_id}" if (product_id and offer_id) else ""
         return Response({
             "enabled": bool(yookassa_ok or lava_ok),
             "providers": {"yookassa": yookassa_ok, "lava": lava_ok},
             "payment_methods": methods,
             "default_method": default_method,
-            "currencies": list(CURRENCIES),
+            "currencies": currencies,
             "plans": PLANS,
             "direct_url": direct_url,
         })

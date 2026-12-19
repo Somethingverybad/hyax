@@ -70,7 +70,27 @@ def is_yookassa_ip(ip_str: str) -> bool:
     return any(addr in net for net in YOOKASSA_WEBHOOK_NETS)
 
 
-def payment_methods_catalog(*, yookassa_ok: bool, lava_ok: bool) -> tuple[list[dict], str]:
+def payment_methods_catalog(*, yookassa_ok: bool, lava_ok: bool, lang: str = "ru") -> tuple[list[dict], str]:
+    norm_lang = (lang or "ru").strip().lower()[:2]
+    if norm_lang != "ru":
+        if norm_lang == "ko":
+            lava_label = "해외 카드 및 PayPal (Lava)"
+            lava_sub = "Visa · Mastercard · PayPal (USD / EUR)"
+        else:
+            lava_label = "Foreign cards & PayPal (Lava)"
+            lava_sub = "Visa · Mastercard · PayPal (USD / EUR)"
+        methods = [
+            {
+                "id": "lava",
+                "provider": "lava",
+                "label": lava_label,
+                "sub": lava_sub,
+                "currencies": ["USD", "EUR"],
+                "enabled": bool(lava_ok),
+            }
+        ]
+        return methods, "lava"
+
     methods = [
         {
             "id": "sbp",
@@ -91,8 +111,8 @@ def payment_methods_catalog(*, yookassa_ok: bool, lava_ok: bool) -> tuple[list[d
         {
             "id": "lava",
             "provider": "lava",
-            "label": "Карта / Lava (резерв)",
-            "sub": "Резервный способ · карты РФ и зарубежные (RUB / USD / EUR)",
+            "label": "Зарубежные карты и PayPal (Lava)",
+            "sub": "Резервный способ · зарубежные карты и PayPal (RUB / USD / EUR)",
             "currencies": ["RUB", "USD", "EUR"],
             "enabled": bool(lava_ok),
         },

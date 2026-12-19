@@ -5,7 +5,7 @@ import { api, type PaymentMethodId, type PaymentMethodOption, type PremiumAccoun
 import { useSwipeBack } from "@/hooks/use-swipe-back";
 import { hasPremiumProfile } from "@/lib/accounts";
 import { readCache, writeCache } from "@/lib/session-cache";
-import { getLang, tn } from "@/lib/i18n";
+import { getLang, t, tn } from "@/lib/i18n";
 import { openExternal } from "@/lib/linkify";
 import { canSeePurchases } from "@/lib/device";
 import "./ProfilePremium.css";
@@ -50,9 +50,11 @@ export default function ProfilePremium() {
   const initialUser = readCache<CachedUser>("user");
   const [me, setMe] = useState<CachedUser | null>(initialUser);
   const [plans, setPlans] = useState<PremiumPlans | null>(null);
+  const appLang = getLang();
+  const isRu = appLang === "ru";
   const [selected, setSelected] = useState("MONTHLY");
-  const [currency, setCurrency] = useState(() => (getLang() === "ru" ? "RUB" : "USD"));
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethodId>("sbp");
+  const [currency, setCurrency] = useState(() => (isRu ? "RUB" : "USD"));
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethodId>(() => (isRu ? "sbp" : "lava"));
   const [username, setUsername] = useState(toUser || initialUser?.username || "");
   useEffect(() => {
     if (toUser) setUsername(toUser);
@@ -75,18 +77,28 @@ export default function ProfilePremium() {
       navigate("/profile", { replace: true });
       return;
     }
-    api.getPremiumPlans()
+    api.getPremiumPlans(appLang)
       .then((res) => {
         setPlans(res);
         if (res.default_method) setPaymentMethod(res.default_method);
+        if (res.currencies?.length && !res.currencies.includes(currency)) {
+          setCurrency(res.currencies[0]);
+        }
       })
-      .catch((e) => setError(e.message || "Не удалось загрузить тарифы"))
+      .catch((e) => setError(e.message || t("Не удалось загрузить тарифы")))
       .finally(() => setLoading(false));
-  }, [blocked4Plus, navigate]);
+  }, [blocked4Plus, navigate, appLang, currency]);
 
   const availableMethods: PaymentMethodOption[] = (plans?.payment_methods || [
-    { id: "lava", provider: "lava", label: "Карта / Lava", sub: "Банковские карты РФ и зарубежные", currencies: ["RUB", "USD", "EUR"], enabled: Boolean(plans?.enabled) },
-  ]).filter((m) => m.enabled && m.currencies.includes(currency));
+    {
+      id: "lava",
+      provider: "lava",
+      label: isRu ? "Зарубежные карты и PayPal (Lava)" : appLang === "ko" ? "해외 카드 및 PayPal (Lava)" : "Foreign cards & PayPal (Lava)",
+      sub: isRu ? "Резервный способ · карты и PayPal" : "Visa · Mastercard · PayPal",
+      currencies: isRu ? ["RUB", "USD", "EUR"] : ["USD", "EUR"],
+      enabled: Boolean(plans?.enabled),
+    },
+  ]).filter((m) => m.enabled && m.currencies.includes(currency) && (isRu || m.provider === "lava"));
 
   useEffect(() => {
     if (!availableMethods.length) return;
@@ -194,7 +206,7 @@ export default function ProfilePremium() {
       <div className="premium-ripples" aria-hidden="true" />
       <div className="premium-content">
         {paid ? <div className="premium-success"><div className="premium-success-icon"><Check size={36} /></div><h1>Premium активирован</h1><p>{paidUntilDate ? `Подписка активна до ${formatPremiumDate(paidUntil)}` : "Подписка доступна аккаунту, указанному при оплате."}</p><button type="button" onClick={() => navigate("/profile")}>В профиль <ArrowRight size={19} /></button></div> : <>
-          <header className="premium-heading"><div><span className="premium-eyebrow">WYX PREMIUM</span><h1>Подписка Premium</h1><p>Выберите период и аккаунт для активации</p></div><div className="premium-currency" aria-label="Валюта оплаты">{(plans?.currencies || ["RUB", "USD", "EUR"]).map((item) => <button key={item} type="button" aria-pressed={currency === item} onClick={() => setCurrency(item)}>{item === "RUB" ? "₽" : item === "USD" ? "$" : "€"} <span>{item}</span></button>)}</div></header>
+          <header className="premium-heading"><div><span className="premium-eyebrow">WYX PREMIUM</span><h1>{isRu ? "Подписка Premium" : appLang === "ko" ? "Premium 구독" : "WYX Premium"}</h1><p>{isRu ? "Выберите период и аккаунт для активации" : appLang === "ko" ? "구독 기간과 활성화할 계정을 선택하세요" : "Choose a plan and account to activate"}</p></div><div className="premium-currency" aria-label="Currency">{(plans?.currencies || (isRu ? ["RUB", "USD", "EUR"] : ["USD", "EUR"])).map((item) => <button key={item} type="button" aria-pressed={currency === item} onClick={() => setCurrency(item)}>{item === "RUB" ? "₽" : item === "USD" ? "$" : "€"} <span>{item}</span></button>)}</div></header>
           {hasPremiumProfile(me) && (
             <div className="premium-status">
               <span className="premium-status-icon" aria-hidden="true"><Sparkles size={18} /></span>
@@ -211,8 +223,8 @@ export default function ProfilePremium() {
           <label className="premium-field"><span>Email для чека{paymentMethod === "lava" && selected !== "ONE_TIME" ? " и управления подпиской" : ""}</span><input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" /><small>{paymentMethod !== "lava" || selected === "ONE_TIME" ? "На эту почту придёт чек об оплате. За 3 дня до окончания срока WYX_premium напомнит о продлении." : "На эту почту lava.top пришлёт чек и ссылку для отмены автопродления."}</small></label>
           {availableMethods.length > 0 && (
             <div className="premium-field">
-              <span>Способ оплаты</span>
-              <div className="premium-methods" role="radiogroup" aria-label="Способ оплаты">
+              <span>{isRu ? "Способ оплаты" : appLang === "ko" ? "결제 수단" : "Payment method"}</span>
+              <div className="premium-methods" role="radiogroup" aria-label="Payment method">
                 {availableMethods.map((m) => (
                   <button
                     key={m.id}
@@ -223,7 +235,7 @@ export default function ProfilePremium() {
                   >
                     <span className="premium-method-top">
                       <span>{m.label}</span>
-                      <span className="premium-method-tag">{m.provider === "yookassa" ? "ЮKassa" : "Резерв"}</span>
+                      <span className="premium-method-tag">{m.provider === "yookassa" ? "ЮKassa" : isRu ? "Карты / PayPal" : "Cards / PayPal"}</span>
                     </span>
                     <small>{m.sub}</small>
                   </button>
@@ -232,10 +244,10 @@ export default function ProfilePremium() {
             </div>
           )}
           {error && <p className="premium-error" role="alert">{error}</p>}
-          {orderId && <div className="premium-pending"><span>Счёт открыт в платёжном сервисе. После оплаты проверьте статус.</span><button type="button" disabled={checking} onClick={() => void checkOrder()}>{checking ? "Проверяем…" : "Проверить оплату"}</button></div>}
-          <button type="button" className="premium-cta" disabled={busy || !plans?.enabled || !availableMethods.length} onClick={() => void checkout()}>{busy ? <Loader2 className="animate-spin" size={21} /> : paymentMethod === "sbp" ? "Оплатить через СБП" : paymentMethod === "tpay" ? "Оплатить через T-Pay" : "Перейти к оплате"}</button>
-          {!loading && !plans?.enabled && <p className="premium-error">Оплата временно недоступна</p>}
-          <p className="premium-legal">Оплата обрабатывается через защищённый шлюз {paymentMethod === "lava" ? "lava.top" : "ЮKassa (СБП / T-Pay)"}. Нажимая кнопку, вы соглашаетесь с <a href="/terms">правилами сервиса</a> и <a href="/privacy">политикой конфиденциальности</a>.</p>
+          {orderId && <div className="premium-pending"><span>{isRu ? "Счёт открыт в платёжном сервисе. После оплаты проверьте статус." : appLang === "ko" ? "결제 창이 열렸습니다. 결제 후 상태를 확인하세요." : "Checkout opened. Check payment status once completed."}</span><button type="button" disabled={checking} onClick={() => void checkOrder()}>{checking ? (isRu ? "Проверяем…" : "…") : (isRu ? "Проверить оплату" : appLang === "ko" ? "결제 확인" : "Check payment")}</button></div>}
+          <button type="button" className="premium-cta" disabled={busy || !plans?.enabled || !availableMethods.length} onClick={() => void checkout()}>{busy ? <Loader2 className="animate-spin" size={21} /> : paymentMethod === "sbp" ? "Оплатить через СБП" : paymentMethod === "tpay" ? "Оплатить через T-Pay" : isRu ? "Оплатить картой / PayPal" : appLang === "ko" ? "카드 / PayPal로 결제" : "Pay with Card / PayPal"}</button>
+          {!loading && !plans?.enabled && <p className="premium-error">{isRu ? "Оплата временно недоступна" : appLang === "ko" ? "결제를 일시적으로 사용할 수 없습니다" : "Payments are temporarily unavailable"}</p>}
+          <p className="premium-legal">{isRu ? <>Оплата обрабатывается через защищённый шлюз {paymentMethod === "lava" ? "lava.top (зарубежные карты и PayPal)" : "ЮKassa (СБП / T-Pay)"}. Нажимая кнопку, вы соглашаетесь с <a href="/terms">правилами сервиса</a> и <a href="/privacy">политикой конфиденциальности</a>.</> : appLang === "ko" ? <>결제는 보안 게이트웨이 lava.top(해외 카드 및 PayPal)을 통해 처리됩니다. 계속하면 <a href="/terms?lang=ko">이용약관</a> 및 <a href="/privacy?lang=ko">개인정보 처리방침</a>에 동의하게 됩니다.</> : <>Payments are processed securely via lava.top (international cards &amp; PayPal). By continuing, you agree to the <a href="/terms?lang=en">Terms of Service</a> and <a href="/privacy?lang=en">Privacy Policy</a>.</>}</p>
         </>}
       </div>
     </section>

@@ -62,11 +62,13 @@ export default function ProfilePzd() {
   const [nextIn, setNextIn] = useState<number | null>(null);
   const [txs, setTxs] = useState<Tx[]>([]);
 
+  const appLang = getLang();
+  const isRu = appLang === "ru";
   const [packs, setPacks] = useState<PzdPack[]>([]);
-  const [currencies, setCurrencies] = useState<string[]>(["RUB", "USD", "EUR"]);
-  const [currency, setCurrency] = useState<string>(() => (getLang() === "ru" ? "RUB" : "USD"));
+  const [currencies, setCurrencies] = useState<string[]>(() => (isRu ? ["RUB", "USD", "EUR"] : ["USD", "EUR"]));
+  const [currency, setCurrency] = useState<string>(() => (isRu ? "RUB" : "USD"));
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethodOption[]>([]);
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethodId>("sbp");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethodId>(() => (isRu ? "sbp" : "lava"));
   const [anyEnabled, setAnyEnabled] = useState(false);
   const [msgStep, setMsgStep] = useState<number | null>(null);
   const [msgDailyCap, setMsgDailyCap] = useState<number>(10);
@@ -89,9 +91,12 @@ export default function ProfilePzd() {
       const cur = readCache<Record<string, unknown>>("user");
       if (cur) writeCache("user", { ...cur, pzd_balance: w.balance, vibe: w.vibe });
     }).catch(() => {});
-    api.getPzdPacks().then((d) => {
+    api.getPzdPacks(appLang).then((d) => {
       setPacks(d.packs || []);
-      if (d.currencies?.length) setCurrencies(d.currencies);
+      if (d.currencies?.length) {
+        setCurrencies(d.currencies);
+        setCurrency((cur) => (d.currencies!.includes(cur) ? cur : d.currencies![0]));
+      }
       if (d.payment_methods?.length) setPaymentMethods(d.payment_methods);
       if (d.default_method) setPaymentMethod(d.default_method);
       setAnyEnabled(Boolean(d.any_enabled));
@@ -157,8 +162,15 @@ export default function ProfilePzd() {
   const activePack = packs.find((p) => p.id === selectedPack) || packs[0] || null;
   const availableMethods: PaymentMethodOption[] = (paymentMethods.length
     ? paymentMethods
-    : [{ id: "lava", provider: "lava", label: "Карта / Lava", sub: "Банковские карты", currencies: ["RUB", "USD", "EUR"], enabled: anyEnabled }]
-  ).filter((m) => m.enabled && m.currencies.includes(currency));
+    : [{
+        id: "lava",
+        provider: "lava",
+        label: isRu ? "Зарубежные карты и PayPal (Lava)" : appLang === "ko" ? "해외 카드 및 PayPal" : "Foreign cards & PayPal",
+        sub: "Visa · Mastercard · PayPal",
+        currencies: isRu ? ["RUB", "USD", "EUR"] : ["USD", "EUR"],
+        enabled: anyEnabled,
+      }]
+  ).filter((m) => m.enabled && m.currencies.includes(currency) && (isRu || m.provider === "lava"));
 
   useEffect(() => {
     if (!availableMethods.length) return;
@@ -385,24 +397,30 @@ export default function ProfilePzd() {
                     {availableMethods.length > 0 && (
                       <div className="space-y-1.5">
                         <span className="block text-caption text-subtle font-medium px-0.5">{t("Способ оплаты")}</span>
-                        <div className="grid grid-cols-3 gap-1.5">
+                        <div className={cn("grid gap-1.5", availableMethods.length === 1 ? "grid-cols-1" : availableMethods.length === 2 ? "grid-cols-2" : "grid-cols-3")}>
                           {availableMethods.map((m) => {
                             const active = paymentMethod === m.id;
-                            const shortLabel = m.id === "sbp" ? "СБП" : m.id === "tpay" ? "T-Pay" : "Lava";
+                            const shortLabel = m.id === "sbp"
+                              ? "СБП"
+                              : m.id === "tpay"
+                                ? "T-Pay"
+                                : isRu
+                                  ? "Карты / PayPal"
+                                  : m.label;
                             return (
                               <button
                                 key={m.id}
                                 type="button"
                                 onClick={() => setPaymentMethod(m.id)}
                                 className={cn(
-                                  "h-10 px-2 rounded-xl text-small font-semibold border transition-all flex flex-col items-center justify-center leading-tight",
+                                  "h-10 px-2.5 rounded-xl text-small font-semibold border transition-all flex flex-col items-center justify-center leading-tight",
                                   active
                                     ? "border-amber-400 bg-amber-400/15 text-amber-300"
                                     : "border-transparent bg-surface-2 text-subtle hover:text-foreground",
                                 )}
                               >
-                                <span>{shortLabel}</span>
-                                <span className="text-[10px] opacity-75 font-normal">{m.provider === "yookassa" ? "ЮKassa" : t("резерв")}</span>
+                                <span className="truncate max-w-full">{shortLabel}</span>
+                                <span className="text-[10px] opacity-75 font-normal">{m.provider === "yookassa" ? "ЮKassa" : isRu ? "Lava · резерв" : "Visa · Mastercard · PayPal"}</span>
                               </button>
                             );
                           })}

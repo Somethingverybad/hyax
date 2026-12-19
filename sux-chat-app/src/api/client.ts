@@ -2179,8 +2179,9 @@ export interface LinkPreview {
 }
 
 export const api = {
-  getPremiumPlans: async (): Promise<PremiumPlans> => {
-    const res = await fetchWithAuth(`${API_URL}/premium/plans/`, { headers: authHeaders() });
+  getPremiumPlans: async (lang?: string): Promise<PremiumPlans> => {
+    const qs = lang ? `?lang=${encodeURIComponent(lang)}` : "";
+    const res = await fetchWithAuth(`${API_URL}/premium/plans/${qs}`, { headers: authHeaders() });
     if (!res.ok) throw new LError("Не удалось загрузить тарифы Premium");
     return res.json();
   },
@@ -4751,7 +4752,7 @@ export const api = {
     return res.json();
   },
 
-  getPzdPacks: async (): Promise<{
+  getPzdPacks: async (lang?: string): Promise<{
     packs: PzdPack[];
     currencies?: string[];
     providers?: { yookassa: boolean; lava: boolean };
@@ -4761,7 +4762,8 @@ export const api = {
     msg_vibe_step?: number;
     msg_vibe_daily_cap?: number;
   }> => {
-    const res = await fetchWithAuth(`${API_URL}/pzd/packs/`, {
+    const qs = lang ? `?lang=${encodeURIComponent(lang)}` : "";
+    const res = await fetchWithAuth(`${API_URL}/pzd/packs/${qs}`, {
       method: "GET",
       headers: authHeaders(),
     });

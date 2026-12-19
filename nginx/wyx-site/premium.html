@@ -342,10 +342,15 @@
       <span>WYX</span>
     </a>
     <nav class="nav">
-      <a href="/#download">Скачать</a>
-      <a href="/premium" aria-current="page">Premium</a>
-      <a href="/terms" class="hide-sm">Правила</a>
-      <a href="/privacy" class="hide-sm">Конфиденциальность</a>
+      <a id="nav-dl" href="/#download">Скачать</a>
+      <a id="nav-prem" href="/premium" aria-current="page">Premium</a>
+      <a id="nav-terms" href="/terms" class="hide-sm">Правила</a>
+      <a id="nav-priv" href="/privacy" class="hide-sm">Конфиденциальность</a>
+      <span class="lang">
+        <a href="/premium" data-lang="ru" aria-current="page">RU</a>
+        <a href="/en/premium" data-lang="en">EN</a>
+        <a href="/ko/premium" data-lang="ko">KO</a>
+      </span>
     </nav>
   </div>
 </header>
@@ -696,9 +701,94 @@
   }
 
   var API = "/api/premium";
-  var state = { period: "MONTHLY", currency: "RUB", method: "lava", methods: [], profile: null };
+  var urlParams = new URLSearchParams(location.search);
+  var pathLang = location.pathname.indexOf("/en/") === 0 ? "en" : (location.pathname.indexOf("/ko/") === 0 ? "ko" : "");
+  var qLang = (urlParams.get("lang") || "").toLowerCase();
+  var storedLang = "";
+  try { storedLang = (localStorage.getItem("wyx-lang") || "").toLowerCase(); } catch (_) {}
+  var navLang = ((navigator.language || "").slice(0, 2) || "").toLowerCase();
+  var pageLang = (pathLang || (qLang === "en" || qLang === "ko" || qLang === "ru" ? qLang : "") || (storedLang === "en" || storedLang === "ko" || storedLang === "ru" ? storedLang : "") || (navLang === "en" || navLang === "ko" ? navLang : "ru"));
+  var isRu = pageLang === "ru";
+
+  document.documentElement.lang = pageLang;
+  document.querySelectorAll(".lang [data-lang]").forEach(function (a) {
+    var l = a.getAttribute("data-lang");
+    if (l === pageLang) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+    a.addEventListener("click", function () {
+      try { localStorage.setItem("wyx-lang", l); } catch (_) {}
+    });
+  });
+
+  var I18N = {
+    en: {
+      dl: "Download", terms: "Rules", priv: "Privacy", home: "Home",
+      heroSub: "Unlock extended messenger features and directly support independent WYX development.",
+      holderLabel: "Pass holder", passPrefix: "Subscription · ",
+      p1h: "Multi-account", p1p: "Up to 5 accounts on one device with separate chats, drafts, and secret chats.",
+      p2h: "Early access", p2p: "Get access to all new WYX Premium features as soon as updates ship.",
+      p3h: "Support WYX", p3p: "Helps fund servers, voice/video calls, media storage, and independent development.",
+      choosePeriod: "Choose a plan",
+      m1: "1 month", m3: "3 months", m6: "6 months", m12: "1 year", bestTag: "−44% · best value",
+      subUsd: "Shown in USD at checkout", subEur: "Shown in EUR at checkout",
+      userLabel: "Your WYX username or login", userPh: "e.g. knopech",
+      userHint: "Premium activates automatically on this account right after payment.",
+      emailLabel: "Email for receipt & subscription management",
+      emailHintLava: "lava.top will send your receipt and a link to cancel auto-renewal anytime.",
+      methodLabel: "Payment method",
+      payCardPaypal: "Pay with Card / PayPal",
+      creating: "Creating invoice…",
+      acctActiveUntil: "WYX Premium active until ", acctExtend: " (payment extends it)",
+      acctActive: "WYX Premium is already active", acctFound: "Account found — subscription will activate here",
+      acctNotFound: "Account not found", acctCheckErr: "Could not verify account",
+      errUser: "Enter your WYX username or login", errEmail: "Enter a valid email for the receipt",
+      errCreate: "Could not create checkout", errNet: "Network error — please try again",
+      okGotH: "Payment received", okGotP: "Verifying WYX Premium activation…",
+      okActH: "WYX Premium activated!", okActP1: "Subscription for ", okActUntil: " is active until ", okActP2: ". Re-open Profile in the WYX app.",
+      okWaitH: "Processing payment", okWaitP: "Still confirming with the gateway — your subscription will activate automatically within a couple of minutes.",
+      okDoneH: "Payment successful!", okDoneP: "WYX Premium will activate automatically within a minute. Open Profile in the WYX app.",
+      cancelH: "Payment cancelled", cancelP: "No charge was made. You can choose another plan and try again.",
+      failH: "Payment failed", failP: "Please check your card details or try another payment method.",
+      legalHtml: 'Payments are processed securely via <span id="gateway-name">lava.top (international cards &amp; PayPal)</span>. By continuing, you agree to the <a href="/terms?lang=en">Terms of Service</a> and <a href="/privacy?lang=en">Privacy Policy</a>.'
+    },
+    ko: {
+      dl: "다운로드", terms: "이용 규칙", priv: "개인정보", home: "홈",
+      heroSub: "메신저의 확장 기능을 잠금 해제하고 WYX의 독립 개발을 직접 후원하세요.",
+      holderLabel: "구독 계정", passPrefix: "구독 · ",
+      p1h: "멀티 계정", p1p: "한 기기에서 최대 5개 계정을 별도의 채팅, 임시보관함, 비밀 채팅과 함께 사용하세요.",
+      p2h: "신기능 먼저 체험", p2p: "업데이트가 출시될 때마다 새로운 Premium 기능을 가장 먼저 이용할 수 있습니다.",
+      p3h: "프로젝트 후원", p3p: "서버, 통화, 미디어 저장소 및 독립 메신저 개발을 지원합니다.",
+      choosePeriod: "구독 기간 선택",
+      m1: "1개월", m3: "3개월", m6: "6개월", m12: "1년", bestTag: "−44% · 추천",
+      subUsd: "결제 시 USD 금액 표시", subEur: "결제 시 EUR 금액 표시",
+      userLabel: "WYX 닉네임 또는 로그인 ID", userPh: "예: knopech",
+      userHint: "결제 직후 이 계정에 구독이 자동으로 활성화됩니다.",
+      emailLabel: "영수증 및 구독 관리용 이메일",
+      emailHintLava: "lava.top에서 영수증과 언제든 자동 결제를 해지할 수 있는 링크를 보내드립니다.",
+      methodLabel: "결제 수단",
+      payCardPaypal: "카드 / PayPal로 결제",
+      creating: "결제 생성 중…",
+      acctActiveUntil: "WYX Premium 활성 기한: ", acctExtend: " (결제 시 기간 연장)",
+      acctActive: "WYX Premium이 이미 활성화되어 있습니다", acctFound: "계정 확인됨 — 이 계정으로 활성화됩니다",
+      acctNotFound: "계정을 찾을 수 없습니다", acctCheckErr: "계정을 확인할 수 없습니다",
+      errUser: "WYX 닉네임 또는 ID를 입력하세요", errEmail: "올바른 이메일 주소를 입력하세요",
+      errCreate: "결제 페이지를 생성할 수 없습니다", errNet: "네트워크 오류 — 다시 시도해 주세요",
+      okGotH: "결제 접수됨", okGotP: "WYX Premium 활성화를 확인하고 있습니다…",
+      okActH: "WYX Premium 활성화 완료!", okActP1: "", okActUntil: " 계정의 구독이 ", okActP2: "까지 활성화되었습니다. 앱의 프로필 화면을 다시 열어주세요.",
+      okWaitH: "결제 처리 중", okWaitP: "결제 게이트웨이 확인 중입니다 — 잠시 후 자동으로 활성화됩니다.",
+      okDoneH: "결제가 완료되었습니다!", okDoneP: "1분 내로 WYX Premium이 자동 활성화됩니다. WYX 앱에서 프로필을 확인하세요.",
+      cancelH: "결제 취소됨", cancelP: "결제되지 않았습니다. 다른 기간을 선택해 다시 시도할 수 있습니다.",
+      failH: "결제 실패", failP: "카드 정보를 확인하거나 다른 결제 수단을 이용해 주세요.",
+      legalHtml: '결제는 보안 게이트웨이 <span id="gateway-name">lava.top (해외 카드 및 PayPal)</span>을 통해 처리됩니다. 버튼을 누르면 <a href="/terms?lang=ko">이용 규칙</a> 및 <a href="/privacy?lang=ko">개인정보 처리방침</a>에 동의하게 됩니다.'
+    }
+  };
+  var L = I18N[pageLang] || null;
+
+  var state = { period: "MONTHLY", currency: isRu ? "RUB" : "USD", method: isRu ? "sbp" : "lava", methods: [], profile: null };
   var RUB_PRICES = { MONTHLY: "149 ₽", PERIOD_90_DAYS: "400 ₽", PERIOD_180_DAYS: "600 ₽", PERIOD_YEAR: "1 000 ₽" };
-  var PERIOD_LABELS = { MONTHLY: "1 месяц", PERIOD_90_DAYS: "3 месяца", PERIOD_180_DAYS: "6 месяцев", PERIOD_YEAR: "1 год" };
+  var PERIOD_LABELS = L
+    ? { MONTHLY: L.m1, PERIOD_90_DAYS: L.m3, PERIOD_180_DAYS: L.m6, PERIOD_YEAR: L.m12 }
+    : { MONTHLY: "1 месяц", PERIOD_90_DAYS: "3 месяца", PERIOD_180_DAYS: "6 месяцев", PERIOD_YEAR: "1 год" };
 
   var form = document.getElementById("checkout-form");
   var userInput = document.getElementById("wyx-username");
@@ -706,7 +796,6 @@
   var emailHint = document.getElementById("email-hint");
   var methodsField = document.getElementById("methods-field");
   var methodsWrap = document.getElementById("pay-methods");
-  var gatewayName = document.getElementById("gateway-name");
   var preview = document.getElementById("acct-preview");
   var payBtn = document.getElementById("pay-btn");
   var formErr = document.getElementById("form-err");
@@ -715,18 +804,88 @@
   var passPlanLabel = document.getElementById("pass-plan-label");
   var passPlanPrice = document.getElementById("pass-plan-price");
 
+  if (L) {
+    var homeHref = "/" + pageLang + "/";
+    var brandEl = document.querySelector(".brand");
+    if (brandEl) brandEl.setAttribute("href", homeHref);
+    var navDl = document.getElementById("nav-dl");
+    if (navDl) { navDl.textContent = L.dl; navDl.setAttribute("href", homeHref + "#download"); }
+    var navPrem = document.getElementById("nav-prem");
+    if (navPrem) navPrem.setAttribute("href", "/" + pageLang + "/premium");
+    var navTerms = document.getElementById("nav-terms");
+    if (navTerms) { navTerms.textContent = L.terms; navTerms.setAttribute("href", "/terms?lang=" + pageLang); }
+    var navPriv = document.getElementById("nav-priv");
+    if (navPriv) { navPriv.textContent = L.priv; navPriv.setAttribute("href", "/privacy?lang=" + pageLang); }
+    var heroP = document.querySelector(".prem-hero p");
+    if (heroP) heroP.textContent = L.heroSub;
+    var holderLbl = document.querySelector(".pass-holder-label");
+    if (holderLbl) holderLbl.textContent = L.holderLabel;
+    var tiles = document.querySelectorAll(".prem-perks .holo-tile");
+    if (tiles[0]) { tiles[0].querySelector("h3").textContent = L.p1h; tiles[0].querySelector("p").textContent = L.p1p; }
+    if (tiles[1]) { tiles[1].querySelector("h3").textContent = L.p2h; tiles[1].querySelector("p").textContent = L.p2p; }
+    if (tiles[2]) { tiles[2].querySelector("h3").textContent = L.p3h; tiles[2].querySelector("p").textContent = L.p3p; }
+    var secSpan = document.querySelector(".prem-section-label > span:first-child");
+    if (secSpan) secSpan.textContent = L.choosePeriod;
+    // На нерусских страницах скрываем RUB и оставляем USD / EUR через Lava (зарубежные карты и PayPal)
+    var rubBtn = document.querySelector('[data-cur="RUB"]');
+    if (rubBtn) rubBtn.hidden = true;
+    document.querySelectorAll("[data-cur]").forEach(function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-cur") === state.currency ? "true" : "false");
+    });
+    var planEls = document.querySelectorAll(".plan");
+    var pKeys = ["MONTHLY", "PERIOD_90_DAYS", "PERIOD_180_DAYS", "PERIOD_YEAR"];
+    planEls.forEach(function (pl, idx) {
+      var k = pKeys[idx];
+      var nm = pl.querySelector(".plan-name");
+      if (nm && PERIOD_LABELS[k]) nm.textContent = PERIOD_LABELS[k];
+      if (k === "PERIOD_YEAR") {
+        var tg = pl.querySelector(".plan-tag");
+        if (tg) tg.textContent = L.bestTag;
+      }
+      var sb = pl.querySelector(".plan-sub");
+      if (sb) sb.textContent = "Visa · Mastercard · PayPal";
+    });
+    var uLbl = document.querySelector('label[for="wyx-username"]');
+    if (uLbl) uLbl.textContent = L.userLabel;
+    userInput.placeholder = L.userPh;
+    var uHint = userInput.parentElement.querySelector(".hint");
+    if (uHint) uHint.textContent = L.userHint;
+    var eLbl = document.querySelector('label[for="wyx-email"]');
+    if (eLbl) eLbl.textContent = L.emailLabel;
+    if (emailHint) emailHint.textContent = L.emailHintLava;
+    var mLbl = methodsField.querySelector("label");
+    if (mLbl) mLbl.textContent = L.methodLabel;
+    var footNote = document.querySelector(".foot-note");
+    if (footNote) footNote.innerHTML = L.legalHtml;
+    var footLinks = document.querySelectorAll("footer .links a");
+    if (footLinks[0]) { footLinks[0].textContent = L.home; footLinks[0].setAttribute("href", homeHref); }
+    if (footLinks[1]) { footLinks[1].textContent = L.terms; footLinks[1].setAttribute("href", "/terms?lang=" + pageLang); }
+    if (footLinks[2]) { footLinks[2].textContent = L.priv; footLinks[2].setAttribute("href", "/privacy?lang=" + pageLang); }
+  }
+  var gatewayName = document.getElementById("gateway-name");
+
+  function defaultPayLabel() {
+    if (!isRu) return L.payCardPaypal;
+    return state.method === "sbp"
+      ? "Оплатить через СБП"
+      : state.method === "tpay"
+        ? "Оплатить через T-Pay"
+        : "Оплатить картой / PayPal";
+  }
+
   function renderMethods() {
     var avail = (state.methods || []).filter(function (m) {
-      return m && m.enabled && (!m.currencies || m.currencies.indexOf(state.currency) >= 0);
+      return m && m.enabled && (!m.currencies || m.currencies.indexOf(state.currency) >= 0) && (isRu || m.provider === "lava");
     });
     if (!avail.length) {
       methodsField.hidden = true;
+      if (payBtn && !payBtn.disabled) payBtn.textContent = defaultPayLabel();
       return;
     }
     if (!avail.some(function (m) { return m.id === state.method; })) {
       state.method = avail[0].id;
     }
-    methodsField.hidden = avail.length === 0;
+    methodsField.hidden = false;
     methodsWrap.innerHTML = "";
     avail.forEach(function (m) {
       var btn = document.createElement("button");
@@ -739,7 +898,7 @@
       titleSpan.textContent = m.label;
       var tag = document.createElement("span");
       tag.className = "pay-method-tag";
-      tag.textContent = m.provider === "yookassa" ? "ЮKassa" : "Резерв";
+      tag.textContent = m.provider === "yookassa" ? "ЮKassa" : (isRu ? "Карты / PayPal" : "Cards / PayPal");
       top.appendChild(titleSpan);
       top.appendChild(tag);
       var sub = document.createElement("small");
@@ -753,23 +912,23 @@
       methodsWrap.appendChild(btn);
     });
     if (gatewayName) {
-      gatewayName.textContent = state.method === "lava" ? "lava.top" : "ЮKassa (СБП / T-Pay)";
+      gatewayName.textContent = state.method === "lava"
+        ? (isRu ? "lava.top — зарубежные карты и PayPal" : "lava.top — international cards & PayPal")
+        : "ЮKassa (СБП / T-Pay)";
     }
     if (emailHint) {
-      emailHint.textContent = state.method === "lava"
-        ? "На эту почту lava.top пришлёт чек и ссылку для отмены автопродления."
-        : "На эту почту придёт электронный чек об оплате. За 3 дня до окончания срока бот WYX_premium напомнит о продлении.";
+      emailHint.textContent = L
+        ? L.emailHintLava
+        : (state.method === "lava"
+            ? "На эту почту lava.top пришлёт чек и ссылку для отмены автопродления."
+            : "На эту почту придёт электронный чек об оплате. За 3 дня до окончания срока бот WYX_premium напомнит о продлении.");
     }
     if (payBtn && !payBtn.disabled) {
-      payBtn.textContent = state.method === "sbp"
-        ? "Оплатить через СБП"
-        : state.method === "tpay"
-          ? "Оплатить через T-Pay"
-          : "Перейти к оплате";
+      payBtn.textContent = defaultPayLabel();
     }
   }
 
-  fetch(API + "/plans/", { cache: "no-store" })
+  fetch(API + "/plans/?lang=" + encodeURIComponent(pageLang), { cache: "no-store" })
     .then(function (r) { return r.ok ? r.json() : null; })
     .then(function (d) {
       if (!d) return;
@@ -782,7 +941,7 @@
   function syncPassCard() {
     var name = (state.profile && state.profile.username) || userInput.value.trim().replace(/^@/, "");
     passHolder.textContent = name ? "@" + name : "@your_account";
-    passPlanLabel.textContent = "Подписка · " + (PERIOD_LABELS[state.period] || "1 месяц");
+    passPlanLabel.textContent = (L ? L.passPrefix : "Подписка · ") + (PERIOD_LABELS[state.period] || PERIOD_LABELS.MONTHLY);
     passPlanPrice.textContent = state.currency === "RUB" ? (RUB_PRICES[state.period] || "") : state.currency;
   }
 
@@ -794,7 +953,8 @@
 
   function fmtDate(iso) {
     if (!iso) return "";
-    try { return new Date(iso).toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric" }); }
+    var loc = pageLang === "ko" ? "ko-KR" : (pageLang === "en" ? "en-US" : "ru-RU");
+    try { return new Date(iso).toLocaleDateString(loc, { day: "numeric", month: "long", year: "numeric" }); }
     catch (_) { return iso; }
   }
 
@@ -803,6 +963,8 @@
       var p = el.getAttribute("data-price");
       if (state.currency === "RUB") {
         el.textContent = RUB_PRICES[p] || "";
+      } else if (L) {
+        el.textContent = state.currency === "USD" ? L.subUsd : L.subEur;
       } else {
         el.textContent = state.currency === "USD" ? "В USD на оплате" : "В EUR на оплате";
       }
@@ -861,8 +1023,10 @@
     b.textContent = "@" + data.username;
     var s = document.createElement("span");
     s.textContent = data.is_premium
-      ? (data.premium_until ? "WYX Premium активен до " + fmtDate(data.premium_until) + " (оплата продлит срок)" : "WYX Premium уже активен")
-      : "Аккаунт найден — подписка придёт сюда";
+      ? (data.premium_until
+          ? ((L ? L.acctActiveUntil : "WYX Premium активен до ") + fmtDate(data.premium_until) + (L ? L.acctExtend : " (оплата продлит срок)"))
+          : (L ? L.acctActive : "WYX Premium уже активен"))
+      : (L ? L.acctFound : "Аккаунт найден — подписка придёт сюда");
     meta.appendChild(b);
     meta.appendChild(s);
     preview.appendChild(meta);
@@ -884,12 +1048,12 @@
           syncPassCard();
           showErr("");
         } else {
-          renderPreview("err", (res.d && res.d.error) || "Аккаунт не найден");
+          renderPreview("err", (L ? L.acctNotFound : (res.d && res.d.error) || "Аккаунт не найден"));
         }
       })
       .catch(function () {
         if (seq !== lookupSeq) return;
-        renderPreview("err", "Не удалось проверить аккаунт");
+        renderPreview("err", L ? L.acctCheckErr : "Не удалось проверить аккаунт");
       });
   }
 
@@ -913,7 +1077,9 @@
     }
     banner.hidden = false;
     banner.className = "msg-box";
-    banner.innerHTML = "<h3>Оплата получена</h3><p>Проверяем активацию WYX Premium…</p>";
+    banner.innerHTML = L
+      ? ("<h3>" + L.okGotH + "</h3><p>" + L.okGotP + "</p>")
+      : "<h3>Оплата получена</h3><p>Проверяем активацию WYX Premium…</p>";
     if (lastOrder) {
       var tries = 0;
       var poll = function () {
@@ -922,27 +1088,40 @@
           .then(function (r) { return r.ok ? r.json() : null; })
           .then(function (d) {
             if (d && (d.status === "paid" || d.is_premium)) {
-              var until = d.premium_until ? " до " + fmtDate(d.premium_until) : "";
-              banner.innerHTML = "<h3>WYX Premium активирован!</h3><p>Подписка для <b>@" + (d.username || "") + "</b> активна" + until + ". Просто перезайдите в Профиль в приложении.</p>";
+              if (L) {
+                var uDate = d.premium_until ? fmtDate(d.premium_until) : "";
+                banner.innerHTML = "<h3>" + L.okActH + "</h3><p>" + L.okActP1 + "<b>@" + (d.username || "") + "</b>" + (uDate ? (L.okActUntil + uDate) : "") + L.okActP2 + "</p>";
+              } else {
+                var until = d.premium_until ? " до " + fmtDate(d.premium_until) : "";
+                banner.innerHTML = "<h3>WYX Premium активирован!</h3><p>Подписка для <b>@" + (d.username || "") + "</b> активна" + until + ". Просто перезайдите в Профиль в приложении.</p>";
+              }
               return;
             }
             if (tries < 15) setTimeout(poll, 2000);
-            else banner.innerHTML = "<h3>Оплата обрабатывается</h3><p>Платёж ещё подтверждается шлюзом — подписка активируется автоматически в течение пары минут.</p>";
+            else banner.innerHTML = L
+              ? ("<h3>" + L.okWaitH + "</h3><p>" + L.okWaitP + "</p>")
+              : "<h3>Оплата обрабатывается</h3><p>Платёж ещё подтверждается шлюзом — подписка активируется автоматически в течение пары минут.</p>";
           })
           .catch(function () { if (tries < 15) setTimeout(poll, 2000); });
       };
       poll();
     } else {
-      banner.innerHTML = "<h3>Оплата прошла успешно!</h3><p>WYX Premium активируется автоматически в течение минуты. Откройте Профиль в приложении WYX.</p>";
+      banner.innerHTML = L
+        ? ("<h3>" + L.okDoneH + "</h3><p>" + L.okDoneP + "</p>")
+        : "<h3>Оплата прошла успешно!</h3><p>WYX Premium активируется автоматически в течение минуты. Откройте Профиль в приложении WYX.</p>";
     }
   } else if (payStatus === "cancelled") {
     banner.hidden = false;
     banner.className = "msg-box warn";
-    banner.innerHTML = "<h3>Оплата отменена</h3><p>Деньги не списались. Вы можете выбрать другой период и попробовать снова.</p>";
+    banner.innerHTML = L
+      ? ("<h3>" + L.cancelH + "</h3><p>" + L.cancelP + "</p>")
+      : "<h3>Оплата отменена</h3><p>Деньги не списались. Вы можете выбрать другой период и попробовать снова.</p>";
   } else if (payStatus === "failed") {
     banner.hidden = false;
     banner.className = "msg-box err";
-    banner.innerHTML = "<h3>Платёж не прошёл</h3><p>Проверьте данные карты или попробуйте другой способ оплаты.</p>";
+    banner.innerHTML = L
+      ? ("<h3>" + L.failH + "</h3><p>" + L.failP + "</p>")
+      : "<h3>Платёж не прошёл</h3><p>Проверьте данные карты или попробуйте другой способ оплаты.</p>";
   }
 
   form.addEventListener("submit", function (e) {
@@ -950,11 +1129,11 @@
     showErr("");
     var username = userInput.value.trim().replace(/^@/, "");
     var email = emailInput.value.trim();
-    if (username.length < 2) { showErr("Введите ваш ник или логин в WYX"); userInput.focus(); return; }
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { showErr("Введите корректный email для чека"); emailInput.focus(); return; }
+    if (username.length < 2) { showErr(L ? L.errUser : "Введите ваш ник или логин в WYX"); userInput.focus(); return; }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { showErr(L ? L.errEmail : "Введите корректный email для чека"); emailInput.focus(); return; }
 
     payBtn.disabled = true;
-    payBtn.textContent = "Создаём счёт…";
+    payBtn.textContent = L ? L.creating : "Создаём счёт…";
     fetch(API + "/checkout/", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -964,7 +1143,7 @@
         periodicity: state.period,
         currency: state.currency,
         payment_method: state.method,
-        lang: "ru"
+        lang: pageLang
       })
     })
       .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
@@ -974,18 +1153,19 @@
           location.href = res.d.payment_url;
           return;
         }
-        showErr((res.d && res.d.error) || "Не удалось создать счёт на оплату");
+        showErr((res.d && res.d.error) || (L ? L.errCreate : "Не удалось создать счёт на оплату"));
         payBtn.disabled = false;
-        payBtn.textContent = "Перейти к оплате";
+        payBtn.textContent = defaultPayLabel();
       })
       .catch(function () {
-        showErr("Ошибка сети — попробуйте ещё раз");
+        showErr(L ? L.errNet : "Ошибка сети — попробуйте ещё раз");
         payBtn.disabled = false;
-        payBtn.textContent = "Перейти к оплате";
+        payBtn.textContent = defaultPayLabel();
       });
   });
 
-  syncPassCard();
+  updatePrices();
+  renderMethods();
 })();
 </script>
 </body>
