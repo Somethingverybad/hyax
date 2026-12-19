@@ -1339,6 +1339,34 @@ class PetDiaryEntry(models.Model):
         return f"[{self.kind}] {self.species}: {self.text[:60]}"
 
 
+class PetRpgPoolEntry(models.Model):
+    """Автопополняемый словарь Zero-RPG (мысли, монстры, события) через OpenRouter."""
+    KIND_THOUGHT = "thought"
+    KIND_MONSTER = "monster"
+    KIND_EVENT = "event"
+    KINDS = (
+        (KIND_THOUGHT, "Мысль"),
+        (KIND_MONSTER, "Монстр"),
+        (KIND_EVENT, "Событие"),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    kind = models.CharField(max_length=16, choices=KINDS, db_index=True)
+    code = models.CharField(max_length=64, unique=True)
+    payload = models.JSONField(default=dict)
+    source = models.CharField(max_length=24, default="openrouter")
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ("-created_at",)
+        indexes = [
+            models.Index(fields=["kind", "-created_at"], name="petrpgpool_kind_created_idx"),
+        ]
+
+    def __str__(self):
+        return f"[{self.kind}] {self.code}"
+
+
 class PetCare(models.Model):
     """Уход за питомцем: покормил (feed) или погладил (pet). Один раз в сутки от
     человека на питомца — это и есть его +1 к вайбу (pets.care)."""

@@ -51,9 +51,11 @@ from .pet_rpg_text import (
     BAG_TIERS,
     LETTER_DELIVERIES,
     LOCATIONS,
+    MONSTERS,
     PET_ITEMS,
     bag_info,
     build_bag_upgrade_text,
+    build_battle_text,
     build_depart_text,
     build_encounter_text,
     build_item_found_text,
@@ -999,6 +1001,26 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
             )
             handled = True
 
+    # 5b. Битва с монстром (встроенные + автосгенерированные через OpenRouter)
+    if not handled and rng.random() < (0.12 if is_hunger else 0.28):
+        from .pet_rpg_pool import get_dynamic_entries
+        monster_pool = list(MONSTERS) + get_dynamic_entries("monster", 60)
+        monster = rng.choice(monster_pool)
+        win_chance = 0.55 if is_hunger else min(0.88, 0.72 + float(exp.luck_bonus or 0.0) * 0.25)
+        won = rng.random() < win_chance
+        battle_xp = rng.randint(14, 26) if won else rng.randint(5, 8)
+        add_xp(pet, battle_xp, exp=exp, now=now, rng=rng)
+        _add_diary(
+            pet,
+            "battle",
+            build_battle_text(pet.species, monster, won=won, xp_gain=battle_xp, location_id=exp.location_id, sex=pet.sex, rng=rng),
+            exp=exp,
+            location_id=exp.location_id,
+            meta={"monster": monster.get("name"), "emoji": monster.get("emoji"), "won": won, "xp": battle_xp},
+            created_at=now,
+        )
+        handled = True
+
     # 6. Обычное приключение / ворчание в дневнике
     if not handled:
         _add_diary(
@@ -1451,6 +1473,7 @@ def maybe_post_pet_thought(
             .order_by("-created_at")
             .values_list("text", flat=True)[:25]
         )
+        from .pet_rpg_pool import get_dynamic_entries
         texts = build_thought_text(
             locked.species,
             mode=mode,
@@ -1459,6 +1482,7 @@ def maybe_post_pet_thought(
             pocket_item=pocket_item,
             sex=locked.sex,
             avoid=avoid,
+            extra_pool=get_dynamic_entries("thought", 80),
             rng=rng,
         )
         created_entry = _add_diary(

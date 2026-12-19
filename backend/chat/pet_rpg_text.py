@@ -1731,6 +1731,130 @@ THOUGHT_COMMON: tuple[dict[str, str], ...] = (
     },
 )
 
+# ── Встроенные монстры для битв в походах (дополняются из OpenRouter раз в неделю) ──
+MONSTERS: tuple[dict, ...] = (
+    {
+        "code": "feral_vacuum",
+        "emoji": "🤖",
+        "tier": "common",
+        "name": {"ru": "Бешеный Робот-Пылесос", "en": "Feral Robot Vacuum", "ko": "야생 로봇청소기"},
+    },
+    {
+        "code": "office_cooler",
+        "emoji": "🚰",
+        "tier": "common",
+        "name": {"ru": "Пассивный Офисный Кулер", "en": "Passive-Aggressive Water Cooler", "ko": "수동공격형 정수기"},
+    },
+    {
+        "code": "evil_alarm",
+        "emoji": "⏰",
+        "tier": "common",
+        "name": {"ru": "Злобный Будильник на 6:00", "en": "6 AM Dread Alarm", "ko": "아침 6시 공포의 알람"},
+    },
+    {
+        "code": "pigeon_boss",
+        "emoji": "🕊️",
+        "tier": "uncommon",
+        "name": {"ru": "Голубь-Рэкетир", "en": "Racketeer Pigeon", "ko": "갈취 비둘기"},
+    },
+    {
+        "code": "forgotten_password",
+        "emoji": "🔐",
+        "tier": "uncommon",
+        "name": {"ru": "Хранитель Забытого Пароля", "en": "Keeper of the Forgotten Password", "ko": "잊혀진 비밀번호의 수호자"},
+    },
+    {
+        "code": "bag_of_bags",
+        "emoji": "🛍️",
+        "tier": "common",
+        "name": {"ru": "Шуршащий Пакет с Пакетами", "en": "Rustling Bag of Bags", "ko": "바스락거리는 봉지 속 봉지"},
+    },
+    {
+        "code": "comment_troll",
+        "emoji": "🧌",
+        "tier": "uncommon",
+        "name": {"ru": "Тролль из Комментариев", "en": "Comment Section Troll", "ko": "댓글란 트롤"},
+    },
+    {
+        "code": "squeaky_chair",
+        "emoji": "🪑",
+        "tier": "common",
+        "name": {"ru": "Скрипучий Стул Судьбы", "en": "Squeaky Chair of Doom", "ko": "삐걱거리는 운명의 의자"},
+    },
+    {
+        "code": "expired_yogurt",
+        "emoji": "🥛",
+        "tier": "rare",
+        "name": {"ru": "Просроченный Йогурт", "en": "Expired Yogurt", "ko": "유통기한 지난 요거트"},
+    },
+    {
+        "code": "unread_demon",
+        "emoji": "🔔",
+        "tier": "rare",
+        "name": {"ru": "Демон Непрочитанных Уведомлений", "en": "Daemon of Unread Badges", "ko": "안 읽은 알림 악마"},
+    },
+)
+
+
+def build_battle_text(
+    species: str,
+    monster: dict,
+    *,
+    won: bool,
+    xp_gain: int,
+    location_id: str = "",
+    sex: str | None = None,
+    rng: random.Random | None = None,
+) -> dict[str, str]:
+    """Собрать короткий ироничный отчёт о битве с монстром (RU / EN / KO)."""
+    rng = rng or random.Random()
+    fem = is_feminine(species, sex)
+    m_emoji = str(monster.get("emoji") or "👾")
+    m_name = monster.get("name") or {"ru": "Неизвестный монстр", "en": "Mystery Monster", "ko": "정체불명의 몬스터"}
+
+    if won:
+        templates = (
+            {
+                "ru": "На пути {выскочил|выскочил} {emoji} {name}. {Сразился|Сразилась} с ним взглядом и парой аргументов — враг {отступил|отступил} (+{xp} XP)!",
+                "en": "Encountered {emoji} {name}. Won using a tactical stare and two sharp arguments (+{xp} XP)!",
+                "ko": "{emoji} {name}과(와) 마주쳤다. 매서운 눈빛과 논리로 당당히 제압했다 (+{xp} XP)!",
+            },
+            {
+                "ru": "{Встретил|Встретила} {emoji} {name} и {устроил|устроила} эпичную дуэль за место на тропе. Победа за мной (+{xp} XP)!",
+                "en": "Met {emoji} {name} and fought an epic duel over the footpath. Victory is mine (+{xp} XP)!",
+                "ko": "{emoji} {name}과(와) 길목의 주인을 두고 결투를 벌였다. 승리했다 (+{xp} XP)!",
+            },
+            {
+                "ru": "{emoji} {name} {попытался|попытался} меня напугать, но я {чихнул|чихнула} в самый драматичный момент — победа (+{xp} XP)!",
+                "en": "{emoji} {name} tried to intimidate me, but I sneezed at the dramatic peak and won (+{xp} XP)!",
+                "ko": "{emoji} {name}이(가) 겁을 주려 했지만 결정적인 순간에 재채기를 해서 이겼다 (+{xp} XP)!",
+            },
+        )
+    else:
+        templates = (
+            {
+                "ru": "{emoji} {name} оказался неожиданно упрямым. {Сделал|Сделала} вид, что мне в другую сторону, и тактически {отступил|отступила} (+{xp} XP).",
+                "en": "{emoji} {name} proved surprisingly stubborn. Pretended I needed to go the other way and tactically retreated (+{xp} XP).",
+                "ko": "{emoji} {name}이(가) 의외로 끈질겼다. 다른 볼일이 있는 척하며 전략적으로 후퇴했다 (+{xp} XP).",
+            },
+            {
+                "ru": "После пары раундов против {emoji} {name} {решил|решила}, что мудрость важнее гордости, и {ушёл|ушла} огородами (+{xp} XP).",
+                "en": "After a couple rounds against {emoji} {name}, decided wisdom beats pride and slipped away (+{xp} XP).",
+                "ko": "{emoji} {name}과(와) 몇 합 겨루다 자존심보다 지혜를 택해 조용히 빠졌다 (+{xp} XP).",
+            },
+        )
+
+    tpl = _pick(templates, rng)
+    base = {
+        lang: (resolve_ru_gender(tpl[lang], fem) if lang == "ru" else tpl[lang]).format(
+            emoji=m_emoji,
+            name=m_name.get(lang) or m_name.get("ru") or "Monster",
+            xp=xp_gain,
+        )
+        for lang in LANGS
+    }
+    return _add_tag(base, species, rng, prob=0.45, sex=sex)
+
 
 def build_thought_text(
     species: str,
@@ -1741,6 +1865,7 @@ def build_thought_text(
     pocket_item: dict | None = None,
     sex: str | None = None,
     avoid: list[str] | tuple[str, ...] = (),
+    extra_pool: list[dict] | None = None,
     rng: random.Random | None = None,
 ) -> dict[str, str]:
     """Собрать короткую спокойную мысль/размышление питомца (RU / EN / KO) без повторов."""
@@ -1753,6 +1878,7 @@ def build_thought_text(
 
     species_pool = THOUGHT_SPECIES.get(species) or THOUGHT_SPECIES["cat"]
     mode_pool = THOUGHT_BY_MODE.get(mode) or THOUGHT_BY_MODE["roam"]
+    common_pool = list(THOUGHT_COMMON) + (list(extra_pool) if extra_pool else [])
 
     def _render(tpl: dict[str, str]) -> dict[str, str]:
         out: dict[str, str] = {}
@@ -1775,11 +1901,11 @@ def build_thought_text(
     # Чередуем голос вида, контекст режима и большой общий словарь, чтобы не было повторов.
     roll = rng.random()
     if roll < 0.30:
-        ordered_pools = [species_pool, mode_pool, THOUGHT_COMMON]
+        ordered_pools = [species_pool, mode_pool, common_pool]
     elif roll < 0.55:
-        ordered_pools = [mode_pool, THOUGHT_COMMON, species_pool]
+        ordered_pools = [mode_pool, common_pool, species_pool]
     else:
-        ordered_pools = [THOUGHT_COMMON, species_pool, mode_pool]
+        ordered_pools = [common_pool, species_pool, mode_pool]
 
     candidates: list[dict[str, str]] = []
     for pool in ordered_pools:

@@ -1012,6 +1012,8 @@ export function petDiaryKindBadge(kind: string): { label: string; tone: string }
       return { label: t("Карманы"), tone: "bg-surface-3 text-subtle" };
     case "thought":
       return { label: t("Мысли"), tone: "bg-violet-500/15 text-violet-800 dark:text-violet-300" };
+    case "battle":
+      return { label: t("Битва"), tone: "bg-rose-500/18 text-rose-800 dark:text-rose-300" };
     default:
       return { label: t("В пути"), tone: "bg-surface-3 text-subtle" };
   }

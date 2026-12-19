@@ -2871,6 +2871,7 @@ const en: Record<string, string> = {
   "Питомец и рюкзак": "Pet & Backpack",
   "Рюкзак": "Backpack",
   "Мысли": "Thoughts",
+  "Битва": "Battle",
   "Самовыгул": "Self-roam",
   "Показать старые записи": "Show earlier entries",
   "Не удалось загрузить ранние записи": "Couldn't load earlier entries",
