@@ -155,12 +155,16 @@ def _find_profile_by_handle(raw: str) -> Profile | None:
     q = (raw or "").strip().lstrip("@")
     if len(q) < 2 or len(q) > 64:
         return None
-    return (
-        Profile.objects.select_related("user")
-        .filter(is_bot=False)
-        .filter(Q(username__iexact=q) | Q(user__username__iexact=q))
-        .first()
-    )
+    qs = Profile.objects.select_related("user").filter(is_bot=False)
+    # Сначала ищем по актуальному публичному нику Profile.username (уникален),
+    # чтобы старый логин user.username переименованного аккаунта не перехватывал чужой ник.
+    exact = qs.filter(username__exact=q).first()
+    if exact:
+        return exact
+    by_nick = qs.filter(username__iexact=q).first()
+    if by_nick:
+        return by_nick
+    return qs.filter(user__username__iexact=q).first()
 
 
 def _create_lava_invoice(*, email: str, offer_id: str, currency: str, periodicity: str, lang: str) -> dict:
