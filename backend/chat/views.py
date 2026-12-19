@@ -7529,6 +7529,49 @@ class AdminMetricsView(APIView):
         return Response(summary(request.query_params.get('range') or '24h', tz))
 
 
+class AdminUsersMetricsView(APIView):
+    """GET /api/admin/metrics/users/?q=&sort=vibe|pzd|time|messages|last_seen&limit=100 —
+    список пользователей со сводными метриками (вайб, PZD, время в приложении, сообщения)."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from .serializers import is_admin_profile
+        from .metrics import users_metrics_list
+        if not is_admin_profile(getattr(request.user, 'profile', None)):
+            return Response({"error": "Только для администраторов"}, status=403)
+        q = (request.query_params.get("q") or "").strip()
+        sort = (request.query_params.get("sort") or "vibe").strip()
+        try:
+            limit = max(1, min(300, int(request.query_params.get("limit") or 100)))
+        except ValueError:
+            limit = 100
+        return Response(users_metrics_list(q=q, sort=sort, limit=limit))
+
+
+class AdminUserMetricsDetailView(APIView):
+    """GET /api/admin/metrics/users/<uuid:profile_id>/?range=7d|30d|90d|all&tz=<мин> —
+    детальные графики вайбометра, PZD, времени в приложении и часов захода по пользователю."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, profile_id):
+        from .serializers import is_admin_profile
+        from .metrics import user_metrics_detail
+        if not is_admin_profile(getattr(request.user, 'profile', None)):
+            return Response({"error": "Только для администраторов"}, status=403)
+        try:
+            tz = max(-840, min(840, int(request.query_params.get('tz') or 0)))
+        except ValueError:
+            tz = 0
+        data = user_metrics_detail(
+            profile_id=profile_id,
+            range_key=request.query_params.get('range') or '30d',
+            tz_offset_min=tz,
+        )
+        if data is None:
+            return Response({"error": "Пользователь не найден"}, status=404)
+        return Response(data)
+
+
 
 class AdminGraphView(APIView):
     """GET /api/admin/graph/?q=ник1,ник2&depth=1|2&min=1&bots=0&limit=400 —

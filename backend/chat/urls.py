@@ -105,6 +105,8 @@ urlpatterns = [
     # Кастомные маршруты ДО роутера
     path('profiles/current/', get_current_user_profile, name='current-profile'),
     path('admin/metrics/', AdminMetricsView.as_view(), name='admin-metrics'),
+    path('admin/metrics/users/', AdminUsersMetricsView.as_view(), name='admin-metrics-users'),
+    path('admin/metrics/users/<uuid:profile_id>/', AdminUserMetricsDetailView.as_view(), name='admin-metrics-user-detail'),
     path('admin/registrations/', AdminRegistrationsView.as_view(), name='admin-registrations'),
     path('admin/graph/', AdminGraphView.as_view(), name='admin-graph'),
     path('admin/vpn/overview/', AdminVpnOverviewView.as_view(), name='admin-vpn-overview'),

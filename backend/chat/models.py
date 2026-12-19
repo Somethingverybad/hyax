@@ -1551,6 +1551,27 @@ class MetricSample(models.Model):
         ordering = ["ts"]
 
 
+class UserActivityHour(models.Model):
+    """Почасовая активность пользователя для панели мониторинга (chat/metrics.py).
+
+    Обновляется минутным сэмплером поверх presence.conn_snapshot():
+    active_minutes — минут с открытым экраном приложения в этот UTC-час (0..60),
+    connected_minutes — минут с живым сокетом (в т.ч. в фоне).
+    """
+    profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="activity_hours")
+    hour = models.DateTimeField(db_index=True)
+    active_minutes = models.PositiveSmallIntegerField(default=0)
+    connected_minutes = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["profile", "hour"], name="user_activity_hour_uniq"),
+        ]
+        indexes = [
+            models.Index(fields=["profile", "hour"], name="user_act_prof_hour_idx"),
+        ]
+
+
 class SecretChat(models.Model):
     """Рукопожатие секретного чата (Chat.kind == "secret").
 

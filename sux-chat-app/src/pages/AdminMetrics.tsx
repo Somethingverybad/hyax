@@ -5,7 +5,7 @@ import Identicon from "@/components/Identicon";
 import {
   Area, Bar, BarChart, CartesianGrid, ComposedChart, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
-import { Activity, ArrowDownToLine, Cpu, Database, Gift, HardDrive, MemoryStick, MessageSquare, Phone, RefreshCw, Users, UserPlus, Radio } from "lucide-react";
+import { Activity, ArrowDownToLine, BarChart3, Clock, Coins, Cpu, Database, Gift, HardDrive, MemoryStick, MessageSquare, Phone, RefreshCw, Users, UserPlus, Radio } from "lucide-react";
 import SafeBoundary from "@/components/SafeBoundary";
 import ScreenHeader from "@/components/ScreenHeader";
 import { api, type AdminMetrics } from "@/api/client";
@@ -13,6 +13,7 @@ import { normUniqueStyle, VibeUniquePill } from "@/components/Vibometer";
 import { useVibeLevels, vibeState } from "@/lib/vibeLevels";
 import { useSearchParams } from "react-router-dom";
 import AdminGraph from "./AdminGraph";
+import AdminUserAnalytics, { fmtMinutes, weekdayShort } from "./AdminUserAnalytics";
 import { t as tr, tn, getLang } from "@/lib/i18n";
 
 /**
@@ -185,7 +186,7 @@ function Empty({ children }: { children: ReactNode }) {
 type OnlineUser = AdminMetrics["live"]["users_online"][number];
 
 /** Кто сейчас на связи: сначала с приложением на экране, потом в фоне. */
-function OnlineList({ users, pal }: { users: OnlineUser[]; pal: ReturnType<typeof usePalette> }) {
+function OnlineList({ users, pal, onOpenUser }: { users: OnlineUser[]; pal: ReturnType<typeof usePalette>; onOpenUser: (id: string) => void }) {
   const navigate = useNavigate();
   const [all, setAll] = useState(false);
   const LIMIT = 12;
@@ -195,9 +196,9 @@ function OnlineList({ users, pal }: { users: OnlineUser[]; pal: ReturnType<typeo
     <>
       <ul className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-4">
         {shown.map((u) => (
-          <li key={u.id}>
+          <li key={u.id} className="flex items-center gap-1">
             <button type="button" onClick={() => navigate(`/u/${encodeURIComponent(u.username)}`)}
-              className="w-full flex items-center gap-3 py-2 text-left rounded-md active:bg-surface-3 hover:bg-surface-3/60 -mx-1 px-1">
+              className="flex-1 min-w-0 flex items-center gap-3 py-2 text-left rounded-md active:bg-surface-3 hover:bg-surface-3/60 -mx-1 px-1">
               <span className="relative shrink-0">
                 <Aura active={u.active && !u.hidden} owner={u as never} size={36}><Identicon id={u.id} avatarUrl={u.avatar_url} className="w-9 h-9" /></Aura>
                 <span className="absolute -right-0.5 -bottom-0.5 w-3 h-3 rounded-full border-2 border-[hsl(var(--surface-2))]"
@@ -217,6 +218,15 @@ function OnlineList({ users, pal }: { users: OnlineUser[]; pal: ReturnType<typeo
                 </span>
               </span>
             </button>
+            <button
+              type="button"
+              onClick={() => onOpenUser(u.id)}
+              title={tr("Графики пользователя")}
+              aria-label={tr("Графики пользователя")}
+              className="w-8 h-8 shrink-0 rounded-md inline-flex items-center justify-center text-subtle hover:text-primary hover:bg-surface-3"
+            >
+              <BarChart3 className="w-4 h-4" />
+            </button>
           </li>
         ))}
       </ul>
@@ -229,9 +239,8 @@ function OnlineList({ users, pal }: { users: OnlineUser[]; pal: ReturnType<typeo
   );
 }
 
-/** Рейтинг вайбометра: баллы и уровень (lib/vibeLevels), тап — в профиль. */
-function VibeTop({ users }: { users: NonNullable<AdminMetrics["vibe_top"]> }) {
-  const navigate = useNavigate();
+/** Рейтинг вайбометра: баллы и уровень (lib/vibeLevels), тап — в графики пользователя. */
+function VibeTop({ users, onOpenUser }: { users: NonNullable<AdminMetrics["vibe_top"]>; onOpenUser: (id: string) => void }) {
   const cfg = useVibeLevels();
   const [all, setAll] = useState(false);
   const LIMIT = 15;
@@ -246,7 +255,7 @@ function VibeTop({ users }: { users: NonNullable<AdminMetrics["vibe_top"]> }) {
           const uniqueStyle = hasUnique ? normUniqueStyle(u.vibe_badge_style) : null;
           return (
             <li key={u.id}>
-              <button type="button" onClick={() => navigate(`/u/${encodeURIComponent(u.username)}`)}
+              <button type="button" onClick={() => onOpenUser(u.id)}
                 className="w-full flex items-center gap-3 py-2 text-left rounded-md active:bg-surface-3 hover:bg-surface-3/60 -mx-1 px-1">
                 <span className="w-6 shrink-0 text-small text-subtle tabular-nums text-right">{i + 1}</span>
                 <Identicon id={u.id} avatarUrl={u.avatar_url} className="w-9 h-9 shrink-0" />
@@ -261,8 +270,13 @@ function VibeTop({ users }: { users: NonNullable<AdminMetrics["vibe_top"]> }) {
                     <span className="block text-caption leading-snug" style={{ color: st.level.color }}>{tr(st.level.name)}</span>
                   )}
                 </span>
-                <span className={`shrink-0 text-body font-semibold tabular-nums ${uniqueStyle ? `vibe-unique-num vibe-unique-${uniqueStyle}` : ""}`}
-                  style={!uniqueStyle && st.level ? { color: st.level.color } : undefined}>{u.vibe}</span>
+                <span className="shrink-0 text-right tabular-nums">
+                  <span className={`block text-body font-semibold ${uniqueStyle ? `vibe-unique-num vibe-unique-${uniqueStyle}` : ""}`}
+                    style={!uniqueStyle && st.level ? { color: st.level.color } : undefined}>{fmt(u.vibe)}</span>
+                  {(u.pzd_balance ?? 0) > 0 && (
+                    <span className="block text-[11px] text-amber-400">🪙 {fmt(u.pzd_balance)}</span>
+                  )}
+                </span>
               </button>
             </li>
           );
@@ -274,6 +288,218 @@ function VibeTop({ users }: { users: NonNullable<AdminMetrics["vibe_top"]> }) {
         </button>
       )}
     </>
+  );
+}
+
+/** Экономика PZD: оборот за 30 дней и рейтинг держателей (клик — графики пользователя). */
+function PzdStatsCard({
+  stats,
+  pal,
+  onOpenUser,
+}: {
+  stats: NonNullable<AdminMetrics["pzd_stats"]>;
+  pal: ReturnType<typeof usePalette>;
+  onOpenUser: (id: string) => void;
+}) {
+  const [all, setAll] = useState(false);
+  const LIMIT = 12;
+  const shown = all ? stats.top : stats.top.slice(0, LIMIT);
+  const axis = { stroke: pal.axis, fontSize: 11, tickLine: false, axisLine: false } as const;
+
+  return (
+    <Card
+      title={tr("Экономика PZD")}
+      sub={tr("Всего у пользователей: {total} PZD ({holders} чел.) · за 30 дн.: +{earned} / −{spent} PZD", {
+        total: fmt(stats.total_balance),
+        holders: fmt(stats.holders),
+        earned: fmt(stats.earned_30d),
+        spent: fmt(stats.spent_30d),
+      })}
+    >
+      <Legend items={[{ color: pal.good, label: tr("начислено PZD") }, { color: pal.s2, label: tr("потрачено PZD") }]} />
+      <div className="h-44 mb-4">
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={stats.daily} margin={{ top: 6, right: 6, bottom: 0, left: 0 }} barCategoryGap={2}>
+            <CartesianGrid vertical={false} stroke={pal.grid} strokeOpacity={0.6} />
+            <XAxis dataKey="t" tickFormatter={dayFmt} minTickGap={22} {...axis} />
+            <YAxis allowDecimals={false} width={34} {...axis} />
+            <Tooltip
+              content={<ChartTip labelFmt={(t) => new Date(t).toLocaleDateString(getLang(), { day: "numeric", month: "long", weekday: "short" })} />}
+              cursor={{ fill: pal.grid, fillOpacity: 0.3 }}
+            />
+            <Bar name={tr("начислено")} dataKey="earned" fill={pal.good} radius={[3, 3, 0, 0]} maxBarSize={14} isAnimationActive={false} />
+            <Bar name={tr("потрачено")} dataKey="spent" fill={pal.s2} radius={[3, 3, 0, 0]} maxBarSize={14} isAnimationActive={false} />
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+
+      {!shown.length ? (
+        <p className="text-small text-subtle">{tr("Пока ни у кого нет PZD.")}</p>
+      ) : (
+        <>
+          <p className="text-caption text-subtle mb-1.5">{tr("Топ держателей PZD — нажмите, чтобы открыть графики пользователя")}</p>
+          <ul className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-4">
+            {shown.map((u, i) => (
+              <li key={u.id}>
+                <button
+                  type="button"
+                  onClick={() => onOpenUser(u.id)}
+                  className="w-full flex items-center gap-3 py-2 text-left rounded-md active:bg-surface-3 hover:bg-surface-3/60 -mx-1 px-1"
+                >
+                  <span className="w-6 shrink-0 text-small text-subtle tabular-nums text-right">{i + 1}</span>
+                  <Identicon id={u.id} avatarUrl={u.avatar_url} className="w-9 h-9 shrink-0" />
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-body text-foreground truncate">{u.username}</span>
+                    <span className="block text-caption text-subtle tabular-nums">✨ {fmt(u.vibe)}</span>
+                  </span>
+                  <span className="shrink-0 text-body font-semibold tabular-nums text-amber-400 inline-flex items-center gap-1">
+                    <Coins className="w-3.5 h-3.5" />{fmt(u.pzd_balance)}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {stats.top.length > LIMIT && (
+            <button type="button" onClick={() => setAll((v) => !v)} className="mt-2 text-small text-primary active:opacity-60">
+              {all ? tr("Свернуть") : tr("Показать всех ({n})", { n: stats.top.length })}
+            </button>
+          )}
+        </>
+      )}
+    </Card>
+  );
+}
+
+/** Общая статистика времени в приложении, пиковых часов и дней недели. */
+function ActivityOverviewCard({
+  stats,
+  pal,
+  onOpenUser,
+}: {
+  stats: NonNullable<AdminMetrics["activity_overview"]>;
+  pal: ReturnType<typeof usePalette>;
+  onOpenUser: (id: string) => void;
+}) {
+  const [all, setAll] = useState(false);
+  const LIMIT = 12;
+  const shown = all ? stats.top_users : stats.top_users.slice(0, LIMIT);
+  const axis = { stroke: pal.axis, fontSize: 11, tickLine: false, axisLine: false } as const;
+
+  return (
+    <Card
+      title={tr("Время в приложении и часы захода")}
+      sub={
+        stats.tracking_since
+          ? tr("За 30 дней · учёт экранного времени идёт с {time}", { time: timeAt(stats.tracking_since) })
+          : tr("За 30 дней · точный учёт экранного времени начинает копиться раз в минуту")
+      }
+    >
+      <div className="flex flex-wrap gap-2 mb-3 text-caption">
+        <span className="inline-flex items-center gap-1.5 px-2.5 h-7 rounded-full bg-surface-3 border border-border tabular-nums">
+          <Clock className="w-3.5 h-3.5 text-primary" />
+          <span className="text-subtle">{tr("Всего на экране (30д)")}:</span>
+          <strong className="text-foreground">{fmtMinutes(stats.total_active_min_30d)}</strong>
+        </span>
+        {stats.avg_active_min_per_user_day != null && (
+          <span className="inline-flex items-center gap-1.5 px-2.5 h-7 rounded-full bg-surface-3 border border-border tabular-nums">
+            <span className="text-subtle">{tr("В среднем на активного в день")}:</span>
+            <strong className="text-foreground">{fmtMinutes(stats.avg_active_min_per_user_day)}</strong>
+          </span>
+        )}
+        {stats.peak_hour != null && (
+          <span className="inline-flex items-center gap-1.5 px-2.5 h-7 rounded-full bg-surface-3 border border-border tabular-nums">
+            <span className="text-subtle">{tr("Пиковый час")}:</span>
+            <strong className="text-foreground">
+              {String(stats.peak_hour).padStart(2, "0")}:00–{String((stats.peak_hour + 1) % 24).padStart(2, "0")}:00
+            </strong>
+          </span>
+        )}
+        {stats.peak_weekday != null && (
+          <span className="inline-flex items-center gap-1.5 px-2.5 h-7 rounded-full bg-surface-3 border border-border tabular-nums">
+            <span className="text-subtle">{tr("Самый активный день")}:</span>
+            <strong className="text-foreground">{weekdayShort(stats.peak_weekday)}</strong>
+          </span>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
+        <div>
+          <p className="text-caption text-subtle mb-1.5">{tr("Когда чаще заходят · по часам суток (0–23)")}</p>
+          <Legend items={[{ color: pal.s1, label: tr("на экране (мин)") }, { color: pal.s2, label: tr("сообщений") }]} />
+          <div className="h-48">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={stats.by_hour} margin={{ top: 6, right: 6, bottom: 0, left: 0 }} barCategoryGap={2}>
+                <CartesianGrid vertical={false} stroke={pal.grid} strokeOpacity={0.6} />
+                <XAxis dataKey="hour" tickFormatter={(h: number) => `${h}`} interval={2} {...axis} />
+                <YAxis allowDecimals={false} width={36} {...axis} />
+                <Tooltip
+                  content={<ChartTip labelFmt={(h) => `${String(h).padStart(2, "0")}:00–${String((h + 1) % 24).padStart(2, "0")}:00`} />}
+                  cursor={{ fill: pal.grid, fillOpacity: 0.3 }}
+                />
+                <Bar name={tr("на экране (мин)")} dataKey="active_min" fill={pal.s1} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                <Bar name={tr("сообщений")} dataKey="messages" fill={pal.s2} fillOpacity={0.75} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div>
+          <p className="text-caption text-subtle mb-1.5">{tr("Активность по дням недели")}</p>
+          <Legend items={[{ color: pal.s1, label: tr("на экране (мин)") }, { color: pal.s2, label: tr("сообщений") }]} />
+          <div className="h-48">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={stats.by_weekday} margin={{ top: 6, right: 6, bottom: 0, left: 0 }} barCategoryGap={6}>
+                <CartesianGrid vertical={false} stroke={pal.grid} strokeOpacity={0.6} />
+                <XAxis dataKey="weekday" tickFormatter={weekdayShort} {...axis} />
+                <YAxis allowDecimals={false} width={36} {...axis} />
+                <Tooltip content={<ChartTip labelFmt={weekdayShort} />} cursor={{ fill: pal.grid, fillOpacity: 0.3 }} />
+                <Bar name={tr("на экране (мин)")} dataKey="active_min" fill={pal.s1} radius={[4, 4, 0, 0]} maxBarSize={26} isAnimationActive={false} />
+                <Bar name={tr("сообщений")} dataKey="messages" fill={pal.s2} fillOpacity={0.75} radius={[4, 4, 0, 0]} maxBarSize={26} isAnimationActive={false} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      </div>
+
+      {shown.length > 0 && (
+        <div className="pt-3 border-t border-border">
+          <p className="text-caption text-subtle mb-1.5">{tr("Топ пользователей по времени в приложении (30 дней) — нажмите для детальных графиков")}</p>
+          <ul className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-4">
+            {shown.map((u, i) => (
+              <li key={u.id}>
+                <button
+                  type="button"
+                  onClick={() => onOpenUser(u.id)}
+                  className="w-full flex items-center gap-3 py-2 text-left rounded-md active:bg-surface-3 hover:bg-surface-3/60 -mx-1 px-1"
+                >
+                  <span className="w-6 shrink-0 text-small text-subtle tabular-nums text-right">{i + 1}</span>
+                  <Identicon id={u.id} avatarUrl={u.avatar_url} className="w-9 h-9 shrink-0" />
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-body text-foreground truncate">{u.username}</span>
+                    <span className="block text-caption text-subtle tabular-nums">
+                      💬 {fmt(u.messages_30d)} · {tr("{n} акт. дн.", { n: u.active_days_30d })}
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-right tabular-nums">
+                    <span className="block text-small font-semibold text-foreground">
+                      {u.active_min_30d > 0 ? fmtMinutes(u.active_min_30d) : `${fmt(u.messages_30d)} 💬`}
+                    </span>
+                    {u.avg_min_per_day != null && (
+                      <span className="block text-[11px] text-subtle">~{fmtMinutes(u.avg_min_per_day)}/{tr("д")}</span>
+                    )}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {stats.top_users.length > LIMIT && (
+            <button type="button" onClick={() => setAll((v) => !v)} className="mt-2 text-small text-primary active:opacity-60">
+              {all ? tr("Свернуть") : tr("Показать всех ({n})", { n: stats.top_users.length })}
+            </button>
+          )}
+        </div>
+      )}
+    </Card>
   );
 }
 
@@ -716,9 +942,14 @@ function StorageNodesCard({ stats, pal }: { stats: StorageStats; pal: ReturnType
 
 export default function AdminMetrics() {
   const pal = usePalette();
-  // Вкладки: «Обзор» (графики) и «Связи» (кто с кем в личке, ./AdminGraph); в адресе — ?tab=graph.
+  // Вкладки: «Обзор», «Пользователи» (вайб/PZD/активность по каждому), «Связи».
   const [search, setSearch] = useSearchParams();
-  const tab = search.get("tab") === "graph" ? "graph" : "overview";
+  const rawTab = search.get("tab");
+  const tab = rawTab === "graph" ? "graph" : rawTab === "users" ? "users" : "overview";
+  const selectedUserId = search.get("u");
+  const openUserAnalytics = useCallback((id: string) => {
+    setSearch({ tab: "users", u: id }, { replace: true });
+  }, [setSearch]);
   const [range, setRange] = useState<Range>("24h");
   const [data, setData] = useState<AdminMetrics | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -763,7 +994,7 @@ export default function AdminMetrics() {
     <div className="h-screen flex flex-col bg-background">
       <ScreenHeader
         title={tr("Мониторинг")}
-        right={tab === "graph" ? undefined :
+        right={tab !== "overview" ? undefined :
           <button type="button" onClick={() => load(range)} disabled={loading} aria-label={tr("Обновить данные")}
             className="w-10 h-10 shrink-0 inline-flex items-center justify-center text-primary active:opacity-60 disabled:opacity-40">
             <RefreshCw className={`w-5 h-5 ${loading ? "animate-spin" : ""}`} />
@@ -773,16 +1004,22 @@ export default function AdminMetrics() {
 
       <div className="flex-1 overflow-y-auto">
         <div className="max-w-6xl mx-auto px-4 py-4 space-y-3">
-          <div className="flex border-b border-border" role="tablist" aria-label={tr("Раздел")}>
-            {([["overview", "Обзор"], ["graph", "Связи"]] as const).map(([id, label]) => (
+          <div className="flex border-b border-border overflow-x-auto" role="tablist" aria-label={tr("Раздел")}>
+            {([["overview", "Обзор"], ["users", "Пользователи"], ["graph", "Связи"]] as const).map(([id, label]) => (
               <button key={id} type="button" role="tab" aria-selected={tab === id}
-                onClick={() => setSearch(id === "graph" ? { tab: "graph" } : {}, { replace: true })}
-                className={`px-4 h-10 -mb-px border-b-2 text-small font-medium ${tab === id ? "border-primary text-foreground" : "border-transparent text-subtle hover:text-foreground"}`}>
+                onClick={() => setSearch(id === "overview" ? {} : id === "users" ? (selectedUserId ? { tab: "users", u: selectedUserId } : { tab: "users" }) : { tab: "graph" }, { replace: true })}
+                className={`px-4 h-10 -mb-px border-b-2 text-small font-medium shrink-0 ${tab === id ? "border-primary text-foreground" : "border-transparent text-subtle hover:text-foreground"}`}>
                 {tr(label)}
               </button>
             ))}
           </div>
-          {tab === "graph" ? <AdminGraph pal={pal} /> : <>
+          {tab === "graph" ? (
+            <AdminGraph pal={pal} />
+          ) : tab === "users" ? (
+            <SafeBoundary name="AdminUserAnalytics">
+              <AdminUserAnalytics pal={pal} selectedUserId={selectedUserId} onSelectUser={openUserAnalytics} />
+            </SafeBoundary>
+          ) : <>
           {/* Фильтр периода — один ряд над графиками; плитки «сейчас» от него не зависят. */}
           <div className="flex items-center gap-2">
             <div className="inline-flex rounded-md border border-border bg-surface-2 p-0.5" role="tablist" aria-label={tr("Период")}>
@@ -831,16 +1068,26 @@ export default function AdminMetrics() {
               {/* ---- кто в сети ---- */}
               <Card title={tr("Сейчас в сети · {n}", { n: fmt(live.users_online?.length ?? 0) })}
                 sub={tr("Зелёная точка — приложение открыто на экране, серая — свёрнуто, но соединение живо")}>
-                <OnlineList users={live.users_online || []} pal={pal} />
+                <OnlineList users={live.users_online || []} pal={pal} onOpenUser={openUserAnalytics} />
               </Card>
+              {data.activity_overview && (
+                <SafeBoundary name="ActivityOverviewCard">
+                  <ActivityOverviewCard stats={data.activity_overview} pal={pal} onOpenUser={openUserAnalytics} />
+                </SafeBoundary>
+              )}
               {data.update_stats && (
                 <SafeBoundary name="UpdateStatsCard">
                   <UpdateStatsCard stats={data.update_stats} pal={pal} />
                 </SafeBoundary>
               )}
-              <Card title={tr("Рейтинг вайбометра")} sub={tr("У кого сколько баллов; уровни — из настроек вайбометра")}>
-                <VibeTop users={data.vibe_top || []} />
+              <Card title={tr("Рейтинг вайбометра")} sub={tr("У кого сколько баллов; нажмите на пользователя, чтобы открыть его графики")}>
+                <VibeTop users={data.vibe_top || []} onOpenUser={openUserAnalytics} />
               </Card>
+              {data.pzd_stats && (
+                <SafeBoundary name="PzdStatsCard">
+                  <PzdStatsCard stats={data.pzd_stats} pal={pal} onOpenUser={openUserAnalytics} />
+                </SafeBoundary>
+              )}
               {data.gift_stats && (
                 <SafeBoundary name="GiftStatsCard">
                   <GiftStatsCard stats={data.gift_stats} />

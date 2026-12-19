@@ -399,13 +399,112 @@ export interface AdminMetrics {
   daily: { t: number; registrations: number; writers: number; messages: number; peak_online: number | null }[];
   hours: { hour: number; messages: number }[];
   /** Рейтинг вайбометра: люди с баллами, сверху больше (до 100). */
-  vibe_top?: { id: string; username: string; avatar_url: string | null; vibe: number; role: string; vibe_title?: string; vibe_badge_style?: string }[];
+  vibe_top?: { id: string; username: string; avatar_url: string | null; vibe: number; pzd_balance?: number; role: string; vibe_title?: string; vibe_badge_style?: string }[];
   /** Счётчики подарков по типам и пользователям. */
   gift_stats?: AdminGiftStats;
   /** Метрики обновлений клиентских устройств за период. */
   update_stats?: AdminUpdateStats;
   /** Ноды хранения и очереди загрузок торрентов/видео. */
   storage_stats?: AdminStorageStats;
+  /** Экономика PZD и рейтинг держателей. */
+  pzd_stats?: AdminPzdStats;
+  /** Общая статистика времени в приложении и часов/дней наибольшей активности. */
+  activity_overview?: AdminActivityOverview;
+}
+
+export interface AdminPzdStats {
+  total_balance: number;
+  holders: number;
+  earned_30d: number;
+  spent_30d: number;
+  daily: { t: number; date: string; earned: number; spent: number }[];
+  top: { id: string; username: string; avatar_url: string | null; pzd_balance: number; vibe: number; role: string }[];
+}
+
+export interface AdminActivityOverview {
+  tracking_since: string | null;
+  total_active_min_30d: number;
+  avg_active_min_per_user_day: number | null;
+  peak_hour: number | null;
+  peak_weekday: number | null;
+  by_hour: { hour: number; active_min: number; unique_users: number; messages: number }[];
+  by_weekday: { weekday: number; active_min: number; messages: number }[];
+  top_users: {
+    id: string; username: string; avatar_url: string | null; role: string;
+    active_min_30d: number; connected_min_30d: number; messages_30d: number;
+    active_days_30d: number; avg_min_per_day: number | null;
+    vibe: number; pzd_balance: number;
+  }[];
+}
+
+export interface AdminUserMetricRow {
+  id: string;
+  username: string;
+  avatar_url: string | null;
+  role: string;
+  is_premium: boolean;
+  vibe: number;
+  vibe_title: string;
+  vibe_badge_style: string;
+  pzd_balance: number;
+  active_min_30d: number;
+  connected_min_30d: number;
+  messages_30d: number;
+  created_at: string | null;
+  last_seen: string | null;
+  online_active: boolean;
+  online_connected: boolean;
+}
+
+export interface AdminUsersMetricsResponse {
+  total: number;
+  users: AdminUserMetricRow[];
+}
+
+export interface AdminUserMetricsDetail {
+  range: "7d" | "30d" | "90d" | "all";
+  days_count: number;
+  tracking_since: string | null;
+  user: {
+    id: string;
+    username: string;
+    avatar_url: string | null;
+    role: string;
+    is_premium: boolean;
+    created_at: string | null;
+    last_seen: string | null;
+    vibe: number;
+    vibe_silent: boolean;
+    vibe_title: string;
+    vibe_badge_style: string;
+    pzd_balance: number;
+    online_now: { active: boolean; connected: boolean; devices: number; online_s: number | null };
+    devices: { platform: string; name: string; app_version: string; app_build: number; last_seen: string | null }[];
+  };
+  summary: {
+    vibe_delta_period: number;
+    pzd_earned_period: number;
+    pzd_spent_period: number;
+    active_min_period: number;
+    connected_min_period: number;
+    avg_active_min_per_day: number | null;
+    est_session_min_period: number;
+    messages_period: number;
+    messages_total: number;
+    active_days_period: number;
+    calls_count_period: number;
+    calls_min_period: number;
+    peak_hour: number | null;
+    peak_weekday: number | null;
+  };
+  vibe_series: { t: number; date: string; vibe: number; delta: number }[];
+  vibe_breakdown: Record<string, number>;
+  pzd_series: { t: number; date: string; balance: number; earned: number; spent: number }[];
+  pzd_breakdown: Record<string, { earned: number; spent: number; count: number }>;
+  pzd_recent: { id: string; at: string; amount: number; kind: string; meta: Record<string, unknown> }[];
+  activity_daily: { t: number; date: string; active_min: number; connected_min: number; est_min: number; messages: number }[];
+  activity_by_hour: { hour: number; active_min: number; messages: number }[];
+  activity_by_weekday: { weekday: number; active_min: number; messages: number }[];
 }
 
 export interface ChatTranslate { translate_in: boolean; translate_out: boolean; explicit_in?: boolean; explicit_out?: boolean; my_language: string; peer_language: string | null; available: boolean; is_group?: boolean; peer_languages?: string[] }
@@ -3868,6 +3967,31 @@ export const api = {
 
   getAdminMetrics: async (range: string, tzOffsetMin: number): Promise<AdminMetrics> => {
     const res = await fetchWithAuth(`${API_URL}/admin/metrics/?range=${encodeURIComponent(range)}&tz=${tzOffsetMin}`, { method: "GET", headers: authHeaders() });
+    if (res.status === 403) throw new LError("403");
+    if (!res.ok) throw new LError(`HTTP ${res.status}`);
+    return res.json();
+  },
+
+  getAdminUsersMetrics: async (params?: { q?: string; sort?: string; limit?: number }): Promise<AdminUsersMetricsResponse> => {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set("q", params.q);
+    if (params?.sort) qs.set("sort", params.sort);
+    if (params?.limit) qs.set("limit", String(params.limit));
+    const res = await fetchWithAuth(`${API_URL}/admin/metrics/users/?${qs}`, { method: "GET", headers: authHeaders() });
+    if (res.status === 403) throw new LError("403");
+    if (!res.ok) throw new LError(`HTTP ${res.status}`);
+    return res.json();
+  },
+
+  getAdminUserMetricsDetail: async (
+    profileId: string,
+    range: "7d" | "30d" | "90d" | "all",
+    tzOffsetMin: number,
+  ): Promise<AdminUserMetricsDetail> => {
+    const res = await fetchWithAuth(
+      `${API_URL}/admin/metrics/users/${encodeURIComponent(profileId)}/?range=${encodeURIComponent(range)}&tz=${tzOffsetMin}`,
+      { method: "GET", headers: authHeaders() },
+    );
     if (res.status === 403) throw new LError("403");
     if (!res.ok) throw new LError(`HTTP ${res.status}`);
     return res.json();
