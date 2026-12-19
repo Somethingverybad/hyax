@@ -31,4 +31,15 @@
     <string name="media_next">다음</string>
     <string name="media_prev">이전</string>
     <string name="media_stop">닫기</string>
+    <!-- 긴급 오류 보고 (볼륨 올림 → 내림, VolumeBugReport) -->
+    <string name="bug_report_title">오류 보고 보내기</string>
+    <string name="bug_report_hint_frozen">WYX가 응답하지 않습니다. 저장된 앱 로그를 개발자에게 보낼게요 — 무슨 일이 있었는지 적어도 돼요(선택).</string>
+    <string name="bug_report_hint_native">저장된 앱 로그를 개발자에게 보낼게요 — 무슨 일이 있었는지 적어도 돼요(선택).</string>
+    <string name="bug_report_placeholder">무슨 일이 있었나요?</string>
+    <string name="bug_report_send">보내기</string>
+    <string name="bug_report_reload">새로고침</string>
+    <string name="bug_report_cancel">취소</string>
+    <string name="bug_report_sending">보고 보내는 중…</string>
+    <string name="bug_report_sent">보냈어요, 고마워요!</string>
+    <string name="bug_report_failed">보고 보내기에 실패했어요</string>
 </resources>

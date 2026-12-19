@@ -33,3 +33,14 @@
 "push.reply.send" = "Send";
 "push.reply.placeholder" = "Message";
 "push.reply.failed" = "Reply not sent";
+
+/* Emergency bug report (volume up → down, WebDiagPlugin) */
+"bug.title" = "Send a bug report";
+"bug.hint_frozen" = "WYX is not responding. We'll send the saved app log to the developer — you can describe what happened (optional).";
+"bug.hint_native" = "We'll send the saved app log to the developer — you can describe what happened (optional).";
+"bug.placeholder" = "What happened?";
+"bug.send" = "Send";
+"bug.reload" = "Reload";
+"bug.cancel" = "Cancel";
+"bug.sent" = "Report sent, thank you!";
+"bug.failed" = "Failed to send report";

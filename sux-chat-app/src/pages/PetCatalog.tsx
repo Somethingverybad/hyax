@@ -559,11 +559,11 @@ const PetCatalog = () => {
               aria-selected={tab === "wardrobe"}
               onClick={() => setTab("wardrobe")}
               className={cn(
-                "h-9 rounded-lg text-small font-semibold inline-flex items-center justify-center gap-1.5 transition-colors",
+                "h-9 px-2 rounded-lg text-[12.5px] sm:text-small font-semibold inline-flex items-center justify-center gap-1 transition-colors",
                 tab === "wardrobe" ? "bg-primary text-primary-foreground shadow-xs" : "text-subtle",
               )}
             >
-              <PawPrint className="w-4 h-4 shrink-0" />
+              <PawPrint className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
               <span className="truncate">{t("Питомец и гардероб")}</span>
             </button>
             <button
@@ -572,11 +572,11 @@ const PetCatalog = () => {
               aria-selected={tab === "rpg"}
               onClick={() => setTab("rpg")}
               className={cn(
-                "relative h-9 rounded-lg text-small font-semibold inline-flex items-center justify-center gap-1.5 transition-colors",
+                "relative h-9 px-2 rounded-lg text-[12.5px] sm:text-small font-semibold inline-flex items-center justify-center gap-1 transition-colors",
                 tab === "rpg" ? "bg-primary text-primary-foreground shadow-xs" : "text-subtle",
               )}
             >
-              <Compass className="w-4 h-4 shrink-0" />
+              <Compass className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
               <span className="truncate">{t("Походы и дневник")}</span>
               {activeExpedition && (
                 <span

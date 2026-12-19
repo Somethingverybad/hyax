@@ -31,4 +31,15 @@
     <string name="media_next">Next</string>
     <string name="media_prev">Previous</string>
     <string name="media_stop">Close</string>
+    <!-- Emergency bug report (volume up → down, VolumeBugReport) -->
+    <string name="bug_report_title">Send a bug report</string>
+    <string name="bug_report_hint_frozen">WYX is not responding. We\'ll send the saved app log to the developer — you can describe what happened (optional).</string>
+    <string name="bug_report_hint_native">We\'ll send the saved app log to the developer — you can describe what happened (optional).</string>
+    <string name="bug_report_placeholder">What happened?</string>
+    <string name="bug_report_send">Send</string>
+    <string name="bug_report_reload">Reload</string>
+    <string name="bug_report_cancel">Cancel</string>
+    <string name="bug_report_sending">Sending report…</string>
+    <string name="bug_report_sent">Report sent, thank you!</string>
+    <string name="bug_report_failed">Failed to send report</string>
 </resources>

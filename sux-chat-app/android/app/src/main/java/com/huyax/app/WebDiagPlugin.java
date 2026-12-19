@@ -16,7 +16,14 @@ import com.getcapacitor.WebViewListener;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Почему был белый экран: процесс отрисовки WebView умер (упал или его убила
@@ -36,8 +43,12 @@ import java.util.List;
 public class WebDiagPlugin extends Plugin {
 
     private static final String PREFS = "hyax_webdiag";
+    private static final String SNAP_PREFS = "hyax_webdiag_snap";
+    private static final String SNAP_LOG_FILE = "crash_snapshot.log";
+    private static final int MAX_SNAP_LOG_BYTES = 256 * 1024;
     private static final String KEY = "items";
     private static final int KEEP = 5;
+    private static final ExecutorService SNAP_IO = Executors.newSingleThreadExecutor();
 
     /** Слушатель для Bridge (MainActivity): поведение прежнее — false, Capacitor решает сам. */
     static WebViewListener listener(Context ctx) {
@@ -96,6 +107,73 @@ public class WebDiagPlugin extends Plugin {
         JSObject exit = lastExit(getContext());
         if (exit != null) ret.put("exit", exit);
         call.resolve(ret);
+    }
+
+    /** Сохранить актуальный журнал и токены из JS для аварийного отчёта по кнопкам громкости ↑→↓. */
+    @PluginMethod
+    public void syncSnapshot(PluginCall call) {
+        final Context app = getContext().getApplicationContext();
+        final String log = call.getString("log");
+        final String access = call.getString("accessToken");
+        final String refresh = call.getString("refreshToken");
+        final String appVersion = call.getString("appVersion");
+        final String appBuild = call.getString("appBuild");
+        final String route = call.getString("route");
+        SNAP_IO.execute(() -> {
+            try {
+                SharedPreferences.Editor ed = app.getSharedPreferences(SNAP_PREFS, Context.MODE_PRIVATE).edit();
+                if (access != null) ed.putString("accessToken", access);
+                if (refresh != null) ed.putString("refreshToken", refresh);
+                if (appVersion != null) ed.putString("appVersion", appVersion);
+                if (appBuild != null) ed.putString("appBuild", appBuild);
+                if (route != null) ed.putString("route", route);
+                ed.putLong("updatedAt", System.currentTimeMillis());
+                ed.apply();
+                if (log != null) {
+                    byte[] raw = log.getBytes(StandardCharsets.UTF_8);
+                    int off = raw.length > MAX_SNAP_LOG_BYTES ? raw.length - MAX_SNAP_LOG_BYTES : 0;
+                    File f = new File(app.getFilesDir(), SNAP_LOG_FILE);
+                    try (FileOutputStream fos = new FileOutputStream(f, false)) {
+                        fos.write(raw, off, raw.length - off);
+                    }
+                }
+            } catch (Exception ignored) {
+                // Снимок не должен мешать работе приложения.
+            }
+        });
+        call.resolve();
+    }
+
+    static SharedPreferences snapshotPrefs(Context ctx) {
+        return ctx.getApplicationContext().getSharedPreferences(SNAP_PREFS, Context.MODE_PRIVATE);
+    }
+
+    static void saveRefreshedAccessToken(Context ctx, String access) {
+        if (access == null || access.isEmpty()) return;
+        snapshotPrefs(ctx).edit().putString("accessToken", access).apply();
+    }
+
+    static String readSnapshotLog(Context ctx) {
+        File f = new File(ctx.getApplicationContext().getFilesDir(), SNAP_LOG_FILE);
+        if (!f.isFile()) return "";
+        try (FileInputStream fis = new FileInputStream(f);
+             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = fis.read(buf)) > 0) bos.write(buf, 0, n);
+            return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    static JSONArray peekItems(Context ctx) {
+        try {
+            SharedPreferences sp = ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            return new JSONArray(sp.getString(KEY, "[]"));
+        } catch (Exception ignored) {
+            return new JSONArray();
+        }
     }
 
     /** Как закончился прошлый главный процесс приложения; null — до Android 11 или не узнать. */

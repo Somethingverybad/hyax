@@ -4,6 +4,7 @@ import android.app.KeyguardManager;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -111,9 +112,16 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        VolumeBugReport.onKeyEvent(this, event);
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
     public void onPause() {
         super.onPause();
         isForeground = false;
+        VolumeBugReport.reset();
     }
 
     /** Запуск из уведомления о звонке: показать поверх блокировки и отдать JS. */

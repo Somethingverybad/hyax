@@ -489,14 +489,14 @@ export default function PetRpgTab({ pet, onPetUpdated, onOpenWardrobe }: PetRpgT
           </span>
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
+        <div className="flex flex-col gap-2">
           {Array.from({ length: summary.slots_total }, (_, idx) => {
             const item = pockets[idx];
             if (!item) {
               return (
                 <div
                   key={`empty-${idx}`}
-                  className="h-14 rounded-xl border border-dashed border-border/80 bg-surface-2/40 flex items-center justify-center text-[11px] text-subtle/70"
+                  className="h-11 rounded-xl border border-dashed border-border/80 bg-surface-2/40 flex items-center justify-center text-[11px] text-subtle/70"
                 >
                   {t("Пустой слот")}
                 </div>
@@ -508,7 +508,7 @@ export default function PetRpgTab({ pet, onPetUpdated, onOpenWardrobe }: PetRpgT
               <div
                 key={item.id || idx}
                 className={cn(
-                  "min-h-14 rounded-xl border px-2.5 py-2 flex items-center gap-2",
+                  "min-h-13 rounded-xl border px-3 py-2 flex items-center gap-2.5",
                   isTrophy
                     ? "border-amber-400/55 bg-[linear-gradient(135deg,rgba(245,200,66,0.16),rgba(168,85,247,0.14))]"
                     : (RARITY_STYLE[item.rarity] || RARITY_STYLE.common),
@@ -516,8 +516,8 @@ export default function PetRpgTab({ pet, onPetUpdated, onOpenWardrobe }: PetRpgT
               >
                 <span className="text-xl leading-none shrink-0">{item.emoji || "🎒"}</span>
                 <div className="min-w-0 flex-1">
-                  <span className="block text-[12px] font-semibold leading-tight truncate">{itemName}</span>
-                  <span className={cn("block text-[10px] truncate mt-0.5", isTrophy ? "text-amber-300 font-medium" : "text-subtle")}>
+                  <span className="block text-[13px] font-semibold leading-snug break-words">{itemName}</span>
+                  <span className={cn("block text-[11px] leading-snug mt-0.5", isTrophy ? "text-amber-300 font-medium" : "text-subtle")}>
                     {isTrophy
                       ? t("Трофей — отдаст дома")
                       : item.category === "snack"

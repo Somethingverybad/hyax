@@ -33,3 +33,14 @@
 "push.reply.send" = "보내기";
 "push.reply.placeholder" = "메시지";
 "push.reply.failed" = "답장을 보내지 못했습니다";
+
+/* 긴급 오류 보고 (볼륨 올림 → 내림, WebDiagPlugin) */
+"bug.title" = "오류 보고 보내기";
+"bug.hint_frozen" = "WYX가 응답하지 않습니다. 저장된 앱 로그를 개발자에게 보낼게요 — 무슨 일이 있었는지 적어도 돼요(선택).";
+"bug.hint_native" = "저장된 앱 로그를 개발자에게 보낼게요 — 무슨 일이 있었는지 적어도 돼요(선택).";
+"bug.placeholder" = "무슨 일이 있었나요?";
+"bug.send" = "보내기";
+"bug.reload" = "새로고침";
+"bug.cancel" = "취소";
+"bug.sent" = "보냈어요, 고마워요!";
+"bug.failed" = "보고 보내기에 실패했어요";

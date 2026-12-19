@@ -132,7 +132,24 @@ function show(o: ReportOptions = {}) {
 
 /** Повесить хоткей. Вызвать один раз из main.tsx — до React. */
 export function installBugHotkey() {
-  // На телефонах клавиатуры с Ctrl нет — слушатель не мешает, но и не нужен.
+  // Пункт меню оболочки компьютера (electron/report.cjs) и комбинация кнопок
+  // громкости ↑→↓ на телефонах (Android VolumeBugReport / iOS VolumeBugReport):
+  // если страница жива, открываем обычное окно отчёта с актуальным журналом из
+  // памяти. Возвращаем "open", если окно уже открыто (тогда нативная оболочка
+  // при повторном нажатии покажет аварийный диалог с кнопкой «Перезагрузить»).
+  (window as unknown as { __hyaxReport?: (via?: string) => string }).__hyaxReport = (via?: string) => {
+    if (open) return "open";
+    if (via === "volume") {
+      show({
+        note: "Отправлено кнопками громкости (↑↓)",
+        meta: { via: "volume-combo", hotkey: true },
+      });
+    } else {
+      show();
+    }
+    return "ok";
+  };
+  // На телефонах клавиатуры с Ctrl нет — слушатель клавиш не нужен.
   if (Capacitor.getPlatform() !== "web" && !window.electronAPI) return;
   window.addEventListener("keydown", (e) => {
     if (!(e.ctrlKey || e.metaKey) || !e.shiftKey || e.code !== "KeyB" || e.repeat) return;
@@ -140,7 +157,4 @@ export function installBugHotkey() {
     e.stopPropagation();
     show();
   }, true);
-  // Пункт «Отправить отчёт об ошибке…» в меню оболочки компьютера
-  // (electron/report.cjs): страница жива — то же окно, что по горячей клавише.
-  (window as unknown as { __hyaxReport?: () => void }).__hyaxReport = () => show();
 }

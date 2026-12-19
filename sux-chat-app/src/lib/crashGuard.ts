@@ -42,7 +42,9 @@ function saveLog(force = false) {
   const v = logVersion();
   if (!force && v === savedAt) return;
   savedAt = v;
-  try { localStorage.setItem(LOG_KEY, dumpLog(TAIL)); } catch { /* места нет или приватный режим */ }
+  const text = dumpLog(TAIL);
+  try { localStorage.setItem(LOG_KEY, text); } catch { /* места нет или приватный режим */ }
+  syncNativeSnapshot(text);
 }
 
 /** Приложение активно. В переключателе приложений iPhone страница остаётся
@@ -81,7 +83,36 @@ type NativeDiag = {
 };
 /** Как система закрыла прошлый процесс (Android 11+, ApplicationExitInfo). */
 type NativeExit = { reason: number; t: number; importance?: number; status?: number; desc?: string };
-const webDiag = registerPlugin<{ take(): Promise<{ items: NativeDiag[]; exit?: NativeExit }> }>("WebDiag");
+type NativeSnapshot = {
+  log?: string;
+  accessToken?: string;
+  refreshToken?: string;
+  appVersion?: string;
+  appBuild?: string;
+  route?: string;
+};
+const webDiag = registerPlugin<{
+  take(): Promise<{ items: NativeDiag[]; exit?: NativeExit }>;
+  syncSnapshot(data: NativeSnapshot): Promise<void>;
+}>("WebDiag");
+
+/** Передать в нативную оболочку актуальный журнал, токены и метаданные —
+ *  чтобы аварийный отчёт по кнопкам громкости ↑→↓ сработал даже при полном
+ *  зависании WebView (когда JS и localStorage недоступны). */
+export function syncNativeSnapshot(log?: string) {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    const payload: NativeSnapshot = {
+      accessToken: localStorage.getItem("access_token") || "",
+      refreshToken: localStorage.getItem("refresh_token") || "",
+      appVersion: APP_VERSION,
+      appBuild: APP_BUILD,
+      route: typeof location !== "undefined" ? location.pathname + location.search : "",
+    };
+    if (typeof log === "string") payload.log = log;
+    void webDiag.syncSnapshot(payload).catch(() => {});
+  } catch { /* старая нативная сборка без syncSnapshot */ }
+}
 
 /** items null — спросить не у кого (браузер, компьютер, старая сборка без плагина). */
 async function takeNativeDiag(): Promise<{ items: NativeDiag[] | null; exit?: NativeExit }> {

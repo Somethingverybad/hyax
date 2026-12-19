@@ -21,6 +21,7 @@ class CallViewController: CAPBridgeViewController {
         // Клавиатура прячется жестом вниз, как в мессенджерах.
         webView?.scrollView.keyboardDismissMode = .interactive
         WebDiag.startObserving()
+        VolumeBugReport.shared.start(controller: self)
         if let wv = webView, let original = wv.navigationDelegate as? (NSObject & WKNavigationDelegate) {
             let watch = WebProcessWatch(original)
             webProcessWatch = watch

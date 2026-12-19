@@ -34,4 +34,15 @@
     <string name="media_next">Следующий</string>
     <string name="media_prev">Предыдущий</string>
     <string name="media_stop">Закрыть</string>
+    <!-- Аварийный отчёт об ошибке (громкость вверх → вниз, VolumeBugReport) -->
+    <string name="bug_report_title">Отправить отчёт об ошибке</string>
+    <string name="bug_report_hint_frozen">WYX не отвечает. Отправим разработчику сохранённый журнал — можно написать, что случилось (необязательно).</string>
+    <string name="bug_report_hint_native">Отправим разработчику сохранённый журнал приложения — можно написать, что случилось (необязательно).</string>
+    <string name="bug_report_placeholder">Что случилось?</string>
+    <string name="bug_report_send">Отправить</string>
+    <string name="bug_report_reload">Перезагрузить</string>
+    <string name="bug_report_cancel">Отмена</string>
+    <string name="bug_report_sending">Отправляю отчёт…</string>
+    <string name="bug_report_sent">Отчёт отправлен, спасибо!</string>
+    <string name="bug_report_failed">Не удалось отправить отчёт</string>
 </resources>

@@ -230,6 +230,8 @@ export function initAccounts(): void {
 export function syncActiveTokens(access: string, refresh?: string): void {
   writeStorage("access_token", access);
   if (refresh) writeStorage("refresh_token", refresh);
+  // Обновляем снимок токенов в нативной оболочке для аварийного баг-репорта (громкость ↑→↓).
+  void import("@/lib/crashGuard").then((m) => m.syncNativeSnapshot()).catch(() => {});
   const id = activeAccountId();
   if (!id) return;
   const list = loadAccounts();
