@@ -1724,6 +1724,11 @@ THOUGHT_COMMON: tuple[dict[str, str], ...] = (
         "en": "Sometimes doing absolutely nothing is a very important task.",
         "ko": "가끔은 아무것도 안 하는 것도 아주 중요한 일이다.",
     },
+    {
+        "ru": "Сначала {думал|думала}, что всё в шоколаде, но {принюхался|принюхалась}…",
+        "en": "At first I thought everything was chocolate, then I sniffed closer…",
+        "ko": "처음엔 모든 게 초콜릿처럼 달콤한 줄 알았는데 가까이서 냄새를 맡아봤다…",
+    },
 )
 
 
