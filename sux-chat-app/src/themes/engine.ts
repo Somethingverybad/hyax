@@ -135,6 +135,7 @@ export function themeAttrs(t: ThemeDef): Record<string, string> {
 export function paintTheme(el: HTMLElement, t: ThemeDef) {
   for (const [k, val] of Object.entries(themeVars(t))) el.style.setProperty(k, val);
   for (const [k, val] of Object.entries(themeAttrs(t))) el.setAttribute(k, val);
+  el.classList.toggle("dark", t.base === "dark");
 }
 
 // ---------- быстрая палитра (редактор, режим «Быстро») ----------

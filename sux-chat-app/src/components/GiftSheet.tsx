@@ -556,11 +556,11 @@ export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
                                     {t("Лимитка")}
                                   </span>
                                 ) : (ed.price_pzd || 0) > 0 ? (
-                                  <span className="px-1.5 h-4 rounded-full bg-amber-400/20 text-amber-300 text-[9px] font-bold leading-4 shrink-0">
+                                  <span className="px-1.5 h-4 rounded-full bg-amber-500/20 text-amber-800 dark:bg-amber-400/20 dark:text-amber-300 text-[9px] font-bold leading-4 shrink-0">
                                     {t("Особый")}
                                   </span>
                                 ) : (
-                                  <span className="px-1.5 h-4 rounded-full bg-emerald-500/15 text-emerald-300 text-[9px] font-bold leading-4 shrink-0">
+                                  <span className="px-1.5 h-4 rounded-full bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 text-[9px] font-bold leading-4 shrink-0">
                                     {t("Событие")}
                                   </span>
                                 )}
@@ -612,7 +612,7 @@ export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-1.5">
                               <span className="text-body font-semibold truncate">{accTitle(ed.species)}</span>
-                              <span className="px-1.5 h-4 rounded-full bg-amber-500/15 text-amber-300 text-[9px] font-bold leading-4 shrink-0">
+                              <span className="px-1.5 h-4 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300 text-[9px] font-bold leading-4 shrink-0">
                                 {t("Гардероб")}
                               </span>
                             </div>
@@ -659,7 +659,7 @@ export default function GiftSheet({ peer, chatId, onClose }: GiftSheetProps) {
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-1.5">
                               <span className="text-body font-semibold truncate">{auraTitle(item)}</span>
-                              <span className="px-1.5 h-4 rounded-full bg-purple-500/18 text-purple-300 text-[9px] font-bold leading-4 shrink-0 inline-flex items-center gap-0.5">
+                              <span className="px-1.5 h-4 rounded-full bg-purple-500/18 text-purple-800 dark:text-purple-300 text-[9px] font-bold leading-4 shrink-0 inline-flex items-center gap-0.5">
                                 <Sparkles className="w-2.5 h-2.5" />
                                 {t("Аура")}
                               </span>

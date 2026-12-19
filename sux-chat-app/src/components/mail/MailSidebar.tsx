@@ -58,12 +58,12 @@ interface MailSidebarProps {
 }
 
 const AVATAR_PALETTE = [
-  "bg-emerald-500/20 text-emerald-300 border-emerald-500/30",
-  "bg-sky-500/20 text-sky-300 border-sky-500/30",
-  "bg-amber-500/20 text-amber-300 border-amber-500/30",
-  "bg-violet-500/20 text-violet-300 border-violet-500/30",
-  "bg-rose-500/20 text-rose-300 border-rose-500/30",
-  "bg-teal-500/20 text-teal-300 border-teal-500/30",
+  "bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 border-emerald-500/30",
+  "bg-sky-500/20 text-sky-800 dark:text-sky-300 border-sky-500/30",
+  "bg-amber-500/20 text-amber-800 dark:text-amber-300 border-amber-500/30",
+  "bg-violet-500/20 text-violet-800 dark:text-violet-300 border-violet-500/30",
+  "bg-rose-500/20 text-rose-800 dark:text-rose-300 border-rose-500/30",
+  "bg-teal-500/20 text-teal-800 dark:text-teal-300 border-teal-500/30",
 ];
 
 export function mailAvatarColor(peer: string): string {
@@ -743,7 +743,7 @@ export default function MailSidebar({
                               e.stopPropagation();
                               void copyText(c.latest_otp, `${t("Код скопирован")}: ${c.latest_otp}`);
                             }}
-                            className="h-5 px-2 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[11px] font-mono font-semibold inline-flex items-center gap-1 hover:bg-amber-500/25 active:scale-95"
+                            className="h-5 px-2 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-800 dark:text-amber-300 text-[11px] font-mono font-semibold inline-flex items-center gap-1 hover:bg-amber-500/25 active:scale-95"
                             title={t("Скопировать код")}
                           >
                             <KeyRound className="w-2.5 h-2.5" />

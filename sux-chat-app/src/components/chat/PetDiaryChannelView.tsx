@@ -34,6 +34,7 @@ import {
   usePetDiaryChannel,
 } from "@/lib/pets";
 import { cn } from "@/lib/utils";
+import { useKeyboardHeight } from "@/lib/useKeyboardHeight";
 import { useMint } from "@/themes/mint";
 
 interface PetDiaryChannelViewProps {
@@ -93,8 +94,19 @@ export default function PetDiaryChannelView({ userId, active = true, onBack, onO
   const [, setTick] = useState(0);
 
   const feedRef = useRef<HTMLDivElement>(null);
+  const letterInputRef = useRef<HTMLTextAreaElement>(null);
+  const kbSwipeRef = useRef<{ y: number; done: boolean } | null>(null);
   const initialScrolledRef = useRef(false);
   const nearBottomRef = useRef(true);
+  const kb = useKeyboardHeight();
+
+  // Автоподгонка высоты поля весточки (1..3 строки), чтобы весь текст письма был виден целиком.
+  useEffect(() => {
+    const el = letterInputRef.current;
+    if (!el) return;
+    el.style.height = "0px";
+    el.style.height = `${Math.min(88, Math.max(24, el.scrollHeight))}px`;
+  }, [letterText]);
 
   const applyState = useCallback((next: PetRpgState, scrollIfBottom = false) => {
     setState(next);
@@ -283,8 +295,8 @@ export default function PetDiaryChannelView({ userId, active = true, onBack, onO
       {/* Шапка канала */}
       <div
         className={cn(
-          "shrink-0 flex items-center gap-2.5 px-3 py-2.5 pad-safe-top z-20",
-          mint ? "mint-glass border-b border-border/40" : "bg-surface-1 border-b border-border",
+          "shrink-0 flex items-center gap-2.5 px-3 py-2.5 pad-safe-top relative z-20",
+          mint ? "mint-glass mint-glass-flat border-b border-border/40" : "bg-surface-1 border-b border-border",
         )}
       >
         {onBack && (
@@ -364,7 +376,7 @@ export default function PetDiaryChannelView({ userId, active = true, onBack, onO
       {pet && state && (
         <div
           className={cn(
-            "shrink-0 px-3.5 py-2 border-b border-border/70 flex flex-col gap-1.5",
+            "shrink-0 relative z-20 px-3.5 py-2 border-b border-border/70 flex flex-col gap-1.5",
             activeExp
               ? isHunger
                 ? "bg-orange-500/10"
@@ -422,13 +434,26 @@ export default function PetDiaryChannelView({ userId, active = true, onBack, onO
         </div>
       )}
 
-      {/* Лента записей канала (от старых к новым, свежие внизу) */}
+      {/* Лента записей канала (от старых к новым, свежие внизу). Обёртка с overflow-hidden
+          обрезает ленту под шапкой, когда KeyboardSync поднимает .chat-scroll и .pad-safe-bottom. */}
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
       <div
         ref={feedRef}
         onScroll={onFeedScroll}
-        className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-2.5 md:px-6"
+        onTouchStart={(e) => {
+          kbSwipeRef.current = { y: e.touches[0].clientY, done: false };
+        }}
+        onTouchMove={(e) => {
+          const s = kbSwipeRef.current;
+          if (!s || s.done || kb <= 0) return;
+          if (e.touches[0].clientY - s.y > 50) {
+            s.done = true;
+            letterInputRef.current?.blur();
+          }
+        }}
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain chat-scroll px-3 md:px-6"
       >
-        <div className="md:max-w-[720px] mx-auto space-y-2.5">
+        <div className="md:max-w-[720px] mx-auto py-3 space-y-2.5">
           {hasMore && entries.length > 0 && (
             <div className="flex justify-center pb-1">
               <button
@@ -535,25 +560,27 @@ export default function PetDiaryChannelView({ userId, active = true, onBack, onO
           )}
         </div>
       </div>
+      </div>
 
-      {/* Кнопка прокрутки вниз */}
-      {showScrollDown && (
+      {/* Кнопка прокрутки вниз — всегда в DOM, чтобы KeyboardSync синхронно двигал .kb-lift */}
+      <div className={cn("relative h-0 z-20 kb-lift transition-opacity", !showScrollDown && "opacity-0 pointer-events-none")}>
         <button
           type="button"
           onClick={scrollToBottom}
+          tabIndex={showScrollDown ? 0 : -1}
           aria-label={t("Вниз")}
-          className="absolute right-4 bottom-20 z-20 w-10 h-10 rounded-full bg-surface-4 border border-border shadow-md grid place-items-center text-foreground active:scale-95"
+          className="absolute right-4 bottom-3 w-10 h-10 rounded-full bg-surface-4 border border-border shadow-md grid place-items-center text-foreground active:scale-95"
         >
           <ArrowDown className="w-5 h-5" />
         </button>
-      )}
+      </div>
 
-      {/* Нижняя панель канала: весточка, посылка или отправка в поход */}
+      {/* Нижняя панель канала: весточка, посылка или отправка в поход (.pad-safe-bottom поднимает панель над клавиатурой iOS/Android) */}
       {pet && state && (
-        <div className="shrink-0 px-3 pt-2 pb-[calc(var(--sab,0px)+10px)] border-t border-border bg-surface-1/95">
+        <div className="shrink-0 relative z-20 px-3 pt-2 pad-safe-bottom border-t border-border bg-surface-1">
           <div className="md:max-w-[720px] mx-auto">
             {activeExp ? (
-              <div className="flex items-center gap-2">
+              <div className="flex items-end gap-2">
                 <button
                   type="button"
                   disabled={!state.can_parcel || busy !== null}
@@ -565,8 +592,11 @@ export default function PetDiaryChannelView({ userId, active = true, onBack, onO
                   <span className="hidden sm:inline">{t("Посылка")}</span>
                   <span className="text-[10px] text-subtle tabular-nums">−{state.parcel_cost}</span>
                 </button>
-                <div className="flex-1 min-w-0 flex items-center gap-1.5 h-10 pl-3 pr-1.5 rounded-xl bg-surface-2 border border-border/70 focus-within:border-primary/60">
-                  <input
+                <div className="flex-1 min-w-0 flex items-end gap-1.5 min-h-10 py-1.5 pl-3 pr-1.5 rounded-xl bg-surface-2 border border-border/70 focus-within:border-primary/60">
+                  <textarea
+                    ref={letterInputRef}
+                    rows={1}
+                    enterKeyHint="send"
                     value={letterText}
                     onChange={(e) => setLetterText(e.target.value.slice(0, 140))}
                     onKeyDown={(e) => {
@@ -581,11 +611,12 @@ export default function PetDiaryChannelView({ userId, active = true, onBack, onO
                         ? t("Весточка из дома (−{n} связи)…", { n: state.letter_cost })
                         : t("Не хватает связи ({cur}/{need})", { cur: bond, need: state.letter_cost })
                     }
-                    className="flex-1 min-w-0 bg-transparent outline-none text-small text-foreground placeholder:text-subtle disabled:opacity-50"
+                    className="flex-1 min-w-0 max-h-[88px] resize-none bg-transparent outline-none py-0.5 text-[16px] sm:text-small leading-snug text-foreground caret-primary placeholder:text-subtle disabled:opacity-50"
                   />
                   <button
                     type="button"
                     disabled={!state.can_letter || !letterText.trim() || busy !== null}
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => void handleLetter()}
                     aria-label={t("Отправить весточку")}
                     className="w-7 h-7 rounded-lg bg-primary text-primary-foreground grid place-items-center shrink-0 disabled:opacity-40 active:scale-95"

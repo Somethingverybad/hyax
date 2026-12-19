@@ -51,6 +51,7 @@ function paint(t: ThemeDef) {
     // поправки) — снимаем всё, что выставила предыдущая тема.
     for (const k of Object.keys(themeVars(t))) root.style.removeProperty(k);
     for (const [k, v] of Object.entries(themeAttrs(t))) root.setAttribute(k, v);
+    root.classList.add("dark");
   } else {
     paintTheme(root, t);
   }

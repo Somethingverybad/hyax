@@ -7745,6 +7745,9 @@ class PzdWalletView(APIView):
             return Response({"error": "Profile not found"}, status=400)
         if not profile.allow_adult:
             return Response({"error": "Недоступно в режиме 4+"}, status=403)
+        from .pzd import reconcile_profile_yookassa_pzd
+        reconcile_profile_yookassa_pzd(profile)
+        profile.refresh_from_db(fields=["pzd_balance", "vibe", "pzd_vibe_claimed"])
         profile = sync_vibe_pzd(profile)
         txs = PzdTransaction.objects.filter(user=profile).order_by("-created_at")[:30]
         vibe = profile.vibe or 0

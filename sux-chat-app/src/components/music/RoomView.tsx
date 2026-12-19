@@ -972,7 +972,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                 </div>
 
                 {roomSync.videoFile?.mismatch && !vState?.url && (
-                  <div className="rounded-lg bg-amber-500/15 border border-amber-500/40 px-3 py-2 flex items-center gap-2 text-caption text-amber-200">
+                  <div className="rounded-lg bg-amber-500/15 border border-amber-500/40 px-3 py-2 flex items-center gap-2 text-caption text-amber-900 dark:text-amber-200">
                     <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
                     <span>
                       {tr("Выбранный файл ({mine}) отличается по размеру/имени от файла ведущего ({host}). Тайминг может не совпадать.", {

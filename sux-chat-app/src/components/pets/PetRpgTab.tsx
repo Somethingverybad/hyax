@@ -37,10 +37,10 @@ import { cn } from "@/lib/utils";
 
 const RARITY_STYLE: Record<string, string> = {
   common: "border-border bg-surface-2 text-foreground",
-  uncommon: "border-emerald-400/35 bg-emerald-500/10 text-emerald-200",
-  rare: "border-sky-400/40 bg-sky-500/12 text-sky-200",
-  epic: "border-purple-400/45 bg-purple-500/15 text-purple-200",
-  legendary: "border-amber-400/55 bg-amber-500/18 text-amber-200",
+  uncommon: "border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:border-emerald-400/35 dark:text-emerald-200",
+  rare: "border-sky-500/40 bg-sky-500/12 text-sky-800 dark:border-sky-400/40 dark:text-sky-200",
+  epic: "border-purple-500/45 bg-purple-500/15 text-purple-800 dark:border-purple-400/45 dark:text-purple-200",
+  legendary: "border-amber-500/55 bg-amber-500/18 text-amber-900 dark:border-amber-400/55 dark:text-amber-200",
 };
 
 function formatCountdown(endsIso: string): string {
@@ -83,7 +83,15 @@ export default function PetRpgTab({ pet, onPetUpdated, onOpenWardrobe }: PetRpgT
   const [busy, setBusy] = useState<null | "start" | "parcel" | "letter" | "follow" | "more">(null);
   const [letterOpen, setLetterOpen] = useState(false);
   const [letterText, setLetterText] = useState("");
+  const letterInputRef = useRef<HTMLTextAreaElement>(null);
   const [shareText, setShareText] = useState("");
+
+  useEffect(() => {
+    const el = letterInputRef.current;
+    if (!el) return;
+    el.style.height = "0px";
+    el.style.height = `${Math.min(88, Math.max(24, el.scrollHeight))}px`;
+  }, [letterText, letterOpen]);
   const [hasMoreDiary, setHasMoreDiary] = useState(false);
   const [, setTick] = useState(0);
   const onPetUpdatedRef = useRef(onPetUpdated);
@@ -315,7 +323,7 @@ export default function PetRpgTab({ pet, onPetUpdated, onOpenWardrobe }: PetRpgT
               <Heart className="w-3.5 h-3.5 text-pink-400" />
               {t("Внимание и связь")}
             </span>
-            <span className="tabular-nums font-semibold text-pink-300">{summary.bond} / {summary.bond_max}</span>
+            <span className="tabular-nums font-semibold text-pink-600 dark:text-pink-300">{summary.bond} / {summary.bond_max}</span>
           </div>
           <div className="mt-1 h-1.5 rounded-full bg-surface-2 overflow-hidden">
             <div
@@ -348,7 +356,7 @@ export default function PetRpgTab({ pet, onPetUpdated, onOpenWardrobe }: PetRpgT
                     {activeExp.location_name?.[lang] || activeExp.location_name?.ru}
                   </span>
                 </div>
-                <p className={cn("mt-0.5 text-caption", isHunger ? "text-orange-300 font-medium" : "text-subtle")}>
+                <p className={cn("mt-0.5 text-caption", isHunger ? "text-orange-700 dark:text-orange-300 font-medium" : "text-subtle")}>
                   {isHunger
                     ? t("Голодный промысел — ворчит и ищет перекус (без редких трофеев)")
                     : t("Автономная вылазка · +{n} XP", { n: activeExp.xp_earned })}
@@ -396,20 +404,32 @@ export default function PetRpgTab({ pet, onPetUpdated, onOpenWardrobe }: PetRpgT
 
             {letterOpen && (
               <div className="space-y-2 pt-1">
-                <div className="flex gap-2">
-                  <input
-                    value={letterText}
-                    onChange={(e) => setLetterText(e.target.value)}
-                    maxLength={160}
-                    onKeyDown={(e) => { if (e.key === "Enter") void doLetter(); }}
-                    placeholder={t("Напишите фразу питомцу в дорогу…")}
-                    className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-surface-2 text-small outline-none"
-                  />
+                <div className="flex items-end gap-2">
+                  <div className="flex-1 min-w-0 flex items-center min-h-10 py-1.5 px-3 rounded-xl bg-surface-2 border border-border/70 focus-within:border-primary/60">
+                    <textarea
+                      ref={letterInputRef}
+                      rows={1}
+                      autoFocus
+                      enterKeyHint="send"
+                      value={letterText}
+                      onChange={(e) => setLetterText(e.target.value.slice(0, 160))}
+                      maxLength={160}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.shiftKey) {
+                          e.preventDefault();
+                          void doLetter();
+                        }
+                      }}
+                      placeholder={t("Напишите фразу питомцу в дорогу…")}
+                      className="w-full max-h-[88px] resize-none bg-transparent outline-none py-0.5 text-[16px] sm:text-small leading-snug text-foreground caret-primary placeholder:text-subtle"
+                    />
+                  </div>
                   <button
                     type="button"
                     disabled={busy === "letter" || !letterText.trim()}
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => void doLetter()}
-                    className="h-10 px-3.5 rounded-xl bg-primary text-primary-foreground text-small font-semibold inline-flex items-center gap-1 disabled:opacity-50 active:opacity-90"
+                    className="h-10 px-3.5 rounded-xl bg-primary text-primary-foreground text-small font-semibold inline-flex items-center gap-1 shrink-0 disabled:opacity-50 active:opacity-90"
                   >
                     <Send className="w-4 h-4" />
                   </button>
@@ -480,7 +500,7 @@ export default function PetRpgTab({ pet, onPetUpdated, onOpenWardrobe }: PetRpgT
                   })}
                 </span>
               ) : (
-                <span className="block text-[11px] text-amber-300/90">{t("Максимальная вместимость!")}</span>
+                <span className="block text-[11px] text-amber-700 dark:text-amber-300/90">{t("Максимальная вместимость!")}</span>
               )}
             </div>
           </div>
@@ -511,14 +531,14 @@ export default function PetRpgTab({ pet, onPetUpdated, onOpenWardrobe }: PetRpgT
                 className={cn(
                   "min-h-13 rounded-xl border px-3 py-2 flex items-center gap-2.5",
                   isTrophy
-                    ? "border-amber-400/55 bg-[linear-gradient(135deg,rgba(245,200,66,0.16),rgba(168,85,247,0.14))]"
+                    ? "border-amber-500/55 dark:border-amber-400/55 bg-[linear-gradient(135deg,rgba(245,200,66,0.16),rgba(168,85,247,0.14))] text-foreground"
                     : (RARITY_STYLE[item.rarity] || RARITY_STYLE.common),
                 )}
               >
                 <span className="text-xl leading-none shrink-0">{item.emoji || "🎒"}</span>
                 <div className="min-w-0 flex-1">
                   <span className="block text-[13px] font-semibold leading-snug break-words">{itemName}</span>
-                  <span className={cn("block text-[11px] leading-snug mt-0.5", isTrophy ? "text-amber-300 font-medium" : "text-subtle")}>
+                  <span className={cn("block text-[11px] leading-snug mt-0.5", isTrophy ? "text-amber-700 dark:text-amber-300 font-medium" : "text-subtle")}>
                     {item.kind === "trophy_pet"
                       ? t("Новый друг — приведёт домой")
                       : isTrophy

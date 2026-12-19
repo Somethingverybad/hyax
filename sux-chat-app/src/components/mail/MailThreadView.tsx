@@ -503,12 +503,12 @@ export default function MailThreadView({
                     onClick={() => void copyValue(msg.otp_code, `${t("Код скопирован")}: ${msg.otp_code}`)}
                     className="w-full sm:w-auto rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 px-3.5 py-2 flex items-center justify-between sm:justify-start gap-3 transition active:scale-[0.99]"
                   >
-                    <span className="inline-flex items-center gap-2 text-amber-300 text-small font-semibold">
+                    <span className="inline-flex items-center gap-2 text-amber-800 dark:text-amber-300 text-small font-semibold">
                       <KeyRound className="w-4 h-4 shrink-0" />
                       <span>{t("Код")}:</span>
                       <span className="font-mono text-base tracking-wider">{msg.otp_code}</span>
                     </span>
-                    <span className="text-caption text-amber-200/90 inline-flex items-center gap-1">
+                    <span className="text-caption text-amber-700 dark:text-amber-200/90 inline-flex items-center gap-1">
                       <Copy className="w-3.5 h-3.5" />
                       {t("Скопировать")}
                     </span>

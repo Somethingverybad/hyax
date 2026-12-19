@@ -276,7 +276,7 @@ export default function MailOnboardingModal({
                               {mb.address}
                             </span>
                             {mb.is_default_from && (
-                              <span className="px-1.5 py-0.2 rounded-full bg-amber-500/15 text-amber-300 text-[10px] font-semibold shrink-0">
+                              <span className="px-1.5 py-0.2 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300 text-[10px] font-semibold shrink-0">
                                 {t("Основной")}
                               </span>
                             )}
@@ -450,7 +450,7 @@ export default function MailOnboardingModal({
                   </span>
                 ) : checkResult ? (
                   checkResult.available ? (
-                    <span className="text-emerald-400 inline-flex items-center gap-1 font-medium">
+                    <span className="text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1 font-medium">
                       <Check className="w-3.5 h-3.5" />
                       {t("Свободен:")} {checkResult.address}
                     </span>

@@ -161,7 +161,7 @@ export default function MailCreateBoxModal({
                 </span>
               ) : checkResult ? (
                 checkResult.available ? (
-                  <span className="text-emerald-400 inline-flex items-center gap-1 font-medium">
+                  <span className="text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1 font-medium">
                     <Check className="w-3.5 h-3.5" />
                     {t("Свободен:")} {checkResult.address}
                   </span>

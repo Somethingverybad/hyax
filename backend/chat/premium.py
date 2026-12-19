@@ -289,6 +289,9 @@ class PremiumPlansView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
+        me = getattr(request.user, "profile", None) if getattr(request, "user", None) and request.user.is_authenticated else None
+        if me:
+            reconcile_profile_yookassa_premium(me)
         lang = (request.query_params.get("lang") or "ru").strip().lower()[:2]
         is_ru = lang == "ru"
         product_id = _env("LAVA_PREMIUM_PRODUCT_ID")
@@ -320,6 +323,8 @@ class PremiumLookupView(APIView):
         profile = _find_profile_by_handle(q)
         if not profile:
             return Response({"error": "Аккаунт с таким ником или логином не найден"}, status=404)
+        reconcile_profile_yookassa_premium(profile)
+        profile.refresh_from_db(fields=["is_premium", "premium_until"])
         return Response({
             "id": str(profile.id),
             "username": profile.username,
@@ -401,6 +406,33 @@ def _revoke_premium_order_in_tx(order: PremiumOrder, *, event_type: str, raw_dat
     order.save(update_fields=["status", "last_event", "raw_webhook", "updated_at"])
     transaction.on_commit(lambda p=profile: _notify_premium_change(p))
     logger.info("premium revoked (%s): %s (%s)", order.provider, profile.username, event_type)
+
+
+def reconcile_profile_yookassa_premium(profile: Profile | None) -> None:
+    """Досинхронизация свежих PENDING-заказов ЮKassa для аккаунта (если вкладку банка закрыли без редиректа)."""
+    if not profile or not is_yookassa_configured():
+        return
+    ck = f"yk:rec:prem:{profile.id}"
+    if cache.get(ck):
+        return
+    cache.set(ck, 1, 10)
+    cutoff = timezone.now() - timedelta(hours=48)
+    ids = list(
+        PremiumOrder.objects.filter(
+            profile=profile,
+            status=PremiumOrder.PENDING,
+            provider__startswith="yookassa",
+            created_at__gte=cutoff,
+        )
+        .exclude(contract_id="")
+        .order_by("-created_at")
+        .values_list("id", flat=True)[:3]
+    )
+    for oid in ids:
+        try:
+            sync_yookassa_premium_order(oid)
+        except Exception:
+            logger.exception("reconcile_profile_yookassa_premium failed for order=%s", oid)
 
 
 def sync_yookassa_premium_order(order_id) -> None:

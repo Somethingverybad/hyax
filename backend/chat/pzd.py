@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+from datetime import timedelta
 from decimal import Decimal
 import logging
 import os
@@ -196,6 +197,7 @@ class PzdPacksView(APIView):
         me = getattr(request.user, "profile", None)
         if not me or not me.allow_adult:
             return Response({"error": "Недоступно в режиме 4+"}, status=403)
+        reconcile_profile_yookassa_pzd(me)
         lang = (request.query_params.get("lang") or "ru").strip().lower()[:2]
         is_ru = lang == "ru"
         has_lava = bool(_env("LAVA_API_KEY"))
@@ -289,6 +291,33 @@ def _refund_pzd_order_in_tx(order: PzdOrder, *, event_key: str, tx_kind: str, ra
             pid = profile.id
             transaction.on_commit(lambda: _push_pzd_ws(pid, new_bal, new_vibe, -deduct))
     return "refunded"
+
+
+def reconcile_profile_yookassa_pzd(profile: Profile | None) -> None:
+    """Досинхронизация свежих PENDING-заказов ЮKassa (на случай закрытия вкладки банка без редиректа)."""
+    if not profile or not is_yookassa_configured():
+        return
+    ck = f"yk:rec:pzd:{profile.id}"
+    if cache.get(ck):
+        return
+    cache.set(ck, 1, 10)
+    cutoff = timezone.now() - timedelta(hours=48)
+    ids = list(
+        PzdOrder.objects.filter(
+            profile=profile,
+            status=PzdOrder.PENDING,
+            provider__startswith="yookassa",
+            created_at__gte=cutoff,
+        )
+        .exclude(contract_id="")
+        .order_by("-created_at")
+        .values_list("id", flat=True)[:3]
+    )
+    for oid in ids:
+        try:
+            sync_yookassa_pzd_order(oid)
+        except Exception:
+            logger.exception("reconcile_profile_yookassa_pzd failed for order=%s", oid)
 
 
 def sync_yookassa_pzd_order(order_id) -> None:

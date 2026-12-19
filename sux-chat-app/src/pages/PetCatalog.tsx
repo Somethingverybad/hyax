@@ -17,6 +17,7 @@ import { confirmDialog } from "@/lib/confirm";
 import { getLang, t } from "@/lib/i18n";
 import { bySex, cachedPetOf, forgetPet, getLastActiveChatId, LIMITED_ACCESSORIES, LIMITED_KINDS, loadPack, moodInfo, packText, peekPack, PET_KINDS, petDisplayName, petRpgStatusLine, rememberMyPet, rememberPet, savePetFollow, storePetOf, tapSound, usePetFollow, wornAccessories, type PetPack, type PetSex, type PoseName } from "@/lib/pets";
 import { readCache, writeCache } from "@/lib/session-cache";
+import { useKeyboardHeight } from "@/lib/useKeyboardHeight";
 import { cn } from "@/lib/utils";
 
 function tickHaptic() {
@@ -120,6 +121,33 @@ const PetCatalog = () => {
   const [soundOpen, setSoundOpen] = useState(false);
   const [soundUploading, setSoundUploading] = useState(false);
   const soundInputRef = useRef<HTMLInputElement>(null);
+  const bodyScrollRef = useRef<HTMLDivElement>(null);
+  const kb = useKeyboardHeight();
+
+  const scrollFocusedAboveKeyboard = useCallback((smooth = true) => {
+    if (kb <= 0) return;
+    const sc = bodyScrollRef.current;
+    const active = document.activeElement as HTMLElement | null;
+    if (!sc || !active || !sc.contains(active)) return;
+    const rect = active.getBoundingClientRect();
+    const visibleBottom = window.innerHeight - kb - 24;
+    if (rect.bottom > visibleBottom) {
+      sc.scrollTo({
+        top: sc.scrollTop + (rect.bottom - visibleBottom),
+        behavior: smooth ? "smooth" : "auto",
+      });
+    }
+  }, [kb]);
+
+  useEffect(() => {
+    if (kb <= 0) return;
+    const r1 = requestAnimationFrame(() => scrollFocusedAboveKeyboard(true));
+    const t2 = window.setTimeout(() => scrollFocusedAboveKeyboard(true), 140);
+    return () => {
+      cancelAnimationFrame(r1);
+      window.clearTimeout(t2);
+    };
+  }, [kb, scrollFocusedAboveKeyboard]);
 
   useEffect(() => {
     let alive = true;
@@ -596,7 +624,16 @@ const PetCatalog = () => {
           </div>
         </div>
       </div>
-      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 pt-2 pb-[calc(var(--sab,0px)+32px)]">
+      <div
+        ref={bodyScrollRef}
+        onFocusCapture={() => {
+          if (kb > 0) requestAnimationFrame(() => scrollFocusedAboveKeyboard(true));
+        }}
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 pt-2"
+        style={{
+          paddingBottom: kb > 0 ? `calc(${kb}px + 36px)` : "calc(var(--sab, 0px) + 32px)",
+        }}
+      >
         <div className="mx-auto w-full max-w-[420px] flex flex-col items-center">
         {tab === "rpg" ? (
           <PetRpgTab
@@ -639,7 +676,7 @@ const PetCatalog = () => {
                 <div className="relative w-full flex items-center justify-between min-h-5">
                   {isLimited ? (
                     editions[sp] && editions[sp].edition_size === 0 && (editions[sp].price_pzd || 0) > 0 ? (
-                      <span className="px-2 h-5 rounded-full bg-amber-400/20 text-amber-300 text-[10px] font-bold leading-5 inline-flex items-center gap-1">
+                      <span className="px-2 h-5 rounded-full bg-amber-500/20 text-amber-800 dark:bg-amber-400/20 dark:text-amber-300 text-[10px] font-bold leading-5 inline-flex items-center gap-1">
                         <PzdCoin size={11} />
                         {editions[sp].owned ? t("Особый") : `${editions[sp].price_pzd} PZD`}
                       </span>
@@ -780,7 +817,7 @@ const PetCatalog = () => {
                       ? t("Осталось {n} из {total}", { n: edition.edition_size - edition.issued, total: edition.edition_size })
                       : t("Без лимита тиража")}
                   </span>
-                  <button type="button" onClick={() => navigate("/profile/pzd")} className="text-amber-400 font-semibold tabular-nums">
+                  <button type="button" onClick={() => navigate("/profile/pzd")} className="text-amber-700 dark:text-amber-400 font-semibold tabular-nums">
                     {t("Баланс: {n} PZD", { n: pzdBalance })}
                   </button>
                 </div>
@@ -819,7 +856,7 @@ const PetCatalog = () => {
               <div className="flex gap-2">
                 <input autoFocus value={nameInput} onChange={(e) => setNameInput(e.target.value)} maxLength={40}
                   onKeyDown={(e) => { if (e.key === "Enter") void saveName(); if (e.key === "Escape" && pet.name) setNaming(false); }}
-                  placeholder={t("Как назовёте?")} className="flex-1 min-w-0 h-10 px-3 rounded-md bg-surface-2 outline-none text-body" />
+                  placeholder={t("Как назовёте?")} className="flex-1 min-w-0 h-10 px-3 rounded-md bg-surface-2 outline-none text-[16px] sm:text-body text-foreground caret-primary" />
                 <button type="button" onClick={() => void saveName()} disabled={!nameInput.trim()}
                   className="h-10 px-3 rounded-md bg-primary text-primary-foreground text-small font-medium disabled:opacity-50">{t("Готово")}</button>
               </div>

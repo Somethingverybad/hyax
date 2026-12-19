@@ -985,33 +985,33 @@ export const PET_DIARY_CHAT_ID = "__pet_diary__";
 export function petDiaryKindBadge(kind: string): { label: string; tone: string } {
   switch (kind) {
     case "depart":
-      return { label: t("Старт"), tone: "bg-sky-500/15 text-sky-300" };
+      return { label: t("Старт"), tone: "bg-sky-500/15 text-sky-700 dark:text-sky-300" };
     case "hunger_depart":
     case "hunger_event":
     case "hunger_return":
-      return { label: t("Голодный рейд"), tone: "bg-orange-500/18 text-orange-300" };
+      return { label: t("Голодный рейд"), tone: "bg-orange-500/18 text-orange-800 dark:text-orange-300" };
     case "loot":
-      return { label: t("Находка"), tone: "bg-amber-500/18 text-amber-300" };
+      return { label: t("Находка"), tone: "bg-amber-500/18 text-amber-800 dark:text-amber-300" };
     case "bag_upgrade":
-      return { label: t("Рюкзак+"), tone: "bg-purple-500/20 text-purple-300" };
+      return { label: t("Рюкзак+"), tone: "bg-purple-500/20 text-purple-800 dark:text-purple-300" };
     case "encounter":
-      return { label: t("Встреча"), tone: "bg-emerald-500/18 text-emerald-300" };
+      return { label: t("Встреча"), tone: "bg-emerald-500/18 text-emerald-800 dark:text-emerald-300" };
     case "parcel":
-      return { label: t("Посылка"), tone: "bg-pink-500/18 text-pink-300" };
+      return { label: t("Посылка"), tone: "bg-pink-500/18 text-pink-700 dark:text-pink-300" };
     case "letter":
-      return { label: t("Весточка"), tone: "bg-indigo-500/18 text-indigo-300" };
+      return { label: t("Весточка"), tone: "bg-indigo-500/18 text-indigo-700 dark:text-indigo-300" };
     case "reincarnation":
-      return { label: t("Перевоплощение"), tone: "bg-fuchsia-500/18 text-fuchsia-300" };
+      return { label: t("Перевоплощение"), tone: "bg-fuchsia-500/18 text-fuchsia-800 dark:text-fuchsia-300" };
     case "level_up":
-      return { label: t("Уровень+"), tone: "bg-yellow-500/20 text-yellow-300" };
+      return { label: t("Уровень+"), tone: "bg-yellow-500/20 text-amber-800 dark:text-yellow-300" };
     case "recall":
-      return { label: t("Возврат"), tone: "bg-teal-500/18 text-teal-300" };
+      return { label: t("Возврат"), tone: "bg-teal-500/18 text-teal-800 dark:text-teal-300" };
     case "return":
-      return { label: t("Финиш"), tone: "bg-emerald-500/20 text-emerald-300" };
+      return { label: t("Финиш"), tone: "bg-emerald-500/20 text-emerald-800 dark:text-emerald-300" };
     case "item_use":
       return { label: t("Карманы"), tone: "bg-surface-3 text-subtle" };
     case "thought":
-      return { label: t("Мысли"), tone: "bg-violet-500/15 text-violet-300" };
+      return { label: t("Мысли"), tone: "bg-violet-500/15 text-violet-800 dark:text-violet-300" };
     default:
       return { label: t("В пути"), tone: "bg-surface-3 text-subtle" };
   }

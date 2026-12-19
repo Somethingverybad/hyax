@@ -305,7 +305,7 @@ export default function ProfilePzd() {
                         {new Date(tx.created_at).toLocaleString()}
                       </p>
                     </div>
-                    <span className={cn("font-semibold tabular-nums shrink-0", tx.amount > 0 ? "text-amber-400" : "text-subtle")}>
+                    <span className={cn("font-semibold tabular-nums shrink-0", tx.amount > 0 ? "text-amber-700 dark:text-amber-400" : "text-subtle")}>
                       {tx.amount > 0 ? `+${tx.amount}` : tx.amount} PZD
                     </span>
                   </div>
@@ -376,7 +376,7 @@ export default function ProfilePzd() {
                         )}
                       >
                         {p.badge && (
-                          <span className="absolute top-2 right-2 px-1.5 h-4 rounded-full bg-amber-400/20 text-amber-400 text-[10px] font-bold leading-4">
+                          <span className="absolute top-2 right-2 px-1.5 h-4 rounded-full bg-amber-500/20 text-amber-800 dark:bg-amber-400/20 dark:text-amber-400 text-[10px] font-bold leading-4">
                             {p.badge}
                           </span>
                         )}
@@ -415,7 +415,7 @@ export default function ProfilePzd() {
                                 className={cn(
                                   "h-10 px-2.5 rounded-xl text-small font-semibold border transition-all flex flex-col items-center justify-center leading-tight",
                                   active
-                                    ? "border-amber-400 bg-amber-400/15 text-amber-300"
+                                    ? "border-amber-500 bg-amber-500/15 text-amber-800 dark:border-amber-400 dark:bg-amber-400/15 dark:text-amber-300"
                                     : "border-transparent bg-surface-2 text-subtle hover:text-foreground",
                                 )}
                               >
