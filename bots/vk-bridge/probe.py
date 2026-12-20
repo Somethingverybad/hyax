@@ -85,8 +85,10 @@ def describe(event, group_id):
 def listen(group_id, token):
     config = connect(group_id, token)
     print(f"Long Poll подключён. В течение {LISTEN_MINUTES} минут отправьте сообществу ссылку на плейлист и стикер.", flush=True)
-    deadline = time.monotonic() + LISTEN_MINUTES * 60
-    count = reconnects = 0
+    started = time.monotonic()
+    deadline = started + LISTEN_MINUTES * 60
+    count = reconnects = received = incoming = 0
+    next_report = started + 20
     while time.monotonic() < deadline:
         query = urlencode({"act": "a_check", "key": config["key"], "ts": config["ts"],
                            "wait": min(20, max(1, int(deadline - time.monotonic())))})
@@ -99,12 +101,22 @@ def listen(group_id, token):
             raise ProbeError("Long Poll вернул ошибку. Проверьте настройки сообщества.")
         config["ts"] = reply["ts"]
         for event in reply.get("updates", []):
+            received += 1
+            if event.get("type") == "message_new" and event.get("group_id") == group_id:
+                incoming += 1
             details = describe(event, group_id)
             if details:
                 count += 1
                 print(" · ".join(details), flush=True)
+        now = time.monotonic()
+        if now >= next_report:
+            print(f"ВК отвечает. Всего событий {received}, входящих message_new {incoming}, "
+                  f"личных принято {count}. Осталось {max(0, int(deadline - now))} с.", flush=True)
+            next_report = now + 20
     if count:
         print("Проверка закончена. Получено сообщений:", count)
+    elif incoming:
+        raise ProbeError("Входящие события есть, но фильтр личных сообщений их пропустил.")
     else:
         raise ProbeError("Личных сообщений не получено. Проверьте событие «Входящее сообщение».")
 

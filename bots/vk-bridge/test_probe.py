@@ -37,7 +37,7 @@ class ProbeTest(unittest.TestCase):
     def test_poll(self):
         stream = io.StringIO()
         server = {"response": {"server": "https://lp.vk.com/check", "key": "secret", "ts": "1"}}
-        with patch.object(probe.time, "monotonic", side_effect=[0, 599, 599, 600]), \
+        with patch.object(probe.time, "monotonic", side_effect=[0, 599, 599, 600, 600]), \
              patch.object(probe, "read_json", side_effect=[server, {
                  "ts": "2", "updates": [event(text="private https://vk.com/audio_playlist1_3")]}]) as api, \
              redirect_stdout(stream):
@@ -47,6 +47,19 @@ class ProbeTest(unittest.TestCase):
         self.assertIn("10 минут", stream.getvalue())
         self.assertIn("Ссылка на плейлист", stream.getvalue())
         self.assertNotRegex(stream.getvalue(), "private|secret")
+
+    def test_poll_status(self):
+        for updates, expected in [([], "0, входящих message_new 0"),
+                                  ([event(peer_id=999, text="hidden")], "1, входящих message_new 1")]:
+            stream = io.StringIO()
+            server = {"server": "https://lp.vk.com/check", "key": "secret", "ts": "1"}
+            with patch.object(probe.time, "monotonic", side_effect=[0, 1, 2, 22, 600]), \
+                 patch.object(probe, "connect", return_value=server), \
+                 patch.object(probe, "read_json", return_value={"ts": "2", "updates": updates}), \
+                 redirect_stdout(stream), self.assertRaises(probe.ProbeError):
+                probe.listen(244394835, "secret")
+            self.assertIn(expected, stream.getvalue())
+            self.assertNotRegex(stream.getvalue(), "hidden|secret|999")
 
     def test_animation_variants_do_not_leak_links(self):
         sticker = {"animations": [{"type": "dark", "url": "https://example.org/private"},
