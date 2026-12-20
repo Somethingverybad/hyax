@@ -1,10 +1,10 @@
-import { readCache } from "@/lib/session-cache";
+import { Capacitor } from "@capacitor/core";
 
 /**
  * Переход «список чатов ↔ переписка» на телефоне (pages/Chat.tsx). Выбор —
  * на этом устройстве (localStorage hyax:navanim), слабому телефону можно
  * выключить совсем:
- *   • classic — как было: переписка проявляется с небольшим сдвигом (CSS screen-push/pop);
+ *   • classic — как было: переписка проявляется с небольшим сдвигом;
  *   • slide   — как в iOS: переписка въезжает справа, список уходит на треть
  *               влево и темнеет; назад — свайпом от края за пальцем;
  *   • depth   — «глубина»: список отступает вглубь и гаснет, переписка проявляется;
@@ -16,12 +16,10 @@ import { readCache } from "@/lib/session-cache";
  * меряет положение метки непрочитанных (getBoundingClientRect), масштаб сбил
  * бы прокрутку. Масштаб — только у списка. Без размытия: «жидкое стекло»
  * (38bb68e) мешало нажатиям и обоям.
- * Пробные варианты видит только админ, «Обычные» и «Без анимации» — все.
  * Системное «Уменьшить движение» — тоже без анимации.
  */
 export type NavAnim = "classic" | "slide" | "depth" | "lift" | "sheet" | "off";
 export const NAV_ANIMS: NavAnim[] = ["classic", "slide", "depth", "lift", "sheet", "off"];
-export const NAV_TRIAL = new Set<NavAnim>(["slide", "depth", "lift", "sheet"]);
 /** Ключи перевода. */
 export const NAV_ANIM_LABELS: Record<NavAnim, string> = {
   classic: "Обычные", slide: "Сдвиг", depth: "Глубина", lift: "Подъём", sheet: "Шторка", off: "Без анимации",
@@ -38,7 +36,7 @@ export function getNavAnimChoice(): NavAnim {
     if (v && NAV_ANIMS.includes(v)) return v;
     if (localStorage.getItem(OLD_KEY) === "1") return "slide";
   } catch { /* приватный режим */ }
-  return "classic";
+  return Capacitor.getPlatform() === "ios" ? "slide" : "classic";
 }
 
 // Один запрос на всё приложение: navAnim() зовёт каждая отрисовка переписки.
@@ -72,22 +70,20 @@ export const motionOff = () => reducedMotion() || !animationsOn();
 /** Что играть сейчас. */
 export const navAnim = (): NavAnim => (motionOff() ? "off" : getNavAnimChoice());
 
-/** html[data-nav] — для CSS (index.css): «Без анимации» гасит и переходы разделов. */
+/** html[data-nav-anim] — для CSS (index.css): «Без анимации» гасит и переходы разделов. */
 export function applyNavAnimAttr() {
-  try { document.documentElement.dataset.nav = animationsOn() ? getNavAnimChoice() : "off"; } catch { /* нет DOM */ }
+  try { document.documentElement.dataset.navAnim = animationsOn() ? getNavAnimChoice() : "off"; } catch { /* нет DOM */ }
 }
 
 export function setNavAnim(v: NavAnim) {
   try {
     localStorage.removeItem(OLD_KEY);
-    if (v === "classic") localStorage.removeItem(KEY); else localStorage.setItem(KEY, v);
+    localStorage.setItem(KEY, v);
   } catch { /* приватный режим */ }
   applyNavAnimAttr();
   window.dispatchEvent(new Event(NAV_ANIM_EVENT));
 }
 
-/** Пробные варианты — админу. */
-export const navAnimTrialVisible = () => !!readCache<{ is_admin?: boolean }>("user")?.is_admin;
 
 /** Переходы, которые ведёт Chat.tsx слоями (Web Animations): откуда въезжает
  *  переписка (на место — без этих свойств) и куда уходит список под ней.
@@ -103,7 +99,8 @@ export const UNDER_SHIFT = 0.3;
 export const EDGE_PX = 24;
 
 export const NAV_STYLES: Partial<Record<NavAnim, NavStyle>> = {
-  slide: { ms: 380, ease: IOS_EASE, chat: { transform: "translateX(100%)" }, list: { transform: `translateX(${-UNDER_SHIFT * 100}%)` }, dim: 0.12, swipe: true },
+  classic: { ms: 220, ease: IOS_EASE, chat: { transform: "translateX(22px)", opacity: 0 }, dim: 0 },
+  slide: { ms: 300, close: { ms: 240, ease: "cubic-bezier(0.25, 0.1, 0.25, 1)" }, ease: IOS_EASE, chat: { transform: "translateX(100%)" }, list: { transform: `translateX(${-UNDER_SHIFT * 100}%)` }, dim: 0.12, swipe: true },
   depth: { ms: 300, ease: "cubic-bezier(0.2, 0, 0, 1)", chat: { opacity: 0 }, list: { transform: "scale(0.92)", opacity: 0 }, dim: 0 },
   lift: { ms: 320, ease: "cubic-bezier(0.05, 0.7, 0.1, 1)", chat: { transform: "translateY(12%)", opacity: 0 }, dim: 0.15, close: { ms: 220, ease: "cubic-bezier(0.3, 0, 0.8, 0.15)" } },
   sheet: { ms: 420, ease: IOS_EASE, chat: { transform: "translateY(100%)" }, list: { transform: "scale(0.94)" }, dim: 0.3 },
@@ -115,7 +112,7 @@ export const NAV_STYLES: Partial<Record<NavAnim, NavStyle>> = {
  *  была видна совсем (баг-репорт 2dd6c250). */
 export const FEED_READY_EVENT = "hyax:feed-ready";
 /** Дольше ленту не ждём (нет кэша, медленная сеть) — едем с тем, что есть. */
-export const NAV_WAIT_MS = 450;
+export const NAV_WAIT_MS = 180;
 
 /** Кадр «на месте» для тех же свойств. */
 export const restFrame = (f: Keyframe): Keyframe =>

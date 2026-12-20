@@ -2027,7 +2027,11 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
             </div>
           </div>
         )}
-      {clipsOn && (
+      {clipsOn && (loading && !clipItems.length ? (
+        <div className="flex-1 grid place-items-center" role="status" aria-label={tr("Загрузка…")}>
+          <LoadingSkeleton className="w-36 h-36 rounded-3xl" />
+        </div>
+      ) : (
         <WallClips items={clipItems} startId={clipStart} hasMore={hasMore} loadingOlder={loadingOlder} onLoadOlder={() => void loadOlder()}
           onActive={(id) => { clipAtRef.current = id; const p = posts.find((x) => x.id === id); if (p) markViews([p]); }}
           onLike={likeClip} onPickReaction={(p) => setReactPickFor(p.id)}
@@ -2037,7 +2041,7 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
           onMenu={(p) => { const post = posts.find((x) => x.id === p.id); if (post) setMenuFor(post); }}
           renderCaption={clipCaption}
           bottomInset={!onBack ? "calc(var(--mint-nav-space, 0px) + env(safe-area-inset-bottom, 0px))" : "env(safe-area-inset-bottom, 0px)"} />
-      )}
+      ))}
       {/* В клипах лента остаётся смонтированной (скрыта): обратно — на то же место. */}
       <div ref={feedRef} onScroll={onFeedScroll} className={cn("flex-1 overflow-y-auto px-3 pt-3 pb-8 space-y-3 md:px-6 [&>*]:md:max-w-[720px]", desktopWall && "wyx-wall-feed", clipsOn && "hidden")}
         // Стена-вкладка: лента до низа экрана, под остров навигации (как в чате под

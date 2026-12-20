@@ -245,6 +245,16 @@ function createWindow() {
   });
 
   mainWindow.loadURL(isDev ? DEV_URL : 'app://hyax/');
+  // Keep notification timers running. Only decorative media follows window visibility.
+  const win = mainWindow;
+  const syncDecorations = (hidden) => {
+    if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+      win.webContents.send('wyx-window-hidden', hidden);
+    }
+  };
+  for (const event of ['hide', 'minimize']) win.on(event, () => syncDecorations(true));
+  for (const event of ['show', 'restore']) win.on(event, () => syncDecorations(false));
+  win.webContents.on('did-finish-load', () => syncDecorations(!win.isVisible() || win.isMinimized()));
   mainWindow.once('ready-to-show', () => mainWindow.show());
   dockWidget.attach(mainWindow);
   mainWindow.on('closed', () => { mainWindow = null; });

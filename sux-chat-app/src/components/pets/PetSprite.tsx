@@ -1,3 +1,5 @@
+import { diaryLoop } from "./diaryLoop";
+import { useDecorationVisible } from "@/hooks/use-decoration-visible";
 import { useEffect, useRef, useState } from "react";
 import type { AnimationItem } from "lottie-web";
 import { loadLottie } from "@/components/chat/StickerView";
@@ -131,7 +133,7 @@ function renderStaticPoster(
  * flip — отражение (идёт влево). Когда спрайт на паузе (сетка, боковые
  * карточки, иконки списков) — показываем кэшированный PNG-кадр без GPU-холста.
  */
-export default function PetSprite({ species, pose, coat, sex, acc, scale, flip, paused, className, onPack }: {
+export default function PetSprite({ species, pose, coat, sex, acc, scale, flip, paused, cacheLoop, className, onPack }: {
   species: string;
   pose: PoseName;
   /** Окрас из пака (Pet.color); пусто — как нарисован. */
@@ -143,17 +145,18 @@ export default function PetSprite({ species, pose, coat, sex, acc, scale, flip, 
   scale?: number;
   flip?: boolean;
   paused?: boolean;
+  cacheLoop?: boolean;
   className?: string;
   onPack?: (pack: PetPack) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  const loop = useRef<ReturnType<typeof diaryLoop> | null>(null);
   const anim = useRef<AnimationItem | null>(null);
   const [pack, setPack] = useState<PetPack | null>(() => peekPack(species));
-  const [inView, setInView] = useState(true);
-  const [docHidden, setDocHidden] = useState(() => typeof document !== "undefined" && document.hidden);
   const { pets: petsAnim } = usePerfEffects();
   const useStatic = Boolean(paused || !petsAnim);
-  const effectivePaused = useStatic || !inView || docHidden;
+  const inView = useDecorationVisible(box, !useStatic);
+  const effectivePaused = useStatic || !inView;
   const pausedRef = useRef(effectivePaused);
   pausedRef.current = effectivePaused;
 
@@ -165,24 +168,6 @@ export default function PetSprite({ species, pose, coat, sex, acc, scale, flip, 
   useEffect(() => {
     setPosterUrl(posterCache.get(pKey) ?? null);
   }, [pKey]);
-
-  useEffect(() => {
-    if (typeof document === "undefined") return;
-    const onVis = () => setDocHidden(document.hidden);
-    document.addEventListener("visibilitychange", onVis);
-    return () => document.removeEventListener("visibilitychange", onVis);
-  }, []);
-
-  useEffect(() => {
-    const el = box.current;
-    if (useStatic || !el || typeof IntersectionObserver === "undefined") {
-      setInView(true);
-      return;
-    }
-    const io = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting), { rootMargin: "80px" });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [useStatic]);
 
   useEffect(() => {
     let off = false;
@@ -221,20 +206,24 @@ export default function PetSprite({ species, pose, coat, sex, acc, scale, flip, 
         animationData: cloneAnimData(data),
         rendererSettings: { clearCanvas: true, preserveAspectRatio: "xMidYMid meet", dpr: PET_DPR },
       });
+      if (cacheLoop) loop.current = diaryLoop(anim.current, box.current);
       setLiveReady(true);
     }).catch(() => {});
 
     return () => {
       off = true;
+      loop.current?.destroy();
+      loop.current = null;
       destroyLottie(anim.current, container);
       anim.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [species, pose, coat, sex, accKey, useStatic]);
+  }, [species, pose, coat, sex, accKey, useStatic, cacheLoop]);
 
   useEffect(() => {
     if (!anim.current || useStatic) return;
-    if (effectivePaused) anim.current.pause(); else anim.current.play();
+    const player = loop.current ?? anim.current;
+    if (effectivePaused) player.pause(); else player.play();
   }, [effectivePaused, useStatic]);
 
   const k = scale ?? pack?.scale ?? 0.3;
@@ -267,7 +256,7 @@ export default function PetSprite({ species, pose, coat, sex, acc, scale, flip, 
           }}
         />
       )}
-      <div ref={box} style={{ width: "100%", height: "100%" }} />
+      <div ref={box} className={cacheLoop ? "relative overflow-hidden" : undefined} style={{ width: "100%", height: "100%" }} />
     </div>
   );
 }

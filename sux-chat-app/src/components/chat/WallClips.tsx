@@ -3,7 +3,8 @@ import { Heart, MessageCircle, Share2, MoreHorizontal, Volume2, VolumeX, Play, R
 import { t as tr, getLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { mediaUrl } from "@/api/client";
-import { useMediaUrl } from "@/hooks/use-media-url";
+import { LoadingSkeleton } from "@/components/LoadingSkeleton";
+import { useMediaUrl, useMediaUrlState } from "@/hooks/use-media-url";
 import { timeOf } from "@/lib/timeFormat";
 import { playerState, toggle as togglePlayer } from "@/lib/player";
 import { type ReactionPick, type ReactionSummary } from "@/lib/reactions";
@@ -73,9 +74,10 @@ export default function WallClips({ items, startId, hasMore, loadingOlder, onLoa
   bottomInset: string;
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
-  const [active, setActive] = useState<string | null>(startId && items.some((x) => x.post.id === startId) ? startId : items[0]?.post.id ?? null);
+  const [selected, setSelected] = useState<string | null>(startId && items.some((x) => x.post.id === startId) ? startId : items[0]?.post.id ?? null);
   const [muted, setMuted] = useState(!soundOn);
-  const activeIdx = Math.max(0, items.findIndex((x) => x.post.id === active));
+  const activeIdx = Math.max(0, items.findIndex((x) => x.post.id === selected));
+  const active = items[activeIdx]?.post.id ?? null;
   // Набор клипов, а не новый массив на каждой перерисовке Стены (опрос раз в несколько секунд).
   const ids = items.map((x) => x.post.id).join(",");
 
@@ -103,7 +105,7 @@ export default function WallClips({ items, startId, hasMore, loadingOlder, onLoa
     const box = boxRef.current;
     if (!box || typeof IntersectionObserver === "undefined") return;
     const io = new IntersectionObserver((entries) => {
-      for (const e of entries) if (e.isIntersecting && e.intersectionRatio >= 0.6) setActive((e.target as HTMLElement).dataset.clip || null);
+      for (const e of entries) if (e.isIntersecting && e.intersectionRatio >= 0.6) setSelected((e.target as HTMLElement).dataset.clip || null);
     }, { root: box, threshold: [0.6] });
     box.querySelectorAll("[data-clip]").forEach((el) => io.observe(el));
     return () => io.disconnect();
@@ -360,7 +362,7 @@ function Clip({ item, active, near, muted, onSound, bottomInset, lockScroll, onL
                   {near && (Math.abs(i - slide) <= 1)
                     ? m.kind === "video"
                       ? <ClipVideo m={m} current={active && i === slide} paused={paused} muted={muted} />
-                      : <ClipImage m={m} />
+                      : <ClipImage m={m} current={active && i === slide} />
                     : m.preview ? <Micro src={m.preview} /> : null}
                 </div>
               </div>
@@ -508,9 +510,32 @@ function ClipProgress({ id, bottomInset }: { id: string; bottomInset: string }) 
   );
 }
 
+function useClipMedia(raw: string) {
+  const { url: src, failed } = useMediaUrlState(raw);
+  const [result, setResult] = useState<{ src: string; ok: boolean } | null>(null);
+  return {
+    src,
+    loaded: !!src && result?.src === src && result.ok,
+    failed: failed || (!!src && result?.src === src && !result.ok),
+    onReady: () => setResult({ src, ok: true }),
+    onError: () => setResult({ src, ok: false }),
+  };
+}
+
+function ClipLoading({ failed }: { failed: boolean }) {
+  return (
+    <div role="status" aria-label={failed ? undefined : tr("Загрузка…")}
+      className="absolute inset-0 grid place-items-center pointer-events-none">
+      {failed
+        ? <span className="rounded-full bg-black/60 px-4 py-2 text-sm text-white">{tr("Не удалось загрузить файл")}</span>
+        : <LoadingSkeleton className="w-36 h-36 rounded-3xl" />}
+    </div>
+  );
+}
+
 function ClipVideo({ m, current, paused, muted }: { m: ClipMedia; current: boolean; paused: boolean; muted: boolean }) {
   const playing = current && !paused;
-  const src = useMediaUrl(m.raw);
+  const { src, failed, loaded, onReady, onError } = useClipMedia(m.raw);
   const poster = useMediaUrl(m.poster || null);
   const ref = useRef<HTMLVideoElement>(null);
   // Кадр почти той же формы, что экран, — во весь экран (обрезая края), иначе целиком с полями.
@@ -544,23 +569,28 @@ function ClipVideo({ m, current, paused, muted }: { m: ClipMedia; current: boole
     <video ref={ref} data-clip-media={m.id} src={src || undefined} poster={poster || undefined}
       // Соседние клипы грузятся заранее — свайп к ним без ожидания (дальние не рисуются вовсе).
       playsInline loop muted={muted} preload="auto"
+      onLoadedData={onReady}
+      onPlaying={loaded ? undefined : onReady}
+      onError={onError}
       onLoadedMetadata={(e) => { const v = e.currentTarget; if (v.videoWidth && v.videoHeight) setRatio(v.videoWidth / v.videoHeight); }}
       style={m.mirror ? { transform: "scaleX(-1)" } : undefined}
       className={cn("absolute inset-0 w-full h-full pointer-events-none", cover ? "object-cover" : "object-contain")} />
+    {current && !paused && !loaded && <ClipLoading failed={failed} />}
     </>
   );
 }
 
-function ClipImage({ m }: { m: ClipMedia }) {
-  const src = useMediaUrl(m.raw);
-  const [loaded, setLoaded] = useState(false);
+function ClipImage({ m, current }: { m: ClipMedia; current: boolean }) {
+  const { src, failed, loaded, onReady, onError } = useClipMedia(m.raw);
+
   return (
     <>
       {/* Подложка — то же фото размытым: у кадра другой формы нет чёрных полей. */}
       {m.preview ? <Micro src={m.preview} />
         : src && <img src={src} alt="" aria-hidden draggable={false} className="absolute inset-0 w-full h-full object-cover scale-110 blur-2xl opacity-50 pointer-events-none" />}
-      {src && <img src={src} alt="" onLoad={() => setLoaded(true)} draggable={false}
+      {src && <img src={src} alt="" onLoad={onReady} onError={onError} draggable={false}
         className={cn("absolute inset-0 w-full h-full object-contain pointer-events-none transition-opacity duration-200", loaded ? "opacity-100" : "opacity-0")} />}
+      {current && !loaded && <ClipLoading failed={failed} />}
     </>
   );
 }

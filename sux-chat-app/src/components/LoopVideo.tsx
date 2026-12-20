@@ -1,3 +1,4 @@
+import { useDecorationVisible } from "@/hooks/use-decoration-visible";
 import { useEffect, useRef, useState } from "react";
 import { applog } from "@/lib/applog";
 import { directMediaUrl } from "@/api/client";
@@ -41,32 +42,18 @@ const syncEpoch = new Map<string, number>();
 const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = false }: { src: string; poster?: string; className?: string; alt?: string; loop?: boolean; preferWebp?: boolean }) => {
   const box = useRef<HTMLSpanElement>(null);
   const video = useRef<HTMLVideoElement>(null);
-  const [visible, setVisible] = useState(false);
+  const visible = useDecorationVisible(box);
   const [playing, setPlaying] = useState(false);
   const [denied, setDenied] = useState(false);
   const [noWebp, setNoWebp] = useState(false);
   const [webpSrc, setWebpSrc] = useState(() => preferWebp ? preferredWebp(src) : webpOf(src));
-  const [pageHidden, setPageHidden] = useState(() => typeof document !== "undefined" && document.visibilityState === "hidden");
   const musicPlaying = usePlayerSlice((s) => s.playing);
-  useEffect(() => {
-    if (typeof document === "undefined") return;
-    const onVis = () => setPageHidden(document.visibilityState === "hidden");
-    document.addEventListener("visibilitychange", onVis);
-    return () => document.removeEventListener("visibilitychange", onVis);
-  }, []);
   useEffect(() => { setDenied(false); setNoWebp(false); setWebpSrc(preferWebp ? preferredWebp(src) : webpOf(src)); }, [src, preferWebp]);
-  useEffect(() => {
-    const el = box.current;
-    if (!el || typeof IntersectionObserver === "undefined") { setVisible(true); return; }
-    const io = new IntersectionObserver(([e]) => setVisible(e.isIntersecting), { rootMargin: "100px" });
-    io.observe(el);
-    return () => io.disconnect();
-  }, []);
   const { videoAvatars } = usePerfEffects();
   const freezePoster = !videoAvatars && !!poster;
   const hasWebpVariant = /\.mp4(\?.*)?$/i.test(src);
   const showWebp = hasWebpVariant && !freezePoster && (preferWebp || denied) && !noWebp;
-  const blockHiddenOrAudioVideo = pageHidden || !videoAvatars || (IS_IOS && preferWebp && noWebp && musicPlaying);
+  const blockHiddenOrAudioVideo = !videoAvatars || (IS_IOS && preferWebp && noWebp && musicPlaying);
   useEffect(() => {
     const v = video.current;
     if (!visible || !v || showWebp || blockHiddenOrAudioVideo) {

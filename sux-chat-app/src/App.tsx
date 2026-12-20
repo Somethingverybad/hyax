@@ -1,3 +1,4 @@
+import { ScreenLoading } from "@/components/LoadingSkeleton";
 import { ConfirmHost } from "@/lib/confirm";
 import AccountSwitcherSheet from "@/components/AccountSwitcherSheet";
 import { ACCOUNT_CHANGED_EVENT } from "@/lib/accounts";
@@ -355,8 +356,7 @@ const AnimatedRoutes = ({ children }: { children: React.ReactNode }) => {
   const navType = useNavigationType();
   const prevPath = useRef(location.pathname);
   const step = routeDepth(location.pathname) - routeDepth(prevPath.current);
-  // Переключение вкладок нижней панели — без «подъёма» экрана: выбор
-  // показывает сама панель (в «Мяте» подсветка переплывает к вкладке).
+  // Вкладки чата переключаются внутри Chat, без повторного проявления оболочки.
   const isTab = (p: string) => TAB_ROOTS.includes(p);
   const tabSwitch = isTab(location.pathname) && isTab(prevPath.current) && location.pathname !== prevPath.current;
   // Путь тот же (повторное нажатие на вкладку — NavLink делает replace на
@@ -377,9 +377,8 @@ const AnimatedRoutes = ({ children }: { children: React.ReactNode }) => {
   useEffect(() => { applog.info(`route ${location.pathname}`); }, [location.pathname]);
   useEffect(() => { prevPath.current = location.pathname; }, [location.pathname]);
   return (
-    <div ref={boxRef} key={CHAT_TABS.has(location.pathname) ? "chat-tabs" : location.pathname} className={`route-transition h-full ${dir}`}>
-      {/* Экран ещё грузится (первый раз) — фон без мигания, не спиннер. */}
-      <Suspense fallback={null}>
+    <div ref={boxRef} key={CHAT_TABS.has(location.pathname) ? "chat-tabs" : location.pathname} className={`route-transition h-full ${dir} ${CHAT_TABS.has(location.pathname) ? "" : "route-reveal"}`}>
+      <Suspense fallback={<ScreenLoading />}>
         <Routes location={location}>{children}</Routes>
       </Suspense>
     </div>

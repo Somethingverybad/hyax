@@ -1,3 +1,4 @@
+import { ScreenLoading } from "@/components/LoadingSkeleton";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, memo, lazy, Suspense, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { flushSync } from "react-dom";
 import { navAnim, NAV_ANIM_EVENT, NAV_STYLES, restFrame, UNDER_SHIFT, EDGE_PX, FEED_READY_EVENT, NAV_WAIT_MS, type NavAnim } from "@/lib/navAnim";
@@ -278,19 +279,17 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
   }).catch(() => {});
   // Список чатов «приезжает» слева только как возврат из переписки: при
   // запуске приложения он просто на месте.
-  const hadChatOpenRef = useRef(false);
-  useEffect(() => { if (selectedChatId) hadChatOpenRef.current = true; }, [selectedChatId]);
-
-  // Телефон: переход «список ↔ переписка» на выбор (lib/navAnim). «Обычные» —
-  // CSS (screen-push/pop) у слоёв; остальные ведём здесь Web Animations на
-  // самих слоях, «Сдвиг» — ещё и свайп назад за пальцем. Список прячется
-  // (invisible), только когда переписка доехала, а уходящая переписка видна,
-  // пока уезжает, — состоянием React, а не видимостью в кадрах анимации.
+  // Все мобильные переходы используют одну готовность ленты и одну пару слоёв.
   const [navMode, setNavMode] = useState<NavAnim>(navAnim);
   useEffect(() => {
     const on = () => setNavMode(navAnim());
+    const query = window.matchMedia?.("(prefers-reduced-motion: reduce)");
     window.addEventListener(NAV_ANIM_EVENT, on);
-    return () => window.removeEventListener(NAV_ANIM_EVENT, on);
+    query?.addEventListener?.("change", on);
+    return () => {
+      window.removeEventListener(NAV_ANIM_EVENT, on);
+      query?.removeEventListener?.("change", on);
+    };
   }, []);
   const navStyle = isMobile ? NAV_STYLES[navMode] : undefined;
   const navStyleRef = useRef(navStyle);
@@ -304,6 +303,9 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
   const navPrevRef = useRef<string | null>(selectedChatId);
   const gestureClosedRef = useRef(false);
   const navAnimsRef = useRef<Animation[]>([]);
+  // Ожидание готовности ленты и страховочный таймер принадлежат одному переходу.
+  const cancelOpenRef = useRef<(() => void) | null>(null);
+
   const layerOf = (id: string | null) => (id ? chatLayersRef.current.get(id) ?? null : null);
   // Список под перепиской при свайпе «Сдвига» — за пальцем.
   const underX = (dx = 0) => `translateX(calc(${-UNDER_SHIFT * 100}% + ${dx * UNDER_SHIFT}px))`;
@@ -316,8 +318,12 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
   /** Снять анимации прошлого перехода. После кадра: слой, что уезжал, к
    *  этому времени уже спрятан, — иначе мелькнул бы на месте. */
   const dropNavAnims = (later = false) => {
+    cancelOpenRef.current?.();
+    cancelOpenRef.current = null;
     const list = navAnimsRef.current;
     navAnimsRef.current = [];
+    // Завершение прежней анимации не должно отменять новый переход.
+    list.forEach((a) => { a.onfinish = null; });
     const drop = () => list.forEach((a) => a.cancel());
     if (later) requestAnimationFrame(() => requestAnimationFrame(drop)); else drop();
   };
@@ -341,8 +347,7 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
     return () => window.removeEventListener(FEED_READY_EVENT, on);
   }, []);
   // Открыли: переписка въезжает, список уходит под неё; спрятать по приезде.
-  // Слоя новой переписки может ещё не быть (пул пополняется следующим
-  // рендером) — тогда переход стартует, когда слой появится (ref ниже).
+  // Если слоя ещё нет, запускаем переход при его появлении (ref ниже).
   // Новая переписка стоит в начальном положении, пока её лента не встанет
   // (FEED_READY_EVENT), — не дольше NAV_WAIT_MS.
   const pendingOpenRef = useRef<string | null>(null);
@@ -356,8 +361,10 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
     ].filter((x): x is Animation => !!x);
     anims.forEach((x) => x.pause());
     const done = () => { setListCovered(true); dropNavAnims(); };
-    if (a) a.onfinish = done; else done();
+    if (!a) { done(); return; }
+    a.onfinish = done;
     let waiting = true;
+    let fallback = 0;
     const go = () => {
       if (!waiting) return;
       waiting = false;
@@ -365,7 +372,11 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
       window.clearTimeout(cap);
       // Страховка: переход прервали (свайп, новый переход) — onfinish не
       // придёт, а список под перепиской должен спрятаться.
-      playNav(anims, 1, () => window.setTimeout(() => { if (selectedChatIdRef.current && !dragRef.current) setListCovered(true); }, st.ms + 200));
+      playNav(anims, 1, () => {
+        fallback = window.setTimeout(() => {
+          if (selectedChatIdRef.current === id && !dragRef.current && navAnimsRef.current.includes(a)) done();
+        }, st.ms + 200);
+      });
     };
     const onReady = (e: Event) => { if (String((e as CustomEvent<{ chatId?: string }>).detail?.chatId) === id) go(); };
     window.addEventListener(FEED_READY_EVENT, onReady);
@@ -373,6 +384,12 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
     // и новая в пуле монтируются сейчас.
     const warm = readyIdsRef.current.has(id) && recentChatsRef.current.includes(id);
     const cap = window.setTimeout(go, warm ? 0 : NAV_WAIT_MS);
+    cancelOpenRef.current = () => {
+      waiting = false;
+      window.removeEventListener(FEED_READY_EVENT, onReady);
+      window.clearTimeout(cap);
+      window.clearTimeout(fallback);
+    };
   };
   const layerRef = (id: string) => (el: HTMLDivElement | null) => {
     if (!el) { chatLayersRef.current.delete(id); return; }
@@ -383,10 +400,14 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
     const prev = navPrevRef.current, cur = selectedChatId;
     navPrevRef.current = cur;
     const st = navStyleRef.current;
-    if (!st || prev === cur) return;
+    if (!st || prev === cur) {
+      pendingOpenRef.current = null;
+      setListCovered(!!cur);
+      setLeavingId(null);
+      return;
+    }
     pendingOpenRef.current = null;
     if (cur && !prev) {
-      dropNavAnims();
       setLeavingId(null);
       setListCovered(false);
       const el = layerOf(cur);
@@ -396,7 +417,6 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
     if (!cur && prev) {
       // Свайп уже довёл переписку до края — осталось убрать его анимации.
       if (gestureClosedRef.current) { gestureClosedRef.current = false; setListCovered(false); dropNavAnims(true); return; }
-      dropNavAnims();
       setListCovered(false);
       setLeavingId(prev);
       const ms = st.close?.ms ?? st.ms, ease = st.close?.ease ?? st.ease;
@@ -413,10 +433,9 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
       return;
     }
     // Одна переписка сменилась другой (из уведомления) — без анимации.
-    dropNavAnims();
     setListCovered(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedChatId, layerNav]);
+  }, [selectedChatId, navStyle]);
   // «Сдвиг»: свайп от левого края — переписка едет за пальцем, список выходит из-под неё.
   const dragRef = useRef<{ x0: number; y0: number; on: boolean; w: number; x: number; t: number; v: number } | null>(null);
   const placeDrag = (dx: number, w: number) => {
@@ -425,15 +444,27 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
     if (list) list.style.transform = underX(dx);
     if (dim) dim.style.opacity = String((navStyleRef.current?.dim ?? 0) * (1 - dx / w));
   };
+  useLayoutEffect(() => () => {
+    dropNavAnims();
+    const d = dragRef.current;
+    dragRef.current = null;
+    if (d?.on) {
+      const el = layerOf(selectedChatId);
+      if (el) el.style.transform = "";
+      if (listLayerRef.current) listLayerRef.current.style.transform = "";
+      if (dimRef.current) dimRef.current.style.opacity = "0";
+    }
+  }, [selectedChatId, navStyle]);
+
   const onEdgeStart = (e: React.TouchEvent) => {
-    if (!navStyle?.swipe || !selectedChatId || e.touches.length !== 1) return;
+    if (!navStyle?.swipe || !listCovered || !selectedChatId || e.touches.length !== 1) return;
     const t = e.touches[0];
     if (t.clientX > EDGE_PX) return;
     dragRef.current = { x0: t.clientX, y0: t.clientY, on: false, w: e.currentTarget.clientWidth || window.innerWidth, x: 0, t: performance.now(), v: 0 };
   };
   const onEdgeMove = (e: React.TouchEvent) => {
     const d = dragRef.current;
-    if (!d) return;
+    if (!d || e.touches.length !== 1) return;
     const t = e.touches[0];
     const dx = Math.max(0, t.clientX - d.x0), dy = t.clientY - d.y0;
     if (!d.on) {
@@ -448,17 +479,18 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
     d.x = dx; d.t = now;
     placeDrag(dx, d.w);
   };
-  const onEdgeEnd = () => {
+  const onEdgeEnd = (event: React.TouchEvent) => {
     const d = dragRef.current;
     dragRef.current = null;
     if (!d?.on) return;
     const id = selectedChatId;
     const el = layerOf(id), list = listLayerRef.current, dim = dimRef.current;
     // Дотянул дальше трети или смахнул быстро — назад; иначе на место.
-    const close = d.x > d.w * 0.35 || d.v > 0.5;
+    const flick = performance.now() - d.t < 100 && d.v > 0.5;
+    const close = event.type !== "touchcancel" && (d.x > d.w * 0.35 || flick);
     const left = close ? (d.w - d.x) / d.w : d.x / d.w;
     const dimMax = navStyleRef.current?.dim ?? 0;
-    const ms = Math.max(160, (navStyleRef.current?.ms ?? 0) * left);
+    const ms = Math.max(120, (navStyleRef.current?.close?.ms ?? 240) * left);
     const fromChat = `translateX(${d.x}px)`, fromList = underX(d.x), fromDim = dimMax * (1 - d.x / d.w);
     if (el) el.style.transform = "";
     if (list) list.style.transform = "";
@@ -565,7 +597,10 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
   }, [chats]);
   // Чат удалили или его нет в списке — из пула долой.
   useEffect(() => {
-    setRecentChats((prev) => prev.filter((id) => chats.some((c) => c.id === id) || id === selectedChatId));
+    setRecentChats((prev) => {
+      const next = prev.filter((id) => id === selectedChatId || chats.some((c) => c.id === id));
+      return next.length === prev.length ? prev : next;
+    });
   }, [chats, selectedChatId]);
   const [visitedTabs, setVisitedTabs] = useState<Set<string>>(() => new Set([tab]));
   useEffect(() => {
@@ -1323,18 +1358,21 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
   ) : null;
 
   // На телефоне два экрана вместо двух колонок: список чатов и переписка.
-  // Показываем что-то одно — так же, как в привычных мессенджерах.
-  // На телефоне два экрана вместо двух колонок: список чатов и переписка.
   // Показываем что-то одно — так же, как в привычных мессенджерах. Вкладки
   // (список, Избранное, Стена) — слои поверх друг друга: неактивные скрыты
   // visibility (прокрутка и состояние сохраняются), но остаются смонтированы,
   // и переключение не строит экран заново (PERF_PLAN.md, п. 4).
   if (isMobile) {
+    // Монтируем выбранный чат сразу, чтобы начать подготовку до первого кадра.
+    const poolIds = selectedChatId && !isChannelOpen && !isWallOpen && !isPetDiaryOpen && !isSavedOpen && !recentChats.includes(selectedChatId)
+      ? [...recentChats, selectedChatId] : recentChats;
+    // Сохраняем питомцев на уходящем экране уже в первом commit до setLeavingId.
+    const outgoing = !selectedChatId && !gestureClosedRef.current ? leavingId ?? navPrevRef.current : null;
     const layer = (key: string, active: boolean, children: React.ReactNode) => (
       <div
         key={key}
-        className={`absolute inset-0 flex min-h-0 ${active ? "" : "invisible pointer-events-none"}`}
-        aria-hidden={!active}
+        className={`absolute inset-0 flex min-h-0 ${active ? "chat-reveal" : "invisible pointer-events-none"}`}
+        data-chat-layer="" aria-hidden={!active}
         {...(active ? {} : { inert: "" as unknown as boolean })}
       >
         {children}
@@ -1344,10 +1382,10 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
       <div className="h-screen flex flex-col bg-background nav-rail-pad">
         {termsGate}
         <div className="flex-1 min-h-0 relative">
-          {visitedTabs.has("wall") && layer("wall", tab === "wall", (
+          {(tab === "wall" || visitedTabs.has("wall")) && layer("wall", tab === "wall", (
             <div className="flex-1 min-h-0 flex">
               {wall ? (
-                <Suspense fallback={null}><MemoChannelView
+                <Suspense fallback={<ScreenLoading />}><MemoChannelView
                   key="wall-tab"
                   channelId={wall.id}
                   userId={user.id}
@@ -1358,14 +1396,14 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
                   onWallChanged={refreshWallStable}
                 /></Suspense>
               ) : (
-                <p className="flex-1 flex items-center justify-center text-sm text-muted-foreground">{tr("Загрузка…")}</p>
+                <ScreenLoading />
               )}
             </div>
           ))}
-          {visitedTabs.has("saved") && layer("saved", tab === "saved", (
+          {(tab === "saved" || visitedTabs.has("saved")) && layer("saved", tab === "saved", (
             <div className="flex-1 min-h-0 flex">
               {savedChat?.id ? (
-                <Suspense fallback={null}><ChatWindow
+                <Suspense fallback={<ScreenLoading />}><ChatWindow
                   chatId={savedChat.id}
                   active={tab === "saved"}
                   userId={user.id}
@@ -1380,7 +1418,7 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
                   title={tr("Избранное")}
                 /></Suspense>
               ) : (
-                <p className="flex-1 flex items-center justify-center text-sm text-muted-foreground">{tr("Загрузка…")}</p>
+                <ScreenLoading />
               )}
             </div>
           ))}
@@ -1388,7 +1426,7 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
             <div className="flex-1 min-w-0 min-h-0 relative flex">
               <div
                 className={`absolute inset-0 flex min-h-0 ${mailCtrl.selectedPeer ? "invisible pointer-events-none" : ""}`}
-                aria-hidden={!!mailCtrl.selectedPeer}
+                data-chat-layer="" aria-hidden={!!mailCtrl.selectedPeer}
                 {...(mailCtrl.selectedPeer ? { inert: "" as unknown as boolean } : {})}
               >
                 <MailSidebarPane
@@ -1415,10 +1453,11 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
               {/* Список — всегда смонтирован; виден, когда переписка не открыта. */}
               {/* isolate (iPhone): «стеклянная» шапка списка со своим z-index не
                   вылезает поверх переписки, пока список под ней (баг-репорт 29f00ae7). */}
-              <div ref={listLayerRef} className={`absolute inset-0 flex min-h-0 ${layerNav
+              <div ref={listLayerRef} className={`absolute inset-0 flex flex-col min-h-0 ${layerNav
                 ? selectedChatId ? listCovered ? "isolate invisible pointer-events-none" : "isolate pointer-events-none" : "isolate"
-                : selectedChatId ? "invisible pointer-events-none" : hadChatOpenRef.current ? "screen-pop" : ""}`}
-                aria-hidden={!!selectedChatId} {...(selectedChatId ? { inert: "" as unknown as boolean } : {})}>
+                : selectedChatId ? "invisible pointer-events-none" : ""}`}
+                data-chat-layer="" aria-hidden={!!selectedChatId} {...(selectedChatId ? { inert: "" as unknown as boolean } : {})}>
+                <div className="flex flex-1 min-h-0">
           <MemoSidebar
             ideabox={ideaboxChat ? { id: ideaboxChat.id, unread: (ideaboxChat as any).unread_count || 0, avatar_url: ideaboxChat.participants?.find((p) => (p as { is_bot?: boolean }).is_bot)?.avatar_url } : null}
             onOpenIdeabox={openIdeabox}
@@ -1439,6 +1478,9 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
             onChatDeleted={handleChatDeleted}
             onChatCreated={handleChatCreated}
           />
+                </div>
+                {/* Панель уезжает вместе со списком и не меняет высоту переписки. */}
+                {tab === "chat" && !chatHeaderMailOpen && <BottomNav />}
               </div>
               {/* Затемнение списка под въезжающей перепиской (lib/navAnim). */}
               {layerNav && <div ref={dimRef} className="absolute inset-0 bg-black pointer-events-none" style={{ opacity: 0 }} aria-hidden />}
@@ -1457,8 +1499,8 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
               {/* Канал (не в пуле) — поверх списка, как раньше. */}
               {selectedChatId && (isChannelOpen || isWallOpen) && !isPetDiaryOpen && (
                 <div key={`ch-${selectedChatId}`} ref={layerRef(selectedChatId)}
-                  className={`absolute inset-0 flex min-h-0 ${layerNav ? "isolate bg-background" : "screen-push"}`}>
-            <Suspense fallback={null}><MemoChannelView
+                  className="absolute inset-0 flex min-h-0 isolate bg-background [--mint-nav-space:0px]">
+            <Suspense fallback={<ScreenLoading />}><MemoChannelView
               key={isWallOpen ? "wall" : selectedChatId}
               channelId={selectedChatId}
               userId={user.id}
@@ -1472,19 +1514,20 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
                 </div>
               )}
               {/* Пул недавних переписок: активная — видна с въездом справа, остальные скрыты. */}
-              {recentChats.map((id) => {
+              {poolIds.map((id) => {
                 const activeChat = id === selectedChatId && !isChannelOpen && !isWallOpen && !isPetDiaryOpen;
                 const c = chats.find((x) => x.id === id);
                 const p = c?.is_group ? null : c?.participants?.find((x) => x.id !== user.id) || null;
                 return (
                   <div key={id} ref={layerRef(id)}
-                    className={`absolute inset-0 flex min-h-0 ${layerNav
-                      ? activeChat ? "isolate bg-background" : id === leavingId ? "isolate bg-background pointer-events-none" : "invisible pointer-events-none"
-                      : activeChat ? "screen-push" : "invisible pointer-events-none"}`}
-                    aria-hidden={!activeChat} {...(activeChat ? {} : { inert: "" as unknown as boolean })}>
-                    <Suspense fallback={null}><MemoChatWindow
+                    className={`absolute inset-0 flex min-h-0 [--mint-nav-space:0px] ${layerNav
+                      ? activeChat ? "isolate bg-background" : id === outgoing ? "isolate bg-background pointer-events-none" : "invisible pointer-events-none"
+                      : activeChat ? "isolate bg-background" : "invisible pointer-events-none"}`}
+                    data-chat-layer="" aria-hidden={!activeChat} {...(activeChat ? {} : { inert: "" as unknown as boolean })}>
+                    <Suspense fallback={<ScreenLoading />}><MemoChatWindow
                       chatId={id}
-                      active={activeChat}
+                      active={activeChat && tab === "chat"}
+                      transitioning={layerNav && tab === "chat" && ((activeChat && !listCovered) || id === outgoing)}
                       userId={user.id}
                       premium={hasPremiumProfile(user)}
                       onRov={sendRov}
@@ -1505,9 +1548,7 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
             </div>
           ))}
         </div>
-        {/* Панель вкладок — только над списком и вкладками: при открытой переписке,
-            канале или открытом письме она закрывала поле ввода (баг-репорт 94e2ce74). */}
-        {!((tab === "chat" && !chatHeaderMailOpen && selectedChatId) || (mailActive && mailCtrl.selectedPeer)) && <BottomNav />}
+        {(tab !== "chat" || chatHeaderMailOpen) && !(mailActive && mailCtrl.selectedPeer) && <BottomNav />}
         <EmailPrompt />
       </div>
     );
@@ -1616,11 +1657,11 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
             return (
               <div
                 key={id}
-                className={`wyx-chat-view absolute inset-0 flex min-h-0 ${activeChat ? "wyx-active-chat" : "wyx-chat-hidden invisible pointer-events-none"}`}
-                aria-hidden={!activeChat}
+                className={`wyx-chat-view absolute inset-0 flex min-h-0 ${activeChat ? "wyx-active-chat chat-reveal" : "wyx-chat-hidden invisible pointer-events-none"}`}
+                data-chat-layer="" aria-hidden={!activeChat}
                 {...(activeChat ? {} : { inert: "" as unknown as boolean })}
               >
-                <Suspense fallback={null}><MemoChatWindow
+                <Suspense fallback={<ScreenLoading />}><MemoChatWindow
                   chatId={id}
                   active={screenActive && activeChat}
                   userId={user.id}
@@ -1642,8 +1683,8 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
           });
         })()}
         {selectedChatId && isPetDiaryOpen && (
-          <div className={`absolute inset-0 flex min-h-0 z-10 ${mintDesktop ? "wyx-active-chat" : "bg-background"}`}>
-            <Suspense fallback={null}><MemoPetDiaryChannelView
+          <div className={`absolute inset-0 flex min-h-0 z-10 ${mintDesktop ? "wyx-active-chat chat-reveal" : "bg-background"}`}>
+            <Suspense fallback={<ScreenLoading />}><MemoPetDiaryChannelView
               userId={user.id}
               active={screenActive}
               onOpenPet={openPetProfile}
@@ -1651,8 +1692,8 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
           </div>
         )}
         {selectedChatId && (isChannelOpen || isWallOpen) && !isPetDiaryOpen && (
-          <div className={`absolute inset-0 flex min-h-0 z-10 ${mintDesktop && wallMode ? "wyx-wall-slot" : mintDesktop ? "wyx-active-chat" : "bg-background"}`}>
-            <Suspense fallback={null}><MemoChannelView
+          <div className={`absolute inset-0 flex min-h-0 z-10 ${mintDesktop && wallMode ? "wyx-wall-slot" : mintDesktop ? "wyx-active-chat chat-reveal" : "bg-background"}`}>
+            <Suspense fallback={<ScreenLoading />}><MemoChannelView
               key={isWallOpen ? "wall" : selectedChatId}
               channelId={selectedChatId}
               userId={user.id}

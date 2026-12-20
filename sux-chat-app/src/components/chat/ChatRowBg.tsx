@@ -1,4 +1,5 @@
-import { useEffect, useId, useState, useSyncExternalStore } from "react";
+import { useDecorationVisible } from "@/hooks/use-decoration-visible";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { mediaUrl } from "@/api/client";
 import LoopVideo from "@/components/LoopVideo";
 import { usePerfEffects } from "@/lib/perf";
@@ -426,20 +427,22 @@ function ChatRowVideo({ url }: { url: string }) {
     return () => { alive = false; };
   }, [url]);
 
-  if (!src) return null;
+  const video = useRef<HTMLVideoElement>(null);
+  const visible = useDecorationVisible(video, !!src);
+  useEffect(() => {
+    const el = video.current;
+    if (!el || !visible) return;
+    el.defaultMuted = el.muted = true;
+    void el.play().catch(() => {});
+    return () => el.pause();
+  }, [src, visible]);
 
+  if (!src) return null;
   return (
     <video
-      ref={(el) => {
-        if (!el) return;
-        el.defaultMuted = true;
-        el.muted = true;
-        if (el.readyState >= 2) setReady(true);
-        void el.play().catch(() => {});
-      }}
+      ref={video}
       src={src}
       poster={TRANSPARENT_POSTER}
-      autoPlay
       loop
       muted
       playsInline

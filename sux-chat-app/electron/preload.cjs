@@ -6,6 +6,10 @@ const windowGlass = (() => {
   return val === 'native' || val === 'css' ? val : 'none';
 })();
 
+ipcRenderer.on('wyx-window-hidden', (_event, hidden) => {
+  document.documentElement?.toggleAttribute('data-wyx-hidden', !!hidden);
+});
+
 contextBridge.exposeInMainWorld('electronAPI', {
   minimizeWindow: () => ipcRenderer.send('minimize-window'),
   platform: process.platform,

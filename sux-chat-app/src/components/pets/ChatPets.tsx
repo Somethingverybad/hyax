@@ -114,7 +114,7 @@ function visibleSpots(feed: HTMLElement, scroll: HTMLElement, ownerId: string, c
   return free.length ? free : any;
 }
 
-function PetActor({ pet, group, feedRef, scrollRef }: { pet: PetBrief; group: boolean; feedRef: RefObject<HTMLDivElement>; scrollRef: RefObject<HTMLDivElement> }) {
+function PetActor({ pet, group, feedRef, scrollRef, paused }: { paused: boolean; pet: PetBrief; group: boolean; feedRef: RefObject<HTMLDivElement>; scrollRef: RefObject<HTMLDivElement> }) {
   const [pack, setPack] = useState<PetPack | null>(null);
   const [pose, setPose] = useState<PoseName>("sit");
   // dur — шаги по пузырю (x), ydur — прыжок на другой пузырь (y); за своим
@@ -130,6 +130,12 @@ function PetActor({ pet, group, feedRef, scrollRef }: { pet: PetBrief; group: bo
   // Текущее положение — для шагов автомата (таймеры живут дольше одной отрисовки).
   const posRef = useRef(pos);
   posRef.current = pos;
+
+  // Место принадлежит питомцу до ухода из ленты, в том числе при отмене свайпа.
+  useEffect(() => () => {
+    if (spot.current && taken.get(spot.current) === pet.id) taken.delete(spot.current);
+    spot.current = null;
+  }, [pet.id]);
 
   useEffect(() => { void loadPack(pet.species).then(setPack).catch(() => {}); warmPurr(); }, [pet.species]);
 
@@ -154,6 +160,17 @@ function PetActor({ pet, group, feedRef, scrollRef }: { pet: PetBrief; group: bo
       setPos({ x, y: s.top, flip, dur, ydur, shown: true });
     };
     const clampX = (s: Spot, x: number) => Math.min(s.right, Math.max(s.left, x));
+
+    // Не запускаем прогулки и наблюдатели во время перехода. У уже видимого
+    // питомца сохраняем позу, новому выбираем место относительно самой ленты.
+    if (paused) {
+      const feed = feedRef.current, scroll = scrollRef.current;
+      if (feed && scroll && !posRef.current.shown) {
+        const first = visibleSpots(feed, scroll, pet.owner_id, catH, halfW).find(free);
+        if (first) place(first, (first.left + first.right) / 2, 0, false);
+      }
+      return;
+    }
 
     const step = () => {
       if (!alive) return;
@@ -290,11 +307,10 @@ function PetActor({ pet, group, feedRef, scrollRef }: { pet: PetBrief; group: bo
       alive = false; window.clearInterval(follow); if (timer.current) window.clearTimeout(timer.current);
       scrollEl?.removeEventListener("scroll", onScroll); if (raf) cancelAnimationFrame(raf);
       if (syncRaf) cancelAnimationFrame(syncRaf);
-      claim(null);
       ro?.disconnect(); moRows?.disconnect(); moFeed?.disconnect();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pack, pet.mood, pet.owner_id, group]);
+  }, [pack, pet.mood, pet.owner_id, group, paused]);
 
   // Фокус (встряска телефона у хозяина, своя или из сокета у собеседника): поза из
   // пака на TRICK_MS, затем — что делал. Повтор того же фокуса за это время не перебивает.
@@ -371,7 +387,7 @@ function PetActor({ pet, group, feedRef, scrollRef }: { pet: PetBrief; group: bo
           touchAction: "manipulation", // двойной тап — «покормить», а не увеличение страницы
         }}
       >
-        <PetSprite species={pet.species} pose={pose} coat={pet.color} sex={pet.sex} acc={pet.accessories} flip={pos.flip} paused={reduceMotion()} />
+        <PetSprite species={pet.species} pose={pose} coat={pet.color} sex={pet.sex} acc={pet.accessories} flip={pos.flip} paused={paused || reduceMotion()} />
       </button>
     </div>
   );
@@ -429,12 +445,13 @@ function ShakeWatcher({ pet }: { pet: PetBrief }) {
   return able ? <span data-pet-shake hidden /> : null;
 }
 
-export default function ChatPets({ chatId, group = false, feedRef, scrollRef, active }: {
+export default function ChatPets({ chatId, group = false, feedRef, scrollRef, active, paused = false }: {
   chatId: string | null | undefined;
   group?: boolean;
   feedRef: RefObject<HTMLDivElement>;
   scrollRef: RefObject<HTMLDivElement>;
   active: boolean;
+  paused?: boolean;
 }) {
   const hidden = usePetsHidden();
   const available = usePetsAvailable();
@@ -443,7 +460,7 @@ export default function ChatPets({ chatId, group = false, feedRef, scrollRef, ac
   const myId = readCache<{ id?: string }>("user")?.id;
   const mine = pets.find((p) => p.owner_id === myId);
   return <>
-    {pets.map((p) => <PetActor key={`${p.id}:${p.species}`} pet={p} group={group} feedRef={feedRef} scrollRef={scrollRef} />)}
+    {pets.map((p) => <PetActor paused={paused} key={`${p.id}:${p.species}`} pet={p} group={group} feedRef={feedRef} scrollRef={scrollRef} />)}
     {mine && <ShakeWatcher pet={mine} />}
   </>;
 }

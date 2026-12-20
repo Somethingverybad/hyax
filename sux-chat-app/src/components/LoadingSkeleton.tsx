@@ -28,6 +28,21 @@ function themed(): unknown {
   return data;
 }
 
+export function ScreenLoading() {
+  // При попадании в кэш не монтируем Lottie ради одного кадра.
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setVisible(true), 90);
+    return () => window.clearTimeout(timer);
+  }, []);
+  if (!visible) return null;
+  return (
+    <div role="status" aria-busy="true" className="absolute inset-0 z-10 grid place-items-center pointer-events-none">
+      <LoadingSkeleton className="w-36 h-36 rounded-3xl" />
+    </div>
+  );
+}
+
 export function LoadingSkeleton({ className, style }: { className?: string; style?: CSSProperties }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const animRef = useRef<HTMLDivElement>(null);

@@ -326,6 +326,7 @@ export default function PetDiaryChannelView({ userId, active = true, onBack, onO
                 sex={pet.sex}
                 acc={pet.accessories}
                 scale={0.17}
+                cacheLoop
               />
             ) : (
               <Radio className="w-5 h-5 text-primary" />

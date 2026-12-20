@@ -459,7 +459,16 @@ textarea,
 .route-transition {
   animation: route-in 170ms ease-out;
 }
+/* Общая оболочка чатов остаётся неподвижной. Проявляется только выбранная
+   вкладка или правая колонка. Никаких transform у предков fixed-панелей. */
 .route-transition.route-tab { animation: none; }
+@keyframes chat-reveal { from { opacity: .78; } to { opacity: 1; } }
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-nav-anim="off"]) .chat-reveal,
+  html:not([data-nav-anim="off"]) .route-transition.route-tab.route-reveal {
+    animation: chat-reveal 150ms ease-out;
+  }
+}
 
 /* Переходы между экранами: вглубь экран въезжает справа, назад — слева, между
    вкладками — прежнее мягкое проявление. Кривая как у системных переходов:
@@ -486,7 +495,7 @@ textarea,
   .route-transition, .screen-push, .screen-pop { animation: none !important; }
 }
 /* «Без анимации» во «Внешнем виде» (lib/navAnim) — для слабых телефонов. */
-[data-nav="off"] .route-transition, [data-nav="off"] .screen-push, [data-nav="off"] .screen-pop { animation: none !important; }
+[data-nav-anim="off"] .route-transition, [data-nav-anim="off"] .screen-push, [data-nav-anim="off"] .screen-pop { animation: none !important; }
 
 /* ── Стекло ────────────────────────────────────────────────────────────────
    data-shape="glass" — поверхности полупрозрачные, фон за ними размыт, акцент
@@ -1013,6 +1022,10 @@ html.theme-switch, html.theme-switch * {
    Lottie с пинг-понгом палочек «X». Пока под аурой скелетон, сама аура
    погашена: свечение вокруг пустого места выглядело как сбой. */
 .ui-skel { background: linear-gradient(150deg, hsl(var(--surface-3)) 0%, hsl(var(--surface-4)) 100%); }
+.aura-flame[data-paused], .aura-flame[data-paused] *,
+.aura-flame[data-paused] *::before, .aura-flame[data-paused] *::after {
+  animation-play-state: paused !important;
+}
 .aura-flame { transition: opacity 300ms ease-out; }
 .aura-wrap:has(.ui-avatar-loading) > .aura-flame { opacity: 0; }
 .ui-fade-in { animation: ui-fade-in 300ms ease-out both; }
@@ -2005,7 +2018,7 @@ html.native-video .call-layer {
   30% { transform: scale(0.95) rotate(-12deg); opacity: 1; }
   100% { transform: translateY(-90px) scale(1.1) rotate(-12deg); opacity: 0; }
 }
-:root[data-nav="off"] .clip-heart { animation: none; opacity: 0.9; }
+:root[data-nav-anim="off"] .clip-heart { animation: none; opacity: 0.9; }
 @media (prefers-reduced-motion: reduce) { .clip-heart { animation: none; opacity: 0.9; } }
 /* Подпись и кнопки клипа — читаются и на светлом кадре. */
 .clip-rail svg, .clip-rail span, .clip-caption { filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.7)); }

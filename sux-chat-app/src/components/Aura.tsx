@@ -1,3 +1,4 @@
+import { useDecorationVisible } from "@/hooks/use-decoration-visible";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { getSetting } from "@/lib/settings";
 import { getPerfEffects, PERF_EVENT } from "@/lib/perf";
@@ -143,6 +144,8 @@ export function Aura({
       window.removeEventListener(PERF_EVENT, onPerf);
     };
   }, []);
+  const flame = useRef<HTMLSpanElement>(null);
+  const visible = useDecorationVisible(flame, active);
   const staticAura = !getSetting("aura_anim") || !getPerfEffects().aura;
 
   // Ауры-подарки повторяют форму и размер аватара: замеряем скругление и
@@ -181,7 +184,7 @@ export function Aura({
   const body = (
     <span ref={wrap} className={`aura-wrap aura-${kind} ${kind === "pixel_fire" && giftSize < 45 ? "pf-sm " : ""}${gift && shape !== "round" ? `av-${shape} ` : ""}${staticAura ? "aura-static " : ""}${className}`} style={style}>
       {active && (
-        <span className="aura-flame" aria-hidden>
+        <span ref={flame} className="aura-flame" data-paused={!visible || undefined} aria-hidden>
           <AuraLayers style={kind} size={giftSize} ratio={ratio} />
         </span>
       )}

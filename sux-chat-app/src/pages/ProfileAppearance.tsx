@@ -26,7 +26,7 @@ import { DELETE_VARIANT_LABELS, getDeleteAnimChoice, setDeleteAnimChoice, type D
 import { RAIL_POS, RAIL_POS_LABELS, setRailPos, useRailPos, type RailPos } from "@/lib/railPos";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { DEFAULT_DESKTOP_GLASS, setDesktopGlassTransparency, useDesktopGlassTransparency } from "@/lib/desktopGlass";
-import { animationsOn, getNavAnimChoice, navAnimTrialVisible, reducedMotion, setAnimationsOn, setNavAnim, NAV_ANIMS, NAV_ANIM_LABELS, NAV_TRIAL, type NavAnim } from "@/lib/navAnim";
+import { animationsOn, getNavAnimChoice, reducedMotion, setAnimationsOn, setNavAnim, NAV_ANIMS, NAV_ANIM_LABELS, type NavAnim } from "@/lib/navAnim";
 import { getEffectivePerfTier, getPerfMode, getPerfProbe, openPerfModal, PERF_EVENT, runPerfProbe, setPerfEffect, setPerfMode, usePerfEffects, type PerfMode } from "@/lib/perf";
 import DockEditor from "@/components/DockEditor";
 import ImageCropper from "@/components/ImageCropper";
@@ -206,7 +206,6 @@ const ThemeSyncCard = () => {
   const effTier = getEffectivePerfTier();
   const tierText = effTier === "low" ? tr("Лёгкий") : effTier === "medium" ? tr("Средний") : tr("Полный");
   // Пробные — админу; выбранный раньше вариант остаётся в списке.
-  const navOptions = NAV_ANIMS.filter((k) => !NAV_TRIAL.has(k) || navAnimTrialVisible() || k === nav);
   const retestPerf = async () => {
     if (perfTesting) return;
     setPerfTesting(true);
@@ -304,8 +303,8 @@ const ThemeSyncCard = () => {
                 aria-label={tr("Переходы между экранами")}
                 className="h-9 max-w-[52%] rounded-md border border-border bg-surface-3 px-2 text-small text-foreground"
               >
-                {navOptions.map((k) => (
-                  <option key={k} value={k}>{tr(NAV_ANIM_LABELS[k])}{NAV_TRIAL.has(k) ? ` · ${tr("проба")}` : ""}</option>
+                {NAV_ANIMS.map((k) => (
+                  <option key={k} value={k}>{tr(NAV_ANIM_LABELS[k])}</option>
                 ))}
               </select>
             }

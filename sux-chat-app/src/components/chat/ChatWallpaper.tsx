@@ -85,11 +85,12 @@ export const WallpaperVideo = ({ src, poster, anim, active = true }: { src: stri
     el.setAttribute("muted", "");
     el.setAttribute("playsinline", "");
     if (!active || (isIos && pageHidden)) { el.pause(); return; }
-    let gestureBound = false;
+    let gestureBound = false, cancelled = false;
     const unbind = () => { window.removeEventListener("touchend", onGesture); window.removeEventListener("pointerdown", onGesture); gestureBound = false; };
     const onGesture = () => { unbind(); el.play().catch(() => {}); };
     const tryPlay = () => {
       el.play().catch(() => {
+        if (cancelled) return;
         setDenied(true);
         if (gestureBound) return;
         gestureBound = true;
@@ -97,8 +98,9 @@ export const WallpaperVideo = ({ src, poster, anim, active = true }: { src: stri
         window.addEventListener("pointerdown", onGesture, { passive: true });
       });
     };
-    if (el.readyState >= 2) tryPlay(); else el.addEventListener("loadeddata", tryPlay, { once: true });
-    return () => { el.removeEventListener("loadeddata", tryPlay); unbind(); };
+    // После preload="none" WebKit может не прислать loadeddata до вызова play().
+    tryPlay();
+    return () => { cancelled = true; unbind(); };
   }, [src, active, isIos, pageHidden]);
   const showAnim = denied && !playing && !!anim;
   return (
@@ -109,11 +111,10 @@ export const WallpaperVideo = ({ src, poster, anim, active = true }: { src: stri
         <video
           ref={ref}
           src={src}
-          autoPlay
           loop
           muted
           playsInline
-          preload="auto"
+          preload={active ? "auto" : "none"}
           disablePictureInPicture
           onPlaying={() => { setPlaying(true); setDenied(false); }}
           onPause={() => setPlaying(false)}

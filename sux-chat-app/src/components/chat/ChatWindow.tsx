@@ -46,7 +46,7 @@ import Identicon from "@/components/Identicon";
 import { Aura } from "@/components/Aura";
 import { useMint, MintIcon } from "@/themes/mint";
 import { useGlassHeight } from "@/themes/mint/glass";
-import { LoadingSkeleton } from "@/components/LoadingSkeleton";
+import { LoadingSkeleton, ScreenLoading } from "@/components/LoadingSkeleton";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { api, isUploadCancelled, mediaUrl, NotificationSoundInfo, type PinnedInfo, type ScheduledItem } from "@/api/client";
 import { fmtWhen, ScheduledList, SchedulePicker } from "@/components/chat/ScheduleSheets";
@@ -321,6 +321,7 @@ interface ChatWindowProps {
    *  лента синхронизируется, но не отмечает прочитанное, не играет звуки
    *  входящих и не считается открытым чатом для плеера. */
   active?: boolean;
+  transitioning?: boolean;
   /** Событие о реакциях из личного сокета (см. pages/Chat.tsx). */
   reactionEvent?: { chat_id: string; message_id: string; reactions: (ReactionSummary & { users: string[] })[]; at: number } | null;
   /** Р.Ё.В: панель сообщает «держу/отпустил», сокетом заведует страница чатов. */
@@ -387,7 +388,7 @@ let lastKbHeight: number = (() => {
   try { const v = parseInt(localStorage.getItem(KB_HEIGHT_KEY) || "", 10); return v > 120 && v < 700 ? v : 328; } catch { return 328; }
 })();
 
-const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, group, onGroupUpdated, messagePing, pingChatId, active = true, reactionEvent, onRov, saved, chats, savedChatId, onLatest, unreadAtOpen }: ChatWindowProps) => {
+const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, group, onGroupUpdated, messagePing, pingChatId, active = true, transitioning = false, reactionEvent, onRov, saved, chats, savedChatId, onLatest, unreadAtOpen }: ChatWindowProps) => {
   const activeRef = useRef(active);
   activeRef.current = active;
   // Возврат к списку — жестом от левого края. Кнопку в шапке убрали:
@@ -436,6 +437,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   const chatFromList = chatId ? (chats?.find((c) => c.id === chatId) as ChatFull | undefined) : undefined;
   const [chatInfo, setChatInfo] = useState<ChatFull | null>(() => (chatId && (chatInfoCache.get(chatId) || chatFromList)) || null);
   const chatInfoReqRef = useRef(0);
+  const pinRequestRef = useRef(0);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   // Поиск по сообщениям этого чата (ChatSearchPanel) — из меню шапки или Ctrl/Cmd+F.
   const [searchOpen, setSearchOpen] = useState(false);
@@ -466,17 +468,22 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     if (!chatId) return;
     const reqId = ++chatInfoReqRef.current;
     const targetId = chatId;
+    const pinRequest = ++pinRequestRef.current;
     api.getChat(targetId).then((c) => {
-      if (c && c.id) {
-        chatInfoCache.set(targetId, c);
-        if (chatInfoReqRef.current === reqId) setChatInfo(c);
-      }
+      // Устаревший ответ не должен вернуть прежние обои при следующем открытии.
+      if (chatInfoReqRef.current !== reqId || c?.id !== targetId) return;
+      chatInfoCache.set(targetId, c);
+      setChatInfo(c);
+      // При открытии закреп приходит тем же запросом, что и обои.
+      if (pinRequestRef.current === pinRequest) setPinned(c.pinned_message || null);
     }).catch(() => {});
   }, [chatId]);
   useEffect(() => {
     const cached = chatId ? (chatInfoCache.get(chatId) || (chats?.find((c) => c.id === chatId) as ChatFull | undefined) || null) : null;
     setChatInfo(cached);
+    setPinned(null);
     loadChatInfo();
+    return () => { chatInfoReqRef.current++; pinRequestRef.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadChatInfo, chatId]);
   useEffect(() => {
@@ -599,11 +606,15 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     const w = my?.url ? my : shared;
     return w?.url ? w : null;
   })();
-  const wallpaperSrc = useMediaUrl(wallpaper?.url || null);
-  const wallpaperPoster = useMediaUrl(wallpaper?.poster || null);
+  const videoWallpaper = wallpaper?.kind === "video";
+  const wallpaperSrc = useMediaUrl(!videoWallpaper || wallpaperAnim ? wallpaper?.url : null);
+  const wallpaperPoster = useMediaUrl(videoWallpaper ? wallpaper?.poster : null);
+  const stillSrc = videoWallpaper ? wallpaperPoster : wallpaperSrc;
+  const [paintedStill, setPaintedStill] = useState("");
+  const stillPending = !!(videoWallpaper ? wallpaper?.poster : wallpaper?.url) && (!stillSrc || paintedStill !== stillSrc);
   // На iOS <video> без жеста не стартует (энергосбережение) — там анимацию
   // крутит WebP-картинка того же ролика: ей автозапуск не нужен.
-  const wallpaperAnimSrc = useMediaUrl(Capacitor.getPlatform() === "ios" ? wallpaper?.anim || null : null);
+  const wallpaperAnimSrc = useMediaUrl(active && !transitioning && wallpaperAnim && Capacitor.getPlatform() === "ios" ? wallpaper?.anim || null : null);
   const earWallpaperUrl = wallpaper && (wallpaperSrc || wallpaperPoster)
     ? ((wallpaper.kind === "video" ? wallpaperPoster : wallpaperSrc) || wallpaperSrc || null)
     : null;
@@ -964,22 +975,19 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   const loadPinned = async () => {
     if (!chatId) return;
     try {
+      const req = ++pinRequestRef.current;
       const c = await api.getChat(chatId);
-      setPinned(c.pinned_message || null);
+      if (req === pinRequestRef.current && c?.id === chatId) setPinned(c.pinned_message || null);
     } catch {
       /* закреп не критичен */
     }
   };
-  useEffect(() => {
-    setPinned(null);
-    loadPinned();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatId]);
 
   const togglePin = async (m: Message, pin: boolean) => {
     closeMenu();
     try {
       const r = await api.pinMessage(m.id, pin);
+      pinRequestRef.current++;
       setPinned(r.pinned_message);
       toast.success(pin ? tr("Закреплено") : tr("Откреплено"));
     } catch (e: any) {
@@ -2337,6 +2345,8 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     setRenderLimit(FIRST_ROWS);
     unreadOpenRef.current = unreadAtOpen || 0;
     setUnreadMarkId(null);
+    setPositionedId(null);
+    setLoadError(false);
     setAnchoring(unreadOpenRef.current > 0 || hasSavedPos(chatId));
     blankLoggedRef.current = null;
     setNewBelow(0);
@@ -2358,16 +2368,37 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     if (shared) setTimeout(() => applySharedRef.current(shared), 0);
     let stopHist: () => void = () => {};
 
+    // При возврате к сохранённому месту не держим готовую ленту прозрачной
+    // до ответа sync. Дождёмся React commit и восстановим позицию из кэша.
+    // Если нужной строки ещё нет, повторим попытку после ответа сервера.
+    const syncCached = async () => {
+      scrollToBottomOnOpen(true);
+      const sync = syncSince(chatId);
+      let restored = false;
+      if (hasSavedPos(chatId)) {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+        if (!alive) return;
+        restored = await restoreChatPos(chatId) === true;
+        if (!alive) return;
+        if (restored) {
+          unreadOpenRef.current = 0;
+          setAnchoring(false);
+          feedReady(chatId);
+        }
+      }
+      await sync;
+      if (!alive) return;
+      primedRef.current = true;
+      if (!restored) void openPosition(chatId);
+    };
+
     (async () => {
-      // Секретный чат уже открывали в этой сессии — лента готова в памяти.
       if (memo && memo.messages.length) {
         syncedAtRef.current = memo.syncedAt;
         hasMoreRef.current = memo.hasMore;
-        scrollToBottomOnOpen(true);
-        await syncSince(chatId);
+        await syncCached();
         primedRef.current = true;
         if (alive) {
-          void openPosition(chatId);
           if (!isSecret && !memo.messages.some((m) => m.cipher)) {
             stopHist = startHistorySync(chatId, {
               initialMessages: memo.messages,
@@ -2385,11 +2416,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         setHasMore(sess.hasMore);
         hasMoreRef.current = sess.hasMore;
         setMessages(sessMsgs);
-        scrollToBottomOnOpen(true);
-        await syncSince(chatId);
-        primedRef.current = true;
-        void openPosition(chatId);
-        return;
+        return syncCached();
       }
       const cachedRaw = await readMessages(chatId);
       if (!alive) return;
@@ -2404,8 +2431,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         setMessages(cached.messages);
         histInitial = cached.messages;
         histHasMore = cached.hasMore;
-        scrollToBottomOnOpen(true);
-        await syncSince(chatId);
+        await syncCached();
       } else {
         try {
           const r = await api.syncMessages(chatId, { limit: 50 });
@@ -2421,12 +2447,13 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
           void writeMessages(chatId, r.messages, r.now, r.has_more);
           scrollToBottomOnOpen(true);
         } catch {
+          if (alive) setLoadError(true);
           console.log("Не удалось загрузить сообщения");
         }
       }
       primedRef.current = true;
       if (alive) {
-        void openPosition(chatId);
+        if (!cached?.messages.length) void openPosition(chatId);
         if (!isSecret && histInitial.length && !histInitial.some((m) => m.cipher)) {
           stopHist = startHistorySync(chatId, {
             initialMessages: histInitial,
@@ -2437,18 +2464,22 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       }
     })();
 
-    // Новые сообщения приносит личный сокет (new_message → messagePing).
+    // Скрытый чат получает события сокета и догоняет ленту при возврате.
+    // Периодический запрос нужен только активному окну.
     // Опрос — страховка: раз в 30 с при живом сокете, раз в 3 с без него;
     // с since=… он почти ничего не стоит, но 3 с с каждого устройства — это
     // лишняя нагрузка на сервер. Сокет переподключился — догоняем сразу.
     let pollTimer = 0;
     const schedule = () => {
       window.clearTimeout(pollTimer);
-      pollTimer = window.setTimeout(() => { syncSince(chatId); schedule(); }, userSocket()?.isConnected() ? 30000 : 3000);
+      pollTimer = window.setTimeout(() => {
+        if (activeRef.current) void syncSince(chatId);
+        schedule();
+      }, userSocket()?.isConnected() ? 30000 : 3000);
     };
     schedule();
     const openedAt = Date.now();
-    const onSocketOpen = () => { if (Date.now() - openedAt > 5000) syncSince(chatId); schedule(); };
+    const onSocketOpen = () => { if (activeRef.current && Date.now() - openedAt > 5000) syncSince(chatId); schedule(); };
     window.addEventListener("hyax:socket-open", onSocketOpen);
     return () => { alive = false; stopHist(); window.clearTimeout(pollTimer); window.removeEventListener("hyax:socket-open", onSocketOpen); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3254,7 +3285,9 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     const after = messagesListRef.current.length - messagesListRef.current.findIndex((m) => m.id === target.id);
     setRenderLimit((l) => Math.max(l, after + 20));
     await frames();
-    const mark = document.getElementById("unread-mark") || document.getElementById(`msg-${target.id}`);
+    if (id !== chatIdRef.current || box !== scrollRef.current) return;
+    // Скрытые чаты в пуле тоже могут иметь метку непрочитанного.
+    const mark = box.querySelector("#unread-mark") || document.getElementById(`msg-${target.id}`);
     if (mark) {
       // Верхний край видимой ленты — под шапкой и полосой закрепления: в «Мяте»
       // лента уходит под них, и метка встала бы за стекло.
@@ -3316,9 +3349,17 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     return true;
   };
   // Лента встала — переход на телефоне может ехать (lib/navAnim, Chat.tsx).
+  const [positionedId, setPositionedId] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState(false);
   const feedReady = (id: string | null | undefined) => {
-    if (id) window.dispatchEvent(new CustomEvent(FEED_READY_EVENT, { detail: { chatId: id } }));
+    if (id && chatIdRef.current === id) setPositionedId(id);
   };
+  // Сообщаем после commit, когда снята прозрачность ленты. Обложку ждём
+  // параллельно с лентой, общий предел ожидания задаёт Chat.startOpen.
+  useLayoutEffect(() => {
+    if (!chatId || positionedId !== chatId || anchoring || stillPending) return;
+    window.dispatchEvent(new CustomEvent(FEED_READY_EVENT, { detail: { chatId } }));
+  }, [chatId, positionedId, anchoring, stillPending]);
   const openPosition = async (id: string) => {
     const r = await restoreChatPos(id);
     setTimeout(() => logTail("position"), 1500);
@@ -3346,7 +3387,15 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     // Дальше низ удерживает ResizeObserver (см. выше), пока лента прижата.
     pinnedRef.current = true;
     const snap = () => { const el = scrollRef.current; if (el && pinnedRef.current) el.scrollTop = el.scrollHeight; };
-    requestAnimationFrame(() => { snap(); requestAnimationFrame(() => { snap(); logFeed("snap"); feedReady(chatIdRef.current); }); });
+    const openingId = chatIdRef.current;
+    requestAnimationFrame(() => {
+      if (openingId !== chatIdRef.current) return;
+      snap();
+      requestAnimationFrame(() => {
+        if (openingId !== chatIdRef.current) return;
+        snap(); logFeed("snap"); feedReady(openingId);
+      });
+    });
     setTimeout(() => logTail("open"), 1500);
     setTimeout(() => checkBlank("late"), 4000);
   };
@@ -3878,11 +3927,20 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   const [scheduledOpen, setScheduledOpen] = useState(false);
   const [moveFor, setMoveFor] = useState<ScheduledItem | null>(null);
   const [scheduleBusy, setScheduleBusy] = useState(false);
+  const refreshScheduled = async (id: string) => {
+    try {
+      const list = await api.listScheduled(id);
+      if (chatIdRef.current === id) setScheduled(list);
+    } catch {
+      applog.warn("scheduled: не удалось обновить список");
+    }
+  };
   useEffect(() => {
     setScheduled([]);
     if (!chatId || isSecret) return;
     let alive = true;
-    void api.listScheduled(chatId).then((l) => { if (alive) setScheduled(l); });
+    void api.listScheduled(chatId).then((l) => { if (alive) setScheduled(l); })
+      .catch(() => { if (alive) applog.warn("scheduled: список недоступен при открытии"); });
     return () => { alive = false; };
   }, [chatId, isSecret]);
   // Ближайшее уйдёт — перечитать список (сервер шлёт с шагом 10 с).
@@ -3890,7 +3948,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     if (!chatId) return;
     const next = scheduled.filter((x) => !x.error).map((x) => Date.parse(x.send_at)).sort((a, b) => a - b)[0];
     if (!next) return;
-    const t = setTimeout(() => void api.listScheduled(chatId).then(setScheduled),
+    const t = setTimeout(() => void refreshScheduled(chatId),
       Math.min(24 * 3600 * 1000, Math.max(3000, next - Date.now() + 12000)));
     return () => clearTimeout(t);
   }, [scheduled, chatId]);
@@ -3940,7 +3998,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       syncSince();
     } catch (e: any) {
       toast.error(e?.message || tr("Не удалось отправить"));
-      if (chatId) void api.listScheduled(chatId).then(setScheduled);
+      if (chatId) void refreshScheduled(chatId);
     }
   };
   const deleteScheduled = async (item: ScheduledItem) => {
@@ -5140,11 +5198,8 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   );
   const wallpaperLayer = wallpaper && (wallpaperSrc || wallpaperPoster) ? (
     <div className={cn("chat-wallpaper absolute inset-0 overflow-hidden pointer-events-none", isMobile ? "-z-10" : "z-0")} style={{ willChange: "transform" }} aria-hidden>
-      {wallpaper.kind === "video" && wallpaperAnim && wallpaperSrc ? (
-        <WallpaperVideo key={wallpaperSrc} src={wallpaperSrc} poster={wallpaperPoster} anim={wallpaperAnimSrc || null} active={active} />
-      ) : (
-        <img key={(wallpaper.kind === "video" ? wallpaperPoster : wallpaperSrc) || wallpaperSrc || undefined} src={(wallpaper.kind === "video" ? wallpaperPoster : wallpaperSrc) || wallpaperSrc || undefined} alt="" decoding="async" className="absolute inset-0 w-full h-full object-cover" />
-      )}
+      {stillSrc && <img key={stillSrc} src={stillSrc} alt="" decoding="async" onLoad={() => setPaintedStill(stillSrc)} onError={() => setPaintedStill(stillSrc)} className="absolute inset-0 w-full h-full object-cover" />}
+      {videoWallpaper && wallpaperAnim && wallpaperSrc && <WallpaperVideo key={wallpaperSrc} src={wallpaperSrc} anim={wallpaperAnimSrc || null} active={active && !transitioning && !anchoring} />}
       <div className="absolute inset-0 bg-black/20" />
     </div>
   ) : null;
@@ -5429,6 +5484,12 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
           </div>
         )}
       {isMobile && wallpaperLayer}
+      {active && (anchoring || (!loaded && positionedId !== chatId)) && !loadError && <ScreenLoading />}
+      {active && loadError && !loaded && (
+        <div role="status" className="absolute inset-0 z-10 grid place-items-center pointer-events-none">
+          <span className="rounded-xl bg-background/90 px-4 py-2 text-sm">{tr("Не удалось загрузить сообщения")}</span>
+        </div>
+      )}
       {jumping && (
         <div className="absolute left-1/2 -translate-x-1/2 z-30 h-8 px-3 rounded-full bg-surface-1 border border-border shadow-lg flex items-center gap-2 text-small text-foreground pointer-events-none"
           style={{ top: "calc(var(--glass-h, 0px) + var(--player-h, 0px) + 8px)" }} role="status">
@@ -5465,7 +5526,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
           </button>
           <button
             type="button"
-            onClick={() => { const m = messages.find((x) => x.id === pinned.id); m ? togglePin(m, false) : api.pinMessage(pinned.id, false).then(() => setPinned(null)).catch(() => toast.error(tr("Не удалось"))); }}
+            onClick={() => { const m = messages.find((x) => x.id === pinned.id); m ? togglePin(m, false) : api.pinMessage(pinned.id, false).then(() => { pinRequestRef.current++; setPinned(null); }).catch(() => toast.error(tr("Не удалось"))); }}
             className={mintM ? "p-1.5 mint-ink" : "p-1.5 text-muted-foreground"}
             aria-label={tr("Открепить")}
           >
@@ -6339,7 +6400,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
           <div ref={messagesEndRef} />
           {/* Питомцы участников — гуляют по пузырям (только анимация, components/pets). */}
           <div className="absolute inset-0 !mt-0 pointer-events-none overflow-hidden" aria-hidden={false}>
-            <ChatPets chatId={chatId} group={isGroup} feedRef={feedRef} scrollRef={scrollRef} active={active && !selected} />
+            <ChatPets chatId={chatId} group={isGroup} feedRef={feedRef} scrollRef={scrollRef} active={(active || transitioning) && !selected && !anchoring} paused={transitioning} />
           </div>
         </div>
       </div>
