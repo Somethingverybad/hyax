@@ -1,3 +1,4 @@
+import { hasPremiumProfile } from "@/lib/accounts";
 import { readCache } from "@/lib/session-cache";
 import VibeRank from "@/components/VibeRank";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -69,7 +70,7 @@ export default function VibeRewardOverlay({
   onClose: () => void;
 }) {
   const perf = usePerfEffects();
-  const premium = useMemo(() => readCache<{ is_premium?: boolean }>("user")?.is_premium === true, [reward]);
+  const premium = useMemo(() => hasPremiumProfile(readCache<{ username?: string; is_premium?: boolean }>("user")), [reward]);
   const loadedCfg = useVibeLevels();
   const cfg = loadedCfg.levels.length > 0 ? loadedCfg : DEFAULT_PROD_LEVELS;
   const lang = getLang();

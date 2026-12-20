@@ -23,6 +23,12 @@ export function vibePremium(profilePremium?: boolean, meterPremium?: boolean, us
   return hasPremiumProfile({ is_premium: profilePremium ?? meterPremium, username });
 }
 
+// В Мониторинге статус относится к строке участника, независимо от прав администратора.
+export function monitoredVibe(user: { username: string; role: string; is_premium?: boolean; vibe: number }, cfg: VibeLevelsConfig) {
+  const premium = vibePremium(user.is_premium, user.role === "premium" ? true : undefined, user.username);
+  return { premium, ...vibeState(user.vibe, cfg, premium) };
+}
+
 export function vibeState(v: number, cfg: VibeLevelsConfig, premium = false): { level: DisplayLevel | null; next: DisplayLevel | null; fill: number; glow: boolean } {
   const levels: DisplayLevel[] = [...cfg.levels].sort((a, b) => a.min_vibe - b.min_vibe);
   if (premium === true && levels.length) {

@@ -409,6 +409,11 @@ const ProfilePage = () => {
     return onUserMessage((msg) => {
       const payload = (msg?.data && typeof msg.data === "object" ? msg.data : msg) as Record<string, unknown> | undefined;
       if (!payload) return;
+      if (payload.type === "premium_updated" && typeof payload.is_premium === "boolean") {
+        const premium = payload.is_premium;
+        const until = typeof payload.premium_until === "string" ? payload.premium_until : null;
+        setProfile((cur) => cur && { ...cur, is_premium: premium, premium_until: until });
+      }
       if (payload.type === "vibe" || payload.type === "pzd_updated") {
         setProfile((cur) => {
           if (!cur) return cur;

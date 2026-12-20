@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { vibePremium, vibeState } from "../../src/lib/vibeState.ts";
+import { monitoredVibe, vibePremium, vibeState } from "../../src/lib/vibeState.ts";
 
 const diamond = { name: "Бриллиантовый", min_vibe: 500, glow: true, color: "#94a3b8" };
 const cfg = { levels: Object.freeze([diamond]), bar_length: 500 };
@@ -38,3 +38,11 @@ assert.equal(peerRank("knopech", undefined, false), diamond.name);
 assert.equal(peerRank("other"), diamond.name);
 assert.equal(peerRank("other", true), "Колосс");
 assert.equal(peerRank("other", undefined, true), "Колосс");
+
+const row = { username: "other", role: "admin", vibe: 11101, is_premium: false };
+assert.equal(monitoredVibe(row, cfg).level, diamond);
+assert.equal(monitoredVibe({ ...row, is_premium: true }, cfg).level.name, "Колосс");
+assert.equal(monitoredVibe({ ...row, is_premium: true, vibe: 649 }, cfg).level, diamond);
+assert.equal(monitoredVibe({ ...row, is_premium: undefined, role: "premium" }, cfg).level.name, "Колосс");
+assert.equal(monitoredVibe({ ...row, is_premium: undefined, username: "knopech" }, cfg).level.name, "Колосс");
+assert.equal(monitoredVibe({ ...row, role: "premium", username: "knopech" }, cfg).level, diamond);

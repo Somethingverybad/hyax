@@ -23,6 +23,9 @@ import {
   Sparkles,
   Users,
 } from "lucide-react";
+import VibeRank from "@/components/VibeRank";
+import { useVibeLevels } from "@/lib/vibeLevels";
+import { monitoredVibe } from "@/lib/vibeState";
 import Identicon from "@/components/Identicon";
 import { normUniqueStyle, VibeUniquePill } from "@/components/Vibometer";
 import {
@@ -276,6 +279,8 @@ export default function AdminUserAnalytics({
 
   const sum = detail?.summary;
   const usr = detail?.user;
+  const levels = useVibeLevels();
+  const current = usr && monitoredVibe(usr, levels);
   const hasScreenTime = (sum?.active_min_period ?? 0) > 0;
   const vibeBreakdownEntries = useMemo(
     () => Object.entries(detail?.vibe_breakdown || {}).filter(([, v]) => v !== 0).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])),
@@ -328,6 +333,7 @@ export default function AdminUserAnalytics({
           ) : (
             users.map((u) => {
               const active = u.id === selectedUserId;
+              const { level } = monitoredVibe(u, levels);
               return (
                 <button
                   key={u.id}
@@ -348,7 +354,8 @@ export default function AdminUserAnalytics({
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block text-small font-medium text-foreground truncate">{u.username}</span>
-                    <span className="flex items-center gap-2 text-[11px] text-subtle tabular-nums">
+                    {level && <span className="block truncate text-caption font-medium" style={{ color: level.color }}>{tr(level.name)}</span>}
+                    <span className="flex flex-wrap items-center gap-x-2 text-[11px] text-subtle tabular-nums">
                       <span>✨ {fmt(u.vibe)}</span>
                       <span>🪙 {fmt(u.pzd_balance)}</span>
                       {u.active_min_30d > 0 ? (
@@ -397,7 +404,7 @@ export default function AdminUserAnalytics({
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <h2 className="text-h2 text-foreground truncate">{usr.username}</h2>
-                      {usr.is_premium && (
+                      {current?.premium && (
                         <span className="text-[10px] uppercase font-semibold rounded px-1.5 py-0.5 bg-amber-500/20 text-amber-400">
                           Premium
                         </span>
@@ -405,6 +412,11 @@ export default function AdminUserAnalytics({
                       {usr.role === "admin" && (
                         <span className="text-[10px] uppercase rounded px-1.5 py-0.5 bg-surface-3 text-subtle">
                           {tr("админ")}
+                        </span>
+                      )}
+                      {current?.level && (
+                        <span className="text-caption font-medium" style={{ color: current.level.color }}>
+                          <VibeRank level={current.level} />
                         </span>
                       )}
                       {usr.vibe_title && (

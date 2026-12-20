@@ -11,7 +11,8 @@ import SafeBoundary from "@/components/SafeBoundary";
 import ScreenHeader from "@/components/ScreenHeader";
 import { api, type AdminMetrics } from "@/api/client";
 import { normUniqueStyle, VibeUniquePill } from "@/components/Vibometer";
-import { useVibeLevels, vibeState } from "@/lib/vibeLevels";
+import { monitoredVibe } from "@/lib/vibeState";
+import { useVibeLevels } from "@/lib/vibeLevels";
 import { useSearchParams } from "react-router-dom";
 import AdminGraph from "./AdminGraph";
 import AdminUserAnalytics, { fmtMinutes, weekdayShort } from "./AdminUserAnalytics";
@@ -251,7 +252,7 @@ function VibeTop({ users, onOpenUser }: { users: NonNullable<AdminMetrics["vibe_
     <>
       <ul className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-4">
         {shown.map((u, i) => {
-          const st = vibeState(u.vibe, cfg, u.is_premium);
+          const st = monitoredVibe(u, cfg);
           const hasUnique = !!u.vibe_title;
           const uniqueStyle = hasUnique ? normUniqueStyle(u.vibe_badge_style) : null;
           return (
@@ -265,9 +266,10 @@ function VibeTop({ users, onOpenUser }: { users: NonNullable<AdminMetrics["vibe_
                     <span className="text-body text-foreground truncate">{u.username}</span>
                     {u.role === "admin" && <span className="shrink-0 text-[10px] uppercase tracking-wide rounded px-1 py-px bg-surface-3 text-subtle">{tr("админ")}</span>}
                   </span>
-                  {hasUnique ? (
+                  {hasUnique && (
                     <span className="mt-0.5 block"><VibeUniquePill title={u.vibe_title!} style={uniqueStyle} compact /></span>
-                  ) : st.level && (
+                  )}
+                  {st.level && (
                     <span className="block text-caption leading-snug" style={{ color: st.level.color }}><VibeRank level={st.level} /></span>
                   )}
                 </span>
