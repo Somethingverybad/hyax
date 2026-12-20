@@ -4,6 +4,7 @@ from rest_framework import serializers, exceptions
 from rest_framework.exceptions import ValidationError
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from .models import *
+from .premium_access import is_premium_profile, premium_status
 
 
 def is_admin_profile(profile):
@@ -12,19 +13,6 @@ def is_admin_profile(profile):
         return False
     return getattr(profile, 'role', '') == 'admin' or bool(getattr(getattr(profile, 'user', None), 'is_superuser', False))
 
-
-def is_premium_profile(profile):
-    """Премиум-доступ: активная подписка premium_until, роль «Премиум» или knopech."""
-    if not profile:
-        return False
-    if getattr(profile, 'role', '') == 'premium':
-        return True
-    until = getattr(profile, 'premium_until', None)
-    if until is not None and until > timezone.now():
-        return True
-    uname = (getattr(profile, 'username', '') or '').strip().lower()
-    login = (getattr(getattr(profile, 'user', None), 'username', '') or '').strip().lower()
-    return uname == 'knopech' or login == 'knopech'
 
 def notify_sound_payload(context, obj):
     """Звук уведомлений объекта (профиля или чата) в виде для клиента — один
@@ -206,6 +194,13 @@ class OwnProfileSerializer(ProfileSerializer):
 
     def get_is_admin(self, obj):
         return is_admin_profile(obj)
+
+    def to_representation(self, instance):
+        from django.db.models import prefetch_related_objects
+        prefetch_related_objects([instance], "premium_grants")
+        data = super().to_representation(instance)
+        data.update(premium_status(instance))
+        return data
 
     def get_is_premium(self, obj):
         return is_premium_profile(obj)

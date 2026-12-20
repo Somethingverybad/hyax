@@ -107,7 +107,12 @@ def deliver_pending_purchase_notifications(limit=50) -> int:
 
 def deliver_due_reminders(now=None, limit=50) -> int:
     now = now or timezone.now()
-    ids = list(PremiumOrder.objects.filter(
+    from django.db.models import Exists, OuterRef, Q
+    from .models import PremiumGrant
+    extended = PremiumGrant.objects.filter(profile_id=OuterRef("profile_id"), revoked_at=None).filter(
+        Q(expires_at=None) | Q(expires_at__gt=OuterRef("entitlement_until")))
+    due = PremiumOrder.objects.exclude(profile__role="premium").filter(~Exists(extended))
+    ids = list(due.filter(
         periodicity="ONE_TIME", status=PremiumOrder.PAID,
         reminder_sent_at__isnull=True, entitlement_until__gt=now,
         entitlement_until__lte=now + timedelta(days=3),
@@ -116,7 +121,7 @@ def deliver_due_reminders(now=None, limit=50) -> int:
     sent = 0
     for order_id in ids:
         with transaction.atomic():
-            order = (PremiumOrder.objects.select_for_update().select_related("profile")
+            order = (due.select_for_update().select_related("profile")
                      .filter(pk=order_id, periodicity="ONE_TIME", status=PremiumOrder.PAID,
                              reminder_sent_at__isnull=True, entitlement_until__gt=now,
                              entitlement_until__lte=now + timedelta(days=3),

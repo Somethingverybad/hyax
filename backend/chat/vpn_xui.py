@@ -95,8 +95,8 @@ def sync_pending(restart=False, out=None, force_all=False):
     p.login()
     existing = {c.get("email"): c for c in p.clients()}
     changed = 0
-    qs = VpnAccess.objects.select_related("profile__user")
-    for acc in qs.iterator():
+    qs = VpnAccess.objects.select_related("profile__user").prefetch_related("profile__premium_grants")
+    for acc in qs.iterator(chunk_size=200):
         active = acc.enabled and (acc.legacy_grant or is_premium_profile(acc.profile))
         if not force_all and ((active and acc.xui_synced_at) or (not active and not acc.xui_synced_at)):
             continue
