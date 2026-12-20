@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
 interface ElectronAPI {
+  platform?: string;
   minimizeWindow: () => void;
   closeWindow: () => void;
   startDrag: () => void;

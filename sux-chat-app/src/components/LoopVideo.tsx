@@ -1,3 +1,4 @@
+import { registerAvatar } from "@/lib/avatarStream";
 import { useDecorationVisible } from "@/hooks/use-decoration-visible";
 import { useEffect, useRef, useState } from "react";
 import { applog } from "@/lib/applog";
@@ -39,7 +40,7 @@ const syncEpoch = new Map<string, number>();
  * Запускать видео по касанию экрана нельзя: так первое касание поля ввода
  * уходило на видео, и печатать получалось только со второго.
  */
-const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = false }: { src: string; poster?: string; className?: string; alt?: string; loop?: boolean; preferWebp?: boolean }) => {
+const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = false, avatar = false }: { avatar?: boolean; src: string; poster?: string; className?: string; alt?: string; loop?: boolean; preferWebp?: boolean }) => {
   const box = useRef<HTMLSpanElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const visible = useDecorationVisible(box);
@@ -87,13 +88,17 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
         setDenied(true);
       });
     };
-    if (v.readyState >= 2) tryPlay(); else v.addEventListener("loadeddata", tryPlay, { once: true });
+    // Clearing srcObject loads the original file again. Restore its shared clock.
+    const onLoaded = () => { if (!v.srcObject) tryPlay(); };
+    if (v.readyState >= 2) tryPlay();
+    if (avatar && window.electronAPI?.platform === "darwin") v.addEventListener("loadeddata", onLoaded);
+    else if (v.readyState < 2) v.addEventListener("loadeddata", onLoaded, { once: true });
     return () => {
       alive = false;
-      v.removeEventListener("loadeddata", tryPlay);
+      v.removeEventListener("loadeddata", onLoaded);
       try { v.pause(); } catch { /* ignore */ }
     };
-  }, [visible, src, showWebp, blockHiddenOrAudioVideo, loop]);
+  }, [visible, src, showWebp, blockHiddenOrAudioVideo, loop, avatar]);
   // Постер и WebP кэшируются в IndexedDB (hyax-img). Для <video> на iOS
   // принципиально НЕ используем blob:-URL: в iOS 18 WKWebView несколько
   // одновременных <video src="blob:..."> вызывают зависание WebKit.GPU.
@@ -116,6 +121,11 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
     }
   }, [netVideoUrl, visible]);
   const shouldRenderVideo = visible && !denied && !freezePoster && (!blockHiddenOrAudioVideo || !poster) && (!showWebp);
+  useEffect(() => {
+    if (!avatar || !loop || !shouldRenderVideo || !video.current) return;
+    if (window.electronAPI?.platform !== "darwin") return;
+    return registerAvatar(video.current);
+  }, [avatar, loop, shouldRenderVideo, videoSrc]);
   // Освобождаем аппаратный видеодекодер сразу при размонтировании или уходе с экрана.
   useEffect(() => {
     const v = video.current;

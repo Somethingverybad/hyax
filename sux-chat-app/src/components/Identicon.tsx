@@ -74,14 +74,14 @@ const Identicon = ({ id, avatarUrl, className = "w-10 h-10", preferAnimatedImage
     // В узкой панели анимация не должна ждать кадр из кэша: его CDN-запрос
     // может зависнуть, хотя прямой WebP уже доступен.
     if (vid && preferAnimatedImage) {
-      return <LoopVideo src={mediaUrl(vid)} poster={cached || undefined} preferWebp className={`ui-avatar ${className} rounded-md object-cover shrink-0 select-none`} />;
+      return <LoopVideo avatar src={mediaUrl(vid)} poster={cached || undefined} preferWebp className={`ui-avatar ${className} rounded-md object-cover shrink-0 select-none`} />;
     }
     // Пока картинка достаётся из кэша — скелетон того же размера.
     if (!cached) { waited.current = true; return <LoadingSkeleton className={`ui-avatar ${className} rounded-md shrink-0`} />; }
     // Видео-аватар (GIF или видео до 5 с): на iOS берём анимированный WebP
     // вместо десятка одновременных <video>-декодеров в списке чатов/стене.
     if (vid) {
-      return <LoopVideo src={mediaUrl(vid)} poster={cached} preferWebp={preferAnimatedImage || IS_IOS} className={`ui-avatar ${className} rounded-md object-cover shrink-0 select-none`} />;
+      return <LoopVideo avatar src={mediaUrl(vid)} poster={cached} preferWebp={preferAnimatedImage || IS_IOS} className={`ui-avatar ${className} rounded-md object-cover shrink-0 select-none`} />;
     }
     return (
       <img
