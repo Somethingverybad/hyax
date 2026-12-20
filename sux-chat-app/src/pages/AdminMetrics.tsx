@@ -1,3 +1,4 @@
+import VibeRank from "@/components/VibeRank";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Aura } from "@/components/Aura";
 import { useNavigate } from "react-router-dom";
@@ -250,7 +251,7 @@ function VibeTop({ users, onOpenUser }: { users: NonNullable<AdminMetrics["vibe_
     <>
       <ul className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-4">
         {shown.map((u, i) => {
-          const st = vibeState(u.vibe, cfg);
+          const st = vibeState(u.vibe, cfg, u.is_premium);
           const hasUnique = !!u.vibe_title;
           const uniqueStyle = hasUnique ? normUniqueStyle(u.vibe_badge_style) : null;
           return (
@@ -267,7 +268,7 @@ function VibeTop({ users, onOpenUser }: { users: NonNullable<AdminMetrics["vibe_
                   {hasUnique ? (
                     <span className="mt-0.5 block"><VibeUniquePill title={u.vibe_title!} style={uniqueStyle} compact /></span>
                   ) : st.level && (
-                    <span className="block text-caption leading-snug" style={{ color: st.level.color }}>{tr(st.level.name)}</span>
+                    <span className="block text-caption leading-snug" style={{ color: st.level.color }}><VibeRank level={st.level} /></span>
                   )}
                 </span>
                 <span className="shrink-0 text-right tabular-nums">

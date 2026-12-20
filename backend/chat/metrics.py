@@ -341,6 +341,7 @@ def summary(range_key="24h", tz_offset_min=0):
     since = now - window
     off = int(tz_offset_min) * 60  # секунды к UTC → местное время клиента
 
+    from .serializers import is_premium_profile
     humans = Profile.objects.filter(is_bot=False)
     active, connected, sockets = presence_counts()
     mem, disk, la = meminfo(), disk_usage(), loadavg()
@@ -471,6 +472,7 @@ def summary(range_key="24h", tz_offset_min=0):
             {
                 "id": str(p.id), "username": p.username, "avatar_url": p.avatar_url,
                 "vibe": p.vibe, "pzd_balance": int(p.pzd_balance or 0), "role": p.role,
+                "is_premium": is_premium_profile(p),
                 "vibe_title": p.vibe_title or "", "vibe_badge_style": p.vibe_badge_style or "",
             }
             for p in humans.filter(vibe__gt=0).order_by("-vibe", "username")[:100]

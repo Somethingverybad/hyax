@@ -521,8 +521,10 @@ class VibeView(APIView):
 
     def _state(self, me, target):
         from .models import VibeVote
+        from .serializers import is_premium_profile
         voted = VibeVote.objects.filter(voter=me, target=target).exists()
         return {"vibe": target.vibe, "voted": voted,
+                "is_premium": is_premium_profile(target),
                 "vibe_title": target.vibe_title or "",
                 "vibe_badge_style": target.vibe_badge_style or "",
                 "can_vote": not voted and target.id != me.id and not target.is_bot,
@@ -722,7 +724,8 @@ class VibeHistoryView(APIView):
         # Звук входящих выключен — на вайбометре VIBE_SILENT, настоящий вайб считаем.
         silent = me.vibe_saved is not None
         vibe = (me.vibe_saved + (me.vibe - VIBE_SILENT)) if silent else me.vibe
-        return Response({"vibe": vibe, "silent": silent,
+        from .serializers import is_premium_profile
+        return Response({"vibe": vibe, "silent": silent, "is_premium": is_premium_profile(me),
                          "vibe_title": me.vibe_title or "",
                          "vibe_badge_style": me.vibe_badge_style or "",
                          "items": [{**item, "at": at.isoformat()} for at, item in rows[:n]]})

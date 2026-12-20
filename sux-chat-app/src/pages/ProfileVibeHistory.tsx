@@ -1,3 +1,5 @@
+import { useVibeLevels, vibeState } from "@/lib/vibeLevels";
+import VibeRank from "@/components/VibeRank";
 import { useMediaUrl } from "@/hooks/use-media-url";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -30,6 +32,7 @@ const ProfileVibeHistory = () => {
   const t = useT();
   const navigate = useNavigate();
   const [data, setData] = useState<VibeHistory | null>(null);
+  const { level } = vibeState(data?.vibe ?? 0, useVibeLevels(), data?.is_premium);
   const [failed, setFailed] = useState(false);
   const [visibleCount, setVisibleCount] = useState(PAGE_STEP);
   useEffect(() => { api.vibeHistory().then(setData).catch(() => setFailed(true)); }, []);
@@ -76,15 +79,16 @@ const ProfileVibeHistory = () => {
       <div className="flex-1 overflow-y-auto px-4 py-4">
         {data && (
           <div className="rounded-lg bg-surface-4 p-4 mb-4">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Sparkles className="w-4 h-4 text-primary shrink-0" />
               <span className="text-h2 flex-1">{t("Вайбометр")}</span>
+              {!data.vibe_title && level?.emblem && <VibeRank level={level} />}
               {data.vibe_title && <VibeUniquePill title={data.vibe_title} style={data.vibe_badge_style} />}
               <span className={cn("text-[22px] leading-none font-semibold tabular-nums", data.vibe_title && `vibe-unique-num vibe-unique-${normUniqueStyle(data.vibe_badge_style)}`)}>
                 {data.vibe}
               </span>
             </div>
-            <VibeBar vibe={data.vibe} uniqueStyle={data.vibe_title ? (data.vibe_badge_style || "gold") : null} />
+            <VibeBar vibe={data.vibe} premium={data.is_premium} uniqueStyle={data.vibe_title ? (data.vibe_badge_style || "gold") : null} />
             {data.silent && <p className="mt-2 text-caption text-subtle">{t("Пока выключен звук входящих, другим вайбометр показывает минус. Здесь — настоящий.")}</p>}
           </div>
         )}
