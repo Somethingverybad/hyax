@@ -81,3 +81,44 @@ class ProbeTest(unittest.TestCase):
             req = build.return_value.open.call_args[0][0]
             self.assertEqual(req.full_url, "https://vk.ru/sticker/3-108762.json")
             self.assertNotIn("Authorization", req.headers)
+
+    def test_plain_text_animation_requires_valid_lottie(self):
+        import gzip
+        import stickers
+        with patch.object(stickers, "build_opener") as build:
+            response = build.return_value.open.return_value.__enter__.return_value
+            response.status = 200
+            response.headers.get_content_type.return_value = "text/plain"
+            response.read.return_value = gzip.compress(
+                b'{"w":512,"h":512,"fr":60,"ip":0,"op":180,"layers":[{"ty":4}]}')
+            self.assertTrue(stickers.to_tgs(stickers.fetch_animation(114185)))
+            response.read.return_value = b"unavailable"
+            with self.assertRaises(ValueError):
+                stickers.to_tgs(stickers.fetch_animation(114185))
+            response.headers.get_content_type.return_value = "text/html"
+            with self.assertRaises(ValueError):
+                stickers.fetch_animation(114185)
+
+    def test_literal_path_link(self):
+        import gzip
+        import json
+        from stickers import to_tgs
+
+        def layer(name, ks):
+            shape = {"ty": "sh", "nm": "P", "ks": ks}
+            return {"nm": name, "st": 28, "shapes": [{"ty": "gr", "nm": "G", "it": [shape]}]}
+
+        link = "var $bm_rt;\n$bm_rt = thisComp.layer('L').content('G').content('P').path;"
+        path = {"a": 1, "k": [{"t": 28}]}
+        layers = [layer("L", path), layer("B", {"a": 0, "k": {}, "x": link})]
+        doc = {"w": 512, "h": 512, "fr": 30, "ip": 0, "op": 60,
+               "layers": [{"ty": 0}], "assets": [{"layers": layers}]}
+        result = json.loads(gzip.decompress(to_tgs(json.dumps(doc).encode())))
+        self.assertEqual(result["assets"][0]["layers"][1], layer("B", path))
+        layers[0]["st"] = 0
+        with self.assertRaises(ValueError):
+            to_tgs(json.dumps(doc).encode())
+        layers[0]["st"] = 28
+        layers[1] = layer("B", {"x": link + "extra()"})
+        with self.assertRaises(ValueError):
+            to_tgs(json.dumps(doc).encode())
