@@ -83,7 +83,7 @@ class ProbeTest(unittest.TestCase):
 
     def test_fixed_vk_origin(self):
         import stickers
-        with patch.object(stickers, "build_opener") as build:
+        with patch("chat.vk_assets.build_opener") as build:
             for bad in ("1?key=2", "https://example.org", "0", "1/../admin", "-2"):
                 with self.assertRaises(ValueError):
                     stickers.fetch_animation(bad)
@@ -100,7 +100,7 @@ class ProbeTest(unittest.TestCase):
     def test_plain_text_animation_requires_valid_lottie(self):
         import gzip
         import stickers
-        with patch.object(stickers, "build_opener") as build:
+        with patch("chat.vk_assets.build_opener") as build:
             response = build.return_value.open.return_value.__enter__.return_value
             response.status = 200
             response.headers.get_content_type.return_value = "text/plain"

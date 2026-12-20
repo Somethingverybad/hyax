@@ -2,14 +2,12 @@
 import argparse
 import json
 import re
-import struct
 import time
 import zipfile
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.request import build_opener, Request
 
-from stickers import LIMIT, NoRedirect, fetch_animation, to_tgs
+from stickers import fetch_png, fetch_animation, to_tgs
 
 MAX_STICKERS = 250
 ID = r"[1-9][0-9]{0,11}"
@@ -47,20 +45,6 @@ def parse_grid(html):
     if not 1 <= len(items) <= MAX_STICKERS:
         raise ValueError("Ожидалась сетка из 1–250 стикеров")
     return items
-
-
-def fetch_png(sticker_id, outline=True):
-    if not re.fullmatch(ID, str(sticker_id)):
-        raise ValueError("Неверный ID стикера")
-    url = f"https://vk.ru/sticker/1-{sticker_id}-512{'b' if outline else ''}"
-    with build_opener(NoRedirect).open(Request(url, headers={"Accept": "image/png"}), timeout=15) as response:
-        if response.status != 200 or response.headers.get_content_type() != "image/png":
-            raise ValueError("Нет PNG")
-        data = response.read(LIMIT + 1)
-    if (len(data) > LIMIT or not data.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", 512, 512))
-            or not data.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82")):
-        raise ValueError("Ожидался PNG 512×512")
-    return data
 
 
 def export_pack(items, output, outline=True):

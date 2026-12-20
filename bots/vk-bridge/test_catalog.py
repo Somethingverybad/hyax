@@ -25,7 +25,7 @@ class CatalogTests(unittest.TestCase):
                 parse_grid(fragment)
 
     def test_invalid_id(self):
-        with patch("catalog.build_opener") as build:
+        with patch("chat.vk_assets.build_opener") as build:
             with self.assertRaises(ValueError):
                 fetch_png("1?url=2")
             build.assert_not_called()
