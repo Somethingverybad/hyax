@@ -1,3 +1,5 @@
+import { readCache } from "@/lib/session-cache";
+import VibeRank from "@/components/VibeRank";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Capacitor } from "@capacitor/core";
@@ -67,6 +69,7 @@ export default function VibeRewardOverlay({
   onClose: () => void;
 }) {
   const perf = usePerfEffects();
+  const premium = useMemo(() => readCache<{ is_premium?: boolean }>("user")?.is_premium === true, [reward]);
   const loadedCfg = useVibeLevels();
   const cfg = loadedCfg.levels.length > 0 ? loadedCfg : DEFAULT_PROD_LEVELS;
   const lang = getLang();
@@ -82,9 +85,9 @@ export default function VibeRewardOverlay({
   const [levelPopKey, setLevelPopKey] = useState(0);
 
   const startLevelName = useMemo(() => {
-    const st = vibeState(reward.vibeBefore, cfg);
+    const st = vibeState(reward.vibeBefore, cfg, premium);
     return st.level?.name || "";
-  }, [reward.vibeBefore, cfg]);
+  }, [reward.vibeBefore, cfg, premium]);
   const lastLevelRef = useRef(startLevelName);
 
   const sparks = useMemo(() => {
@@ -115,7 +118,7 @@ export default function VibeRewardOverlay({
     if (!perf.motion) {
       setShownPoints(reward.points);
       setShownVibe(reward.vibeAfter);
-      const endSt = vibeState(reward.vibeAfter, cfg);
+      const endSt = vibeState(reward.vibeAfter, cfg, premium);
       setLeveledUp((endSt.level?.name || "") !== startLevelName && !!endSt.level);
       setBurst(false);
       setFloated(false);
@@ -144,7 +147,7 @@ export default function VibeRewardOverlay({
         setShownPoints(pts);
         setShownVibe(vb);
 
-        const curName = vibeState(vb, cfg).level?.name || "";
+        const curName = vibeState(vb, cfg, premium).level?.name || "";
         if (curName && curName !== lastLevelRef.current) {
           lastLevelRef.current = curName;
           setLeveledUp(true);
@@ -163,9 +166,9 @@ export default function VibeRewardOverlay({
       window.clearTimeout(tStart);
       cancelAnimationFrame(raf);
     };
-  }, [runKey, reward.points, reward.vibeBefore, reward.vibeAfter, perf.motion, cfg, startLevelName]);
+  }, [runKey, reward.points, reward.vibeBefore, reward.vibeAfter, perf.motion, cfg, premium, startLevelName]);
 
-  const curState = vibeState(shownVibe, cfg);
+  const curState = vibeState(shownVibe, cfg, premium);
   const levelColor = curState.level?.color || "#b6f36b";
   const levelName = curState.level ? t(curState.level.name) : t("Без уровня");
   const barPct = Math.max(6, Math.round(curState.fill * 100));
@@ -397,7 +400,7 @@ export default function VibeRewardOverlay({
                         : undefined,
                   }}
                 >
-                  {levelName}
+                  {curState.level?.emblem ? <VibeRank level={curState.level} /> : levelName}
                 </span>
               </div>
               <span className="font-mono text-xs font-semibold tabular-nums text-white/90">

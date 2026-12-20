@@ -1,3 +1,4 @@
+import VibeRank from "@/components/VibeRank";
 import { useEffect, useState } from "react";
 import { Sparkles, Check, ChevronRight, ShieldCheck, Crown } from "lucide-react";
 import VibeAdjustSheet from "@/components/VibeAdjustSheet";
@@ -26,9 +27,9 @@ export function VibeUniquePill({ title, style, compact }: { title: string; style
 
 /** Шкала и цвет — по уровням, которые настраивает админ (lib/vibeLevels.ts).
  *  Счётчик без предела. При уникальном стиле (uniqueStyle) — фирменный градиент. */
-export function VibeBar({ vibe, uniqueStyle }: { vibe: number | null; uniqueStyle?: string | null }) {
+export function VibeBar({ vibe, uniqueStyle, premium }: { premium?: boolean; vibe: number | null; uniqueStyle?: string | null }) {
   const cfg = useVibeLevels();
-  const st = vibeState(vibe ?? 0, cfg);
+  const st = vibeState(vibe ?? 0, cfg, premium);
   if (uniqueStyle) {
     const s = normUniqueStyle(uniqueStyle);
     return (
@@ -55,6 +56,7 @@ export function VibeBar({ vibe, uniqueStyle }: { vibe: number | null; uniqueStyl
  */
 export default function Vibometer({ profileId, username, own, initial }: { profileId: string; username?: string; own?: boolean; initial?: number | null }) {
   const [vibe, setVibe] = useState<number | null>(initial ?? null);
+  const [premium, setPremium] = useState(false);
   const [voted, setVoted] = useState(false);
   const [canVote, setCanVote] = useState(false);
   const [vibeTitle, setVibeTitle] = useState("");
@@ -69,6 +71,7 @@ export default function Vibometer({ profileId, username, own, initial }: { profi
     let off = false;
     api.getVibe(profileId).then((s) => {
       if (!off) {
+        setPremium(s.is_premium === true);
         setVibe(s.vibe); setVoted(s.voted); setCanVote(s.can_vote); setCanAdjust(!!s.can_adjust);
         setVibeTitle(s.vibe_title || ""); setVibeBadgeStyle(s.vibe_badge_style || "");
       }
@@ -91,16 +94,18 @@ export default function Vibometer({ profileId, username, own, initial }: { profi
   };
   const navigate = useNavigate();
   const v = vibe ?? 0;
-  const st = vibeState(v, useVibeLevels());
+  const st = vibeState(v, useVibeLevels(), premium);
   const hasUnique = !!vibeTitle;
   const uniqueStyle = hasUnique ? normUniqueStyle(vibeBadgeStyle) : null;
   return (
     <div className="rounded-lg bg-surface-4 p-4">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Sparkles className="w-4 h-4 text-primary shrink-0" />
         <span className="text-h2 flex-1">{t("Вайбометр")}</span>
         {hasUnique ? (
           <VibeUniquePill title={vibeTitle} style={uniqueStyle} />
+        ) : st.level?.emblem ? (
+          <VibeRank level={st.level} />
         ) : st.level && (
           <span className="px-2 h-6 rounded-full text-caption font-semibold flex items-center"
             style={{ color: st.level.color, background: `color-mix(in srgb, ${st.level.color} 16%, transparent)` }}>
@@ -110,7 +115,7 @@ export default function Vibometer({ profileId, username, own, initial }: { profi
         <span className={`text-[22px] leading-none font-semibold tabular-nums ${uniqueStyle ? `vibe-unique-num vibe-unique-${uniqueStyle}` : ""}`}
           style={!uniqueStyle && st.level ? { color: st.level.color } : undefined}>{vibe === null ? "…" : v}</span>
       </div>
-      <VibeBar vibe={vibe} uniqueStyle={uniqueStyle} />
+      <VibeBar vibe={vibe} premium={premium} uniqueStyle={uniqueStyle} />
       {own ? (
         <button type="button" onClick={() => navigate("/profile/vibe")}
           className="mt-3 w-full h-10 rounded-md bg-surface-2 text-small text-foreground flex items-center justify-center gap-1 active:opacity-80">

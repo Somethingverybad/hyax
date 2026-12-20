@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type VibeLevelsConfig, type VibeLevel } from "@/api/client";
+import { api, type VibeLevelsConfig } from "@/api/client";
 
 /**
  * Уровни вайбометра (настраивает админ): с порога шкала и число красятся в
@@ -27,20 +27,4 @@ export function useVibeLevels(): VibeLevelsConfig {
   return cfg;
 }
 
-/** Вайб ниже нуля (жалобы, выключенный звук входящих): шкала целиком красная. */
-export const NEGATIVE_VIBE_COLOR = "#ef4444";
-
-export function vibeState(v: number, cfg: VibeLevelsConfig): { level: VibeLevel | null; next: VibeLevel | null; fill: number; glow: boolean } {
-  const levels = [...cfg.levels].sort((a, b) => a.min_vibe - b.min_vibe);
-  if (v < 0) {
-    return { level: { min_vibe: v, name: "В минусе", color: NEGATIVE_VIBE_COLOR, glow: false } as VibeLevel, next: levels[0] || null, fill: 1, glow: false };
-  }
-  let level: VibeLevel | null = null;
-  for (const l of levels) if (l.min_vibe <= v) level = l;
-  const next = levels.find((l) => l.min_vibe > v) || null;
-  const start = level ? level.min_vibe : 0;
-  const span = next ? next.min_vibe - start : Math.max(1, cfg.bar_length);
-  const fill = Math.max(0, Math.min(1, (v - start) / span));
-  const glow = level ? level.glow : v >= cfg.bar_length;
-  return { level, next, fill, glow };
-}
+export { vibeState, NEGATIVE_VIBE_COLOR } from "./vibeState";

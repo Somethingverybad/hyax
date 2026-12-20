@@ -399,7 +399,7 @@ export interface AdminMetrics {
   daily: { t: number; registrations: number; writers: number; messages: number; peak_online: number | null }[];
   hours: { hour: number; messages: number }[];
   /** Рейтинг вайбометра: люди с баллами, сверху больше (до 100). */
-  vibe_top?: { id: string; username: string; avatar_url: string | null; vibe: number; pzd_balance?: number; role: string; vibe_title?: string; vibe_badge_style?: string }[];
+  vibe_top?: { id: string; username: string; avatar_url: string | null; vibe: number; pzd_balance?: number; role: string; is_premium?: boolean; vibe_title?: string; vibe_badge_style?: string }[];
   /** Счётчики подарков по типам и пользователям. */
   gift_stats?: AdminGiftStats;
   /** Метрики обновлений клиентских устройств за период. */
@@ -1102,7 +1102,7 @@ export interface VibeEvent {
 export interface AdminGraphNode { id: string; username: string; avatar_url: string | null; is_bot: boolean; last_seen: string | null; dialogs: number; messages: number; seed: boolean }
 export interface AdminGraphEdge { a: string; b: string; n: number; last: string | null }
 export interface AdminGraph { nodes: AdminGraphNode[]; edges: AdminGraphEdge[]; matched: number; total_edges: number; total_users: number; truncated: boolean }
-export interface VibeHistory { vibe: number; silent: boolean; vibe_title?: string; vibe_badge_style?: string; items: VibeEvent[] }
+export interface VibeHistory { vibe: number; silent: boolean; is_premium?: boolean; vibe_title?: string; vibe_badge_style?: string; items: VibeEvent[] }
 
 /** Результат поиска по сообщениям (chat/views.py, MessageSearchView): text — кусок
  *  вокруг совпадения, transcript — нашлось в расшифровке голосового. */
@@ -1564,7 +1564,7 @@ export interface NotificationSoundInfo {
   updated_at: string;
 }
 
-export interface VibeState { vibe: number; voted: boolean; can_vote: boolean; can_adjust?: boolean; vibe_title?: string; vibe_badge_style?: string }
+export interface VibeState { vibe: number; voted: boolean; can_vote: boolean; can_adjust?: boolean; is_premium?: boolean; vibe_title?: string; vibe_badge_style?: string }
 /** Шаблон причины начисления вайба админом (chat/ideabox.py, VibeReasonsView). */
 export interface VibeReason { id: number; name: string; points: number }
 export interface VibeLevel { min_vibe: number; name: string; color: string; glow: boolean }

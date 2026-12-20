@@ -1,0 +1,39 @@
+.vibe-rank {
+  position: relative;
+  display: inline-flex;
+  vertical-align: middle;
+  align-items: center;
+  gap: 6px;
+  padding: 0 13px 0 9px;
+  height: 26px;
+  overflow: hidden;
+  white-space: nowrap;
+  clip-path: polygon(6px 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%,0 6px);
+  background:
+    linear-gradient(115deg, var(--metal) 0 29px, transparent 29px),
+    repeating-linear-gradient(115deg, transparent 0 4px, #ffffff0b 4px 6px),
+    linear-gradient(#3a3941,#19191f 52%,#101015);
+  box-shadow: inset 0 1px #ffffff80, inset 0 -2px var(--metal);
+  color: #fff;
+  font: italic 900 12px/1 "Arial Black", "Arial", sans-serif;
+  text-transform: uppercase;
+  letter-spacing: .045em;
+  text-shadow: 0 2px 2px #000;
+}
+.vibe-rank svg { color: #12121b; margin-right: 5px; }
+.vibe-rank[data-emblem="bolt"] svg { fill: currentColor; }
+.vibe-rank[data-emblem="crown"] { color: #ffe69b; letter-spacing: .13em; }
+.vibe-rank::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg,transparent 30%,#fff6 48%,transparent 58%);
+  transform: translateX(-100%);
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-nav="off"]) .vibe-rank::after { animation: vibe-metal 4.8s ease-in-out infinite; }
+  html:not([data-nav="off"]) .vibe-rank svg { animation: vibe-stamp .42s ease-out; }
+}
+@keyframes vibe-metal { 27%,100% { transform: translateX(100%); } }
+@keyframes vibe-stamp { from { transform: scale(1.6) rotate(-14deg); opacity: .25; } }
