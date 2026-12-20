@@ -632,6 +632,13 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   }, [active, earWallpaperUrl]);
   // Профиль автора пересланного сообщения — по тапу на «Переслано от».
   const [viewProfileId, setViewProfileId] = useState<string | null>(null);
+  // Скрытые чаты остаются в пуле. Карточка не должна возвращаться вместе с ними.
+  useLayoutEffect(() => {
+    if (!active) {
+      setProfileOpen(false);
+      setViewProfileId(null);
+    }
+  }, [active]);
   const openMention = useCallback((id: string) => { if (id !== userId) setViewProfileId(id); }, [userId]);
   // «Просмотры и реакции» — поимённый список из меню сообщения.
   const [viewersFor, setViewersFor] = useState<string | null>(null);
@@ -3664,13 +3671,13 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   // Esc (lib/escape): сначала закрывается верхнее — карточка, шторка, меню,
   // панель стикеров или записи, режим выбора; потом отменяются правка и
   // ответ. Сам чат закрывает уже экран чатов (ESC_BACK).
-  const escTarget = viewProfileId ? "profile" : viewersFor ? "viewers" : reactFor ? "react" : reportFor ? "report"
+  const escTarget = viewProfileId || profileOpen ? "profile" : viewersFor ? "viewers" : reactFor ? "react" : reportFor ? "report"
     : forwardFor ? "forward" : playlistFor ? "playlist" : addOpen ? "add" : geoOpen ? "geo" : groupOpen ? "group"
     : menuMessage ? "menu" : stickersOpen ? "stickers" : recExpanded ? "rec" : selected ? "select"
     : editing ? "edit" : replyTo ? "reply" : null;
   useEscape(!!escTarget, () => {
     switch (escTarget) {
-      case "profile": setViewProfileId(null); break;
+      case "profile": setViewProfileId(null); setProfileOpen(false); break;
       case "viewers": setViewersFor(null); break;
       case "react": setReactFor(null); break;
       case "report": setReportFor(null); break;
@@ -5202,6 +5209,20 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       {videoWallpaper && wallpaperAnim && wallpaperSrc && <WallpaperVideo key={wallpaperSrc} src={wallpaperSrc} anim={wallpaperAnimSrc || null} active={active && !transitioning && !anchoring} />}
       <div className="absolute inset-0 bg-black/20" />
     </div>
+  ) : null;
+  // На телефоне fixed внутри анимируемого слоя наследует его transform и
+  // область отсечения. Карточка должна занимать весь экран даже во время въезда.
+  const profileCard = !active ? null : profileOpen && peer ? (
+    <UserProfileModal
+      userId={peer.id}
+      onClose={() => setProfileOpen(false)}
+      onCall={onCall}
+      chatId={isSecret ? undefined : chatId || undefined}
+      onSearch={isSecret ? undefined : () => setSearchOpen(true)}
+      onJump={(id) => void jumpToMessage(id)}
+    />
+  ) : viewProfileId ? (
+    <UserProfileModal userId={viewProfileId} onClose={() => setViewProfileId(null)} />
   ) : null;
   return (
     // Без isolate: изолированный корень запирал внутри себя меню сообщения и
@@ -7328,20 +7349,8 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       {searchOpen && (
         <ChatSearchPanel chatId={chatId} onClose={() => setSearchOpen(false)} onPick={(id) => { setSearchOpen(false); void jumpToMessage(id); }} />
       )}
-      {profileOpen && peer && (
-        <UserProfileModal
-          userId={peer.id}
-          onClose={() => setProfileOpen(false)}
-          onCall={onCall}
-          chatId={isSecret ? undefined : chatId || undefined}
-          onSearch={isSecret ? undefined : () => setSearchOpen(true)}
-          onJump={(id) => void jumpToMessage(id)}
-        />
-      )}
+      {profileCard && (isMobile ? createPortal(profileCard, document.body) : profileCard)}
       {geoOpen && <LocationSheet onSend={(f) => void sendLocation(f)} onClose={() => setGeoOpen(false)} />}
-      {viewProfileId && (
-        <UserProfileModal userId={viewProfileId} onClose={() => setViewProfileId(null)} />
-      )}
       {viewersFor && (
         <ViewersSheet messageId={viewersFor} onClose={() => setViewersFor(null)} onOpenProfile={(id) => { if (id !== userId) setViewProfileId(id); }} />
       )}

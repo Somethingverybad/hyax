@@ -459,7 +459,8 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
   const onEdgeStart = (e: React.TouchEvent) => {
     if (!navStyle?.swipe || !listCovered || !selectedChatId || e.touches.length !== 1) return;
     const t = e.touches[0];
-    if (t.clientX > EDGE_PX) return;
+    // События из портала профиля всплывают по React-дереву. У него свой свайп назад.
+    if (!e.currentTarget.contains(e.target as Node) || t.clientX > EDGE_PX) return;
     dragRef.current = { x0: t.clientX, y0: t.clientY, on: false, w: e.currentTarget.clientWidth || window.innerWidth, x: 0, t: performance.now(), v: 0 };
   };
   const onEdgeMove = (e: React.TouchEvent) => {
@@ -1405,7 +1406,7 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
               {savedChat?.id ? (
                 <Suspense fallback={<ScreenLoading />}><ChatWindow
                   chatId={savedChat.id}
-                  active={tab === "saved"}
+                  active={screenActive && tab === "saved"}
                   userId={user.id}
                   premium={hasPremiumProfile(user)}
                   peer={null}
@@ -1526,7 +1527,7 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
                     data-chat-layer="" aria-hidden={!activeChat} {...(activeChat ? {} : { inert: "" as unknown as boolean })}>
                     <Suspense fallback={<ScreenLoading />}><MemoChatWindow
                       chatId={id}
-                      active={activeChat && tab === "chat"}
+                      active={screenActive && activeChat && tab === "chat" && !chatHeaderMailOpen}
                       transitioning={layerNav && tab === "chat" && ((activeChat && !listCovered) || id === outgoing)}
                       userId={user.id}
                       premium={hasPremiumProfile(user)}
