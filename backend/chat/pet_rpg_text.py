@@ -140,71 +140,13 @@ BAG_TIERS: tuple[dict, ...] = (
 )
 
 # ── Локации для вылазок ──────────────────────────────────────────────────────
-LOCATIONS: tuple[dict, ...] = (
-    {
-        "id": "dump",
-        "emoji": "☢️",
-        "hunger_ok": True,
-        "name": {"ru": "Свалка артефактов", "en": "Artifact Scrapyard", "ko": "아티팩트 고물상"},
-    },
-    {
-        "id": "subway",
-        "emoji": "🚇",
-        "hunger_ok": False,
-        "name": {"ru": "Забытая ветка метро", "en": "Forgotten Subway Line", "ko": "잊혀진 지하철 노선"},
-    },
-    {
-        "id": "roofs",
-        "emoji": "🏙️",
-        "hunger_ok": False,
-        "name": {"ru": "Крыши спящего квартала", "en": "Sleeping District Rooftops", "ko": "잠든 동네 옥상"},
-    },
-    {
-        "id": "swamp",
-        "emoji": "🌿",
-        "hunger_ok": False,
-        "name": {"ru": "Туманное болото мемов", "en": "Misty Meme Swamp", "ko": "안개 낀 밈 늪지대"},
-    },
-    {
-        "id": "market",
-        "emoji": "🛒",
-        "hunger_ok": True,
-        "name": {"ru": "Блошиный рынок за гаражами", "en": "Flea Market Behind Garages", "ko": "차고 뒤 벼룩시장"},
-    },
-    {
-        "id": "forest",
-        "emoji": "🍄",
-        "hunger_ok": True,
-        "name": {"ru": "Грибной лес с плохим Wi-Fi", "en": "Mushroom Forest (No Wi-Fi)", "ko": "와이파이 안 터지는 버섯 숲"},
-    },
-    {
-        "id": "cordon",
-        "emoji": "🚧",
-        "hunger_ok": False,
-        "name": {"ru": "Периметр у старого ларька", "en": "Old Kiosk Perimeter", "ko": "낡은 매점 외곽 구역"},
-    },
-    {
-        "id": "fridge_alley",
-        "emoji": "🍽️",
-        "hunger_ok": True,
-        "name": {"ru": "Переулок открытых холодильников", "en": "Open-Fridge Alley", "ko": "열린 냉장고 골목"},
-    },
-    {
-        "id": "basement",
-        "emoji": "💾",
-        "hunger_ok": False,
-        "name": {"ru": "Подвал винтажных серверов", "en": "Vintage Server Basement", "ko": "빈티지 서버 지하실"},
-    },
-    {
-        "id": "pier",
-        "emoji": "⚓",
-        "hunger_ok": True,
-        "name": {"ru": "Причал потерянных носков", "en": "Pier of Lost Socks", "ko": "잃어버린 양말 부두"},
-    },
-)
-LOCATION_BY_ID: dict[str, dict] = {loc["id"]: loc for loc in LOCATIONS}
+# Если старую локацию удалили, не подменяем её другой записью из Студии.
+UNKNOWN_LOCATION = {
+    "id": "trail", "emoji": "📍", "hunger_ok": True,
+    "name": {"ru": "Неизведанная тропа", "en": "Uncharted Trail", "ko": "미지의 길"},
+}
 
-# ── Каталог собственных вещей питомца (Zero-RPG самоуправление) ──────────────
+
 PET_ITEMS: tuple[dict, ...] = (
     # Заначки еды (snack) — питомец сам съедает в дороге, если проголодался
     {"code": "tushonka", "category": "snack", "rarity": "uncommon", "emoji": "🥫", "value": 18,
@@ -346,7 +288,7 @@ SPECIES_VOICES: dict[str, dict] = {
         },
     },
     "dog": {
-        "persona": "Boundlessly enthusiastic loyal dog who loves sticks, squirrels, belly rubs, and thinks the owner is the greatest hero alive.",
+        "persona": "Boundlessly enthusiastic loyal dog who loves sticks, squirrels, belly rubs, and thinks nobody throws a ball like their owner.",
         "tags": {
             "ru": ["Хвост крутится как пропеллер — чую отличную палку!", "{Облаял|Облаяла} эхо в подворотне и честно {победил|победила} его.", "Всё ради лучшего хозяина на свете, гав!"],
             "en": ["Tail spinning like a propeller — I smell a top-tier stick!", "Barked at an echo and won fair and square.", "Doing it all for the best human ever, woof!"],
@@ -521,18 +463,8 @@ def bag_info(tier: int) -> dict:
 
 
 def location_info(loc_id: str) -> dict:
-    static = LOCATION_BY_ID.get(loc_id)
-    if static:
-        return static
-    if loc_id:
-        try:
-            from .pet_rpg_pool import resolve_custom_location
-            custom = resolve_custom_location(loc_id)
-            if custom:
-                return custom
-        except Exception:
-            pass
-    return LOCATIONS[0]
+    from .pet_rpg_pool import resolve_custom_location
+    return resolve_custom_location(loc_id) or UNKNOWN_LOCATION
 
 
 def _safe_format(tpl: str, **kwargs) -> str:
@@ -687,8 +619,8 @@ def build_trail_event_text(
     loc = location_info(location_id)
     fem = is_feminine(species, sex)
     if extra_events is None:
-        from .pet_rpg_pool import get_dynamic_entries
-        extra_events = get_dynamic_entries("event")
+        from .pet_rpg_pool import location_entries
+        extra_events = location_entries(loc, "event")
     mode = "hunger" if hunger else "expedition"
     pool = [e for e in extra_events if e.get("ru") and e.get("mode", "expedition") == mode]
     ev = _pick(pool, rng) if pool else {"ru": "📍 {loc}"}
@@ -1148,6 +1080,7 @@ def generate_letter_reply(
     lang_name = NAMES.get(lang, "Russian")
     system = (
         f"You are {pet_name or species_label(species, lang)}, a virtual messenger pet. "
+        "Keep the relationship between a pet and its human owner grounded in everyday life. Avoid religious imagery, prayers and heroic roles. "
         f"Character: {persona} {gender_note} {mood_note} "
         f"Current location: {loc_name}. Delivery method: {resolve_ru_gender(delivery_text, fem)}. "
         f"Reply in {lang_name} in 1-2 short witty sentences (max 180 characters) in character, reacting directly to the owner's note inside <owner_note> tags. "

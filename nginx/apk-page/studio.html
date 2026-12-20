@@ -199,9 +199,17 @@
   .rpg-dialogue textarea{width:100%;resize:vertical;min-height:64px}
   .rpg-dialogue-head{display:flex;align-items:center;gap:10px;margin-bottom:8px}
   .rpg-dialogue-head select{flex:1;min-width:0}
-  #rpgItemOptions{max-height:230px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:8px;padding:10px 0}
-  #rpgItemOptions label{white-space:normal;overflow-wrap:anywhere;padding:8px;background:var(--card2);border-radius:8px;cursor:pointer}
-  #rpgItemOptions label:has(:checked){outline:1px solid var(--red2);outline-offset:-1px}
+  #rpgItemOptions,.rpg-options{max-height:230px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:8px;padding:10px 0}
+  #rpgItemOptions label,.rpg-options label{white-space:normal;overflow-wrap:anywhere;padding:8px;background:var(--card2);border-radius:8px;cursor:pointer}
+  #rpgItemOptions label:has(:checked),.rpg-options label:has(:checked){outline:1px solid var(--red2);outline-offset:-1px}
+  .rpg-options label{flex-direction:column;align-items:flex-start;gap:4px}
+  .rpg-options span{display:flex;gap:6px;align-items:baseline;line-height:1.4}
+  .rpg-options small{color:var(--muted);margin-left:22px}
+  .rpg-pool{border-top:1px solid var(--line);padding:8px 0}
+  .rpg-pool summary{cursor:pointer;font-weight:600;font-size:14px;line-height:1.5}
+  .rpg-pool summary span{color:var(--muted);font-weight:400}
+  .rpg-pool .rpg-toolbar{margin:10px 0}
+  .rpg-pool .rpg-toolbar label{white-space:normal}
   .rpg-details{margin-top:14px}
   .rpg-details > summary{cursor:pointer;color:var(--muted);font-size:13.5px;font-weight:700;padding:6px 2px;user-select:none}
   .rpg-details > summary:hover{color:var(--fg)}
@@ -686,6 +694,11 @@
           </div>
         </details>
 
+        <div id="rpgLocationEditor" hidden style="margin-bottom:12px">
+          <b>В этой локации</b>
+          <p class="muted">Откройте раздел, чтобы выбрать записи. Если отключить общий список и ничего не отметить, в этом разделе ничего не выпадет. Подарки, обмен и добычу за победу задаёт сам монстр.</p>
+          <div id="rpgLocationPools"></div>
+        </div>
         <div id="rpgMonsterEditor" hidden>
           <b>Диалоги с питомцем</b>
           <p class="muted">В дневник попадёт одна пара реплик. Для выбранного вида она заменит общие варианты. Формы рода пишите так — {ответил|ответила}.</p>
@@ -1822,11 +1835,58 @@
     var q=this.value.trim().toLowerCase();
     Array.from(el("rpgItemOptions").children).forEach(function(label){label.hidden=!label.dataset.search.includes(q);});
   };
+  var RPG_LOCATION_POOLS={monster:"Монстры",event:"События",item:"Находки"};
+  function rpgPoolSummary(p,kind){
+    var codes=p[kind+"_codes"];
+    return RPG_LOCATION_POOLS[kind]+" · "+(codes==null?"общий список":codes.length);
+  }
+  function rpgLocationEditor(p){
+    var root=el("rpgLocationPools");
+    root.replaceChildren();
+    Object.keys(RPG_LOCATION_POOLS).forEach(function(kind){
+      var block=document.createElement("details"), codes=p[kind+"_codes"];
+      var selected=new Set(codes||[]);
+      block.className="rpg-pool";
+      block.dataset.pool=kind;
+      block.innerHTML='<summary>'+RPG_LOCATION_POOLS[kind]+' <span></span></summary>'
+        +'<div class="rpg-toolbar"><label class="chk"><input type="checkbox" data-any> Общий список</label>'
+        +'<input type="search" placeholder="Поиск по списку" aria-label="Поиск — '+RPG_LOCATION_POOLS[kind]+'"></div>'
+        +'<div class="muted"></div><div class="rpg-options"></div>';
+      var any=block.querySelector("[data-any]"), search=block.querySelector("input[type=search]");
+      var list=block.querySelector(".rpg-options"), hint=block.querySelector(".muted");
+      any.checked=codes==null;
+      var choices=rpgState.entries.filter(function(e){return e.kind===kind;}).map(function(e){
+        return {code:e.code,p:e.payload};
+      }).concat((rpgState.builtins[kind]||[]).map(function(it){return {code:it.code,p:it};}));
+      choices.sort(function(a,b){return Number(selected.has(b.code))-Number(selected.has(a.code))||rpgRowTextForSearch(kind,a.p).localeCompare(rpgRowTextForSearch(kind,b.p),"ru");});
+      list.innerHTML=choices.map(function(c){
+        var x=c.p,label=kind==="event"?x.ru:x.emoji+" "+x.name.ru;
+        var tag=kind==="event"?(RPG_MODES[x.mode||"expedition"]+(x.location_only?" · только по выбору":"")):
+          kind==="monster"?RPG_ATTITUDES[x.attitude||"hostile"]:RPG_CATS[x.category]+" · "+RPG_RARS[x.rarity];
+        return '<label><span><input type="checkbox" value="'+esc(c.code)+'"'+(selected.has(c.code)?" checked":"")+'>'+esc(label)+'</span><small>'+esc(tag)+'</small></label>';
+      }).join("");
+      function update(){
+        var count=list.querySelectorAll("input:checked").length;
+        block.querySelector("summary span").textContent=" · "+(any.checked?"общий список":count?"выбрано "+count:"нет");
+        list.hidden=search.hidden=any.checked;
+        hint.textContent=kind==="event"?"События для голодного рейда и обычного похода выбираются отдельно по режиму. События «только по выбору» не входят в общий список.":
+          kind==="item"?"В голодном рейде питомец находит только еду и барахло.":"Если не выбрать враждебных монстров, боёв здесь не будет.";
+      }
+      block.onchange=update;
+      search.oninput=function(){
+        var q=search.value.trim().toLowerCase();
+        Array.from(list.children).forEach(function(row){row.hidden=!row.textContent.toLowerCase().includes(q);});
+      };
+      root.appendChild(block);
+      update();
+    });
+  }
   function rpgRenderExtraFields(preset){
     var box=el("rpgExtraFields");
     var t=rpgState.tab;
     preset=preset||{};
     el("rpgMonsterEditor").hidden=t!=="monster";
+    el("rpgLocationEditor").hidden=t!=="location";
     if(t==="thought"){
       var opts=(rpgState.species.length?rpgState.species:[{id:"all",label:"Все виды"}]).map(function(s){
         var sel=(preset.species||"all")===s.id?" selected":"";
@@ -1835,11 +1895,13 @@
       box.innerHTML='<div class="rpg-row"><div><label class="lbl" for="rpgSpecies">Для вида питомца</label><select id="rpgSpecies" style="width:100%">'+opts+'</select></div>'
         +rpgSelect("rpgMode","Когда показывать",RPG_MODES,preset.mode||"all")+'</div>';
     } else if(t==="event"){
-      box.innerHTML='<div class="rpg-row">'+rpgSelect("rpgMode","Когда показывать",{expedition:RPG_MODES.expedition,hunger:RPG_MODES.hunger},preset.mode||"expedition")+'</div>';
+      box.innerHTML='<div class="rpg-row">'+rpgSelect("rpgMode","Когда показывать",{expedition:RPG_MODES.expedition,hunger:RPG_MODES.hunger},preset.mode||"expedition")+'</div>'
+        +'<label class="chk" style="white-space:normal;margin-bottom:12px"><input type="checkbox" id="rpgLocalOnly"'+(preset.location_only?" checked":"")+'> Только в локациях, где это событие выбрано вручную</label>';
     } else if(t==="encounter"){
       box.innerHTML='<div class="rpg-row">'+rpgSelect("rpgAction","Тип встречи",RPG_ACTIONS,preset.action||"campfire")+'</div>';
       el("rpgAction").addEventListener("change",rpgVariables);
     } else if(t==="location"){
+      rpgLocationEditor(preset);
       box.innerHTML='<div class="rpg-row-emoji">'
         +'<div><label class="lbl" for="rpgEmoji">Эмодзи</label><input id="rpgEmoji" type="text" maxlength="8" value="'+esc(preset.emoji||"📍")+'" style="text-align:center;font-size:18px"></div>'
         +'<div style="display:flex;align-items:flex-end;padding-bottom:2px"><label class="chk"><input type="checkbox" id="rpgHungerOk"'+(preset.hunger_ok?" checked":"")+'> Подходит для голодного рейда</label></div>'
@@ -1925,7 +1987,8 @@
     }
     if(kind==="location"){
       var nm=p.name||{};
-      return '<td><b>'+esc(p.emoji||"📍")+' '+esc(nm.ru||"")+'</b>'+rpgLangSub(nm.ru,nm.en,nm.ko)+'</td>'
+      return '<td><b>'+esc(p.emoji||"📍")+' '+esc(nm.ru||"")+'</b>'+rpgLangSub(nm.ru,nm.en,nm.ko)
+        +'<div class="rpg-sub">'+Object.keys(RPG_LOCATION_POOLS).map(function(k){return rpgPoolSummary(p,k);}).join(" / ")+'</div></td>'
         +'<td>'+(p.hunger_ok?'<span class="rpg-pill ok">Да</span>':'<span class="rpg-pill">Нет</span>')+'</td>';
     }
     if(kind==="monster"){
@@ -1938,7 +2001,7 @@
       return '<td>'+esc(RPG_ACTIONS[p.action])+'</td><td>'+esc(p.ru||"")+rpgLangSub(p.ru,p.en,p.ko)+'</td>';
     }
     if(kind==="event"){
-      return '<td><span class="rpg-pill">'+esc(RPG_MODES[p.mode||"expedition"])+'</span> '+esc(p.ru||"")+rpgLangSub(p.ru,p.en,p.ko)+'</td>';
+      return '<td><span class="rpg-pill">'+esc(RPG_MODES[p.mode||"expedition"])+(p.location_only?" · только по выбору":"")+'</span> '+esc(p.ru||"")+rpgLangSub(p.ru,p.en,p.ko)+'</td>';
     }
     var inm=p.name||{};
     var rcls=p.rarity==="epic"?" epic":(p.rarity==="rare"?" rare":(p.rarity==="uncommon"?" ok":""));
@@ -2013,6 +2076,13 @@
     var t=rpgState.tab;
     var body={kind:t, ru:el("rpgRu").value.trim(), en:el("rpgEn").value.trim(), ko:el("rpgKo").value.trim()};
     if(t==="thought"||t==="event") body.mode=el("rpgMode").value;
+    if(t==="event") body.location_only=el("rpgLocalOnly").checked;
+    if(t==="location"){
+      el("rpgLocationPools").querySelectorAll("[data-pool]").forEach(function(block){
+        body[block.dataset.pool+"_codes"]=block.querySelector("[data-any]").checked?null:
+          Array.from(block.querySelectorAll(".rpg-options input:checked")).map(function(i){return i.value;});
+      });
+    }
     if(t==="encounter") body.action=el("rpgAction").value;
     if(t==="monster"){
       body.attitude=el("rpgAttitude").value;

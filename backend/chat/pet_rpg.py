@@ -50,8 +50,7 @@ from .models import (
 from .pet_rpg_text import (
     BAG_TIERS,
     LETTER_DELIVERIES,
-    LOCATIONS,
-    PET_ITEMS,
+    UNKNOWN_LOCATION,
     bag_info,
     build_bag_upgrade_text,
     build_battle_text,
@@ -419,11 +418,11 @@ def _leave_chat_silently(pet: Pet) -> None:
 def _pick_location(hunger: bool, rng: random.Random) -> dict:
     from .pet_rpg_pool import get_dynamic_locations
 
-    all_locs = list(LOCATIONS) + get_dynamic_locations()
+    all_locs = get_dynamic_locations() or [UNKNOWN_LOCATION]
     if hunger:
         pool = [loc for loc in all_locs if loc.get("hunger_ok")]
         if not pool:
-            pool = [loc for loc in LOCATIONS if loc.get("hunger_ok")]
+            pool = [UNKNOWN_LOCATION]
         # Переулок холодильников выпадает чаще в голодном рейде
         weights = [3 if loc["id"] == "fridge_alley" else 1 for loc in pool]
         return rng.choices(pool, weights=weights, k=1)[0]
@@ -1013,15 +1012,13 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
                 )
                 handled = True
 
+    from .pet_rpg_pool import location_entries
+    location = location_info(exp.location_id)
+
     def _roll_pet_item(monster=None) -> dict | None:
-        from .pet_rpg_pool import get_dynamic_items
-        all_items = list(PET_ITEMS) + get_dynamic_items()
-        pool = [it for it in all_items if (not is_hunger or it["category"] in ("junk", "snack"))]
-        if monster and monster.get("item_codes") is not None:
-            allowed = set(monster["item_codes"])
-            pool = [it for it in pool if it["code"] in allowed]
-            if not pool:
-                return None
+        pool = location_entries(monster or location, "item", hunger=is_hunger)
+        if not pool:
+            return None
         weights = [
             45 if it["rarity"] == "common" else (28 if it["rarity"] == "uncommon" else (14 if it["rarity"] == "rare" else 5))
             for it in pool
@@ -1040,8 +1037,7 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
         else:
             battle_chance = 0.20 if is_hunger else 0.32
         if force_battle or rng.random() < battle_chance:
-            from .pet_rpg_pool import get_dynamic_entries
-            monsters = get_dynamic_entries("monster")
+            monsters = location_entries(location, "monster")
             if force_battle:
                 monsters = [m for m in monsters if m.get("attitude", "hostile") == "hostile"] or monsters
             monster = rng.choice(monsters) if monsters else None
@@ -1090,8 +1086,7 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
         handled = _try_autonomous_item_action(pet, exp, now, rng)
 
     # 5. Находка собственного предмета питомца (встроенные + добавленные в Студии)
-    if not handled and rng.random() < (0.25 if is_hunger else 0.45):
-        item = _roll_pet_item()
+    if not handled and rng.random() < (0.25 if is_hunger else 0.45) and (item := _roll_pet_item()):
         added, evicted = try_add_to_pockets(pet, item, allow_evict_junk=True)
         if added:
             _add_diary(
@@ -1725,10 +1720,12 @@ def send_letter(pet: Pet, me: Profile, text: str, now=None, *, rng: random.Rando
             if remaining > 900:
                 exp.ends_at = max(now + timedelta(minutes=10), exp.ends_at - timedelta(minutes=12))
         elif rng.random() < 0.45:
-            effect_kind = "stash"
-            from .pet_rpg_pool import get_dynamic_items
-            chosen = rng.choice(list(PET_ITEMS) + get_dynamic_items())
-            try_add_to_pockets(pet, make_pet_item(chosen, now=now), allow_evict_junk=True)
+            from .pet_rpg_pool import location_entries
+            choices = location_entries(location_info(exp.location_id), "item", hunger=exp.kind == PetExpedition.KIND_HUNGER)
+            if choices:
+                chosen = make_pet_item(rng.choice(choices), now=now)
+                if try_add_to_pockets(pet, chosen, allow_evict_junk=True)[0]:
+                    effect_kind = "stash"
 
         add_xp(pet, LETTER_XP_GAIN, exp=exp, now=now, rng=rng)
         pet.save(update_fields=["bond", "pockets", "xp", "rpg_level"])
@@ -1912,9 +1909,6 @@ def diary_entry_json(entry: PetDiaryEntry, lang: str = "ru") -> dict:
 def LOCATION_BY_ID_SAFE(loc_id: str) -> dict | None:
     if not loc_id:
         return None
-    for loc in LOCATIONS:
-        if loc["id"] == loc_id:
-            return loc
     from .pet_rpg_pool import resolve_custom_location
     return resolve_custom_location(loc_id)
 

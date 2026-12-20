@@ -907,7 +907,8 @@ class PetZeroRpgTests(TestCase):
         r_list = client.get("/api/pets/rpg/studio/pool/")
         self.assertEqual(r_list.status_code, 200)
         self.assertEqual(sum(e["source"] == "studio" for e in r_list.data["entries"]), 5)
-        self.assertTrue(len(r_list.data["builtins"]["location"]) >= 10)
+        self.assertFalse(r_list.data["builtins"]["location"])
+        self.assertTrue(any(e["code"] == "fridge_alley" for e in r_list.data["entries"]))
         self.assertFalse(r_list.data["builtins"]["thought"])
         self.assertFalse(r_list.data["builtins"]["event"])
 
@@ -1127,3 +1128,89 @@ class PetZeroRpgTests(TestCase):
                 with mock.patch("chat.pet_rpg._roll_trophy_for_step", return_value=None):
                     step_expedition(self.pet, exp, rng=rng)
                 self.assertEqual([p["code"] for p in self.pet.pockets], [expected] if expected else [])
+
+    def test_location_catalogue_links_and_local_events(self):
+        from .models import PetRpgPoolEntry
+        from .pet_rpg_pool import _clean_payload, get_dynamic_locations, location_entries
+        from .pet_rpg_text import build_trail_event_text
+
+        locations = get_dynamic_locations()
+        self.assertEqual(len({p["id"] for p in locations}), len(locations))
+        thematic = [p for p in locations if p.get("event_codes")]
+        self.assertEqual(len(thematic), 14)
+        common = {e["code"] for e in location_entries({}, "event")}
+        for loc in thematic:
+            with self.subTest(place=loc["name"]["ru"]):
+                for kind in ("monster", "event", "item"):
+                    entries = location_entries(loc, kind)
+                    self.assertEqual({e["code"] for e in entries}, set(loc[kind + "_codes"]))
+                self.assertEqual(len(loc["monster_codes"]), 4)
+                self.assertGreaterEqual(len(loc["item_codes"]), 4)
+                self.assertTrue(common.isdisjoint(loc["event_codes"]))
+                if loc["hunger_ok"]:
+                    self.assertTrue(location_entries(loc, "item", hunger=True))
+                for hunger in ([True, False] if loc["hunger_ok"] else [False]):
+                    texts = build_trail_event_text("cat", loc["id"], hunger, False, random.Random(4))
+                    self.assertFalse(texts["ru"].startswith("📍"))
+                    for value in texts.values():
+                        self.assertNotIn("{", value)
+        for row in PetRpgPoolEntry.objects.filter(source="seed_0200"):
+            clean, code, error = _clean_payload(row.kind, row.payload, existing=row)
+            self.assertIsNone(error)
+            self.assertEqual(code, row.code)
+            self.assertEqual(clean, row.payload)
+
+    def test_location_studio_selection_and_clear(self):
+        from .models import PetRpgPoolEntry, Profile
+        from .pet_rpg_pool import location_entries
+        from .pet_rpg_text import location_info
+
+        self.owner.role = Profile.ROLE_ADMIN
+        self.owner.save(update_fields=["role"])
+        client = client_for(self.owner)
+        url = "/api/pets/rpg/studio/pool/"
+        loc = PetRpgPoolEntry.objects.get(code="fridge_alley")
+        detail = f"{url}{loc.pk}/"
+        event = PetRpgPoolEntry.objects.filter(kind="event", payload__mode="expedition").first()
+        self.assertGreater(len(location_entries(location_info(loc.code), "monster")), 1)
+        for bad in ({"item_codes": ["missing"]}, {"event_codes": ["evil_alarm"]}, {"monster_codes": "all"}):
+            self.assertEqual(client.patch(detail, bad, format="json").status_code, 400)
+        options = {"monster_codes": ["evil_alarm"], "item_codes": ["cola_cap"], "event_codes": [event.code]}
+        self.assertEqual(client.patch(detail, options, format="json").status_code, 200)
+        place = location_info(loc.code)
+        for kind in ("monster", "event", "item"):
+            self.assertEqual([r["code"] for r in location_entries(place, kind)], options[kind + "_codes"])
+        self.assertEqual(location_entries(place, "item", hunger=True), [])
+        self.assertEqual(client.delete(f"{url}{event.pk}/").status_code, 409)
+        self.assertEqual(client.patch(detail, {"monster_codes": [], "event_codes": None}, format="json").status_code, 200)
+        changed = location_info(loc.code)
+        self.assertFalse(location_entries(changed, "monster"))
+        self.assertGreater(len(location_entries(changed, "event")), 1)
+        self.assertEqual(changed["item_codes"], ["cola_cap"])
+
+    def test_expedition_uses_selected_location_and_can_skip_battle(self):
+        from .models import PetRpgPoolEntry
+        from .pet_rpg_pool import invalidate_pool_cache
+
+        exp = start_expedition(self.pet, trigger="manual")
+        loc = PetRpgPoolEntry.objects.get(code=exp.location_id)
+        self.pet.bag_tier = len(BAG_TIERS) - 1
+        exp.steps_done = 1
+        event = PetRpgPoolEntry.objects.create(kind="event", code="ev_local_test",
+                                               payload={"ru": "Здесь гуляю только я.", "location_only": True})
+        for monsters, items, expected in [([], [], "event"), ([], ["cola_cap"], "loot"), (["evil_alarm"], [], "battle")]:
+            loc.payload.update(monster_codes=monsters, item_codes=items, event_codes=[event.code])
+            loc.save()
+            invalidate_pool_cache()
+            rng = mock.Mock(wraps=random.Random(4))
+            rng.random.side_effect = [0.99, 0.99, 0.01, 0.99]
+            now = timezone.now()
+            with mock.patch("chat.pet_rpg._roll_trophy_for_step", return_value=None):
+                step_expedition(self.pet, exp, now=now, rng=rng)
+            entry = PetDiaryEntry.objects.get(expedition=exp, created_at=now, kind=expected)
+            if expected == "event":
+                self.assertEqual(entry.texts["ru"], event.payload["ru"])
+            elif expected == "loot":
+                self.assertEqual(entry.meta["item_code"], "cola_cap")
+            else:
+                self.assertIn("Будильник", entry.meta["monster"]["ru"])

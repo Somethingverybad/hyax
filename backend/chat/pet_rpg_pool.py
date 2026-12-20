@@ -51,14 +51,14 @@ POOL_CACHE_TTL = 60
 
 
 def _cache_key(kind: str) -> str:
-    return f"pet:rpg:pool:v4:{kind}"
+    return f"pet:rpg:pool:v5:{kind}"
 
 
 def invalidate_pool_cache(kind: str | None = None) -> None:
     kinds = (kind,) if kind else VALID_KINDS
     for k in kinds:
         cache.delete(_cache_key(k))
-    cache.delete("pet:rpg:pool:v4:loc_map")
+    cache.delete("pet:rpg:pool:v5:loc_map")
 
 
 def _clean_text(s: object, max_len: int = 240) -> str:
@@ -103,19 +103,33 @@ def _serialize_entry(entry: PetRpgPoolEntry) -> dict:
     }
 
 
-def _monster_options(raw, species_names):
-    from .pet_rpg_text import PET_ITEMS
+LOCATION_KINDS = ("monster", "event", "item")
 
+
+def _selection(raw, kind):
+    """Нет поля / null — общий список, [] — ничего, иначе только выбранные коды."""
+    codes = raw.get(f"{kind}_codes")
+    if codes is None:
+        return None, None
+    if not isinstance(codes, list) or not all(isinstance(c, str) for c in codes):
+        return None, "Некорректный список записей"
+    known = set(PetRpgPoolEntry.objects.filter(kind=kind).values_list("code", flat=True))
+    if kind == "item":
+        from .pet_rpg_text import PET_ITEMS
+        known.update(it["code"] for it in PET_ITEMS)
+    if set(codes) - known:
+        title = {"monster": "монстров", "item": "предметов", "event": "событий"}[kind]
+        return None, f"Обновите список {title} — выбранная запись не найдена"
+    return list(dict.fromkeys(codes)), None
+
+
+def _monster_options(raw, species_names):
     options = {}
-    codes = raw.get("item_codes")
+    codes, error = _selection(raw, "item")
+    if error:
+        return None, error
     if codes is not None:
-        if not isinstance(codes, list) or not all(isinstance(c, str) for c in codes):
-            return None, "Некорректный список предметов"
-        known = {it["code"] for it in PET_ITEMS}
-        known.update(PetRpgPoolEntry.objects.filter(kind="item").values_list("code", flat=True))
-        if set(codes) - known:
-            return None, "Предмет удалён. Обновите список и проверьте выбор."
-        options["item_codes"] = list(dict.fromkeys(codes))
+        options["item_codes"] = codes
 
     scenes = raw.get("dialogues", [])
     if not isinstance(scenes, list) or len(scenes) > 50:
@@ -195,6 +209,8 @@ def _clean_payload(kind: str, data: dict, existing: PetRpgPoolEntry | None = Non
                 payload["species"] = sp
             else:
                 allowed = ALLOWED_VARS - {"item"}
+                if raw.get("location_only"):
+                    payload["location_only"] = True
         for lang in ("ru", "en", "ko"):
             err = _validate_ru_template(payload[lang], allowed, gender=payload[lang] == ru)
             if err:
@@ -219,6 +235,12 @@ def _clean_payload(kind: str, data: dict, existing: PetRpgPoolEntry | None = Non
             "hunger_ok": hunger_ok,
             "name": {"ru": ru, "en": en, "ko": ko},
         }
+        for target in LOCATION_KINDS:
+            codes, error = _selection(raw, target)
+            if error:
+                return None, None, error
+            if codes is not None:
+                payload[f"{target}_codes"] = codes
         return payload, code, None
 
     if kind == PetRpgPoolEntry.KIND_MONSTER:
@@ -306,7 +328,7 @@ def get_dynamic_entries(kind: str, limit: int | None = None) -> list[dict]:
         item = dict(p)
         if kind == PetRpgPoolEntry.KIND_LOCATION and not item.get("id"):
             item["id"] = row["code"]
-        if kind in (PetRpgPoolEntry.KIND_MONSTER, PetRpgPoolEntry.KIND_ITEM) and not item.get("code"):
+        if kind in LOCATION_KINDS:
             item["code"] = row["code"]
         out.append(item)
     cache.set(key, out, POOL_CACHE_TTL)
@@ -321,6 +343,7 @@ def get_dynamic_locations() -> list[dict]:
             ru = nm["ru"]
             out.append({
                 "id": str(loc["id"]),
+                **{k: loc[k] for k in ("monster_codes", "event_codes", "item_codes") if k in loc},
                 "emoji": str(loc.get("emoji") or "📍"),
                 "hunger_ok": bool(loc.get("hunger_ok")),
                 "name": {"ru": ru, "en": nm.get("en") or ru, "ko": nm.get("ko") or ru},
@@ -331,10 +354,10 @@ def get_dynamic_locations() -> list[dict]:
 def resolve_custom_location(loc_id: str) -> dict | None:
     if not loc_id:
         return None
-    lmap = cache.get("pet:rpg:pool:v4:loc_map")
+    lmap = cache.get("pet:rpg:pool:v5:loc_map")
     if lmap is None:
         lmap = {loc["id"]: loc for loc in get_dynamic_locations()}
-        cache.set("pet:rpg:pool:v4:loc_map", lmap, POOL_CACHE_TTL)
+        cache.set("pet:rpg:pool:v5:loc_map", lmap, POOL_CACHE_TTL)
     return lmap.get(loc_id)
 
 
@@ -357,6 +380,22 @@ def get_dynamic_items() -> list[dict]:
     return out
 
 
+def location_entries(location: dict, kind: str, *, hunger=False) -> list[dict]:
+    """Ограничения места касаются находок на тропе. У монстров свой список добычи."""
+    if kind == "item":
+        from .pet_rpg_text import PET_ITEMS
+        entries = list(PET_ITEMS) + get_dynamic_items()
+        if hunger:
+            entries = [it for it in entries if it["category"] in ("junk", "snack")]
+    else:
+        entries = get_dynamic_entries(kind)
+    codes = location.get(f"{kind}_codes")
+    if codes is None:
+        return [e for e in entries if not e.get("location_only")]
+    allowed = set(codes)
+    return [e for e in entries if e["code"] in allowed]
+
+
 def get_dynamic_thoughts(species: str | None = None) -> tuple[list[dict], list[dict]]:
     """Разделяет мысли из Студии на (под конкретный вид, общие для всех видов)."""
     sp_list: list[dict] = []
@@ -375,12 +414,12 @@ def get_dynamic_thoughts(species: str | None = None) -> tuple[list[dict], list[d
 
 
 def _builtins_snapshot() -> dict:
-    from .pet_rpg_text import LOCATIONS, PET_ITEMS, SPECIES_NAMES
+    from .pet_rpg_text import PET_ITEMS, SPECIES_NAMES
 
     return {
         "thought": [],
         "encounter": [],
-        "location": list(LOCATIONS),
+        "location": [],
         "monster": [],
         "event": [],
         "item": list(PET_ITEMS),
@@ -481,6 +520,15 @@ class PetRpgStudioPoolDetailView(APIView):
         if not entry:
             return Response({"error": "Запись не найдена"}, status=404)
         kind = entry.kind
+        if kind in LOCATION_KINDS:
+            places = PetRpgPoolEntry.objects.filter(kind="location").values_list("payload", flat=True)
+            linked = [p["name"]["ru"] for p in places if entry.code in (p.get(f"{kind}_codes") or [])]
+            if linked:
+                return Response({"error": "Сначала уберите запись из локаций — " + ", ".join(linked)}, status=409)
+        if kind == "location":
+            from .models import PetExpedition
+            if PetExpedition.objects.filter(location_id=entry.code, status=PetExpedition.STATUS_ACTIVE).exists():
+                return Response({"error": "В этой локации ещё есть питомцы. Дождитесь конца походов."}, status=409)
         if kind == "item":
             for monster in PetRpgPoolEntry.objects.filter(kind="monster").values_list("payload", flat=True):
                 if entry.code in (monster.get("item_codes") or []):
