@@ -388,6 +388,13 @@ let lastKbHeight: number = (() => {
   try { const v = parseInt(localStorage.getItem(KB_HEIGHT_KEY) || "", 10); return v > 120 && v < 700 ? v : 328; } catch { return 328; }
 })();
 
+// Мобильный чат двигается через transform, и fixed внутри него ограничен
+// слоем чата. Не добавляем DOM-обёртку: окна используют свои z-index и порталы.
+function ChatOverlays({ mobile, active, children }: { mobile: boolean; active: boolean; children: React.ReactNode }) {
+  if (!mobile) return <>{children}</>;
+  return active ? createPortal(children, document.body) : null;
+}
+
 const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, group, onGroupUpdated, messagePing, pingChatId, active = true, transitioning = false, reactionEvent, onRov, saved, chats, savedChatId, onLatest, unreadAtOpen }: ChatWindowProps) => {
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -395,7 +402,8 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   // на телефоне привычнее свайп, как в нативных приложениях. Только у окна
   // на экране: окна из пула недавних переписок слушали жест тоже.
   // «Сдвиг» (lib/navAnim): свайп назад ведёт Chat.tsx — за пальцем.
-  useSwipeBack(onBack, active && navAnim() !== "slide");
+  const rootRef = useRef<HTMLDivElement>(null);
+  useSwipeBack(onBack, active && navAnim() !== "slide", rootRef);
   const mintTheme = useMint();
   const isMobile = useIsMobile();
   // Панель стикеров: выезжает над полем ввода, как в мессенджерах.
@@ -632,13 +640,6 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   }, [active, earWallpaperUrl]);
   // Профиль автора пересланного сообщения — по тапу на «Переслано от».
   const [viewProfileId, setViewProfileId] = useState<string | null>(null);
-  // Скрытые чаты остаются в пуле. Карточка не должна возвращаться вместе с ними.
-  useLayoutEffect(() => {
-    if (!active) {
-      setProfileOpen(false);
-      setViewProfileId(null);
-    }
-  }, [active]);
   const openMention = useCallback((id: string) => { if (id !== userId) setViewProfileId(id); }, [userId]);
   // «Просмотры и реакции» — поимённый список из меню сообщения.
   const [viewersFor, setViewersFor] = useState<string | null>(null);
@@ -3675,7 +3676,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     : forwardFor ? "forward" : playlistFor ? "playlist" : addOpen ? "add" : geoOpen ? "geo" : groupOpen ? "group"
     : menuMessage ? "menu" : stickersOpen ? "stickers" : recExpanded ? "rec" : selected ? "select"
     : editing ? "edit" : replyTo ? "reply" : null;
-  useEscape(!!escTarget, () => {
+  useEscape(active && !!escTarget, () => {
     switch (escTarget) {
       case "profile": setViewProfileId(null); setProfileOpen(false); break;
       case "viewers": setViewersFor(null); break;
@@ -5082,7 +5083,6 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   // --compose-h ставим на корень переписки: его читают и лента (отступ), и
   // кнопка «вниз» — она лежит рядом с лентой, не внутри, и с переменной на
   // ленте стояла в самом низу под панелью ввода (не видна).
-  const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     // Панель — та, что сейчас на экране: секретный чат открылся без ключа,
     // ключ перенесли — панель появилась, и наблюдатель должен начать мерить
@@ -5148,6 +5148,49 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     const t = setTimeout(() => composeMeasureRef.current?.(), 300);
     return () => { cancelAnimationFrame(raf); cancelAnimationFrame(raf2); clearTimeout(t); };
   }, [active, mintDesktop]);
+  // Переписка остаётся в пуле после ухода. Закрываем только временные окна:
+  // текст, очередь вложений, ответ и положение ленты остаются в самом чате.
+  useLayoutEffect(() => {
+    if (active) return;
+    setProfileOpen(false);
+    setViewProfileId(null);
+    if (!isMobile) return;
+    setHeaderMenuOpen(false);
+    setAttachMenuOpen(false);
+    setFmtOpen(false);
+    setSearchOpen(false);
+    setAddOpen(false);
+    setGroupOpen(false);
+    setGiftsOpen(false);
+    setWallpaperOpen(false);
+    setMediaOpen(false);
+    setMySoundOpen(false);
+    setTranslateOpen(false);
+    setSecretIntroOpen(false);
+    setKeyOpen(false);
+    setGeoOpen(false);
+    setMenuMessage(null);
+    setMenuPos(null);
+    setViewersFor(null);
+    setReactFor(null);
+    setSelectFor(null);
+    setReportFor(null);
+    setForwardFor(null);
+    setDeleteAsk(null);
+    setViewer(null);
+    setPlaylistFor(null);
+    setSendToRoomFor(null);
+    setGraffiti(null);
+    setEditFor(null);
+    setTrackPickerOpen(false);
+    setActionFor(null);
+    setActionTargetPick(null);
+    setSchedulePick(null);
+    setMoveFor(null);
+    setScheduledOpen(false);
+    setSendFx(null);
+  }, [active, isMobile]);
+
   const otherUnread = (chats || []).reduce((n, c) => n + (c.id !== chatId ? ((c as { unread_count?: number }).unread_count || 0) : 0), 0);
   const headerMenu = (
                 <>
@@ -7173,6 +7216,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       </div>
       )}
 
+      <ChatOverlays mobile={isMobile} active={active}>
       <PlaylistPicker
         tracks={playlistFor}
         onClose={() => setPlaylistFor(null)}
@@ -7349,7 +7393,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       {searchOpen && (
         <ChatSearchPanel chatId={chatId} onClose={() => setSearchOpen(false)} onPick={(id) => { setSearchOpen(false); void jumpToMessage(id); }} />
       )}
-      {profileCard && (isMobile ? createPortal(profileCard, document.body) : profileCard)}
+      {profileCard}
       {geoOpen && <LocationSheet onSend={(f) => void sendLocation(f)} onClose={() => setGeoOpen(false)} />}
       {viewersFor && (
         <ViewersSheet messageId={viewersFor} onClose={() => setViewersFor(null)} onOpenProfile={(id) => { if (id !== userId) setViewProfileId(id); }} />
@@ -7361,8 +7405,6 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         <ChatMediaSheet chatId={chatId} title={title || peer?.username || group?.name || undefined}
           onClose={() => setMediaOpen(false)} onJump={(id) => { setMediaOpen(false); void jumpToMessage(id); }} />
       )}
-      {burst && <MessageEffect key={burst.key} play={burst} onDone={() => setBurst(null)} />}
-      {actionFx && <ActionEffect key={actionFx.key} play={actionFx} onDone={() => setActionFx(null)} />}
       {schedulePick && (
         <SchedulePicker title={tr("Отложенная отправка")} busy={scheduleBusy}
           onClose={() => setSchedulePick(null)} onPick={(d) => void scheduleSend(d, schedulePick.silent)} />
@@ -7571,6 +7613,9 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
           ].filter((a) => !isSecret || a.label === tr("Скачать"))}
         /></Suspense>
       )}
+      </ChatOverlays>
+      {burst && <MessageEffect key={burst.key} play={burst} onDone={() => setBurst(null)} />}
+      {actionFx && <ActionEffect key={actionFx.key} play={actionFx} onDone={() => setActionFx(null)} />}
     </div>
   );
 };

@@ -10,31 +10,35 @@ const HORIZONTAL_RATIO = 1.8;
 
 // Стек активных обработчиков (LIFO): если поверх чата открыта модалка
 // профиля, свайп от левого края закрывает только верхний экран.
-const stack: Array<{ current: () => void }> = [];
+type SwipeEntry = { callback: { current: () => void }; scope?: React.RefObject<HTMLElement | null> };
+const stack: SwipeEntry[] = [];
 let startX = 0;
 let startY = 0;
-let tracking = false;
+let tracking: SwipeEntry | undefined;
 
 const onStart = (e: TouchEvent) => {
   const t = e.touches[0];
   if (!t || t.clientX > EDGE_PX) {
-    tracking = false;
+    tracking = undefined;
     return;
   }
   startX = t.clientX;
   startY = t.clientY;
-  tracking = true;
+  // Жест в портале над чатом не должен уводить саму переписку.
+  const top = stack[stack.length - 1];
+  tracking = top?.scope && !top.scope.current?.contains(e.target as Node) ? undefined : top;
 };
 
 const onEnd = (e: TouchEvent) => {
-  if (!tracking) return;
-  tracking = false;
+  const entry = tracking;
+  tracking = undefined;
+  if (!entry || entry !== stack[stack.length - 1]) return;
   const t = e.changedTouches[0];
   if (!t) return;
   const dx = t.clientX - startX;
   const dy = Math.abs(t.clientY - startY);
   if (dx > MIN_DISTANCE && dx > dy * HORIZONTAL_RATIO) {
-    stack[stack.length - 1]?.current();
+    entry.callback.current();
   }
 };
 
@@ -47,26 +51,27 @@ const onEnd = (e: TouchEvent) => {
  *
  * Слушатели пассивные — прокрутку не тормозим, жест только распознаём.
  */
-export function useSwipeBack(onBack?: () => void, enabled = true) {
+export function useSwipeBack(onBack?: () => void, enabled = true, scope?: React.RefObject<HTMLElement | null>) {
   const cbRef = useRef<() => void>(() => {});
   cbRef.current = onBack ?? (() => {});
 
   useEffect(() => {
     if (!enabled || !onBack) return undefined;
 
-    stack.push(cbRef);
+    const entry = { callback: cbRef, scope };
+    stack.push(entry);
     if (stack.length === 1) {
       document.addEventListener("touchstart", onStart, { passive: true });
       document.addEventListener("touchend", onEnd, { passive: true });
     }
     return () => {
-      const idx = stack.lastIndexOf(cbRef);
+      const idx = stack.lastIndexOf(entry);
       if (idx >= 0) stack.splice(idx, 1);
       if (stack.length === 0) {
-        tracking = false;
+        tracking = undefined;
         document.removeEventListener("touchstart", onStart);
         document.removeEventListener("touchend", onEnd);
       }
     };
-  }, [Boolean(onBack), enabled]);
+  }, [Boolean(onBack), enabled, scope]);
 }
