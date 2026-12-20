@@ -137,3 +137,24 @@ class ProbeTest(unittest.TestCase):
         layers[1] = layer("B", {"x": link + "extra()"})
         with self.assertRaises(ValueError):
             to_tgs(json.dumps(doc).encode())
+
+    def test_diagnose(self):
+        import probe
+        stream = io.StringIO()
+        settings = {"is_enabled": True, "events": {"message_new": 0}}
+        history = {"items": [{"from_id": 123, "peer_id": 123, "text": "hidden"},
+                             {"from_id": 124, "peer_id": 124, "text": "other"}]}
+        with patch.object(probe, "vk_api", side_effect=[settings, history]) as api, redirect_stdout(stream):
+            probe.diagnose(244394835, "secret", 123)
+        api.assert_called_with("messages.getHistory", "secret", group_id=244394835, peer_id=123, count=10)
+        self.assertIn("message_new — выключено", stream.getvalue())
+        self.assertIn("входящих 1", stream.getvalue())
+        self.assertNotRegex(stream.getvalue(), "hidden|other|secret|123")
+
+    def test_diagnose_without_settings_permission(self):
+        stream = io.StringIO()
+        with patch.object(probe, "vk_api", side_effect=[probe.ProbeError("Ошибка API ВК 15"), {"items": []}]), \
+             redirect_stdout(stream):
+            probe.diagnose(244394835, "secret", 123)
+        self.assertIn("Настройки недоступны", stream.getvalue())
+        self.assertIn("проверено 0", stream.getvalue())

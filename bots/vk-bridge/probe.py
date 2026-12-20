@@ -24,14 +24,17 @@ def read_json(request):
         return json.load(response)
 
 
-def connect(group_id, token):
-    data = urlencode({"group_id": group_id, "access_token": token, "v": "5.199"})
-    reply = read_json(Request("https://api.vk.com/method/groups.getLongPollServer",
-                              data=data.encode("ascii")))
+def vk_api(method, token, **params):
+    data = urlencode(dict(params, access_token=token, v="5.199"))
+    reply = read_json(Request("https://api.vk.com/method/" + method, data=data.encode("ascii")))
     if "error" in reply:
         code = reply["error"].get("error_code")
-        raise ProbeError(f"Ошибка API ВК {code}. Проверьте ID, ключ и настройки Long Poll.")
-    config = reply["response"]
+        raise ProbeError(f"Ошибка API ВК {code if type(code) is int else '?'}")
+    return reply["response"]
+
+
+def connect(group_id, token):
+    config = vk_api("groups.getLongPollServer", token, group_id=group_id)
     url = urlsplit(config["server"])
     host = url.hostname or ""
     if (url.scheme != "https" or url.username or url.password or url.port not in (443, None)
@@ -82,6 +85,37 @@ def describe(event, group_id):
     return result or ["Личное сообщение без распознанных вложений"]
 
 
+def diagnose(group_id, token, peer):
+    def flag(value):
+        if value in (True, 1, "1"):
+            return "включено"
+        if value in (False, 0, "0"):
+            return "выключено"
+        return "нет данных"
+
+    try:
+        settings = vk_api("groups.getLongPollSettings", token, group_id=group_id)
+        events = settings.get("events") or {}
+        print("Long Poll —", flag(settings.get("is_enabled")),
+              "· message_new —", flag(events.get("message_new")), flush=True)
+    except (ProbeError, OSError, ValueError, KeyError, AttributeError) as exc:
+        print("Настройки недоступны.", exc if isinstance(exc, ProbeError) else "", flush=True)
+    try:
+        history = vk_api("messages.getHistory", token, group_id=group_id, peer_id=peer, count=10)
+        items = history["items"]
+        incoming = 0
+        for msg in items:
+            if msg.get("from_id") != peer or msg.get("out"):
+                continue
+            incoming += 1
+            event = {"type": "message_new", "group_id": group_id, "object": {"message": msg}}
+            info = describe(event, group_id)
+            print("История ·", " · ".join(info) if info else "фильтр пропустил сообщение")
+        print(f"В тестовом диалоге проверено {len(items)}, входящих {incoming}.", flush=True)
+    except (ProbeError, OSError, ValueError, KeyError, AttributeError) as exc:
+        print("История недоступна.", exc if isinstance(exc, ProbeError) else "", flush=True)
+
+
 def listen(group_id, token):
     config = connect(group_id, token)
     print(f"Long Poll подключён. В течение {LISTEN_MINUTES} минут отправьте сообществу ссылку на плейлист и стикер.", flush=True)
@@ -124,7 +158,10 @@ def listen(group_id, token):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--group", type=int)
+    parser.add_argument("--check-peer", type=int, help="Проверить настройки и последние 10 сообщений тестового диалога")
     args = parser.parse_args()
+    if args.check_peer is not None and not 0 < args.check_peer < 2000000000:
+        parser.error("Нужен ID личного профиля")
     group_id = args.group or int(os.getenv("VK_GROUP_ID") or input("Числовой ID сообщества ВК: "))
     if group_id <= 0:
         raise ProbeError("Нужен положительный ID сообщества без префикса club.")
@@ -136,6 +173,8 @@ def main():
         token = getpass.getpass("Ключ сообщества ВК (ввод скрыт): ").strip()
     if not token:
         raise ProbeError("Ключ не введён.")
+    if args.check_peer:
+        diagnose(group_id, token, args.check_peer)
     listen(group_id, token)
 
 
