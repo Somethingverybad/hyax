@@ -8,7 +8,7 @@ import { useNavigate } from "react-router-dom";
 import { setSection } from "@/lib/sections";
 import { confirmDialog } from "@/lib/confirm";
 import { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, type RefObject, type ReactElement, lazy, Suspense } from "react";
-import { api, mediaUrl, type Chat, type ChatActionInfo, type NotificationSoundInfo, type PollInfo, type WallState } from "@/api/client";
+import { api, nextClientSendMeta, mediaUrl, type Chat, type ChatActionInfo, type NotificationSoundInfo, type PollInfo, type WallState } from "@/api/client";
 import { actionTemplate, type ActionView } from "@/lib/actionText";
 import type { MessageEffect as MessageEffectKind } from "@/lib/effects";
 import { useBlocked } from "@/lib/blocks";
@@ -386,7 +386,7 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
   // остаться с тех пор, когда настройка была включена, а since-синхронизация
   // чужие «исчезновения» не приносит.
   const wallVisible = useCallback((p: Post) => {
-    if (!wall) return true;
+    if (!wall || p._pending) return true;
     const me = readCache<{ id?: string; allow_adult?: boolean }>("user");
     if (me?.allow_adult) return true;
     return !!p.wall_safe || p.sender?.id === userId;
@@ -1636,6 +1636,7 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
           throw e;
         }
       } else {
+        setComposeOpen(false);
         // Выбранное разом — один пост с общим album_id (фото, видео и музыка
         // вместе); больше ALBUM_MAX за раз не кладём, остальное уходит
         // следующим постом.
@@ -1657,29 +1658,39 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
             sound: i === 0 && snd ? { name: snd.name } : null,
             _progress: 0,
           });
-          try {
-            const uploaded = att.remote
-              ? { file_url: att.remote.file_url, file_name: att.file.name, file_size: 0, width: att.remote.width, height: att.remote.height, poster_url: null }
-              : await api.uploadFile(att.file, att.mode === "video" ? "video" : undefined, (p) => temp.progress(p));
-            temp.progress(100);
-            temp.confirm(await api.sendMessageWithFile(
-              channelId,
-              { file_url: uploaded.file_url, file_name: uploaded.file_name, file_size: uploaded.file_size, width: uploaded.width, height: uploaded.height, poster_url: uploaded.poster_url ?? null, file_preview: (uploaded as { preview?: string | null }).preview ?? null, album_id: album },
-              i === 0 ? body || undefined : undefined,
-              i === 0 ? snd?.id : undefined,
-              undefined,
-              att.mode === "file",
-              wall ? { wall_safe: safe } : undefined,
-            ));
-          } catch (e) {
-            if (!catchBan(e)) toast.error(tr("Не удалось опубликовать «{name}»", { name: att.file.name }));
-            temp.drop();
-          }
+          const meta = nextClientSendMeta();
+          let uploaded: Awaited<ReturnType<typeof api.uploadFile>> | undefined;
+          let busy = false;
+          const send = async () => {
+            if (busy) return;
+            busy = true;
+            try {
+              uploaded ??= att.remote
+                ? { file_url: att.remote.file_url, file_name: att.file.name, file_size: 0, width: att.remote.width, height: att.remote.height, poster_url: null }
+                : await api.uploadFile(att.file, att.mode === "video" ? "video" : undefined, (p) => temp.progress(p), false, undefined, Capacitor.getPlatform() === "android");
+              temp.progress(100);
+              temp.confirm(await api.sendMessageWithFile(
+                channelId,
+                { file_url: uploaded.file_url, file_name: uploaded.file_name, file_size: uploaded.file_size, width: uploaded.width, height: uploaded.height, poster_url: uploaded.poster_url ?? null, file_preview: (uploaded as { preview?: string | null }).preview ?? null, album_id: album },
+                i === 0 ? body || undefined : undefined,
+                i === 0 ? snd?.id : undefined,
+                undefined,
+                att.mode === "file",
+                { ...meta, ...(wall ? { wall_safe: safe } : {}) },
+              ));
+            } catch (e) {
+              busy = false;
+              if (catchBan(e)) { temp.drop(); return; }
+              toast.error(tr("Не удалось опубликовать «{name}»", { name: att.file.name }));
+              temp.fail(() => { temp.restart(); void send(); });
+            }
+          };
+          await send();
         }
         }
       }
+      if (!list.length) setComposeOpen(false);
       await sync();
-      setComposeOpen(false);
       setTimeout(() => feedRef.current?.scrollTo({ top: feedRef.current.scrollHeight, behavior: "smooth" }), 60);
     } catch (e) {
       if (!catchBan(e)) toast.error((e as any)?.message || tr("Не удалось опубликовать"));
@@ -1793,7 +1804,7 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
   const albumsById = new Map<string, Post[]>();
   for (const p of posts) {
     const extra = p as { voice_url?: string | null; sticker?: { file_url?: string | null } | null };
-    if (!p.album_id || !p.file_url || extra.voice_url || p.video_url || extra.sticker?.file_url) continue;
+    if (p._pending || !p.album_id || !p.file_url || extra.voice_url || p.video_url || extra.sticker?.file_url) continue;
     const list = albumsById.get(p.album_id) || [];
     list.push(p);
     albumsById.set(p.album_id, list);
@@ -2170,9 +2181,9 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
                 {post._pending && !post._failed && post._progress != null && (
                   <div className="mt-2 flex items-center gap-2 text-caption text-subtle">
                     <div className="flex-1 h-1 rounded-full bg-black/20 overflow-hidden">
-                      <div className="h-full bg-primary transition-[width] duration-150" style={{ width: `${Math.max(3, post._progress)}%` }} />
+                      <div className="h-full bg-primary transition-[width] duration-150" style={{ width: `${post._progress === -2 ? 100 : Math.max(3, post._progress)}%` }} />
                     </div>
-                    <span className="tabular-nums shrink-0">{post._progress < 100 ? `${post._progress}%` : tr("публикация…")}</span>
+                    <span className="tabular-nums shrink-0">{post._progress === -2 ? tr("Обработка…") : post._progress === 0 ? tr("Загрузка…") : post._progress < 100 ? `${post._progress}%` : tr("публикация…")}</span>
                   </div>
                 )}
                 <div className="flex items-center gap-4 mt-2 text-caption text-subtle">

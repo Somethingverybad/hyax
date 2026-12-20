@@ -128,15 +128,30 @@ export const openExternal = (url: string) => {
 };
 
 /** Текст с кликабельными ссылками и эмодзи Noto; переводы строк сохраняет CSS (whitespace-pre-wrap). */
-export function Linkify({ text, className }: { text: string; className?: string }) {
+export function Linkify({ text, className, onCommand }: { text: string; className?: string; onCommand?: (command: string) => void }) {
   const navigate = useNavigate();
+  const plain = (value: string, key = "p") => {
+    if (!onCommand) return emojify(value, key);
+    const nodes: React.ReactNode[] = [];
+    let at = 0;
+    for (const match of value.matchAll(/(?:^|[\s(«“])([/][\p{L}][\p{L}\d_]{0,63}(?:@[\w]{1,64})?)(?=$|[\s,!?;:.)»”])/gu)) {
+      const command = match[1];
+      const end = match.index! + match[0].length;
+      nodes.push(emojify(value.slice(at, end - command.length), key + at));
+      nodes.push(<button type="button" key={key + end + "-cmd"} className="inline font-semibold underline underline-offset-2 active:opacity-60"
+        onClick={e => { e.stopPropagation(); if (e.detail < 2) onCommand(command); }}>{command}</button>);
+      at = end;
+    }
+    nodes.push(emojify(value.slice(at), key + at));
+    return nodes;
+  };
   const parts: React.ReactNode[] = [];
   let last = 0;
   let m: RegExpExecArray | null;
   URL_RE.lastIndex = 0;
   while ((m = URL_RE.exec(text)) !== null) {
     const [url, tail] = trimTail(m[0]);
-    if (m.index > last) parts.push(emojify(text.slice(last, m.index), `p${last}`));
+    if (m.index > last) parts.push(plain(text.slice(last, m.index), `p${last}`));
     parts.push(
       <a
         key={`${m.index}-${url}`}
@@ -157,7 +172,7 @@ export function Linkify({ text, className }: { text: string; className?: string 
     if (tail) parts.push(tail);
     last = m.index + m[0].length;
   }
-  if (!parts.length) return <>{emojify(text)}</>;
-  if (last < text.length) parts.push(emojify(text.slice(last), `p${last}`));
+  if (!parts.length) return <>{plain(text)}</>;
+  if (last < text.length) parts.push(plain(text.slice(last), `p${last}`));
   return <>{parts}</>;
 }

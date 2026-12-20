@@ -1916,8 +1916,9 @@ async function uploadInChunksNow(
         const limit = Math.max(60_000, slowest * 4);
         const timer = setTimeout(() => ctrl.abort(), limit);
         const t0 = performance.now();
+        const target = `${uploadBase()}/upload/chunk/`;
         try {
-          const res = await fetch(`${uploadBase()}/upload/chunk/`, {
+          const res = await fetch(target, {
             method: "POST",
             headers: token ? { Authorization: `Bearer ${token}` } : undefined,
             body,
@@ -1934,7 +1935,7 @@ async function uploadInChunksNow(
             try { msg = (await res.json()).error || msg; } catch { /* не JSON */ }
             // Отказ сервера по сути (не сеть, не перегрузка) повторять бессмысленно.
             const fatal = res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429 && res.status !== 409;
-            throw Object.assign(new LError(msg), { fatal });
+            throw Object.assign(new LError(msg), { fatal, status: res.status });
           }
           slowest = Math.max(slowest, performance.now() - t0);
           // Последний кусок: сервер склеил файл и обрабатывает его в фоне
@@ -1961,6 +1962,11 @@ async function uploadInChunksNow(
           lastErr = e;
           if ((e as any)?.fatal) break;
           if (kicked) { attempt = -1; continue; }
+          const origin = originOf(target);
+          const status = (e as { status?: number }).status;
+          if (origin && (ctrl.signal.aborted || e instanceof TypeError || status === 408 || (status && status >= 500))) {
+            switchFrom(origin, "chunk upload");
+          }
           if (attempt >= PAUSES.length) break;
           applog.warn(`upload кусок ${i + 1}/${total} не прошёл${ctrl.signal.aborted ? ` (нет ответа ${Math.round(limit / 1000)} с)` : ""}, попытка ${attempt + 1}`);
           await pause(PAUSES[attempt], signal);
@@ -2021,6 +2027,7 @@ async function uploadWithProgress(
   onProgress?: (percent: number) => void,
   signal?: AbortSignal,
   onTransfer?: (percent: number | null) => void,
+  webProgress = false,
 ): Promise<any> {
   if (signal?.aborted) throw cancelled();
   const token = await getFreshAccessToken();
@@ -2031,11 +2038,12 @@ async function uploadWithProgress(
     const xhr = new XMLHttpRequest();
     // Для историй нужен прогресс отправки. CapacitorHttp подменяет POST и
     // возвращает только ответ сервера, без событий xhr.upload.
-    const webXhr = onTransfer ? (window as Window & {
+    const webXhr = (onTransfer || webProgress) ? (window as Window & {
       CapacitorWebXMLHttpRequest?: Pick<XMLHttpRequest, "open" | "send" | "abort" | "setRequestHeader">;
     }).CapacitorWebXMLHttpRequest : undefined;
     (webXhr?.open ?? xhr.open).call(xhr, "POST", target);
     if (token) (webXhr?.setRequestHeader ?? xhr.setRequestHeader).call(xhr, "Authorization", `Bearer ${token}`);
+    if (webProgress) xhr.timeout = 120_000;
     onTransfer?.(null);
     xhr.upload.onprogress = (e) => {
       if (!e.lengthComputable || e.total <= 0) return;
@@ -4147,6 +4155,7 @@ export const api = {
     local?: boolean,
     /** Отмена (крестик у полоски загрузки) — промис отклоняется, isUploadCancelled. */
     signal?: AbortSignal,
+    webProgress = false,
   ): Promise<{ file_url: string; file_name: string; file_size: number; width?: number | null; height?: number | null; poster_url?: string | null; preview?: string | null }> => {
     // Большой файл — кусками: одним запросом его обрывает шлюз CDN.
     if (file.size > CHUNK_MIN) {
@@ -4161,7 +4170,7 @@ export const api = {
     if (compress) formData.append('compress', compress);
     if (local) formData.append('local', '1');
     if (onProgress || signal) {
-      return uploadWithProgress(`${uploadBase()}/upload/`, formData, onProgress, signal);
+      return uploadWithProgress(`${uploadBase()}/upload/`, formData, onProgress, signal, undefined, webProgress);
     }
 
     const res = await fetchWithAuthMultipart(`${uploadBase()}/upload/`, {

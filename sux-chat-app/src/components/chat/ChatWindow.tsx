@@ -3371,25 +3371,29 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   const [positionedId, setPositionedId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [startingBot, setStartingBot] = useState(false);
-  const startRequest = useRef<ReturnType<typeof nextClientSendMeta> | null>(null);
+  const startRequest = useRef<{ chat: string; command: string; meta: ReturnType<typeof nextClientSendMeta> } | null>(null);
   const startBusy = useRef(false);
-  const showBotStart = !!chatId && peer?.is_bot && !isGroup && !saved && !isSecret &&
-    !loaded && !chatFromList?.last_message && (!currentChatInfo?.kind || currentChatInfo.kind === "direct");
-  const startBotHere = async () => {
-    if (!chatId || !showBotStart || startBusy.current || !activeRef.current) return;
+  const directBot = !!chatId && peer?.is_bot && !isGroup && !saved && !isSecret &&
+    (!currentChatInfo?.kind || currentChatInfo.kind === "direct");
+  const showBotStart = directBot && !loaded && !chatFromList?.last_message;
+  const sendBotCommand = async (command: string) => {
+    if (!chatId || !canCommand || startBusy.current || !activeRef.current || chatIdRef.current !== chatId) return;
     startBusy.current = true;
     setStartingBot(true);
     // В уже созданной личке /start запускает бота и после очистки истории.
     // При повторе после сетевого сбоя сервер узнает тот же client_id.
-    const meta = startRequest.current ??= nextClientSendMeta();
+    if (startRequest.current?.chat !== chatId || startRequest.current.command !== command) {
+      startRequest.current = { chat: chatId, command, meta: nextClientSendMeta() };
+    }
+    const { meta } = startRequest.current;
     try {
-      const sent = await api.sendMessage(chatId, "/start", undefined, undefined, undefined, meta);
+      const sent = await api.sendMessage(chatId, command, undefined, undefined, undefined, meta);
       startRequest.current = null;
       if (chatIdRef.current !== chatId) return;
       setMessages(prev => prev.some(m => m.id === sent.id) ? prev : sortByTime([...prev, sent]));
       void syncSince(chatId);
     } catch {
-      if (chatIdRef.current === chatId) toast.error(tr("Не удалось начать"));
+      if (chatIdRef.current === chatId) toast.error(tr(showBotStart ? "Не удалось начать" : "Не удалось отправить"));
     } finally {
       startBusy.current = false;
       setStartingBot(false);
@@ -5053,6 +5057,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   // Соседние сообщения одного альбома показываем одной сеткой: группу рисуем
   // на первом её сообщении, остальные из ленты убираем.
   const blockedIds = useBlocked();
+  const canCommand = directBot && !peer.readonly_bot && !blockedIds.has(peer.id) && !reqPending && !selected;
   const [unblocking, setUnblocking] = useState(false);
   const { albumsById, feedRows } = useMemo(() => {
     // Секретный чат: пока сообщение не расшифровано, его файл — шифротекст;
@@ -6269,7 +6274,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                               return carried.length ? <FormattedText text={tr!} entities={carried} seed={message.id} /> : <Linkify text={tr!} />;
                             }
                             return shownText === (message.content || "")
-                              ? <FormattedText text={shownText} entities={message.entities} seed={message.id} mentions={message.mentions} myId={userId} onMention={openMention} />
+                              ? <FormattedText text={shownText} entities={message.entities} seed={message.id} mentions={message.mentions} myId={userId} onMention={openMention} onCommand={canCommand ? sendBotCommand : undefined} />
                               : <Linkify text={shownText} />;
                           })()}
                           {!!message.translations?.[myLang] && message.translations[myLang] !== message.content && (
@@ -6614,7 +6619,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       ) : showBotStart ? (
         <div ref={setComposeNode} className={cn("chat-compose px-4 py-3 pad-safe-bottom", mintM && "mint-compose-island")}>
           <div className="max-w-4xl mx-auto rounded-full pointer-events-auto">
-            <button type="button" onClick={startBotHere}
+            <button type="button" onClick={() => void sendBotCommand("/start")}
               disabled={startingBot || (positionedId !== chatId && !loadError)}
               aria-busy={startingBot}
               className="w-full h-12 rounded-full bg-primary text-primary-foreground text-body font-semibold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-60">

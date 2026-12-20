@@ -347,9 +347,10 @@ const copyCode = (text: string) => {
 /** Упоминание участника группы (с сервера, chat/mentions.py). */
 export interface Mention { id: string; offset: number; length: number }
 type RenderEntity = { type: EntityType | "mention"; offset: number; length: number; id?: string; url?: string; pack?: string; repaint?: boolean };
-type Ctx = { myId?: string; onMention?: (id: string) => void };
+type Ctx = { onCommand?: (command: string) => void; myId?: string; onMention?: (id: string) => void };
 
-export function FormattedText({ text, entities, seed, mentions, myId, onMention }: {
+export function FormattedText({ text, entities, seed, mentions, myId, onMention, onCommand }: {
+  onCommand?: (command: string) => void;
   text: string; entities?: TextEntity[] | null; seed: string;
   mentions?: Mention[] | null; myId?: string; onMention?: (id: string) => void;
 }) {
@@ -360,9 +361,9 @@ export function FormattedText({ text, entities, seed, mentions, myId, onMention 
       ...(mentions || []).filter((m) => m && m.id && ok(m)).map((m) => ({ type: "mention" as const, offset: m.offset, length: m.length, id: m.id })),
     ];
   }, [entities, mentions, text]);
-  if (!list.length) return <Linkify text={text} />;
+  if (!list.length) return <Linkify text={text} onCommand={onCommand} />;
   const baseSeed = hashSeed(seed);
-  return <>{renderRange(text, list, 0, text.length, baseSeed, { myId, onMention })}</>;
+  return <>{renderRange(text, list, 0, text.length, baseSeed, { myId, onMention, onCommand })}</>;
 }
 
 /** Рекурсивно: внешние диапазоны оборачивают внутренние. Пересекающиеся
@@ -378,14 +379,14 @@ function renderRange(text: string, entities: RenderEntity[], from: number, to: n
   while (k < inside.length) {
     const top = inside[k];
     if (top.s < pos) { k++; continue; }
-    if (top.s > pos) nodes.push(<Linkify key={`t${pos}`} text={text.slice(pos, top.s)} />);
+    if (top.s > pos) nodes.push(<Linkify onCommand={ctx.onCommand} key={`t${pos}`} text={text.slice(pos, top.s)} />);
     const rest = inside.slice(k + 1).filter((e) => e.s >= top.s && e.s < top.t).map((e) => ({ type: e.type, offset: e.s, length: Math.min(e.t, top.t) - e.s, id: e.id, url: e.url, pack: e.pack, repaint: e.repaint }));
     nodes.push(wrap(top, text, rest, top.s, top.t, seed, `${top.type}${top.s}`, ctx));
     pos = top.t;
     k++;
     while (k < inside.length && inside[k].s < pos) k++;
   }
-  if (pos < to) nodes.push(<Linkify key={`t${pos}`} text={text.slice(pos, to)} />);
+  if (pos < to) nodes.push(<Linkify onCommand={ctx.onCommand} key={`t${pos}`} text={text.slice(pos, to)} />);
   return nodes;
 }
 
