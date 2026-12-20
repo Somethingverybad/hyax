@@ -7551,7 +7551,12 @@ class AdminUsersMetricsView(APIView):
             limit = max(1, min(300, int(request.query_params.get("limit") or 100)))
         except ValueError:
             limit = 100
-        return Response(users_metrics_list(q=q, sort=sort, limit=limit))
+        try:
+            offset = max(0, int(request.query_params.get("offset") or 0))
+        except ValueError:
+            offset = 0
+        return Response(users_metrics_list(q=q, sort=sort, limit=limit, offset=offset,
+                                           premium_only=request.query_params.get("premium") == "1"))
 
 
 class AdminUserMetricsDetailView(APIView):

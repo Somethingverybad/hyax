@@ -30,3 +30,42 @@ def is_premium_profile(profile):
     if paid and paid > timezone.now():
         return True
     return premium_status(profile)["is_premium"]
+
+
+def monitoring_orders(profiles, now):
+    """Один запрос для всего списка. Сопоставляем заказ с текущим сроком, не по нику."""
+    from django.db.models import F
+    from .models import PremiumOrder
+
+    ids = [p.pk for p in profiles if p.premium_until and p.premium_until > now]
+    orders = {}
+    for order in (PremiumOrder.objects.filter(
+            profile_id__in=ids, entitlement_until=F("profile__premium_until"),
+            status__in=[PremiumOrder.PAID, PremiumOrder.CANCELLED])
+            .only("profile_id", "buyer_id", "provider", "periodicity", "paid_at", "applied_events", "contract_id")
+            .order_by("-paid_at", "-pk")):
+        orders.setdefault(order.profile_id, order)
+    return orders
+
+
+def monitoring_premium(profile, orders, now):
+    """Только для Мониторинга. Не отдаём почту, реквизиты, идентификаторы и сырые события."""
+    sources = []
+    for grant in profile.premium_grants.all():
+        if grant.active_at(now):
+            sources.append({"kind": grant.source, "until": grant.expires_at, "since": grant.created_at})
+    if profile.role == "premium":
+        sources.append({"kind": "role", "until": None})
+    if profile.premium_until and profile.premium_until > now:
+        order = orders.get(profile.pk)
+        source = {"kind": "unknown", "until": profile.premium_until}
+        if order:
+            if "manual:simulated_purchase" in (order.applied_events or []):
+                source.update(kind="simulation", since=order.paid_at)
+            elif order.contract_id and order.paid_at:
+                source.update(kind="gift" if order.buyer_id and order.buyer_id != profile.pk else "purchase",
+                              provider=order.provider, period=order.periodicity, since=order.paid_at)
+        sources.append(source)
+    # Сначала бессрочные права, затем самые поздние сроки.
+    sources.sort(key=lambda s: (s["until"] is None, s["until"] or now), reverse=True)
+    return {"is_premium": bool(sources), "premium_sources": sources}

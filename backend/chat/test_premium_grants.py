@@ -110,3 +110,60 @@ class GrantTests(TestCase):
         self.assertTrue(premium_status(self.p)["premium_lifetime"])
         self.assertEqual(self.client.post(url, data).status_code, 200)
         self.assertEqual(PremiumGrant.objects.count(), 1)
+
+
+class MonitoringTests(TestCase):
+    def setUp(self):
+        from rest_framework.test import APIClient
+        from .models import PremiumOrder
+        self.client = APIClient()
+        self.now = timezone.now()
+        self.end = self.now + timedelta(days=6)
+        self.url = "/api/admin/metrics/users/"
+        def profile(name, **kw):
+            return Profile.objects.create(user=User.objects.create(username=name), username=name, **kw)
+        self.staff = profile("staff", role="admin", vibe=5000)
+        self.free = profile("free", vibe=4000)
+        self.p = profile("tester", premium_until=self.end)
+        self.order = PremiumOrder.objects.create(profile=self.p, status="paid", provider="yookassa_sbp",
+            contract_id="internal", entitlement_until=self.end, paid_at=self.now, buyer=self.free)
+        self.client.force_authenticate(user=self.staff.user)
+
+    def test_filter_access_and_details(self):
+        res = self.client.get(self.url, {"limit": 1, "premium": "1"})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual((res.data["total"], res.data["total_all"], res.data["premium_count"]), (1, 3, 1))
+        item = res.data["users"][0]
+        self.assertEqual(item["username"], "tester")
+        src = item["premium_sources"][0]
+        self.assertEqual(src["kind"], "gift")
+        self.assertEqual(src["provider"], "yookassa_sbp")
+        self.assertNotIn("contract_id", src)
+        self.assertNotIn("buyer_email", src)
+        self.assertEqual(self.client.get(self.url + str(self.p.pk) + "/").data["user"]["premium_sources"], [src])
+        self.assertEqual(self.client.get(self.url, {"premium": "1", "offset": 1}).data["users"], [])
+        self.client.force_authenticate(user=self.free.user)
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+        self.assertEqual(self.client.get(self.url + str(self.p.pk) + "/").status_code, 403)
+
+    def test_sources(self):
+        from .premium_access import monitoring_orders, monitoring_premium
+        def kinds():
+            orders = monitoring_orders([self.p], self.now)
+            return [s["kind"] for s in monitoring_premium(self.p, orders, self.now)["premium_sources"]]
+        self.order.buyer = self.p
+        self.order.save()
+        self.assertEqual(kinds(), ["purchase"])
+        self.order.applied_events = ["manual:simulated_purchase"]
+        self.order.contract_id = ""
+        self.order.save()
+        PremiumGrant.objects.create(profile=self.p, reason="test")
+        PremiumGrant.objects.create(profile=self.p, reason="old", expires_at=self.now)
+        PremiumGrant.objects.create(profile=self.p, reason="void", revoked_at=self.now)
+        self.assertEqual(kinds(), ["admin", "simulation"])
+        self.order.entitlement_until = self.now
+        self.order.save()
+        self.assertEqual(kinds(), ["admin", "unknown"])
+        self.p.premium_until = None
+        self.p.role = "premium"
+        self.assertEqual(kinds(), ["admin", "role"])
