@@ -1,3 +1,4 @@
+import { canCropRecording, createRecordZoom, type RecordZoom } from "@/lib/recordZoom";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { toast } from "sonner";
@@ -92,6 +93,17 @@ async function waitMicLive(stream: MediaStream, maxMs = MIC_WAIT_MS): Promise<nu
   }
 }
 
+async function finishZoom(recording: VoiceRecording | null, zoom: RecordZoom | null) {
+  if (!recording || !zoom) return recording;
+  try {
+    return { ...recording, file: await zoom.finish(recording.file) };
+  } catch (err) {
+    applog.warn("rec zoom failed: " + String(err));
+    toast.error(tr("Не удалось сохранить запись — попробуйте ещё раз"));
+    return null;
+  }
+}
+
 /**
  * Видео треугольника пишется не с камеры напрямую, а с холста, на который
  * рисуется кадр текущей камеры: так камеру можно сменить посреди записи —
@@ -99,6 +111,7 @@ async function waitMicLive(stream: MediaStream, maxMs = MIC_WAIT_MS): Promise<nu
  * (подмена дорожки в записываемом потоке обрывает запись).
  */
 interface CameraMix {
+  setZoom: (value: number) => void;
   stream: MediaStream;
   setSource: (cam: MediaStream, mirror: boolean) => void;
   stop: () => void;
@@ -142,6 +155,7 @@ async function mixCamera(cam: MediaStream, mirrorFirst: boolean): Promise<Camera
   let alive = true;
   let timer = 0;
   let tick = 0;
+  let zoom = 1;
   let mirror = mirrorFirst;
   const draw = () => {
     if (!alive) return;
@@ -151,7 +165,7 @@ async function mixCamera(cam: MediaStream, mirrorFirst: boolean): Promise<Camera
     }
     const vw = video.videoWidth, vh = video.videoHeight;
     if (vw && vh && video.readyState >= 2) {
-      const k = Math.max(canvas.width / vw, canvas.height / vh);
+      const k = zoom * Math.max(canvas.width / vw, canvas.height / vh);
       const sw = canvas.width / k, sh = canvas.height / k;
       ctx.save();
       if (mirror) { ctx.translate(canvas.width, 0); ctx.scale(-1, 1); }
@@ -166,6 +180,7 @@ async function mixCamera(cam: MediaStream, mirrorFirst: boolean): Promise<Camera
   };
   draw();
   return {
+    setZoom: value => { zoom = value; },
     stream: new MediaStream([...out.getVideoTracks(), ...cam.getAudioTracks()]),
     // Зеркало меняем, когда новая камера уже показывает кадры: до этого холст
     // держит последний кадр прежней — и он не должен перевернуться.
@@ -203,6 +218,8 @@ export function useMediaRecorder() {
   const [facing, setFacing] = useState<Facing>("user");
   const [canSwitch, setCanSwitch] = useState(false);
   const facingRef = useRef<Facing>("user");
+  const [zoom, setZoom] = useState<RecordZoom | null>(null);
+  const zoomRef = useRef<RecordZoom | null>(null);
   const mixRef = useRef<CameraMix | null>(null);
   const camRef = useRef<MediaStream | null>(null);
   const switchingRef = useRef(false);
@@ -258,6 +275,8 @@ export function useMediaRecorder() {
     camRef.current = null;
     mixRef.current?.stop();
     mixRef.current = null;
+    zoomRef.current = null;
+    setZoom(null);
     recorderRef.current = null;
     setStream(null);
     setCanSwitch(false);
@@ -289,6 +308,7 @@ export function useMediaRecorder() {
     kind: RecordKind = "audio",
     facing: Facing = "user",
     onAutoStop?: (r: VoiceRecording | null) => void,
+    onAutoFinishing?: () => void,
   ): Promise<boolean> => {
     if (recorderRef.current) {
       if (recorderRef.current.state === "inactive") cleanup();
@@ -379,10 +399,13 @@ export function useMediaRecorder() {
       recorder.ondataavailable = (e) => {
         if (e.data.size > 0) chunksRef.current.push(e.data);
       };
-      recorder.onstop = () => {
+      recorder.onstop = async () => {
+        if (recorderRef.current !== recorder) return;
+        const activeZoom = zoomRef.current;
         const cancelled = cancelledRef.current;
         const { kindNow, blob, elapsed, type, recording } = finalizeChunks(recorder, mix);
         const done = resolveRef.current ?? autoStopRef.current;
+        if (!resolveRef.current && recording && activeZoom) onAutoFinishing?.();
         resolveRef.current = null;
         autoStopRef.current = null;
         cleanup();
@@ -392,7 +415,7 @@ export function useMediaRecorder() {
           applog.warn(`rec stop empty (${kindNow}, ${elapsed}s, ${blob.size}B, ${type})`);
           toast.error(tr("Не удалось сохранить запись — попробуйте ещё раз"));
         }
-        done?.(recording);
+        done?.(await finishZoom(recording, activeZoom));
       };
 
       streamRef.current = stream;
@@ -411,6 +434,20 @@ export function useMediaRecorder() {
         recorder.start(1000);
       } catch {
         recorder.start();
+      }
+      if (kind === "video") {
+        const controller = createRecordZoom(mix?.setZoom);
+        if (mix) {
+          zoomRef.current = controller;
+          setZoom(controller);
+        } else if ((recorder.mimeType || mime)?.includes("mp4")) {
+          void canCropRecording().then(ok => {
+            if (ok && recorderRef.current === recorder && recorder.state === "recording") {
+              zoomRef.current = controller;
+              setZoom(controller);
+            }
+          });
+        }
       }
       setStream(kind === "video" ? stream : null);
       setRecording(true);
@@ -444,6 +481,7 @@ export function useMediaRecorder() {
       return Promise.resolve(null);
     }
     const mix = mixRef.current;
+    const activeZoom = zoomRef.current;
     cancelledRef.current = cancel;
     return new Promise((resolve) => {
       let nudgeTimer = 0;
@@ -474,7 +512,7 @@ export function useMediaRecorder() {
         autoStopRef.current = null;
         cleanup();
         if (!cancel && recording) {
-          resolve(recording);
+          resolve(finishZoom(recording, activeZoom));
           return;
         }
         if (!cancel) toast.error(tr("Не удалось сохранить запись — попробуйте ещё раз"));
@@ -533,5 +571,5 @@ export function useMediaRecorder() {
 
   useEffect(() => cleanup, [cleanup]);
 
-  return { recording, seconds, stream, start, stop, facing, canSwitch, switchCamera, getLastErrorName };
+  return { recording, seconds, stream, zoom, start, stop, facing, canSwitch, switchCamera, getLastErrorName };
 }

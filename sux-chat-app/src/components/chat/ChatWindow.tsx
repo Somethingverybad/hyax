@@ -115,7 +115,7 @@ import { loadStickerIndex, matchStickers, lastToken, noteStickerUsed, loadCustom
 import { openPackPreview } from "@/lib/offlinePacks";
 import GroupSettingsModal from "@/components/chat/GroupSettingsModal";
 import type { ChatInfo } from "@/api/client";
-import { LivePreview, GlassTriangle, VideoNoteShapeIcon, MessageImage, MessageVideoFile, MessageAudioFile, AudioAddAll, MessageFile, VideoNote, AlbumGrid, AttachVideoPreview, isImageFile, isAudioFile, isVideoFile, previewSize, dimsOf } from "@/components/chat/media";
+import { ZoomControl, LivePreview, GlassTriangle, VideoNoteShapeIcon, MessageImage, MessageVideoFile, MessageAudioFile, AudioAddAll, MessageFile, VideoNote, AlbumGrid, AttachVideoPreview, isImageFile, isAudioFile, isVideoFile, previewSize, dimsOf } from "@/components/chat/media";
 import { nextVideoNoteShape, type VideoNoteShape } from "@/lib/videoNoteShape";
 import {
   deleteFromHistory,
@@ -808,6 +808,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     recording,
     seconds: recSeconds,
     stream: recStream,
+    zoom: recZoom,
     facing: recFacing,
     canSwitch: canSwitchCam,
     switchCamera,
@@ -4575,6 +4576,11 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       setRecPhase("idle");
       if (auto) recHaptic(false);
       void processRecording(auto).then(collapseRec);
+    }, () => {
+      startedRef.current = false;
+      recLockedRef.current = false;
+      setRecLocked(false);
+      setRecPhase("finishing");
     });
     startingRef.current = false;
     if (!ok) {
@@ -5498,14 +5504,14 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
           <div ref={recStageRef}
             className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-5 px-4 pt-[calc(var(--glass-h,0px)+12px)] pb-[calc(var(--compose-h,0px)+12px)] bg-background/70 backdrop-blur-md animate-in fade-in duration-200">
             {recording ? (
-              <LivePreview size={recSize} stream={recStream} dimmed={cancelArmed || recPhase === "finishing"} facing={recFacing} shape={noteShape} onToggleFlip={toggleNoteFlip} />
+              <LivePreview zoom={recZoom} size={recSize} stream={recStream} dimmed={cancelArmed || recPhase === "finishing"} facing={recFacing} shape={noteShape} onToggleFlip={toggleNoteFlip} />
             ) : (
               // Камера ещё просыпается — рамка треугольника на месте сразу.
               <GlassTriangle size={recSize} shape={noteShape} onClick={toggleNoteFlip} innerClassName="bg-transparent">
                 <LoadingSkeleton className="absolute inset-0" />
               </GlassTriangle>
             )}
-            <div className="flex items-center gap-6">
+            <div className="flex items-center gap-2">
               {/* Смена камеры посреди записи (фронтальная ↔ задняя) — если камер больше одной. */}
               {recording && canSwitchCam && (
                 <button type="button" onClick={() => void switchCamera().then((f) => { if (f) setFacing(f); })} onPointerDown={(e) => e.stopPropagation()}
@@ -5514,6 +5520,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                   <SwitchCamera className="w-5 h-5" />
                 </button>
               )}
+              {recording && recZoom && <ZoomControl zoom={recZoom} />}
               <button type="button" onClick={toggleNoteFlip} onPointerDown={(e) => e.stopPropagation()}
                 className="tri-glass w-11 h-11 shrink-0 rounded-full flex items-center justify-center"
                 aria-label={noteShape === "parallelogram" ? tr("Параллелограмм") : noteShape === "down" ? tr("Треугольник вершиной вниз") : tr("Треугольник вершиной вверх")}>

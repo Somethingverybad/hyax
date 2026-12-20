@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import type { RecordZoom } from "@/lib/recordZoom";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { LoadingSkeleton } from "@/components/LoadingSkeleton";
 import { createPortal } from "react-dom";
 import { Paperclip, Download, ListPlus, Play, Pause, RotateCw, X } from "lucide-react";
@@ -281,8 +282,29 @@ export const GlassTriangle = ({ size, rim = 3, flip = false, shape, className, i
   );
 };
 
+const initialScale = () => 1;
+const noSubscription = () => () => {};
+const distance = (points: React.TouchList) =>
+  Math.hypot(points[0].clientX - points[1].clientX, points[0].clientY - points[1].clientY);
+
+export function ZoomControl({ zoom }: { zoom: RecordZoom }) {
+  const scale = useSyncExternalStore(zoom.subscribe, zoom.get);
+  return (
+    <div className="tri-glass flex items-center rounded-full h-11 pr-4" onPointerDown={e => e.stopPropagation()}>
+      <button type="button" className="w-12 h-11 text-sm font-semibold tabular-nums text-primary"
+        aria-label={tr("Сбросить масштаб")} onClick={() => zoom.set(1)}>{scale}×</button>
+      <input type="range" min={1} max={3} step={0.1} value={scale} aria-label={tr("Масштаб камеры")}
+        aria-valuetext={scale + "×"} onChange={e => zoom.set(e.target.valueAsNumber)}
+        className="w-[min(28vw,112px)] h-11 touch-none accent-primary" />
+    </div>
+  );
+}
+
 /** Живое изображение с камеры во время записи. */
-export const LivePreview = ({ stream, dimmed, facing, flip, shape, onToggleFlip, size = 160 }: { stream: MediaStream | null; dimmed: boolean; facing: "user" | "environment"; flip?: boolean; shape?: VideoNoteShape; onToggleFlip?: () => void; size?: number }) => {
+export const LivePreview = ({ zoom, stream, dimmed, facing, flip, shape, onToggleFlip, size = 160 }: { zoom: RecordZoom | null; stream: MediaStream | null; dimmed: boolean; facing: "user" | "environment"; flip?: boolean; shape?: VideoNoteShape; onToggleFlip?: () => void; size?: number }) => {
+  const scale = useSyncExternalStore(zoom?.subscribe ?? noSubscription, zoom?.get ?? initialScale);
+  const pinch = useRef<{ distance: number; scale: number } | null>(null);
+  const suppressTap = useRef(false);
   const ref = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     if (ref.current && stream) {
@@ -291,15 +313,33 @@ export const LivePreview = ({ stream, dimmed, facing, flip, shape, onToggleFlip,
     }
   }, [stream]);
   return (
-    <GlassTriangle size={size} flip={flip} shape={shape} onClick={onToggleFlip}>
-      <video
-        ref={ref}
-        muted
-        playsInline
-        className={cn("absolute inset-0 w-full h-full object-cover transition-opacity", dimmed && "opacity-40")}
-        style={{ transform: facing === "user" ? "scaleX(-1)" : undefined }}
-      />
-    </GlassTriangle>
+    <div className="touch-none shrink-0"
+      onTouchStart={e => {
+        const touches = e.touches;
+        if (touches.length === 1) suppressTap.current = false;
+        if (!zoom || touches.length !== 2) return;
+        suppressTap.current = true;
+        pinch.current = { distance: distance(touches), scale: zoom.get() };
+      }}
+      onTouchMove={e => {
+        if (!pinch.current?.distance || e.touches.length !== 2) return;
+        zoom?.set(pinch.current.scale * distance(e.touches) / pinch.current.distance);
+      }}
+      onTouchEnd={() => { pinch.current = null; }}
+      onTouchCancel={() => { pinch.current = null; }}>
+      <GlassTriangle size={size} flip={flip} shape={shape} onClick={() => {
+        if (!suppressTap.current) onToggleFlip?.();
+        suppressTap.current = false;
+      }}>
+        <video
+          ref={ref}
+          muted
+          playsInline
+          className={cn("absolute inset-0 w-full h-full object-cover transition-opacity", dimmed && "opacity-40")}
+          style={{ transform: `scale(${facing === "user" ? -scale : scale}, ${scale})` }}
+        />
+      </GlassTriangle>
+    </div>
   );
 };
 

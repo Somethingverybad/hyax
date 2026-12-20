@@ -64,7 +64,7 @@ import { SHARE_PENDING_EVENT, takePendingShare, type SharedPayload } from "@/lib
 import { readCache, writeCache } from "@/lib/session-cache";
 import { scriptLang } from "@/lib/textLang";
 import { MAX_VOICE_SECONDS, useMediaRecorder, type RecordKind, type VoiceRecording } from "@/hooks/use-media-recorder";
-import { LivePreview, GlassTriangle, VideoNoteShapeIcon, MessageFile, MessageAudioFile, AudioAddAll, MessageVideoFile, VideoNote, MediaSkeleton, AlbumMosaic, postMediaBox, AttachVideoPreview, isImageFile, isAudioFile, isVideoFile, dimsOf, Micro } from "@/components/chat/media";
+import { ZoomControl, LivePreview, GlassTriangle, VideoNoteShapeIcon, MessageFile, MessageAudioFile, AudioAddAll, MessageVideoFile, VideoNote, MediaSkeleton, AlbumMosaic, postMediaBox, AttachVideoPreview, isImageFile, isAudioFile, isVideoFile, dimsOf, Micro } from "@/components/chat/media";
 import { nextVideoNoteShape, type VideoNoteShape } from "@/lib/videoNoteShape";
 import CachedImg from "@/components/CachedImg";
 import { isAnimatedFile } from "@/lib/animMedia";
@@ -762,6 +762,7 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
     recording,
     seconds: recSeconds,
     stream: recStream,
+    zoom: recZoom,
     facing: recFacing,
     canSwitch: canSwitchCam,
     switchCamera,
@@ -892,6 +893,11 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
       setRecPhase("idle");
       if (auto) recHaptic(false);
       void processRecording(auto).then(collapseRec);
+    }, () => {
+      startedRef.current = false;
+      recLockedRef.current = false;
+      setRecLocked(false);
+      setRecPhase("finishing");
     });
     startingRef.current = false;
     if (!ok) {
@@ -2005,13 +2011,13 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
           <div ref={recStageRef}
             className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-5 px-4 pt-[calc(var(--glass-h,0px)+12px)] pb-[calc(var(--compose-h,0px)+12px)] bg-background/70 backdrop-blur-md animate-in fade-in duration-200">
             {recording ? (
-              <LivePreview size={recSize} stream={recStream} dimmed={cancelArmed || recPhase === "finishing"} facing={recFacing} shape={noteShape} onToggleFlip={toggleNoteFlip} />
+              <LivePreview zoom={recZoom} size={recSize} stream={recStream} dimmed={cancelArmed || recPhase === "finishing"} facing={recFacing} shape={noteShape} onToggleFlip={toggleNoteFlip} />
             ) : (
               <GlassTriangle size={recSize} shape={noteShape} onClick={toggleNoteFlip} innerClassName="bg-transparent">
                 <LoadingSkeleton className="absolute inset-0" />
               </GlassTriangle>
             )}
-            <div className="flex items-center gap-6">
+            <div className="flex items-center gap-2">
               {recording && canSwitchCam && (
                 <button type="button" onClick={() => void switchCamera().then((f) => { if (f) setFacing(f); })} onPointerDown={(e) => e.stopPropagation()}
                   className="tri-glass w-11 h-11 shrink-0 rounded-full flex items-center justify-center"
@@ -2019,6 +2025,7 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
                   <SwitchCamera className="w-5 h-5" />
                 </button>
               )}
+              {recording && recZoom && <ZoomControl zoom={recZoom} />}
               <button type="button" onClick={toggleNoteFlip} onPointerDown={(e) => e.stopPropagation()}
                 className="tri-glass w-11 h-11 shrink-0 rounded-full flex items-center justify-center"
                 aria-label={noteShape === "parallelogram" ? tr("Параллелограмм") : noteShape === "down" ? tr("Треугольник вершиной вниз") : tr("Треугольник вершиной вверх")}>
