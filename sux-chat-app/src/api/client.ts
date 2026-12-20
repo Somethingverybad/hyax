@@ -437,12 +437,21 @@ export interface AdminActivityOverview {
   }[];
 }
 
+export interface AdminPremiumSource {
+  kind: "admin" | "role" | "pzd" | "pet" | "purchase" | "gift" | "simulation" | "unknown";
+  since?: string | null;
+  until: string | null;
+  provider?: string;
+  period?: string;
+}
+
 export interface AdminUserMetricRow {
   id: string;
   username: string;
   avatar_url: string | null;
   role: string;
   is_premium: boolean;
+  premium_sources?: AdminPremiumSource[];
   vibe: number;
   vibe_title: string;
   vibe_badge_style: string;
@@ -458,6 +467,8 @@ export interface AdminUserMetricRow {
 
 export interface AdminUsersMetricsResponse {
   total: number;
+  total_all?: number;
+  premium_count?: number;
   users: AdminUserMetricRow[];
 }
 
@@ -471,6 +482,7 @@ export interface AdminUserMetricsDetail {
     avatar_url: string | null;
     role: string;
     is_premium: boolean;
+    premium_sources?: AdminPremiumSource[];
     created_at: string | null;
     last_seen: string | null;
     vibe: number;
@@ -4007,8 +4019,10 @@ export const api = {
     return res.json();
   },
 
-  getAdminUsersMetrics: async (params?: { q?: string; sort?: string; limit?: number }): Promise<AdminUsersMetricsResponse> => {
+  getAdminUsersMetrics: async (params?: { q?: string; sort?: string; limit?: number; premium?: boolean; offset?: number }): Promise<AdminUsersMetricsResponse> => {
     const qs = new URLSearchParams();
+    if (params?.premium) qs.set("premium", "1");
+    if (params?.offset) qs.set("offset", String(params.offset));
     if (params?.q) qs.set("q", params.q);
     if (params?.sort) qs.set("sort", params.sort);
     if (params?.limit) qs.set("limit", String(params.limit));

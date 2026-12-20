@@ -31,6 +31,7 @@ import { normUniqueStyle, VibeUniquePill } from "@/components/Vibometer";
 import {
   api,
   type AdminUserMetricRow,
+  type AdminPremiumSource,
   type AdminUserMetricsDetail,
 } from "@/api/client";
 import { getLang, t as tr } from "@/lib/i18n";
@@ -129,6 +130,57 @@ const fullDayFmt = (t: number) =>
 const timeAt = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleString(getLang(), { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—";
 
+const PAGE_SIZE = 150;
+function premiumMethod(source: AdminPremiumSource) {
+  switch (source.kind) {
+    case "admin": return tr("Выдано администратором");
+    case "role": return tr("Роль Premium");
+    case "pet": return tr("Находка питомца");
+    case "pzd": return tr("Покупка за PZD");
+    case "simulation": return tr("Имитация покупки");
+    case "purchase":
+    case "gift": {
+      const methods: Record<string, string> = {
+        lava: "Lava.top", yookassa: "ЮKassa", yookassa_sbp: "ЮKassa · СБП", yookassa_tpay: "ЮKassa · T-Pay",
+      };
+      const provider = methods[source.provider || ""];
+      return [source.kind === "gift" ? tr("Подарок") : tr("Покупка"), provider].filter(Boolean).join(" · ");
+    }
+    default: return tr("Источник не указан");
+  }
+}
+
+function accessDate(iso: string) {
+  return new Date(iso).toLocaleDateString(getLang(), { day: "2-digit", month: "2-digit", year: "numeric" });
+}
+
+function premiumTerm(source: AdminPremiumSource) {
+  if (source.until) return tr("до {date}", { date: accessDate(source.until) });
+  return source.kind === "role" ? tr("Пока действует роль") : tr("Бессрочно");
+}
+
+function PremiumDetails({ sources }: { sources: AdminPremiumSource[] }) {
+  return (
+    <div className="mt-3 border-t border-border pt-2">
+      <h3 className="text-small font-semibold text-foreground">WYX Premium</h3>
+      {sources.map((source, index) => {
+        const period = source.period === "ONE_TIME" ? tr("Разовая оплата")
+          : source.period === "MONTHLY" ? tr("Месячный тариф")
+          : source.period === "PERIOD_YEAR" ? tr("Годовой тариф") : null;
+        return (
+          <div key={index} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-1.5 text-small">
+            <div>
+              <div className="font-medium">{premiumMethod(source)}</div>
+              <div className="text-caption text-subtle">{[period, source.since && tr("с {date}", { date: accessDate(source.since) })].filter(Boolean).join(" · ")}</div>
+            </div>
+            <span className="rounded-md bg-primary/10 px-2 py-1 text-caption font-semibold tabular-nums">{premiumTerm(source)}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function Card({ title, sub, right, children }: { title?: string; sub?: string; right?: ReactNode; children: ReactNode }) {
   return (
     <section className="ui-card rounded-lg bg-surface-2 border border-border p-4">
@@ -217,6 +269,9 @@ export default function AdminUserAnalytics({
   const [range, setRange] = useState<UserRange>("30d");
   const [users, setUsers] = useState<AdminUserMetricRow[]>([]);
   const [totalUsers, setTotalUsers] = useState(0);
+  const [premiumOnly, setPremiumOnly] = useState(false);
+  const [counts, setCounts] = useState({ all: 0, premium: 0 });
+  const [offset, setOffset] = useState(0);
   const [listLoading, setListLoading] = useState(false);
   const [detail, setDetail] = useState<AdminUserMetricsDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -228,14 +283,13 @@ export default function AdminUserAnalytics({
     let off = false;
     const timer = window.setTimeout(() => {
       setListLoading(true);
-      api.getAdminUsersMetrics({ q: q.trim() || undefined, sort, limit: 150 })
+      api.getAdminUsersMetrics({ q: q.trim() || undefined, sort, limit: PAGE_SIZE, premium: premiumOnly, offset })
         .then((res) => {
           if (off) return;
+          setCounts({ all: res.total_all ?? res.total, premium: res.premium_count ?? 0 });
           setUsers(res.users || []);
           setTotalUsers(res.total || 0);
-          if (!selectedUserId && res.users?.length) {
-            onSelectUser(res.users[0].id);
-          }
+          if (offset && offset >= res.total) setOffset(0);
         })
         .catch((e) => {
           if (!off) setErr((e as Error)?.message || tr("Не удалось загрузить"));
@@ -248,7 +302,14 @@ export default function AdminUserAnalytics({
       off = true;
       window.clearTimeout(timer);
     };
-  }, [q, sort, selectedUserId, onSelectUser]);
+  }, [q, sort, premiumOnly, offset]);
+
+  useEffect(() => {
+    if (!users.length || listLoading) return;
+    if (!selectedUserId || (premiumOnly && users.every((u) => u.is_premium && u.id !== selectedUserId))) {
+      onSelectUser(users[0].id);
+    }
+  }, [users, premiumOnly, listLoading, selectedUserId, onSelectUser]);
 
   // Загрузка детальных графиков выбранного пользователя
   useEffect(() => {
@@ -298,12 +359,21 @@ export default function AdminUserAnalytics({
         title={tr("Пользователи · {n}", { n: fmt(totalUsers) })}
         sub={tr("Выберите человека, чтобы открыть графики вайба, PZD и активности")}
       >
+        <div className="flex gap-1 p-1 rounded-lg bg-surface-3 mb-2">
+          {[false, true].map((only) => (
+            <button key={String(only)} type="button" aria-pressed={only === premiumOnly}
+              onClick={() => { if (only !== premiumOnly) { setUsers([]); setListLoading(true); setPremiumOnly(only); setOffset(0); } }}
+              className={`flex-1 h-9 rounded-md text-small font-medium ${only === premiumOnly ? "bg-primary text-primary-foreground" : "text-subtle"}`}>
+              {only ? "Premium" : tr("Все")} · {fmt(only ? counts.premium : counts.all)}
+            </button>
+          ))}
+        </div>
         <div className="relative mb-2">
           <Search className="w-4 h-4 text-subtle absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => { setOffset(0); setQ(e.target.value); }}
             placeholder={tr("Поиск по @нику…")}
             className="w-full h-9 pl-8 pr-3 rounded-md bg-background border border-border text-small text-foreground outline-none focus:border-primary"
           />
@@ -313,7 +383,7 @@ export default function AdminUserAnalytics({
             <button
               key={s.id}
               type="button"
-              onClick={() => setSort(s.id)}
+              onClick={() => { setOffset(0); setSort(s.id); }}
               className={`px-2 h-6 rounded text-[11px] font-medium border transition-colors ${
                 sort === s.id
                   ? "bg-primary text-primary-foreground border-primary"
@@ -325,7 +395,7 @@ export default function AdminUserAnalytics({
           ))}
         </div>
 
-        <div className="max-h-[420px] lg:max-h-[720px] overflow-y-auto -mx-2 px-2 space-y-0.5">
+        <div key={offset} className="max-h-[420px] lg:max-h-[720px] overflow-y-auto -mx-2 px-2 space-y-0.5">
           {listLoading && !users.length ? (
             <p className="text-small text-subtle py-4 text-center">{tr("загружаю…")}</p>
           ) : !users.length ? (
@@ -334,6 +404,8 @@ export default function AdminUserAnalytics({
             users.map((u) => {
               const active = u.id === selectedUserId;
               const { level } = monitoredVibe(u, levels);
+              const sources = u.premium_sources ?? [];
+              const source = sources[0];
               return (
                 <button
                   key={u.id}
@@ -353,7 +425,16 @@ export default function AdminUserAnalytics({
                     )}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block text-small font-medium text-foreground truncate">{u.username}</span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="text-small font-medium text-foreground truncate">{u.username}</span>
+                      {u.is_premium && <span className="text-[10px] font-semibold px-1.5 py-0.5 bg-amber-500/15 text-amber-600 dark:text-amber-300 rounded">Premium</span>}
+                    </span>
+                    {source && (
+                      <span className="block text-caption leading-snug text-foreground/80">
+                        {premiumTerm(source)} · {premiumMethod(source)}
+                        {sources.length > 1 && <span className="text-subtle"> +{sources.length - 1}</span>}
+                      </span>
+                    )}
                     {level && <span className="block truncate text-caption font-medium" style={{ color: level.color }}>{tr(level.name)}</span>}
                     <span className="flex flex-wrap items-center gap-x-2 text-[11px] text-subtle tabular-nums">
                       <span>✨ {fmt(u.vibe)}</span>
@@ -370,6 +451,13 @@ export default function AdminUserAnalytics({
             })
           )}
         </div>
+        {totalUsers > PAGE_SIZE && (
+          <div className="mt-2 flex items-center justify-between text-caption">
+            <button type="button" className="h-9 disabled:opacity-40" disabled={!offset || listLoading} onClick={() => setOffset(offset - PAGE_SIZE)}>{tr("Предыдущая")}</button>
+            <span>{offset + 1}–{Math.min(offset + PAGE_SIZE, totalUsers)}</span>
+            <button type="button" className="h-9 disabled:opacity-40" disabled={offset + PAGE_SIZE >= totalUsers || listLoading} onClick={() => setOffset(offset + PAGE_SIZE)}>{tr("Следующая")}</button>
+          </div>
+        )}
       </Card>
 
       {/* Правая колонка: персональный дашборд */}
@@ -386,7 +474,7 @@ export default function AdminUserAnalytics({
           </Card>
         )}
 
-        {detail && usr && sum && (
+        {detail && usr && sum && (!premiumOnly || users.some((u) => u.id === usr.id)) && (
           <>
             {/* Шапка пользователя + выбор периода */}
             <Card>
@@ -474,6 +562,7 @@ export default function AdminUserAnalytics({
                   </button>
                 </div>
               </div>
+              {!!usr.premium_sources?.length && <PremiumDetails sources={usr.premium_sources} />}
             </Card>
 
             {/* 4 KPI-плитки */}
