@@ -29,10 +29,12 @@ export interface VoiceRecording {
 
 type Facing = "user" | "environment";
 
-/** Камера треугольника: снимать больше 360 нет смысла — в чате он 160–280 px,
- *  файл втрое легче, отправка заметно быстрее. */
-const camera = (facing: Facing): MediaTrackConstraints => ({
-  facingMode: facing,
+const mobileCamera = () => Capacitor.getPlatform() === "ios" ||
+  /iPhone|iPad|Android/.test(navigator.userAgent) ||
+  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+const camera = (facing: Facing, deviceId?: string, exact = false): MediaTrackConstraints => ({
+  ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: exact ? { exact: facing } : facing }),
   width: { ideal: 360 },
   height: { ideal: 360 },
   frameRate: { ideal: 24 },
@@ -96,6 +98,8 @@ async function waitMicLive(stream: MediaStream, maxMs = MIC_WAIT_MS): Promise<nu
 async function finishZoom(recording: VoiceRecording | null, zoom: RecordZoom | null) {
   if (!recording || !zoom) return recording;
   try {
+    const joined = await zoom.join(recording.file, !!recording.mirror);
+    if (joined) return { ...recording, ...joined, mirror: false };
     return { ...recording, file: await zoom.finish(recording.file) };
   } catch (err) {
     applog.warn("rec zoom failed: " + String(err));
@@ -198,7 +202,7 @@ async function mixCamera(cam: MediaStream, mirrorFirst: boolean): Promise<Camera
 
 /** Пределы записи. Треугольник (видео) — минута: он тяжёлый (~5 МБ).
  *  Голосовое — полторы минуты; дошли до предела — запись уходит сама. */
-const MAX_VIDEO_SECONDS = 60;
+export const MAX_VIDEO_SECONDS = 60;
 export const MAX_VOICE_SECONDS = 90;
 
 export function useMediaRecorder() {
@@ -222,7 +226,11 @@ export function useMediaRecorder() {
   const zoomRef = useRef<RecordZoom | null>(null);
   const mixRef = useRef<CameraMix | null>(null);
   const camRef = useRef<MediaStream | null>(null);
+  const cameraIds = useRef<Partial<Record<Facing, string>>>({});
+  const [switching, setSwitching] = useState(false);
   const switchingRef = useRef(false);
+  const cutRef = useRef<(() => Promise<Facing | null>) | null>(null);
+  const endCutRef = useRef<(() => void) | null>(null);
   const kindRef = useRef<RecordKind>("audio");
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
@@ -267,6 +275,11 @@ export function useMediaRecorder() {
 
   const cleanup = useCallback(() => {
     startGenRef.current += 1;
+    cutRef.current = null;
+    endCutRef.current?.();
+    endCutRef.current = null;
+    switchingRef.current = false;
+    setSwitching(false);
     if (timerRef.current) clearInterval(timerRef.current);
     timerRef.current = null;
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -288,8 +301,13 @@ export function useMediaRecorder() {
   // на базовые ограничения, чтобы застрявший deviceId или профиль камеры не
   // оставлял пользователя с «Нет доступа» до перезапуска.
   const acquire = async (kind: RecordKind, facing: Facing): Promise<MediaStream> => {
+    if (kind === "video" && !mobileCamera()) {
+      const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+      const cams = devices.filter(d => d.kind === "videoinput");
+      cameraIds.current = { user: cams[0]?.deviceId, environment: cams[1]?.deviceId };
+    }
     try {
-      return await getMedia(kind === "video" ? { audio: micConstraints(), video: camera(facing) } : { audio: micConstraints() });
+      return await getMedia(kind === "video" ? { audio: micConstraints(), video: camera(facing, cameraIds.current[facing]) } : { audio: micConstraints() });
     } catch (err) {
       const name = (err as { name?: string } | null)?.name;
       if (name === "NotAllowedError" || name === "SecurityError") throw err;
@@ -324,6 +342,8 @@ export function useMediaRecorder() {
         media.getTracks().forEach((t) => t.stop());
         return false;
       }
+      const actual = media.getVideoTracks()[0]?.getSettings?.().facingMode;
+      if (actual === "user" || actual === "environment") facing = actual;
       // Держим поток в ref сразу: любое прерывание на waitMicLive/mixCamera освободит треки.
       streamRef.current = media;
       // Ждём, пока микрофон реально зазвучит (waitMicLive). Не на iPhone:
@@ -386,6 +406,7 @@ export function useMediaRecorder() {
       chunksRef.current = [];
       cancelledRef.current = false;
       recorder.onerror = (ev) => {
+        if (recorderRef.current !== recorder) return;
         const ename = (ev as { error?: { name?: string } })?.error?.name || "?";
         applog.warn(`rec recorder error (${kind}): ${ename}`);
         const cancelled = cancelledRef.current;
@@ -397,7 +418,7 @@ export function useMediaRecorder() {
         done?.(null);
       };
       recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) chunksRef.current.push(e.data);
+        if (recorderRef.current === recorder && e.data.size > 0) chunksRef.current.push(e.data);
       };
       recorder.onstop = async () => {
         if (recorderRef.current !== recorder) return;
@@ -422,12 +443,24 @@ export function useMediaRecorder() {
       mixRef.current = mix;
       facingRef.current = facing;
       setFacing(facing);
-      // Кнопка смены — если есть что менять: вторая камера на устройстве.
-      if (mix) {
-        void navigator.mediaDevices.enumerateDevices?.()
-          .then((d) => { if (mixRef.current === mix) setCanSwitch(d.filter((x) => x.kind === "videoinput").length > 1); })
-          .catch(() => {});
-      }
+      const detectCameras = async () => {
+        const mobile = mobileCamera();
+        const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+        if (startGenRef.current !== gen) return;
+        const cams = devices.filter(d => d.kind === "videoinput");
+        // У внешних веб-камер обычно нет facingMode. Номера соответствуют
+        // порядку устройств, который возвращает браузер после разрешения.
+        if (!mobile) {
+          const id = media.getVideoTracks()[0]?.getSettings().deviceId;
+          const other = cams.find(d => d.deviceId !== id);
+          const side = id && id === cams[1]?.deviceId ? "environment" : "user";
+          cameraIds.current = { [side]: id, [side === "user" ? "environment" : "user"]: other?.deviceId };
+          facingRef.current = side;
+          setFacing(side);
+        }
+        setCanSwitch(mobile || cams.length > 1);
+      };
+      if (mix) void detectCameras();
       recorderRef.current = recorder;
       startedAtRef.current = Date.now();
       try {
@@ -435,6 +468,90 @@ export function useMediaRecorder() {
       } catch {
         recorder.start();
       }
+      // На WebKit смена трека прерывает MediaRecorder. Закрываем
+      // один MP4, сохраняем микрофон и начинаем следующий.
+      let segmentStart = performance.now();
+      const cut = async (controller: RecordZoom) => {
+        if (performance.now() - segmentStart < 350) return null;
+        const old = recorder;
+        const before = facingRef.current;
+        const next = before === "user" ? "environment" : "user";
+        const finish = old.onstop!;
+        let ended = false;
+        let release!: () => void;
+        const interrupted = new Promise<null>(resolve => {
+          release = () => { ended = true; resolve(null); };
+        });
+        endCutRef.current = release;
+        let timeout = 0;
+        const expired = new Promise<null>(resolve => {
+          timeout = window.setTimeout(() => { release(); resolve(null); }, 5000);
+        });
+        const live = () => startGenRef.current === gen && recorderRef.current === old;
+        try {
+          const closed = new Promise<boolean>(resolve => {
+            old.onstop = () => resolve(true);
+            old.stop();
+          });
+          // Если пользователь отпустил кнопку во время stop(), ждём последний
+          // dataavailable. При открытии новой камеры прерываем ожидание сразу.
+          const complete = await Promise.race([closed, expired]);
+          if (!live()) return null;
+          if (!complete) throw new Error("Camera did not stop");
+          if (ended) {
+            if (!resolveRef.current) throw new Error("Camera switch timeout");
+            finish.call(old, new Event("stop"));
+            return null;
+          }
+          const file = new File(chunksRef.current, "video.mp4", { type: "video/mp4" });
+          if (file.size < 1200) throw new Error("Empty camera segment");
+          const previous = streamRef.current!;
+          previous.getVideoTracks().forEach(t => t.stop());
+          const open = async (mode: Facing) => {
+            const cam = await getMedia({ video: camera(mode, cameraIds.current[mode], true) });
+            if (!live() || ended) {
+              cam.getTracks().forEach(t => t.stop());
+              return null;
+            }
+            return { cam, mode };
+          };
+          const replacement = await Promise.race([interrupted, open(next).catch(() => {
+            if (!live() || ended) return null;
+            toast.error(tr("Не удалось переключить камеру"));
+            return open(before);
+          })]);
+          if (!live()) return null;
+          if (!replacement) {
+            if (!resolveRef.current) throw new Error("Camera switch timeout");
+            finish.call(old, new Event("stop"));
+            return null;
+          }
+          const { cam, mode } = replacement;
+          const source = new MediaStream([...cam.getVideoTracks(), ...previous.getAudioTracks()]);
+          streamRef.current = source;
+          const fresh = make(source);
+          fresh.onstop = finish;
+          fresh.ondataavailable = old.ondataavailable;
+          fresh.onerror = old.onerror;
+          try { fresh.start(1000); } catch { fresh.start(); }
+          segmentStart = performance.now();
+          controller.cut(file, before === "user");
+          chunksRef.current = [];
+          recorderRef.current = recorder = fresh;
+          facingRef.current = mode;
+          setFacing(mode);
+          setStream(source);
+          return mode;
+        } catch (err) {
+          applog.warn("rec switch failed: " + String(err));
+          if (live()) old.onerror?.(new ErrorEvent("error"));
+          return null;
+        } finally {
+          window.clearTimeout(timeout);
+          if (endCutRef.current === release) endCutRef.current = null;
+        }
+      };
+
       if (kind === "video") {
         const controller = createRecordZoom(mix?.setZoom);
         if (mix) {
@@ -445,6 +562,8 @@ export function useMediaRecorder() {
             if (ok && recorderRef.current === recorder && recorder.state === "recording") {
               zoomRef.current = controller;
               setZoom(controller);
+              void detectCameras();
+              cutRef.current = () => cut(controller);
             }
           });
         }
@@ -457,6 +576,7 @@ export function useMediaRecorder() {
         setSeconds(elapsed);
         if (elapsed >= (kind === "video" ? MAX_VIDEO_SECONDS : MAX_VOICE_SECONDS)) {
           try {
+            if (endCutRef.current) return;
             recorder.stop();
           } catch {
             /* уже остановлен */
@@ -476,7 +596,7 @@ export function useMediaRecorder() {
   /** Останавливает запись. cancel — выбросить, иначе вернуть файл. */
   const stop = useCallback((cancel = false): Promise<VoiceRecording | null> => {
     const recorder = recorderRef.current;
-    if (!recorder || recorder.state === "inactive") {
+    if (!recorder || (recorder.state === "inactive" && !endCutRef.current)) {
       cleanup();
       return Promise.resolve(null);
     }
@@ -520,7 +640,8 @@ export function useMediaRecorder() {
       }, cancel ? 1500 : 6000);
       resolveRef.current = wrapped;
       try {
-        recorder.stop();
+        if (endCutRef.current) endCutRef.current();
+        else recorder.stop();
       } catch {
         clearTimers();
         resolveRef.current = null;
@@ -535,11 +656,20 @@ export function useMediaRecorder() {
    *  Вернёт камеру, что снимает теперь, или null — не вышло. */
   const switchCamera = useCallback(async (): Promise<Facing | null> => {
     const mix = mixRef.current;
-    if (!mix || switchingRef.current) return null;
+    const cut = cutRef.current;
+    if ((!mix && !cut) || switchingRef.current || recorderRef.current?.state !== "recording") return null;
+    const gen = startGenRef.current;
     switchingRef.current = true;
+    setSwitching(true);
+    const reset = () => {
+      if (gen !== startGenRef.current) return;
+      switchingRef.current = false;
+      setSwitching(false);
+    };
+    if (!mix) return cut!().finally(reset);
     const prev = facingRef.current;
     const next: Facing = prev === "user" ? "environment" : "user";
-    // iPhone держит одну камеру: прежнюю отпускаем до запроса новой. На это
+    // Некоторые устройства держат одну камеру. Отпускаем её перед сменой. На это
     // время холст держит последний кадр, запись и звук идут дальше.
     const stopVideo = () => {
       streamRef.current?.getVideoTracks().forEach((t) => t.stop());
@@ -547,7 +677,7 @@ export function useMediaRecorder() {
       camRef.current = null;
     };
     const take = async (f: Facing) => {
-      const cam = await getMedia({ video: camera(f) });
+      const cam = await getMedia({ video: camera(f, cameraIds.current[f], f !== prev) });
       // Запись успела закончиться, пока камера просыпалась, — она не нужна.
       if (mixRef.current !== mix) { cam.getTracks().forEach((t) => t.stop()); return false; }
       camRef.current = cam;
@@ -561,15 +691,19 @@ export function useMediaRecorder() {
       stopVideo();
       return (await take(next)) ? next : null;
     } catch {
+      if (gen !== startGenRef.current) return null;
+      toast.error(tr("Не удалось переключить камеру"));
       // Новая не открылась — возвращаем прежнюю.
-      try { await take(prev); } catch { /* останется последний кадр */ }
+      try { await take(prev); } catch {
+        if (mixRef.current === mix) recorderRef.current?.onerror?.(new ErrorEvent("error"));
+      }
       return null;
     } finally {
-      switchingRef.current = false;
+      reset();
     }
   }, []);
 
   useEffect(() => cleanup, [cleanup]);
 
-  return { recording, seconds, stream, zoom, start, stop, facing, canSwitch, switchCamera, getLastErrorName };
+  return { recording, seconds, stream, zoom, start, stop, numberedCameras: !mobileCamera(), facing, canSwitch, switching, switchCamera, getLastErrorName };
 }

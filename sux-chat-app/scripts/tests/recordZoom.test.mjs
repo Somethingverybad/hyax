@@ -8,12 +8,13 @@ const code = ts.transpileModule(readFileSync(new URL("../../src/lib/recordZoom.t
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 }).outputText;
 
-function setup(cropRecording) {
+function setup(cropRecording, joinCamera) {
   const exports = {};
   let time = 100;
   vm.runInNewContext(code, {
     exports, performance: { now: () => time },
     require(name) {
+      if (name === "./joinCamera" && joinCamera) return { joinCamera };
       assert.equal(name, "./cropRecording");
       assert.ok(cropRecording, "unexpected video conversion");
       return { cropRecording };
@@ -51,4 +52,26 @@ test("Direct recording keeps the original only when untouched and retains a retu
   advance(1250);
   zoom.set(1);
   assert.deepEqual(await zoom.finish(file), [[0.5, 2], [1.75, 1]]);
+});
+
+test("Camera cuts retain zoom, reset relative timestamps and mirror only the front camera", async () => {
+  const { create, advance } = setup(null, parts => Array.from(parts, p => [
+    p.file, p.mirror, Array.from(p.steps, s => [s.time, s.value]),
+  ]));
+  const zoom = create();
+  assert.equal(await zoom.join("front", true), null);
+  advance(500);
+  zoom.set(2);
+  advance(1400);
+  zoom.cut("front", true);
+  advance(350);
+  zoom.set(1.5);
+  zoom.cut("rear", false);
+  advance(800);
+  zoom.set(1);
+  assert.deepEqual(await zoom.join("front2", true), [
+    ["front", true, [[0.5, 2]]],
+    ["rear", false, [[0, 2], [0.35, 1.5]]],
+    ["front2", true, [[0, 1.5], [0.8, 1]]],
+  ]);
 });

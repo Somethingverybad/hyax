@@ -1,3 +1,4 @@
+import { CameraSelector, RecordingBar } from "./RecordingControls";
 import { useEffect, useLayoutEffect, useState, useRef, useMemo, useCallback, type ReactNode, memo, lazy, Suspense } from "react";
 import { writeClipboard } from "@/lib/clipboard";
 import { formatMessagesForCopy } from "@/lib/copyMessages";
@@ -7,7 +8,7 @@ import CachedImg from "@/components/CachedImg";
 import { Capacitor } from "@capacitor/core";
 import { applog } from "@/lib/applog";
 import { outbox, mergePending, uploadCtl } from "@/lib/outbox";
-import { MAX_VOICE_SECONDS, useMediaRecorder, type RecordKind, type VoiceRecording } from "@/hooks/use-media-recorder"
+import { useMediaRecorder, type RecordKind, type VoiceRecording } from "@/hooks/use-media-recorder"
 import SelectTextSheet from "@/components/chat/SelectTextSheet"
 import { activityLabel, reportActivity, useChatActivity } from "@/lib/chatActivity"
 import { LiquidIsland, LiquidText } from "@/components/LiquidIsland";
@@ -18,7 +19,7 @@ import { actionName, actionPhrase, nextClientSendMeta } from "@/api/client";
 import { actionTemplate, type ActionView } from "@/lib/actionText";
 import ActionEffect, { type ActionPlay } from "@/components/chat/ActionEffect";
 import type { ChatTranslate } from "@/api/client";
-import { Brush, Languages, Quote, TextSelect, Send, Paperclip, X, Check, CheckCheck, Clock, Download, Image as ImageIcon, Smile, MoreVertical, Music2, Phone, Mic, Trash2, Play, Pause, Video, UserPlus, ChevronLeft, SwitchCamera, Reply, FileText, Pin, Forward, Bookmark, Radio, Users, Copy, Vibrate, ArrowDown, Loader2, Pencil, Flag, ListMusic, CheckCircle2, Bot, Eye, Lock, ChevronUp, Square, LockOpen, Bold, Italic, Underline, Strikethrough, Code, EyeOff, Shuffle, KeyRound, MapPin, Braces, Sparkles, Images, LayoutGrid, BellOff } from "lucide-react";
+import { Brush, Languages, Quote, TextSelect, Send, Paperclip, X, Check, CheckCheck, Clock, Download, Image as ImageIcon, Smile, MoreVertical, Music2, Phone, Mic, Trash2, Play, Pause, Video, UserPlus, ChevronLeft, Reply, FileText, Pin, Forward, Bookmark, Radio, Users, Copy, Vibrate, ArrowDown, Loader2, Pencil, Flag, ListMusic, CheckCircle2, Bot, Eye, Lock, ChevronUp, Square, Bold, Italic, Underline, Strikethrough, Code, EyeOff, Shuffle, KeyRound, MapPin, Braces, Sparkles, Images, LayoutGrid, BellOff } from "lucide-react";
 import { LocationSheet, GeoCard } from "./LocationSheet";
 import type { GeoFix } from "@/lib/geo";
 import ViewersSheet from "./ViewersSheet";
@@ -811,6 +812,8 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     zoom: recZoom,
     facing: recFacing,
     canSwitch: canSwitchCam,
+    switching: switchingCam,
+    numberedCameras,
     switchCamera,
     start: startRec,
     stop: stopRec,
@@ -899,8 +902,8 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       const cs = getComputedStyle(el);
       const h = el.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0);
       const w = el.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
-      // 44 — ряд кнопок, 20 — зазор до него.
-      setRecSize(Math.round(Math.max(140, Math.min(320, w * 0.78, h - 64))));
+      // 2 ряда управления и зазоры.
+      setRecSize(Math.round(Math.max(60, Math.min(320, w * 0.78, h - 120))));
     };
     fit();
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null;
@@ -909,10 +912,9 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   }, [videoRecShown]);
   const [recPressed, setRecPressed] = useState(false);
   // Запись закреплена свайпом вверх: палец отпущен, запись идёт; тап по
-  // кнопке — отправить, корзина в плашке — отменить (как в Telegram).
+  // стрелке отправляет, крестик отменяет.
   const [recLocked, setRecLocked] = useState(false);
-  // Насколько палец ушёл вверх к закреплению (0..1): замок над кнопкой
-  // поднимается вместе с ним и захлопывается на единице.
+  // Прогресс свайпа вверх для подсказки в строке записи.
   const [lockProgress, setLockProgress] = useState(0);
   const recLockedRef = useRef(false);
   const lockGestureRef = useRef(false); // палец ещё лежит после закрепления
@@ -4679,7 +4681,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     setCancelArmed(armed);
   };
 
-  /** Закреплённая запись: отправить (тап по кнопке) или отменить (корзина). */
+  /** Закреплённая запись: отправить (тап по кнопке) или отменить (крестик). */
   const finishLocked = async (cancel: boolean) => {
     if (!recLockedRef.current) return;
     recLockedRef.current = false; setRecLocked(false); lockGestureRef.current = false;
@@ -4772,28 +4774,6 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     collapseRec();
   };
 
-
-  /** Замок над кнопкой записи: пока держишь — открытый, поднимается за
-   *  пальцем; на закреплении захлопывается с «подпрыгиванием». */
-  const lockIndicator = (recLocked || (recording && recPhase === "idle" && recordKind !== "rov")) ? (
-    <span
-      className="pointer-events-none absolute left-1/2 bottom-full flex flex-col items-center gap-1"
-      style={{
-        transform: `translate(-50%, ${-(14 + (recLocked ? 1 : lockProgress) * 28)}px)`,
-        transition: lockProgress === 0 || recLocked ? "transform 180ms ease-out" : "none",
-      }}
-      aria-hidden
-    >
-      {!recLocked && <ChevronUp className="w-4 h-4 text-muted-foreground" style={{ opacity: 1 - lockProgress }} />}
-      <span className={cn(
-        "w-9 h-9 rounded-full flex items-center justify-center shadow-md border",
-        recLocked ? "bg-primary text-primary-foreground border-primary lock-pop" : "bg-surface-2 text-foreground border-border",
-      )}>
-        {recLocked ? <Lock className="w-4 h-4" /> : <LockOpen className="w-4 h-4" style={{ transform: `rotate(${-lockProgress * 12}deg)` }} />}
-      </span>
-    </span>
-  ) : null;
-
   /** Порядок выезда кнопок панели: r — номер справа (0 — ближняя к кнопке
    *  записи). Выезжают по очереди справа налево, уезжают — слева направо. */
   const recN = onRov && !saved ? 4 : 3;
@@ -4815,7 +4795,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         onPointerMove={moveRecording}
         onPointerUp={() => finishRecording()}
         onPointerCancel={() => finishRecording(true)}
-        disabled={uploading || (recLocked && !mine)}
+        disabled={uploading || ((recording || recLocked || recPhase !== "idle") && !mine)}
         style={{ touchAction: "none" }}
         className={cn(
           "ui-compose-btn h-11 w-11 shrink-0 rounded-md flex items-center justify-center transition-[color,background-color,transform] duration-150 disabled:opacity-50",
@@ -5502,24 +5482,19 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
             этим слоем; место под неё — отступом --compose-h, как у плашек ниже. */}
         {videoRecShown && (
           <div ref={recStageRef}
-            className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-5 px-4 pt-[calc(var(--glass-h,0px)+12px)] pb-[calc(var(--compose-h,0px)+12px)] bg-background/70 backdrop-blur-md animate-in fade-in duration-200">
+            className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 px-4 pt-[calc(var(--glass-h,0px)+12px)] pb-[calc(var(--compose-h,0px)+12px)] bg-background/70 backdrop-blur-md animate-in fade-in duration-200">
             {recording ? (
-              <LivePreview zoom={recZoom} size={recSize} stream={recStream} dimmed={cancelArmed || recPhase === "finishing"} facing={recFacing} shape={noteShape} onToggleFlip={toggleNoteFlip} />
+              <LivePreview zoom={recZoom} size={recSize} stream={recStream} dimmed={switchingCam || cancelArmed || recPhase === "finishing"} facing={recFacing} shape={noteShape} onToggleFlip={toggleNoteFlip} />
             ) : (
               // Камера ещё просыпается — рамка треугольника на месте сразу.
               <GlassTriangle size={recSize} shape={noteShape} onClick={toggleNoteFlip} innerClassName="bg-transparent">
                 <LoadingSkeleton className="absolute inset-0" />
               </GlassTriangle>
             )}
+            <CameraSelector numbered={numberedCameras} facing={recording ? recFacing : facing} busy={switchingCam}
+              disabled={!recording || !canSwitchCam || recPhase !== "idle"}
+              select={() => void switchCamera().then(f => { if (f) setFacing(f); })} />
             <div className="flex items-center gap-2">
-              {/* Смена камеры посреди записи (фронтальная ↔ задняя) — если камер больше одной. */}
-              {recording && canSwitchCam && (
-                <button type="button" onClick={() => void switchCamera().then((f) => { if (f) setFacing(f); })} onPointerDown={(e) => e.stopPropagation()}
-                  className="tri-glass w-11 h-11 shrink-0 rounded-full flex items-center justify-center"
-                  aria-label={tr("Переключить камеру")} title={recFacing === "user" ? tr("Камера: фронтальная (нажми — задняя)") : tr("Камера: задняя (нажми — фронтальная)")}>
-                  <SwitchCamera className="w-5 h-5" />
-                </button>
-              )}
               {recording && recZoom && <ZoomControl zoom={recZoom} />}
               <button type="button" onClick={toggleNoteFlip} onPointerDown={(e) => e.stopPropagation()}
                 className="tri-glass w-11 h-11 shrink-0 rounded-full flex items-center justify-center"
@@ -6856,43 +6831,8 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
           
 
           {(recording || recPhase !== "idle") && (
-            <div className={cn(
-              "mb-2 flex items-center gap-3 px-3 py-2 border-2",
-              cancelArmed ? "border-primary bg-primary/10" : "border-border bg-secondary/40"
-            )}>
-              {recPhase !== "idle" ? (
-                <Loader2 className="w-4 h-4 text-primary animate-spin shrink-0" />
-              ) : recLocked ? (
-                <Lock className="w-4 h-4 text-primary shrink-0" />
-              ) : (
-                <span className="w-2.5 h-2.5 bg-primary animate-pulse shrink-0" />
-              )}
-              {recording && (
-                <span className={cn("font-mono text-sm", recordKind === "audio" && recSeconds >= MAX_VOICE_SECONDS - 10 && "text-primary font-semibold")}>
-                  {String(Math.floor(recSeconds / 60)).padStart(2, "0")}:
-                  {String(recSeconds % 60).padStart(2, "0")}
-                </span>
-              )}
-              <span className="text-xs text-muted-foreground flex-1 truncate">
-                {recPhase === "starting"
-                  ? (recordKind === "video" ? tr("Включаю камеру… держите кнопку") : tr("Включаю микрофон… держите кнопку"))
-                  : recPhase === "finishing"
-                    ? (cancelArmed ? tr("Отменяю…") : tr("Готовлю к отправке…"))
-                    : recLocked
-                      ? (recordKind === "video" ? tr("Запись закреплена · до минуты · кнопка — отправить") : tr("Запись закреплена · до 1,5 минуты · кнопка — отправить"))
-                      : cancelArmed
-                        ? tr("Отпустите — запись отменится")
-                        : recordKind === "video"
-                          ? tr("Треугольник · влево — отмена, вверх — закрепить")
-                          : tr("Влево — отмена, вверх — закрепить")}
-              </span>
-              {cancelArmed && <Trash2 className="w-4 h-4 text-primary shrink-0" />}
-              {recording && recPhase === "idle" && (
-                <button type="button" onClick={() => void finishLocked(true)} className="w-8 h-8 shrink-0 rounded-md bg-surface-3 text-primary flex items-center justify-center active:opacity-70" aria-label={tr("Отменить запись")}>
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              )}
-            </div>
+            <RecordingBar locked={recLocked} video={recordKind === "video"} seconds={recSeconds}
+              phase={recPhase} cancel={cancelArmed} progress={lockProgress} finish={finishLocked} />
           )}
 
           {/* Мини-приложение бота — кнопкой над полем ввода, как меню бота. */}
@@ -6931,7 +6871,23 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
             </div>
           )}
 
-          <div className={cn("flex gap-2 items-end", (mintM || mintDesktop) && "mint-compose")}>
+          {recExpanded && !hasDraft && !recording && recPhase === "idle" && !recLocked && (
+            <div className="rec-options mb-2 flex items-center justify-center gap-1.5">
+              <button type="button" onClick={() => void startHandsFree()} disabled={uploading}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-surface-2 border border-border"
+                aria-label={tr("Записать без рук")} title={tr("Записать без рук")}>
+                <Lock className="h-4 w-4" />
+              </button>
+              <CameraSelector numbered={numberedCameras} facing={facing} select={setFacing} disabled={uploading} />
+              <button type="button" onClick={toggleNoteFlip} disabled={uploading}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-surface-2 border border-border"
+                aria-label={tr("Сменить форму видео")} title={tr("Сменить форму видео")}>
+                <VideoNoteShapeIcon shape={noteShape} size={18} />
+              </button>
+            </div>
+          )}
+          <div style={recLocked || recPhase === "finishing" ? { display: "none" } : undefined}
+            className={cn("flex gap-2 items-end", (mintM || mintDesktop) && "mint-compose")}>
             <input ref={photoInputRef} type="file" accept="image/*" multiple className="hidden" onChange={(e) => handlePick(e, "photo")} />
             <input ref={videoInputRef} type="file" accept="video/*" multiple className="hidden" onChange={(e) => handlePick(e, "video")} />
             <input ref={audioInputRef} type="file" accept="audio/*,.mp3,.m4a,.aac,.ogg,.oga,.opus,.wav,.flac" multiple className="hidden" onChange={(e) => handlePick(e, "audio")} />
@@ -7150,44 +7106,18 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
               <>
                 {recExpanded ? (
                   <div className={cn("flex-1 flex items-end justify-around gap-2 min-w-0", recClosing && "rec-panel-out")}>
-                    {/* Голосовое; над ним — запись без рук. */}
+                    {/* Голосовое. */}
                     <span className="rec-item relative shrink-0" style={recItemStyle(recN - 1)}>
-                      {!recording && recPhase === "idle" && !recLocked && (
-                        <button type="button" onClick={() => void startHandsFree()} disabled={uploading}
-                          className="rec-above absolute left-1/2 bottom-full mb-2 -translate-x-1/2 w-9 h-9 rounded-full border bg-surface-2 text-foreground border-border shadow-md flex items-center justify-center active:opacity-80 disabled:opacity-50"
-                          aria-label={tr("Записать без рук")} title={tr("Записать без рук")}>
-                          <Lock className="w-4 h-4" />
-                        </button>
-                      )}
-                      {recordKind === "audio" && lockIndicator}
                       {recButton("audio")}
                     </span>
-                    {/* Треугольник; над ним — переворот треугольника и камера. */}
+                    {/* Видеосообщение. */}
                     <span className="rec-item relative shrink-0" style={recItemStyle(recN - 2)}>
-                      {!recording && recPhase === "idle" && !recLocked && (
-                        <span className="rec-above absolute left-1/2 bottom-full mb-2 -translate-x-1/2 flex flex-col items-center gap-2">
-                          <button type="button" onClick={() => setFacing((f) => (f === "user" ? "environment" : "user"))} disabled={uploading}
-                            className={cn("w-9 h-9 rounded-full border shadow-md flex items-center justify-center transition-colors",
-                              facing === "user" ? "bg-foreground text-background border-foreground" : "bg-surface-2 text-foreground border-border")}
-                            title={facing === "user" ? tr("Камера: фронтальная (нажми — задняя)") : tr("Камера: задняя (нажми — фронтальная)")}
-                            aria-label={tr("Переключить камеру")} aria-pressed={facing === "user"}>
-                            <SwitchCamera className="w-4 h-4" />
-                          </button>
-                          <button type="button" onClick={toggleNoteFlip} disabled={uploading}
-                            className="w-9 h-9 rounded-full border bg-surface-2 text-foreground border-border shadow-md flex items-center justify-center"
-                            title={tr("Сменить форму видео")}
-                            aria-label={noteShape === "parallelogram" ? tr("Параллелограмм") : noteShape === "down" ? tr("Треугольник вершиной вниз") : tr("Треугольник вершиной вверх")}>
-                            <VideoNoteShapeIcon shape={noteShape} size={16} />
-                          </button>
-                        </span>
-                      )}
-                      {recordKind === "video" && lockIndicator}
                       {recButton("video")}
                     </span>
                     {onRov && !saved && <span className="rec-item relative shrink-0" style={recItemStyle(1)}>{recButton("rov")}</span>}
                     <span className="rec-item relative shrink-0" style={recItemStyle(0)}>
                       <button type="button" onClick={collapseRec} disabled={recording || recLocked || recPhase !== "idle" || roving}
-                        className="ui-compose-btn h-11 w-11 shrink-0 rounded-md border bg-surface-2 text-foreground border-border flex items-center justify-center disabled:opacity-40"
+                        className="ui-compose-btn h-11 w-11 shrink-0 rounded-md border bg-surface-2 text-foreground border-border flex items-center justify-center disabled:invisible"
                         aria-label={tr("Свернуть")} title={tr("Свернуть")}>
                         <X className="w-5 h-5" />
                       </button>
@@ -7195,7 +7125,6 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                   </div>
                 ) : (
                   <span className="relative shrink-0 md:ml-3">
-                    {lockIndicator}
                     {recButton("audio", true)}
                   </span>
                 )}

@@ -1,6 +1,8 @@
+import type { CameraPart } from "./joinCamera";
 // Один контроллер на запись. Меняются только превью и ползунок, не весь чат.
 export function createRecordZoom(drawZoom?: (value: number) => void) {
-  const start = performance.now();
+  const parts: CameraPart[] = [];
+  let start = performance.now();
   const steps: { time: number; value: number }[] = [];
   let value = 1;
   const listeners = new Set<() => void>();
@@ -17,6 +19,16 @@ export function createRecordZoom(drawZoom?: (value: number) => void) {
       if (drawZoom) drawZoom(value);
       else steps.push({ time: (performance.now() - start) / 1000, value });
       listeners.forEach(fn => fn());
+    },
+    cut(file: File, mirror: boolean) {
+      parts.push({ file, mirror, steps: steps.splice(0) });
+      start = performance.now();
+      steps.push({ time: 0, value });
+    },
+    async join(file: File, mirror: boolean) {
+      if (!parts.length) return null;
+      const { joinCamera } = await import("./joinCamera");
+      return joinCamera([...parts, { file, mirror, steps }]);
     },
     async finish(file: File) {
       if (!steps.length) return file;

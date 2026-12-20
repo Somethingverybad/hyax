@@ -2126,3 +2126,12 @@ html.app-hidden *::after,
   --glass-surface: hsl(var(--surface-1) / 0.97);
   --glass-surface-soft: hsl(var(--surface-1) / 0.92);
 }
+
+.rec-options, .rec-status { container-type: inline-size; }
+@container (max-width: 324px) {
+  .rec-cameras button { padding-inline: 8px; }
+  .rec-cameras:not([aria-busy="true"]) svg { display: none; }
+}
+@container (max-width: 298px) {
+  .rec-send-label { display: none; }
+}
