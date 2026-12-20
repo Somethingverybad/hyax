@@ -51,7 +51,6 @@ from .pet_rpg_text import (
     BAG_TIERS,
     LETTER_DELIVERIES,
     LOCATIONS,
-    MONSTERS,
     PET_ITEMS,
     bag_info,
     build_bag_upgrade_text,
@@ -908,22 +907,22 @@ def _try_autonomous_item_action(pet: Pet, exp: PetExpedition, now, rng: random.R
     return False
 
 
-def _peaceful_encounter(pet: Pet, exp: PetExpedition, monster: dict, offer: dict, now, rng) -> None:
+def _peaceful_encounter(pet: Pet, exp: PetExpedition, monster: dict, offer: dict | None, now, rng) -> None:
     """Мирная встреча. Торгуем только барахлом, трофеи хозяина неприкосновенны."""
     action = "monster_chat"
     given = got = None
     xp = 0
-    if monster["attitude"] == "friendly":
+    if monster["attitude"] == "friendly" and offer:
         added, _ = try_add_to_pockets(pet, offer, allow_evict_junk=False)
         if added:
             action, got = "monster_gift", offer
-    else:
+    elif monster["attitude"] == "neutral":
         pockets = _normalize_pockets(pet)
         junk = [(i, it) for i, it in enumerate(pockets)
                 if it.get("kind") == "pet_item" and it.get("category") == "junk"]
         if junk:
             idx, given = min(junk, key=lambda pair: pair[1]["value"])
-            if offer["code"] != given["code"] and offer["value"] >= given["value"] and rng.random() < 0.5:
+            if offer and offer["code"] != given["code"] and offer["value"] >= given["value"] and rng.random() < 0.5:
                 action, got = "monster_trade", offer
                 pockets[idx] = got
             else:
@@ -1014,10 +1013,15 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
                 )
                 handled = True
 
-    def _roll_pet_item() -> dict:
+    def _roll_pet_item(monster=None) -> dict | None:
         from .pet_rpg_pool import get_dynamic_items
         all_items = list(PET_ITEMS) + get_dynamic_items()
         pool = [it for it in all_items if (not is_hunger or it["category"] in ("junk", "snack"))]
+        if monster and monster.get("item_codes") is not None:
+            allowed = set(monster["item_codes"])
+            pool = [it for it in pool if it["code"] in allowed]
+            if not pool:
+                return None
         weights = [
             45 if it["rarity"] == "common" else (28 if it["rarity"] == "uncommon" else (14 if it["rarity"] == "rare" else 5))
             for it in pool
@@ -1037,23 +1041,22 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
             battle_chance = 0.20 if is_hunger else 0.32
         if force_battle or rng.random() < battle_chance:
             from .pet_rpg_pool import get_dynamic_entries
-            monsters = list(MONSTERS) + get_dynamic_entries("monster")
+            monsters = get_dynamic_entries("monster")
             if force_battle:
-                monsters = [m for m in monsters if m.get("attitude", "hostile") == "hostile"]
-            monster = rng.choice(monsters)
-            if monster.get("attitude") in ("neutral", "friendly"):
-                _peaceful_encounter(pet, exp, monster, _roll_pet_item(), now, rng)
+                monsters = [m for m in monsters if m.get("attitude", "hostile") == "hostile"] or monsters
+            monster = rng.choice(monsters) if monsters else None
+            if monster and monster.get("attitude") in ("neutral", "friendly"):
+                _peaceful_encounter(pet, exp, monster, _roll_pet_item(monster), now, rng)
                 handled = True
-            else:
+            elif monster:
                 win_chance = 0.55 if is_hunger else min(0.88, 0.72 + float(exp.luck_bonus or 0.0) * 0.25)
                 won = rng.random() < win_chance
                 battle_xp = rng.randint(14, 26) if won else rng.randint(5, 8)
                 add_xp(pet, battle_xp, exp=exp, now=now, rng=rng)
                 loot_item = None
                 if won and not is_hunger and rng.random() < 0.35:
-                    cand = _roll_pet_item()
-                    added, _evicted = try_add_to_pockets(pet, cand, allow_evict_junk=True)
-                    if added:
+                    cand = _roll_pet_item(monster)
+                    if cand and try_add_to_pockets(pet, cand, allow_evict_junk=True)[0]:
                         loot_item = cand
                 _add_diary(
                     pet,

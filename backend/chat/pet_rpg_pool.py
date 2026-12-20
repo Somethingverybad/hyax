@@ -51,14 +51,14 @@ POOL_CACHE_TTL = 60
 
 
 def _cache_key(kind: str) -> str:
-    return f"pet:rpg:pool:v3:{kind}"
+    return f"pet:rpg:pool:v4:{kind}"
 
 
 def invalidate_pool_cache(kind: str | None = None) -> None:
     kinds = (kind,) if kind else VALID_KINDS
     for k in kinds:
         cache.delete(_cache_key(k))
-    cache.delete("pet:rpg:pool:v3:loc_map")
+    cache.delete("pet:rpg:pool:v4:loc_map")
 
 
 def _clean_text(s: object, max_len: int = 240) -> str:
@@ -101,6 +101,54 @@ def _serialize_entry(entry: PetRpgPoolEntry) -> dict:
         "source": entry.source,
         "created_at": entry.created_at.isoformat(),
     }
+
+
+def _monster_options(raw, species_names):
+    from .pet_rpg_text import PET_ITEMS
+
+    options = {}
+    codes = raw.get("item_codes")
+    if codes is not None:
+        if not isinstance(codes, list) or not all(isinstance(c, str) for c in codes):
+            return None, "Некорректный список предметов"
+        known = {it["code"] for it in PET_ITEMS}
+        known.update(PetRpgPoolEntry.objects.filter(kind="item").values_list("code", flat=True))
+        if set(codes) - known:
+            return None, "Предмет удалён. Обновите список и проверьте выбор."
+        options["item_codes"] = list(dict.fromkeys(codes))
+
+    scenes = raw.get("dialogues", [])
+    if not isinstance(scenes, list) or len(scenes) > 50:
+        return None, "Допускается до 50 диалогов на монстра"
+    for index, scene in enumerate(scenes, 1):
+        if not isinstance(scene, dict):
+            return None, f"Недопустимый диалог №{index}"
+        species = scene.get("species", "all")
+        if not isinstance(species, str) or (species != "all" and species not in species_names):
+            return None, f"Неизвестный вид питомца в диалоге №{index}"
+        cleaned = {"species": species}
+        for lang in ("ru", "en", "ko"):
+            pair = scene.get(lang, {})
+            if not isinstance(pair, dict):
+                return None, f"Некорректный перевод в диалоге №{index}"
+            values = {}
+            for field in ("line", "reaction"):
+                value = pair.get(field, "")
+                if not isinstance(value, str) or len(value.strip()) > 180:
+                    return None, f"Диалог №{index} — до 180 символов на фразу"
+                value = _clean_text(value, 180)
+                error = _validate_ru_template(value, (), gender=lang == "ru")
+                if error:
+                    return None, f"Диалог №{index} ({lang.upper()}): {error}"
+                if value:
+                    values[field] = value
+            if not values and lang != "ru":
+                continue
+            if len(values) != 2:
+                return None, f"Диалог №{index} ({lang.upper()}) — заполните и реплику монстра, и реакцию питомца"
+            cleaned[lang] = values
+        options.setdefault("dialogues", []).append(cleaned)
+    return options, None
 
 
 def _clean_payload(kind: str, data: dict, existing: PetRpgPoolEntry | None = None) -> tuple[dict | None, str | None, str | None]:
@@ -181,6 +229,9 @@ def _clean_payload(kind: str, data: dict, existing: PetRpgPoolEntry | None = Non
         en = _clean_text(name_raw.get("en"), 80) or ru
         ko = _clean_text(name_raw.get("ko"), 80) or ru
         emoji = _clean_text(raw.get("emoji"), 8) or "👾"
+        options, error = _monster_options(raw, SPECIES_NAMES)
+        if error:
+            return None, None, error
         attitude = raw.get("attitude", "hostile")
         if attitude not in ("hostile", "neutral", "friendly"):
             return None, None, "Неизвестное отношение монстра"
@@ -193,6 +244,7 @@ def _clean_payload(kind: str, data: dict, existing: PetRpgPoolEntry | None = Non
             "emoji": emoji,
             "tier": tier,
             "attitude": attitude,
+            **options,
             "name": {"ru": ru, "en": en, "ko": ko},
         }
         return payload, code, None
@@ -279,10 +331,10 @@ def get_dynamic_locations() -> list[dict]:
 def resolve_custom_location(loc_id: str) -> dict | None:
     if not loc_id:
         return None
-    lmap = cache.get("pet:rpg:pool:v3:loc_map")
+    lmap = cache.get("pet:rpg:pool:v4:loc_map")
     if lmap is None:
         lmap = {loc["id"]: loc for loc in get_dynamic_locations()}
-        cache.set("pet:rpg:pool:v3:loc_map", lmap, POOL_CACHE_TTL)
+        cache.set("pet:rpg:pool:v4:loc_map", lmap, POOL_CACHE_TTL)
     return lmap.get(loc_id)
 
 
@@ -323,13 +375,13 @@ def get_dynamic_thoughts(species: str | None = None) -> tuple[list[dict], list[d
 
 
 def _builtins_snapshot() -> dict:
-    from .pet_rpg_text import LOCATIONS, MONSTERS, PET_ITEMS, SPECIES_NAMES
+    from .pet_rpg_text import LOCATIONS, PET_ITEMS, SPECIES_NAMES
 
     return {
         "thought": [],
         "encounter": [],
         "location": list(LOCATIONS),
-        "monster": list(MONSTERS),
+        "monster": [],
         "event": [],
         "item": list(PET_ITEMS),
         "species": [{"id": "all", "label": "Все виды"}] + [
@@ -429,6 +481,11 @@ class PetRpgStudioPoolDetailView(APIView):
         if not entry:
             return Response({"error": "Запись не найдена"}, status=404)
         kind = entry.kind
+        if kind == "item":
+            for monster in PetRpgPoolEntry.objects.filter(kind="monster").values_list("payload", flat=True):
+                if entry.code in (monster.get("item_codes") or []):
+                    name = monster["name"]["ru"]
+                    return Response({"error": f"Сначала уберите предмет из списка монстра «{name}»"}, status=409)
         entry.delete()
         invalidate_pool_cache(kind)
         return Response({"ok": True})

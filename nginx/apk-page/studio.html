@@ -194,6 +194,14 @@
   .rpg-pill.rare{background:rgba(167,139,250,.15);border-color:rgba(167,139,250,.4);color:#d4c4ff}
   .rpg-pill.epic{background:rgba(250,204,21,.14);border-color:rgba(250,204,21,.4);color:#fde68a}
   .rpg-sub{color:var(--muted);font-size:12px;margin-top:4px;word-break:break-word}
+  .rpg-dialogue{padding:12px;border:1px solid var(--line);border-radius:12px;margin:10px 0}
+  .rpg-dialogue .rpg-row{grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));margin-bottom:6px}
+  .rpg-dialogue textarea{width:100%;resize:vertical;min-height:64px}
+  .rpg-dialogue-head{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+  .rpg-dialogue-head select{flex:1;min-width:0}
+  #rpgItemOptions{max-height:230px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:8px;padding:10px 0}
+  #rpgItemOptions label{white-space:normal;overflow-wrap:anywhere;padding:8px;background:var(--card2);border-radius:8px;cursor:pointer}
+  #rpgItemOptions label:has(:checked){outline:1px solid var(--red2);outline-offset:-1px}
   .rpg-details{margin-top:14px}
   .rpg-details > summary{cursor:pointer;color:var(--muted);font-size:13.5px;font-weight:700;padding:6px 2px;user-select:none}
   .rpg-details > summary:hover{color:var(--fg)}
@@ -678,6 +686,21 @@
           </div>
         </details>
 
+        <div id="rpgMonsterEditor" hidden>
+          <b>Диалоги с питомцем</b>
+          <p class="muted">В дневник попадёт одна пара реплик. Для выбранного вида она заменит общие варианты. Формы рода пишите так — {ответил|ответила}.</p>
+          <div id="rpgDialogues"></div>
+          <button type="button" class="btn sm" id="rpgNewDialogue">+ Добавить диалог</button>
+          <details class="rpg-details" id="rpgLootBox" style="margin-bottom:14px">
+            <summary id="rpgLootTitle"></summary>
+            <label class="chk"><input id="rpgAnyItem" type="checkbox"> Любой доступный предмет</label>
+            <div id="rpgItemPicker">
+              <p class="muted">Выберите один или несколько предметов. Пустой список отключает выдачу вещей. В голодном рейде доступны только еда и барахло.</p>
+              <input type="search" id="rpgFindItem" placeholder="Найти предмет по названию или типу" style="width:100%">
+              <div id="rpgItemOptions"></div>
+            </div>
+          </details>
+        </div>
         <div style="display:flex;gap:8px;align-items:center">
           <button type="button" class="btn primary" id="rpgAddBtn">Добавить в таблицу</button>
           <button type="button" class="btn ghost sm" id="rpgCancelEdit" hidden>Отмена</button>
@@ -1741,10 +1764,69 @@
     rpgRenderExtraFields();
     rpgMsg("","");
   }
+  function rpgAddDialogue(scene){
+    var row=document.createElement("div");
+    row.className="rpg-dialogue";
+    function pair(lang){
+      var p=scene[lang]||{};
+      return '<div class="rpg-row">'+["line","reaction"].map(function(field){
+        var label=field==="line"?"Реплика монстра":"Реакция питомца";
+        return '<label class="lbl">'+label+' ('+lang.toUpperCase()+')<textarea data-field="'+lang+'-'+field+'" maxlength="180" rows="2">'+esc(p[field]||"")+'</textarea></label>';
+      }).join("")+'</div>';
+    }
+    row.innerHTML='<div class="rpg-dialogue-head"><select aria-label="Вид питомца">'+rpgState.species.map(function(sp){
+      return '<option value="'+esc(sp.id)+'"'+(sp.id===scene.species?' selected':'')+'>'+esc(sp.label)+'</option>';
+    }).join("")+'</select><button type="button" class="btn sm ghost danger">Убрать</button></div>'
+      +pair("ru")+'<details class="rpg-details"><summary>Переводы EN / KO</summary>'+pair("en")+pair("ko")+'</details>';
+    row.querySelector("button").onclick=function(){row.remove();};
+    el("rpgDialogues").appendChild(row);
+    return row;
+  }
+  function rpgReadDialogues(){
+    return Array.from(el("rpgDialogues").children).map(function(row){
+      var scene={species:row.querySelector("select").value};
+      ["ru","en","ko"].forEach(function(lang){
+        var line=row.querySelector('[data-field="'+lang+'-line"]').value.trim();
+        var reaction=row.querySelector('[data-field="'+lang+'-reaction"]').value.trim();
+        if(line||reaction) scene[lang]={line:line,reaction:reaction};
+      });
+      return scene;
+    });
+  }
+  function rpgLootTitle(){
+    var title={friendly:"Подарки",neutral:"Предметы для обмена",hostile:"Добыча за победу"}[el("rpgAttitude").value];
+    var any=el("rpgAnyItem").checked;
+    el("rpgItemPicker").hidden=any;
+    var selected=Array.from(el("rpgItemOptions").querySelectorAll("input:checked"));
+    el("rpgLootTitle").textContent=title+" · "+(any?"любые":selected.length?selected.map(function(i){return i.parentElement.textContent.trim();}).join(", "):"без предметов");
+  }
+  function rpgMonsterEditor(p){
+    el("rpgDialogues").replaceChildren();
+    (p.dialogues||[]).forEach(rpgAddDialogue);
+    var items=rpgState.entries.filter(function(e){return e.kind==="item";}).map(function(e){return e.payload;}).concat(rpgState.builtins.item||[]);
+    var codes=p.item_codes||[];
+    el("rpgAnyItem").checked=p.item_codes==null;
+    el("rpgFindItem").value="";
+    el("rpgLootBox").open=false;
+    items.sort(function(a,b){return Number(codes.includes(b.code))-Number(codes.includes(a.code))||a.name.ru.localeCompare(b.name.ru,"ru");});
+    el("rpgItemOptions").innerHTML=items.map(function(it){
+      return '<label class="chk" data-search="'+esc(rpgRowTextForSearch("item",it))+'"><input type="checkbox" value="'+esc(it.code)+'"'+(codes.includes(it.code)?" checked":"")+'> '+esc(it.emoji+" "+it.name.ru)+'</label>';
+    }).join("");
+    el("rpgAttitude").onchange=rpgLootTitle;
+    rpgLootTitle();
+  }
+  el("rpgNewDialogue").onclick=function(){rpgAddDialogue({}).querySelector("textarea").focus();};
+  el("rpgAnyItem").onchange=rpgLootTitle;
+  el("rpgItemOptions").onchange=rpgLootTitle;
+  el("rpgFindItem").oninput=function(){
+    var q=this.value.trim().toLowerCase();
+    Array.from(el("rpgItemOptions").children).forEach(function(label){label.hidden=!label.dataset.search.includes(q);});
+  };
   function rpgRenderExtraFields(preset){
     var box=el("rpgExtraFields");
     var t=rpgState.tab;
     preset=preset||{};
+    el("rpgMonsterEditor").hidden=t!=="monster";
     if(t==="thought"){
       var opts=(rpgState.species.length?rpgState.species:[{id:"all",label:"Все виды"}]).map(function(s){
         var sel=(preset.species||"all")===s.id?" selected":"";
@@ -1772,6 +1854,7 @@
         +'<option value="rare"'+(tier==="rare"?" selected":"")+'>Редкий</option>'
         +'</select></div></div><div class="rpg-row">'+rpgSelect("rpgAttitude","Отношение к питомцу",RPG_ATTITUDES,preset.attitude||"hostile")+'</div>'
         +'<p class="muted">Враждебный вступает в бой. Нейтральный покупает барахло за опыт или меняет его на другую вещь. Дружелюбный дарит предмет, если есть место.</p>';
+      rpgMonsterEditor(preset);
     } else if(t==="item"){
       var cat=preset.category||"junk", rar=preset.rarity||"common", val=(preset.value!=null?preset.value:10);
       box.innerHTML='<div class="rpg-row">'
@@ -1818,7 +1901,7 @@
   function rpgRowTextForSearch(kind, p){
     if(RPG_TABS[kind].chips) return [p.ru,p.en,p.ko,p.species,rpgSpeciesLabel(p.species),RPG_ACTIONS[p.action],RPG_MODES[p.mode]].join(" ").toLowerCase();
     var nm=p.name||{};
-    return ((p.emoji||"")+" "+(nm.ru||"")+" "+(nm.en||"")+" "+(nm.ko||"")+" "+(p.category||"")+" "+(p.tier||"")+" "+(p.rarity||"")+" "+(RPG_CATS[p.category]||"")+" "+(RPG_ATTITUDES[p.attitude]||"")).toLowerCase();
+    return ((p.emoji||"")+" "+(nm.ru||"")+" "+(nm.en||"")+" "+(nm.ko||"")+" "+(p.category||"")+" "+(p.tier||"")+" "+(p.rarity||"")+" "+(RPG_CATS[p.category]||"")+" "+(RPG_ATTITUDES[p.attitude]||"")+" "+JSON.stringify(p.dialogues||[])).toLowerCase();
   }
   function rpgTableHead(kind, withActions){
     var act=withActions?'<th class="act">Действия</th>':"";
@@ -1849,7 +1932,7 @@
       var mnm=p.name||{};
       var cls=p.tier==="rare"?" rare":(p.tier==="uncommon"?" ok":"");
       return '<td><b>'+esc(p.emoji||"👾")+' '+esc(mnm.ru||"")+'</b>'+rpgLangSub(mnm.ru,mnm.en,mnm.ko)+'</td>'
-        +'<td><span class="rpg-pill'+cls+'">'+esc(RPG_TIERS[p.tier]||p.tier||"Обычный")+'</span><div class="rpg-sub">'+esc(RPG_ATTITUDES[p.attitude||"hostile"])+'</div></td>';
+        +'<td><span class="rpg-pill'+cls+'">'+esc(RPG_TIERS[p.tier]||p.tier||"Обычный")+'</span><div class="rpg-sub">'+esc(RPG_ATTITUDES[p.attitude||"hostile"])+'</div><div class="rpg-sub">Диалогов — '+(p.dialogues||[]).length+' · Предметы — '+(p.item_codes==null?"любые":p.item_codes.length)+'</div></td>';
     }
     if(kind==="encounter"){
       return '<td>'+esc(RPG_ACTIONS[p.action])+'</td><td>'+esc(p.ru||"")+rpgLangSub(p.ru,p.en,p.ko)+'</td>';
@@ -1931,7 +2014,11 @@
     var body={kind:t, ru:el("rpgRu").value.trim(), en:el("rpgEn").value.trim(), ko:el("rpgKo").value.trim()};
     if(t==="thought"||t==="event") body.mode=el("rpgMode").value;
     if(t==="encounter") body.action=el("rpgAction").value;
-    if(t==="monster") body.attitude=el("rpgAttitude").value;
+    if(t==="monster"){
+      body.attitude=el("rpgAttitude").value;
+      body.dialogues=rpgReadDialogues();
+      body.item_codes=el("rpgAnyItem").checked?null:Array.from(el("rpgItemOptions").querySelectorAll("input:checked")).map(function(i){return i.value;});
+    }
     if(t==="thought"){ body.species=(el("rpgSpecies")&&el("rpgSpecies").value)||"all"; }
     else if(t==="location"){ body.emoji=(el("rpgEmoji")&&el("rpgEmoji").value.trim())||"📍"; body.hunger_ok=!!(el("rpgHungerOk")&&el("rpgHungerOk").checked); }
     else if(t==="monster"){ body.emoji=(el("rpgEmoji")&&el("rpgEmoji").value.trim())||"👾"; body.tier=(el("rpgTier")&&el("rpgTier").value)||"common"; }

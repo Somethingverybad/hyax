@@ -900,7 +900,7 @@ def build_encounter_text(
             if xp:
                 parts.append(f"+{xp} XP")
             out[lang] = " · ".join(parts)
-    return out
+    return _monster_dialogue(out, monster, species, sex, rng) if monster else out
 
 
 def build_parcel_text(species: str, hunger: bool, rng: random.Random, *, sex: str | None = None) -> dict[str, str]:
@@ -1181,68 +1181,22 @@ def generate_letter_reply(
     return fallback, False
 
 
-MONSTERS: tuple[dict, ...] = (
-    {
-        "code": "feral_vacuum",
-        "emoji": "🤖",
-        "tier": "common",
-        "name": {"ru": "Бешеный Робот-Пылесос", "en": "Feral Robot Vacuum", "ko": "야생 로봇청소기"},
-    },
-    {
-        "code": "office_cooler",
-        "emoji": "🚰",
-        "tier": "common",
-        "name": {"ru": "Пассивный Офисный Кулер", "en": "Passive-Aggressive Water Cooler", "ko": "수동공격형 정수기"},
-    },
-    {
-        "code": "evil_alarm",
-        "emoji": "⏰",
-        "tier": "common",
-        "name": {"ru": "Злобный Будильник на 6:00", "en": "6 AM Dread Alarm", "ko": "아침 6시 공포의 알람"},
-    },
-    {
-        "code": "pigeon_boss",
-        "emoji": "🕊️",
-        "tier": "uncommon",
-        "name": {"ru": "Голубь-Рэкетир", "en": "Racketeer Pigeon", "ko": "갈취 비둘기"},
-    },
-    {
-        "code": "forgotten_password",
-        "emoji": "🔐",
-        "tier": "uncommon",
-        "name": {"ru": "Хранитель Забытого Пароля", "en": "Keeper of the Forgotten Password", "ko": "잊혀진 비밀번호의 수호자"},
-    },
-    {
-        "code": "bag_of_bags",
-        "emoji": "🛍️",
-        "tier": "common",
-        "name": {"ru": "Шуршащий Пакет с Пакетами", "en": "Rustling Bag of Bags", "ko": "바스락거리는 봉지 속 봉지"},
-    },
-    {
-        "code": "comment_troll",
-        "emoji": "🧌",
-        "tier": "uncommon",
-        "name": {"ru": "Тролль из Комментариев", "en": "Comment Section Troll", "ko": "댓글란 트롤"},
-    },
-    {
-        "code": "squeaky_chair",
-        "emoji": "🪑",
-        "tier": "common",
-        "name": {"ru": "Скрипучий Стул Судьбы", "en": "Squeaky Chair of Doom", "ko": "삐걱거리는 운명의 의자"},
-    },
-    {
-        "code": "expired_yogurt",
-        "emoji": "🥛",
-        "tier": "rare",
-        "name": {"ru": "Просроченный Йогурт", "en": "Expired Yogurt", "ko": "유통기한 지난 요거트"},
-    },
-    {
-        "code": "unread_demon",
-        "emoji": "🔔",
-        "tier": "rare",
-        "name": {"ru": "Демон Непрочитанных Уведомлений", "en": "Daemon of Unread Badges", "ko": "안 읽은 알림 악마"},
-    },
-)
+def _monster_dialogue(texts, monster, species, sex, rng):
+    """Выбираем одну сцену для всех языков. У вида питомца приоритет над общими парами."""
+    scenes = monster.get("dialogues") or []
+    choices = [d for d in scenes if d["species"] == species] or [d for d in scenes if d["species"] == "all"]
+    if not choices:
+        return texts
+    scene = _pick(choices, rng)
+    fem = is_feminine(species, sex)
+    result = {}
+    for lang, summary in texts.items():
+        pair = scene.get(lang) or scene["ru"]
+        line = resolve_ru_gender(pair["line"], fem)
+        reaction = resolve_ru_gender(pair["reaction"], fem)
+        quote = f"«{line}»" if lang == "ru" else f"“{line}”"
+        result[lang] = f"{quote} {reaction} {summary}"
+    return result
 
 
 def build_battle_text(
@@ -1266,17 +1220,17 @@ def build_battle_text(
     if won:
         templates = (
             {
-                "ru": "На пути выскочил {emoji} {name}. {Сразился|Сразилась} с ним взглядом и парой аргументов — враг отступил (+{xp} XP)!",
+                "ru": "Противник — {emoji} {name}. {Пустил|Пустила} в ход взгляд и пару аргументов. Победа (+{xp} XP)!",
                 "en": "Encountered {emoji} {name}. Won using a tactical stare and two sharp arguments (+{xp} XP)!",
                 "ko": "{emoji} {name}과(와) 마주쳤다. 매서운 눈빛과 논리로 당당히 제압했다 (+{xp} XP)!",
             },
             {
-                "ru": "{Встретил|Встретила} {emoji} {name} и {устроил|устроила} эпичную дуэль за место на тропе. Победа за мной (+{xp} XP)!",
+                "ru": "Дуэль за место на тропе. В левом углу — {emoji} {name}, в правом — я. Победа за мной (+{xp} XP)!",
                 "en": "Met {emoji} {name} and fought an epic duel over the footpath. Victory is mine (+{xp} XP)!",
                 "ko": "{emoji} {name}과(와) 길목의 주인을 두고 결투를 벌였다. 승리했다 (+{xp} XP)!",
             },
             {
-                "ru": "{emoji} {name} попытался меня напугать, но я {чихнул|чихнула} в самый драматичный момент — победа (+{xp} XP)!",
+                "ru": "Соперник — {emoji} {name}. В самый драматичный момент я {чихнул|чихнула}. Победа (+{xp} XP)!",
                 "en": "{emoji} {name} tried to intimidate me, but I sneezed at the dramatic peak and won (+{xp} XP)!",
                 "ko": "{emoji} {name}이(가) 겁을 주려 했지만 결정적인 순간에 재채기를 해서 이겼다 (+{xp} XP)!",
             },
@@ -1284,7 +1238,7 @@ def build_battle_text(
     else:
         templates = (
             {
-                "ru": "{emoji} {name} оказался неожиданно упрямым. {Сделал|Сделала} вид, что мне в другую сторону, и тактически {отступил|отступила} (+{xp} XP).",
+                "ru": "На пути — {emoji} {name}. {Сделал|Сделала} вид, что мне в другую сторону, и тактически {отступил|отступила} (+{xp} XP).",
                 "en": "{emoji} {name} proved surprisingly stubborn. Pretended I needed to go the other way and tactically retreated (+{xp} XP).",
                 "ko": "{emoji} {name}이(가) 의외로 끈질겼다. 다른 볼일이 있는 척하며 전략적으로 후퇴했다 (+{xp} XP).",
             },
@@ -1320,7 +1274,7 @@ def build_battle_text(
                 **bag_forms(bag_tier, lang),
             )
             base[lang] = f"{base[lang]} {suffix}"
-    return _add_tag(base, species, rng, prob=0.45, sex=sex)
+    return _monster_dialogue(base, monster, species, sex, rng)
 
 
 def build_thought_text(
