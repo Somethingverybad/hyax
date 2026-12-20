@@ -213,6 +213,19 @@ def record_stt_usage(provider: str, duration_s: float = 0.0, cost_usd: float = 0
         pass
 
 
+def _has_speech(audio: bytes) -> bool:
+    """Silero VAD до отправки модели. Не грузит веса Whisper."""
+    from io import BytesIO
+    from faster_whisper.audio import decode_audio
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+    samples = decode_audio(BytesIO(audio), sampling_rate=16000)
+    # Короткие всплески шума в длинной записи не считаем речью.
+    options = VadOptions(min_speech_duration_ms=160, min_silence_duration_ms=180,
+                         speech_pad_ms=0)
+    return bool(get_speech_timestamps(samples, options))
+
+
 def _openrouter_transcribe(src: str, duration: float = 0):
     """Распознавание речи через OpenRouter (Voxtral → Gemini 2.5 Flash)."""
     import base64
@@ -222,6 +235,8 @@ def _openrouter_transcribe(src: str, duration: float = 0):
     from . import translate as T
 
     audio = _extract_mp3(src)
+    if not _has_speech(audio):
+        return "", "", duration
     models = [
         m.strip()
         for m in (
@@ -267,9 +282,11 @@ def _openrouter_transcribe(src: str, duration: float = 0):
             obj = json.loads(m.group(0)) if m else None
         except ValueError:
             obj = None
-        if obj is None:
-            return out, "", duration
-        return str(obj.get("text") or "").strip(), str(obj.get("lang") or "").strip().lower()[:2], duration
+        # Отказ или реплика ассистента вне формата не являются расшифровкой.
+        if not isinstance(obj, dict) or not isinstance(obj.get("text"), str) or not isinstance(obj.get("lang"), str):
+            last = ValueError("Invalid transcription response")
+            continue
+        return obj["text"].strip(), obj["lang"].strip().lower()[:2], duration
     raise last or RuntimeError("openrouter stt: нет моделей")
 
 
