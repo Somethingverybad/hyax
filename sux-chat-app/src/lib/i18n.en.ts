@@ -108,6 +108,7 @@ const en: Record<string, string> = {
   "Звук звонка": "Ringtone",
   "Звуки": "Sounds",
   "Не удалось загрузить профиль": "Couldn't load the profile",
+  "Настройки питомца": "Pet settings",
   "Настройки": "Settings",
   "Без названия": "Untitled",
   "Скрыт": "Hidden",

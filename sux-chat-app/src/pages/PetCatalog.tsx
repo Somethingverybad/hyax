@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { Capacitor } from "@capacitor/core";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { Check, ChevronLeft, ChevronRight, Compass, Crown, Hand, Pencil, PawPrint, Upload, Utensils, Volume2, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Compass, Crown, Settings, Pencil, PawPrint, Upload, Loader2, Volume2, X } from "lucide-react";
 import ScreenHeader from "@/components/ScreenHeader";
-import Identicon from "@/components/Identicon";
+import PetHome from "@/components/pets/PetHome";
 import SoundPicker from "@/components/SoundPicker";
 import PetSprite from "@/components/pets/PetSprite";
 import CoatSwatches from "@/components/pets/CoatSwatches";
@@ -15,7 +15,7 @@ import { hasPremiumProfile } from "@/lib/accounts";
 import { canSeePurchases } from "@/lib/device";
 import { confirmDialog } from "@/lib/confirm";
 import { getLang, t } from "@/lib/i18n";
-import { bySex, cachedPetOf, forgetPet, getLastActiveChatId, LIMITED_ACCESSORIES, LIMITED_KINDS, loadPack, moodInfo, packText, peekPack, PET_KINDS, petDisplayName, petRpgStatusLine, rememberMyPet, rememberPet, savePetFollow, storePetOf, tapSound, usePetFollow, wornAccessories, type PetPack, type PetSex, type PoseName } from "@/lib/pets";
+import { bySex, cachedPetOf, forgetPet, getLastActiveChatId, LIMITED_ACCESSORIES, LIMITED_KINDS, loadPack, moodInfo, packText, peekPack, PET_KINDS, petDisplayName, rememberMyPet, rememberPet, savePetFollow, storePetOf, tapSound, usePetFollow, wornAccessories, type PetPack, type PetSex, type PoseName } from "@/lib/pets";
 import { readCache, writeCache } from "@/lib/session-cache";
 import { useKeyboardHeight } from "@/lib/useKeyboardHeight";
 import { cn } from "@/lib/utils";
@@ -59,11 +59,20 @@ function pickRandomPose(pack: PetPack, current?: PoseName): PoseName {
 const PetCatalog = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [tab, setTabState] = useState<"wardrobe" | "rpg">(() => (searchParams.get("tab") === "rpg" ? "rpg" : "wardrobe"));
-  const setTab = useCallback((next: "wardrobe" | "rpg") => {
-    setTabState(next);
-    setSearchParams(next === "rpg" ? { tab: "rpg" } : {}, { replace: true });
-  }, [setSearchParams]);
+  const location = useLocation();
+  const requested = searchParams.get("tab");
+  const openPanel = (tab: "settings" | "wardrobe") => {
+    if (tab === "wardrobe" && pet) {
+      const current = PET_KINDS.findIndex(sp => sp === pet.species);
+      if (current >= 0) setIndex(current);
+    }
+    setSearchParams({ tab }, { state: { petPanel: true } });
+  };
+  const closePanel = () => {
+    if (location.state?.petPanel) navigate(-1);
+    else setSearchParams({}, { replace: true });
+  };
+  const setTab = (next: "home" | "rpg") => setSearchParams(next === "rpg" ? { tab: next } : {}, { replace: true });
   const lang = getLang();
   const me = readCache<{ id?: string; is_premium?: boolean; allow_adult?: boolean; username?: string; pzd_balance?: number }>("user");
   const isPremium = hasPremiumProfile(me);
@@ -80,6 +89,10 @@ const PetCatalog = () => {
     return init;
   });
   const [pet, setPet] = useState<Pet | null>(() => (me?.id ? cachedPetOf(me.id, true) ?? null : null));
+  const [loading, setLoading] = useState(() => !!me?.id && !pet);
+  const tab = requested === "rpg" ? "rpg" : !pet && loading ? "loading"
+    : !pet || requested === "wardrobe" ? "wardrobe" : requested === "settings" ? "settings" : "home";
+  const panel = !!pet && (tab === "wardrobe" || tab === "settings");
   const [editions, setEditions] = useState<Record<string, PetEditionInfo>>({});
   const [ownedGifts, setOwnedGifts] = useState<Set<string>>(() => new Set());
   const [pzdBalance, setPzdBalance] = useState<number>(me?.pzd_balance ?? 0);
@@ -113,7 +126,7 @@ const PetCatalog = () => {
   const [coat, setCoat] = useState<string>("");
   const [acc, setAcc] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
-  const [careBusy, setCareBusy] = useState(false);
+  const [careBusy, setCareBusy] = useState<PetAction | null>(null);
   const [activePose, setActivePose] = useState<PoseName>("purr");
 
   const [naming, setNaming] = useState(false);
@@ -150,6 +163,26 @@ const PetCatalog = () => {
   }, [kb, scrollFocusedAboveKeyboard]);
 
   useEffect(() => {
+    if (bodyScrollRef.current) bodyScrollRef.current.scrollTop = 0;
+    setSoundOpen(false);
+    setNaming(false);
+    pendingIndex.current = null;
+    drag.current = null;
+    setSpinning(false);
+    setTurn(0);
+  }, [tab]);
+
+  useEffect(() => {
+    if (!pet?.species) return;
+    let alive = true;
+    void loadPack(pet.species).then(p => {
+      if (alive) setPacks(prev => ({ ...prev, [pet.species]: p }));
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [pet?.species]);
+
+  useEffect(() => {
+    if (tab !== "wardrobe") return;
     let alive = true;
     void Promise.allSettled(PET_KINDS.map((sp) => loadPack(sp).then((p) => [sp, p] as const))).then((results) => {
       if (!alive) return;
@@ -172,6 +205,11 @@ const PetCatalog = () => {
         if (cur) writeCache("user", { ...cur, pzd_balance: w.balance, vibe: w.vibe });
       }).catch(() => {});
     }
+    return () => { alive = false; window.clearTimeout(timer.current); };
+  }, [tab, showPurchases]);
+
+  useEffect(() => {
+    let alive = true;
     if (me?.id) {
       api.getPetOf(me.id).then((p) => {
         if (!alive) return;
@@ -181,9 +219,9 @@ const PetCatalog = () => {
           const i = (PET_KINDS as readonly string[]).indexOf(p.species);
           if (i >= 0) setIndex(i);
         }
-      }).catch(() => {});
+      }).catch(() => {}).finally(() => { if (alive) setLoading(false); });
     }
-    return () => { alive = false; window.clearTimeout(timer.current); };
+    return () => { alive = false; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const n = PET_KINDS.length;
@@ -194,7 +232,7 @@ const PetCatalog = () => {
   const sexes: PetSex[] = pack?.sexes?.length ? pack.sexes : ["m"];
 
   useEffect(() => {
-    if (!pack) return;
+    if (!pack || tab !== "wardrobe") return;
     const isMine = pet?.species === species;
     const nextSex = isMine && pet.sex && sexes.includes(pet.sex as PetSex) ? (pet.sex as PetSex) : sexes[0];
     const nextCoat = isMine && pet.color ? pet.color : pack.defaultCoat || Object.keys(pack.coats || {})[0] || "";
@@ -202,7 +240,7 @@ const PetCatalog = () => {
     setSex(nextSex);
     setCoat(nextCoat);
     setAcc(nextAcc);
-  }, [species, pack]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [species, pack, tab, pet?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Меняем позу только у активной центральной карточки (а не у всех 13 видов разом).
   useEffect(() => {
@@ -463,6 +501,7 @@ const PetCatalog = () => {
       setPet(next);
       rememberMyPet(next);
       if (me?.id) storePetOf(me.id, next, true);
+      if (requested === "wardrobe") closePanel();
       toast.success(mine ? t("Настройки сохранены") : t("Теперь у вас {name}", { name: title }));
     } catch (e) {
       toast.error((e as Error)?.message || t("Не удалось сохранить"));
@@ -476,8 +515,8 @@ const PetCatalog = () => {
   const later = pet ? untilText(pet.next_care_at) : "";
 
   const doCare = async (action: PetAction) => {
-    if (!pet || careBusy || !pet.can_care) return;
-    setCareBusy(true);
+    if (!pet || careBusy || !pet.can_care) return false;
+    setCareBusy(action);
     try {
       const r = await api.carePet(pet.id, action);
       setPet(r.pet);
@@ -486,10 +525,13 @@ const PetCatalog = () => {
       toast.success(action === "feed"
         ? t(bySex(pet.sex, "{name} накормлен — +{n} к вайбу", "{name} накормлена — +{n} к вайбу"), { name: myTitle, n: r.vibe_gain })
         : t(bySex(pet.sex, "{name} доволен — +{n} к вайбу", "{name} довольна — +{n} к вайбу"), { name: myTitle, n: r.vibe_gain }));
+      tickHaptic();
+      return true;
     } catch (e) {
       toast.error((e as Error).message || t("Не получилось"));
+      return false;
     } finally {
-      setCareBusy(false);
+      setCareBusy(null);
     }
   };
 
@@ -571,6 +613,7 @@ const PetCatalog = () => {
       await api.deleteMyPet();
       forgetPet(pet.id);
       setPet(null);
+      closePanel();
       if (me?.id) storePetOf(me.id, null, true);
       toast.success(t(bySex(pet.sex, "{name} ушёл. Мы тоже будем скучать", "{name} ушла. Мы тоже будем скучать"), { name: myTitle }));
     } catch (e) {
@@ -583,21 +626,31 @@ const PetCatalog = () => {
   return (
     <div className="h-screen flex flex-col bg-background nav-rail-pad select-none">
       <div className="shrink-0 relative z-20">
-        <ScreenHeader title={t("Питомцы")} />
+        <ScreenHeader
+          title={panel ? (tab === "settings" ? t("Настройки питомца") : t("Гардероб")) : t("Питомцы")}
+          onBack={panel ? closePanel : undefined}
+          right={pet && !panel ? (
+            <button type="button" aria-label={t("Настройки питомца")} title={t("Настройки питомца")}
+              onClick={() => openPanel("settings")} className="w-11 h-11 inline-flex items-center justify-center rounded-full active:opacity-70">
+              <Settings size={20}/>
+            </button>
+          ) : undefined}
+        />
+        {!panel && (
         <div className="px-4 pb-2.5 pt-1 bg-background">
-          <div className="mx-auto w-full max-w-[420px] grid grid-cols-2 gap-1 rounded-xl bg-surface-2 p-1" role="tablist">
+          <div className="mx-auto w-full max-w-[420px] grid grid-cols-[0.85fr_1.15fr] gap-1 rounded-xl bg-surface-2 p-1" role="tablist">
             <button
               type="button"
               role="tab"
-              aria-selected={tab === "wardrobe"}
-              onClick={() => setTab("wardrobe")}
+              aria-selected={tab !== "rpg"}
+              onClick={() => setTab("home")}
               className={cn(
                 "h-9 px-2 rounded-lg text-[12.5px] sm:text-small font-semibold inline-flex items-center justify-center gap-1 transition-colors",
-                tab === "wardrobe" ? "bg-primary text-primary-foreground shadow-xs" : "text-subtle",
+                tab !== "rpg" ? "bg-primary text-primary-foreground shadow-xs" : "text-subtle",
               )}
             >
               <PawPrint className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span className="truncate">{t("Питомец и гардероб")}</span>
+              <span className="truncate">{t("Питомец")}</span>
             </button>
             <button
               type="button"
@@ -623,6 +676,7 @@ const PetCatalog = () => {
             </button>
           </div>
         </div>
+        )}
       </div>
       <div
         ref={bodyScrollRef}
@@ -639,8 +693,103 @@ const PetCatalog = () => {
           <PetRpgTab
             pet={pet}
             onPetUpdated={setPet}
-            onOpenWardrobe={() => setTab("wardrobe")}
+            onOpenWardrobe={() => pet ? openPanel("wardrobe") : setTab("home")}
           />
+        ) : tab === "loading" ? (
+          <Loader2 className="my-20 animate-spin text-subtle" aria-label={t("Загрузка…")} />
+        ) : tab === "home" && pet ? (
+          <PetHome key={pet.id} pet={pet} pack={packs[pet.species]} pending={careBusy} later={later}
+            care={doCare} wardrobe={() => openPanel("wardrobe")} diary={() => setTab("rpg")} />
+        ) : tab === "settings" && pet && mi ? (
+          <div className="mt-2 w-full max-w-[400px] space-y-5">
+            <div className="flex items-center gap-2">
+              <span className="text-body font-semibold flex-1 truncate">{myTitle}</span>
+              {!naming && (
+                <button type="button" onClick={() => { setNameInput(pet.name); setNaming(true); }} className="p-3 text-subtle" aria-label={t("Изменить")} title={t("Изменить")}>
+                  <Pencil className="w-4 h-4" />
+                </button>
+              )}
+              <span className="px-2 h-6 rounded-full text-caption font-semibold flex items-center"
+                style={{ color: mi.color, background: `color-mix(in srgb, ${mi.color} 16%, transparent)` }}>{mi.label}</span>
+            </div>
+
+            {naming && (
+              <div className="flex gap-2">
+                <input autoFocus value={nameInput} onChange={(e) => setNameInput(e.target.value)} maxLength={40}
+                  onKeyDown={(e) => { if (e.key === "Enter") void saveName(); if (e.key === "Escape" && pet.name) setNaming(false); }}
+                  placeholder={t("Как назовёте?")} className="flex-1 min-w-0 h-10 px-3 rounded-md bg-surface-2 outline-none text-[16px] sm:text-body text-foreground caret-primary" />
+                <button type="button" onClick={() => void saveName()} disabled={!nameInput.trim()}
+                  className="h-10 px-3 rounded-md bg-primary text-primary-foreground text-small font-medium disabled:opacity-50">{t("Готово")}</button>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2 flex-wrap border-t border-border pt-5">
+              <Volume2 className="w-4 h-4 text-subtle shrink-0" />
+              <div className="flex-1 min-w-[130px]">
+                <span className="block text-small">{t("Звук при нажатии")}</span>
+                <span className="block text-caption text-subtle truncate">{pet.tap_sound_name || t("По умолчанию")}</span>
+              </div>
+              <button type="button" onClick={() => setSoundOpen(true)} className="h-10 px-3 rounded-md bg-surface-2 text-caption font-medium shrink-0 active:opacity-80">
+                {t("Из паков")}
+              </button>
+              {(isPremium || showPurchases) && (
+                <button
+                  type="button"
+                  disabled={soundUploading}
+                  onClick={() => {
+                    if (!isPremium) {
+                      toast(t("Свой звук питомца доступен только с WYX Premium"));
+                      navigate("/profile/premium");
+                      return;
+                    }
+                    soundInputRef.current?.click();
+                  }}
+                  className="h-10 px-3 rounded-md bg-surface-2 text-caption font-medium shrink-0 inline-flex items-center gap-1 active:opacity-80 disabled:opacity-50"
+                >
+                  {isPremium ? <Upload className="w-3.5 h-3.5" /> : <Crown className="w-3.5 h-3.5 text-amber-400" />}
+                  {soundUploading ? "…" : t("Загрузить")}
+                </button>
+              )}
+              {pet.tap_sound_url && (
+                <button type="button" onClick={() => void pickSound(null)} aria-label={t("Сбросить звук")} className="w-10 h-10 rounded-md bg-surface-2 grid place-items-center text-subtle shrink-0 active:opacity-80">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <input ref={soundInputRef} type="file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.webm,.flac" onChange={(e) => void uploadSound(e)} className="hidden" />
+            </div>
+
+            {soundOpen && (
+              <SoundPicker
+                title={t("Звук при нажатии")}
+                current={pet.tap_sound_id || null}
+                noneLabel={t("По умолчанию")}
+                onPick={(s) => void pickSound(s)}
+                onClose={() => setSoundOpen(false)}
+              />
+            )}
+
+            <label className="flex items-center gap-3 cursor-pointer">
+              <span className="flex-1 min-w-[130px]">
+                <span className="block text-small">{t("Ходит со мной")}</span>
+                <span className="block text-caption text-subtle">
+                  {petFollow
+                    ? t("Всегда ходит за вами по чатам и сам в обычные походы не уходит")
+                    : t("Самовыгул: гуляет сам, заглядывает в чат и ходит в экспедиции")}
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                disabled={followBusy}
+                className="w-5 h-5 accent-primary shrink-0"
+                checked={petFollow}
+                onChange={(e) => void toggleFollow(e.target.checked)}
+              />
+            </label>
+
+            <button type="button" onClick={() => void release()} className="w-full h-10 rounded-md text-small font-medium text-destructive active:bg-destructive/10">
+              {t("Удалить питомца")}
+            </button>
+          </div>
         ) : (
         <>
         <div
@@ -787,6 +936,7 @@ const PetCatalog = () => {
                       setOwnedGifts((prev) => new Set([...prev, species]));
                       if (res.pet) {
                         setPet(res.pet);
+                        if (requested === "wardrobe") closePanel();
                         rememberMyPet(res.pet);
                         if (me?.id) storePetOf(me.id, res.pet, true);
                       }
@@ -838,149 +988,6 @@ const PetCatalog = () => {
             </button>
           )}
         </div>
-
-        {pet && mi && (
-          <div className="mt-5 shrink-0 w-full max-w-[380px] rounded-2xl bg-surface-4 p-4 space-y-3">
-            <div className="flex items-center gap-2">
-              <span className="text-body font-semibold flex-1 truncate">{myTitle}</span>
-              {!naming && (
-                <button type="button" onClick={() => { setNameInput(pet.name); setNaming(true); }} className="p-1 text-subtle" aria-label={t("Изменить")} title={t("Изменить")}>
-                  <Pencil className="w-4 h-4" />
-                </button>
-              )}
-              <span className="px-2 h-6 rounded-full text-caption font-semibold flex items-center"
-                style={{ color: mi.color, background: `color-mix(in srgb, ${mi.color} 16%, transparent)` }}>{mi.label}</span>
-            </div>
-
-            {naming && (
-              <div className="flex gap-2">
-                <input autoFocus value={nameInput} onChange={(e) => setNameInput(e.target.value)} maxLength={40}
-                  onKeyDown={(e) => { if (e.key === "Enter") void saveName(); if (e.key === "Escape" && pet.name) setNaming(false); }}
-                  placeholder={t("Как назовёте?")} className="flex-1 min-w-0 h-10 px-3 rounded-md bg-surface-2 outline-none text-[16px] sm:text-body text-foreground caret-primary" />
-                <button type="button" onClick={() => void saveName()} disabled={!nameInput.trim()}
-                  className="h-10 px-3 rounded-md bg-primary text-primary-foreground text-small font-medium disabled:opacity-50">{t("Готово")}</button>
-              </div>
-            )}
-
-            <div className="h-2 rounded-full bg-surface-2" aria-label={t("Состояние: {n}%", { n: pet.level })}>
-              <div className="h-full rounded-full transition-[width] duration-500" style={{ width: `${Math.max(3, pet.level)}%`, background: mi.color }} />
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <button type="button" onClick={() => void doCare("feed")} disabled={careBusy || !pet.can_care}
-                className="h-10 rounded-md bg-primary text-primary-foreground text-small font-medium flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50">
-                <Utensils className="w-4 h-4" />{t("Покормить")}
-              </button>
-              <button type="button" onClick={() => void doCare("pet")} disabled={careBusy || !pet.can_care}
-                className="h-10 rounded-md bg-surface-2 text-foreground text-small font-medium flex items-center justify-center gap-2 active:opacity-80 disabled:opacity-50">
-                <Hand className="w-4 h-4" />{t("Погладить")}
-              </button>
-            </div>
-            <p className="text-caption text-subtle">
-              {pet.can_care ? t("Одно действие в сутки — и +1 к вайбу") : later ? t("Сегодня вы уже ухаживали — снова {when}", { when: later }) : t("Сегодня вы уже ухаживали")}
-            </p>
-
-            {pet.today.length > 0 && (
-              <div className="flex items-center gap-2">
-                <div className="flex -space-x-2">
-                  {pet.today.slice(0, 6).map((c) => (
-                    <div key={c.who.id + c.at} className="w-7 h-7 rounded-full ring-2 ring-surface-4 overflow-hidden" title={c.who.username}>
-                      <Identicon id={c.who.id} avatarUrl={c.who.avatar_url} className="w-full h-full" />
-                    </div>
-                  ))}
-                </div>
-                <span className="text-caption text-subtle truncate">{t("Сегодня ухаживали: {n}", { n: pet.today.length })}</span>
-              </div>
-            )}
-
-            <div className="flex items-center gap-2 pt-1">
-              <Volume2 className="w-4 h-4 text-subtle shrink-0" />
-              <div className="flex-1 min-w-0">
-                <span className="block text-small">{t("Звук при нажатии")}</span>
-                <span className="block text-caption text-subtle truncate">{pet.tap_sound_name || t("По умолчанию")}</span>
-              </div>
-              <button type="button" onClick={() => setSoundOpen(true)} className="h-8 px-2.5 rounded-md bg-surface-2 text-caption font-medium shrink-0 active:opacity-80">
-                {t("Из паков")}
-              </button>
-              {(isPremium || showPurchases) && (
-                <button
-                  type="button"
-                  disabled={soundUploading}
-                  onClick={() => {
-                    if (!isPremium) {
-                      toast(t("Свой звук питомца доступен только с WYX Premium"));
-                      navigate("/profile/premium");
-                      return;
-                    }
-                    soundInputRef.current?.click();
-                  }}
-                  className="h-8 px-2.5 rounded-md bg-surface-2 text-caption font-medium shrink-0 inline-flex items-center gap-1 active:opacity-80 disabled:opacity-50"
-                >
-                  {isPremium ? <Upload className="w-3.5 h-3.5" /> : <Crown className="w-3.5 h-3.5 text-amber-400" />}
-                  {soundUploading ? "…" : t("Загрузить")}
-                </button>
-              )}
-              {pet.tap_sound_url && (
-                <button type="button" onClick={() => void pickSound(null)} aria-label={t("Сбросить звук")} className="w-8 h-8 rounded-md bg-surface-2 grid place-items-center text-subtle shrink-0 active:opacity-80">
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-              <input ref={soundInputRef} type="file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.webm,.flac" onChange={(e) => void uploadSound(e)} className="hidden" />
-            </div>
-
-            {soundOpen && (
-              <SoundPicker
-                title={t("Звук при нажатии")}
-                current={pet.tap_sound_id || null}
-                noneLabel={t("По умолчанию")}
-                onPick={(s) => void pickSound(s)}
-                onClose={() => setSoundOpen(false)}
-              />
-            )}
-
-            <label className="flex items-center gap-3 cursor-pointer">
-              <span className="flex-1 min-w-0">
-                <span className="block text-small">{t("Ходит со мной")}</span>
-                <span className="block text-caption text-subtle">
-                  {petFollow
-                    ? t("Всегда ходит за вами по чатам и сам в обычные походы не уходит")
-                    : t("Самовыгул: гуляет сам, заглядывает в чат и ходит в экспедиции")}
-                </span>
-              </span>
-              <input
-                type="checkbox"
-                disabled={followBusy}
-                className="w-5 h-5 accent-primary shrink-0"
-                checked={petFollow}
-                onChange={(e) => void toggleFollow(e.target.checked)}
-              />
-            </label>
-
-            <div className="flex items-center gap-3 pt-0.5">
-              <span className="flex-1 min-w-0">
-                <span className="block text-small font-medium truncate">
-                  {petRpgStatusLine(pet, lang)}
-                </span>
-                <span className="block text-caption text-subtle">
-                  {pet.rpg
-                    ? t("Ур. {n} · слотов: {used}/{total}", { n: pet.rpg.rpg_level, used: pet.rpg.slots_used, total: pet.rpg.slots_total })
-                    : t("Откройте дневник, чтобы следить за вылазками")}
-                </span>
-              </span>
-              <button
-                type="button"
-                onClick={() => setTab("rpg")}
-                className="h-9 px-3 rounded-md bg-surface-2 text-small font-medium shrink-0 active:opacity-80"
-              >
-                {t("Дневник")}
-              </button>
-            </div>
-
-            <button type="button" onClick={() => void release()} className="w-full h-10 rounded-md text-small font-medium text-destructive active:bg-destructive/10">
-              {t("Удалить питомца")}
-            </button>
-          </div>
-        )}
 
         <div className="mt-6 shrink-0 w-full max-w-[420px] grid grid-cols-4 sm:grid-cols-5 gap-2">
           {PET_KINDS.map((sp, i) => {
