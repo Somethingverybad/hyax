@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Archive,
   ArrowDown,
   Backpack,
   ChevronLeft,
@@ -83,7 +84,8 @@ export default function PetDiaryChannelView({ userId, active = true, onBack, onO
   const cached = usePetDiaryChannel(userId);
 
   const [state, setState] = useState<PetRpgState | null>(() => cached.state);
-  const [olderEntries, setOlderEntries] = useState<PetDiaryEntryInfo[]>([]);
+  const [archive, setArchive] = useState<PetDiaryEntryInfo[] | null>(null);
+  const archiveRequest = useRef(0);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(!cached.state);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -110,7 +112,6 @@ export default function PetDiaryChannelView({ userId, active = true, onBack, onO
 
   const applyState = useCallback((next: PetRpgState, scrollIfBottom = false) => {
     setState(next);
-    setHasMore((prev) => prev || next.diary.length >= 40);
     pushPetDiaryState(next);
     if (active) {
       markPetDiaryRead(next.diary[0]?.created_at);
@@ -126,7 +127,7 @@ export default function PetDiaryChannelView({ userId, active = true, onBack, onO
   const reload = useCallback(async (quiet = false, scrollIfBottom = false) => {
     if (!quiet) setLoading(true);
     try {
-      const data = await api.getPetRpg(40);
+      const data = await api.getPetRpg(20);
       applyState(data, scrollIfBottom);
     } catch (e) {
       if (!quiet) toast.error((e as Error)?.message || t("Не удалось загрузить дневник"));
@@ -136,6 +137,9 @@ export default function PetDiaryChannelView({ userId, active = true, onBack, onO
   }, [applyState]);
 
   useEffect(() => {
+    archiveRequest.current++;
+    setArchive(null);
+    setLoadingOlder(false);
     void reload(!!cached.state, true);
     // Сообщаем анимации перехода чатов, что экран готов.
     requestAnimationFrame(() => {
@@ -176,13 +180,10 @@ export default function PetDiaryChannelView({ userId, active = true, onBack, onO
     return () => window.clearInterval(id);
   }, [activeExp?.id]);
 
-  // Объединяем свежие записи из state и догруженные старые, сортируем как в канале: от старых к новым.
-  const entries = useMemo(() => {
-    const map = new Map<string, PetDiaryEntryInfo>();
-    for (const e of state?.diary || []) map.set(e.id, e);
-    for (const e of olderEntries) if (!map.has(e.id)) map.set(e.id, e);
-    return [...map.values()].sort((a, b) => (Date.parse(a.created_at) || 0) - (Date.parse(b.created_at) || 0));
-  }, [state?.diary, olderEntries]);
+  const entries = useMemo(
+    () => (archive ?? state?.diary ?? []).slice(0, 20).reverse(),
+    [state?.diary, archive],
+  );
 
   // Первый рендер с записями — сразу прокручиваем вниз к свежей записи.
   useEffect(() => {
@@ -208,25 +209,21 @@ export default function PetDiaryChannelView({ userId, active = true, onBack, onO
     setShowScrollDown(dist > 220);
   };
 
-  const loadOlder = async () => {
-    const oldest = entries[0];
-    if (!oldest || loadingOlder) return;
-    const el = feedRef.current;
-    const prevHeight = el?.scrollHeight ?? 0;
+  const loadArchive = async (before?: PetDiaryEntryInfo) => {
+    const request = ++archiveRequest.current;
     setLoadingOlder(true);
     try {
-      const res = await api.getPetDiary(oldest.created_at, 30);
-      if (res.entries.length > 0) {
-        setOlderEntries((prev) => [...prev, ...res.entries]);
-        requestAnimationFrame(() => {
-          if (el) el.scrollTop = el.scrollHeight - prevHeight + el.scrollTop;
-        });
-      }
+      const res = await api.getPetDiary({
+        history: true, before: before?.created_at, beforeId: before?.id, limit: 20,
+      });
+      if (request !== archiveRequest.current) return;
+      setArchive(res.entries);
       setHasMore(res.has_more);
+      requestAnimationFrame(scrollToBottom);
     } catch {
       toast.error(t("Не удалось загрузить ранние записи"));
     } finally {
-      setLoadingOlder(false);
+      if (request === archiveRequest.current) setLoadingOlder(false);
     }
   };
 
@@ -338,7 +335,7 @@ export default function PetDiaryChannelView({ userId, active = true, onBack, onO
             <div className="flex items-center gap-1.5 min-w-0">
               <Radio className="w-3.5 h-3.5 text-primary shrink-0" />
               <span className="text-h2 md:text-[16px] font-semibold truncate">
-                {t("Дневник · {name}", { name: petName })}
+                {archive !== null ? t("История находок") : t("Дневник · {name}", { name: petName })}
               </span>
               <span className="shrink-0 inline-flex items-center px-1.5 h-4.5 rounded-full bg-primary/15 text-primary text-[10px] font-bold tabular-nums">
                 {t("Ур. {n}", { n: level })}
@@ -352,7 +349,24 @@ export default function PetDiaryChannelView({ userId, active = true, onBack, onO
 
         <button
           type="button"
-          onClick={() => void reload(false, false)}
+          onClick={() => {
+            if (archive === null) void loadArchive();
+            else {
+              setArchive(null);
+              requestAnimationFrame(scrollToBottom);
+            }
+          }}
+          aria-label={archive === null ? t("История находок") : t("В дневник")}
+          title={archive === null ? t("История находок") : t("В дневник")}
+          aria-pressed={archive !== null}
+          disabled={loadingOlder}
+          className="w-9 h-9 rounded-full grid place-items-center text-subtle hover:bg-surface-2 aria-pressed:bg-primary/15 aria-pressed:text-primary shrink-0"
+        >
+          <Archive className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => archive === null ? void reload(false, false) : void loadArchive()}
           disabled={loading}
           aria-label={t("Обновить")}
           title={t("Обновить")}
@@ -454,11 +468,17 @@ export default function PetDiaryChannelView({ userId, active = true, onBack, onO
         className="flex-1 min-h-0 overflow-y-auto overscroll-contain chat-scroll px-3 md:px-6"
       >
         <div className="md:max-w-[720px] mx-auto py-3 space-y-2.5">
-          {hasMore && entries.length > 0 && (
+          {archive !== null && (
+            <div className="flex justify-center gap-4 text-xs text-primary mb-3">
+              <button type="button" disabled={loadingOlder} onClick={() => { setArchive(null); requestAnimationFrame(scrollToBottom); }}>{t("В дневник")}</button>
+              <button type="button" disabled={loadingOlder} onClick={() => void loadArchive()}>{t("Последние находки")}</button>
+            </div>
+          )}
+          {archive !== null && hasMore && entries.length > 0 && (
             <div className="flex justify-center pb-1">
               <button
                 type="button"
-                onClick={() => void loadOlder()}
+                onClick={() => void loadArchive(entries[0])}
                 disabled={loadingOlder}
                 className="text-xs text-muted-foreground px-3.5 py-1.5 bg-surface-2 hover:bg-surface-3 rounded-full disabled:opacity-60"
               >
@@ -467,7 +487,9 @@ export default function PetDiaryChannelView({ userId, active = true, onBack, onO
             </div>
           )}
 
-          {loading && entries.length === 0 ? (
+          {archive !== null && !entries.length ? (
+            <p className="py-12 text-center text-small text-subtle">{t("Находок пока нет")}</p>
+          ) : loading && entries.length === 0 ? (
             <div className="py-12 text-center text-small text-subtle">
               {t("Загрузка…")}
             </div>

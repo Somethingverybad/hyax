@@ -660,6 +660,7 @@
     <div id="rpgBody" hidden>
       <div class="rpg-tabs" id="rpgTabs">
         <button type="button" class="rpg-tab on" data-rpg-tab="thought">💭 Мысли <span class="cnt" id="rpgCntThought">0</span></button>
+        <button type="button" class="rpg-tab" data-rpg-tab="reaction">💬 Реплики <span class="cnt" id="rpgCntReaction">0</span></button>
         <button type="button" class="rpg-tab" data-rpg-tab="location">📍 Локации <span class="cnt" id="rpgCntLocation">0</span></button>
         <button type="button" class="rpg-tab" data-rpg-tab="monster">👾 Монстры <span class="cnt" id="rpgCntMonster">0</span></button>
         <button type="button" class="rpg-tab" data-rpg-tab="event">🗺️ События <span class="cnt" id="rpgCntEvent">0</span></button>
@@ -1724,6 +1725,7 @@
   var rpgState={tab:"thought",entries:[],builtins:{},species:[],editId:null,loaded:false};
   var RPG_TABS={
     thought:{title:"Добавить мысль",editTitle:"Редактировать мысль",ruLabel:"Текст мысли (RU)",ph:"Например: {Решил|Решила} прислушаться к внутреннему голосу. Теперь нас двое хотят есть.",chips:true,cntId:"rpgCntThought"},
+    reaction:{title:"Добавить реплику",editTitle:"Редактировать реплику",ruLabel:"Реплика питомца (RU)",ph:"Например, {item} теперь живёт со мной. С хозяином договорюсь.",chips:true,cntId:"rpgCntReaction"},
     location:{title:"Добавить локацию",editTitle:"Редактировать локацию",ruLabel:"Название локации (RU)",ph:"Например: Заброшенный склад мемов",chips:false,cntId:"rpgCntLocation"},
     monster:{title:"Добавить монстра",editTitle:"Редактировать монстра",ruLabel:"Имя монстра (RU)",ph:"Например: Голубь-Рэкетир",chips:false,cntId:"rpgCntMonster"},
     event:{title:"Добавить событие",editTitle:"Редактировать событие",ruLabel:"Текст события в походе (RU)",ph:"Например: В «{loc}» {поспорил|поспорила} с вороной о курсе PZD и {победил|победила}.",chips:true,cntId:"rpgCntEvent"},
@@ -1742,6 +1744,10 @@
   function rpgVariables(){
     var t=rpgState.tab, vars=["loc","bag_acc","bag_in","bag_into"];
     if(t==="thought") vars.push("item");
+    if(t==="reaction"){
+      vars=["bag_acc","bag_in","bag_into"];
+      if(rpgState.itemReactions.includes(el("rpgReaction").value)) vars.unshift("item");
+    }
     if(t==="encounter") vars=rpgState.encounterVars[el("rpgAction").value]||[];
     el("rpgVars").innerHTML=vars.map(function(k){
       var token=(k==="owner"?"@":"")+"{"+k+"}";
@@ -1816,7 +1822,7 @@
   function rpgMonsterEditor(p){
     el("rpgDialogues").replaceChildren();
     (p.dialogues||[]).forEach(rpgAddDialogue);
-    var items=rpgState.entries.filter(function(e){return e.kind==="item";}).map(function(e){return e.payload;}).concat(rpgState.builtins.item||[]);
+    var items=rpgItemChoices();
     var codes=p.item_codes||[];
     el("rpgAnyItem").checked=p.item_codes==null;
     el("rpgFindItem").value="";
@@ -1881,13 +1887,42 @@
       update();
     });
   }
+  function rpgItemChoices(){
+    return rpgState.entries.filter(function(e){return e.kind==="item";}).map(function(e){return e.payload;}).concat(rpgState.builtins.item||[]);
+  }
+  function rpgReactionLabel(p){
+    var item=p.item_code&&rpgItemChoices().find(function(i){return i.code===p.item_code;});
+    return [rpgState.actions[p.action],item?item.emoji+" "+item.name.ru:rpgState.itemReactions.includes(p.action)?"Все предметы":"",rpgSpeciesLabel(p.species)].filter(Boolean).join(" · ");
+  }
+  function rpgReactionEditor(p){
+    var species={},items={"":"Все предметы"};
+    rpgState.species.forEach(function(sp){species[sp.id]=sp.label;});
+    rpgItemChoices().sort(function(a,b){return a.name.ru.localeCompare(b.name.ru,"ru");}).forEach(function(it){
+      items[it.code]=it.emoji+" "+it.name.ru;
+    });
+    el("rpgExtraFields").innerHTML='<div class="rpg-row">'+rpgSelect("rpgReaction","Действие",rpgState.actions,p.action||"find")
+      +rpgSelect("rpgSpecies","Вид питомца",species,p.species||"all")
+      +rpgSelect("rpgTargetItem","Предмет",items,p.item_code||"")+'</div><p class="muted" id="rpgReactionHelp"></p>';
+    function update(){
+      var action=el("rpgReaction").value;
+      el("rpgTargetItem").parentElement.hidden=!rpgState.itemReactions.includes(action);
+      el("rpgReactionHelp").textContent=action==="idle"?"Реплика появится в паузе между событиями вместе с другими мыслями.":action==="find"?
+        "Сначала выбирается реплика предмета, затем общая. Вставьте {item} для названия. Уникальную реплику питомец может произнести и при получении вещи в подарок, в бою или при обмене.":
+        "Питомец произнесёт реплику при выбранном действии. Реплики его вида имеют приоритет перед общими.";
+      rpgVariables();
+    }
+    el("rpgReaction").onchange=update;
+    update();
+  }
   function rpgRenderExtraFields(preset){
     var box=el("rpgExtraFields");
     var t=rpgState.tab;
     preset=preset||{};
     el("rpgMonsterEditor").hidden=t!=="monster";
     el("rpgLocationEditor").hidden=t!=="location";
-    if(t==="thought"){
+    if(t==="reaction"){
+      rpgReactionEditor(preset);
+    } else if(t==="thought"){
       var opts=(rpgState.species.length?rpgState.species:[{id:"all",label:"Все виды"}]).map(function(s){
         var sel=(preset.species||"all")===s.id?" selected":"";
         return '<option value="'+esc(s.id)+'"'+sel+'>'+esc(s.label)+'</option>';
@@ -1955,18 +1990,20 @@
     rpgRenderTables();
   }
   function rpgCounts(){
-    var cnt={encounter:0,thought:0,location:0,monster:0,event:0,item:0};
+    var cnt={reaction:0,encounter:0,thought:0,location:0,monster:0,event:0,item:0};
     rpgState.entries.forEach(function(e){ if(cnt[e.kind]!=null) cnt[e.kind]++; });
     Object.keys(RPG_TABS).forEach(function(k){ el(RPG_TABS[k].cntId).textContent=cnt[k]; });
     el("rpgTotalCount").textContent=rpgState.entries.length;
   }
   function rpgRowTextForSearch(kind, p){
+    if(kind==="reaction") return [rpgReactionLabel(p),p.ru,p.en,p.ko].join(" ").toLowerCase();
     if(RPG_TABS[kind].chips) return [p.ru,p.en,p.ko,p.species,rpgSpeciesLabel(p.species),RPG_ACTIONS[p.action],RPG_MODES[p.mode]].join(" ").toLowerCase();
     var nm=p.name||{};
     return ((p.emoji||"")+" "+(nm.ru||"")+" "+(nm.en||"")+" "+(nm.ko||"")+" "+(p.category||"")+" "+(p.tier||"")+" "+(p.rarity||"")+" "+(RPG_CATS[p.category]||"")+" "+(RPG_ATTITUDES[p.attitude]||"")+" "+JSON.stringify(p.dialogues||[])).toLowerCase();
   }
   function rpgTableHead(kind, withActions){
     var act=withActions?'<th class="act">Действия</th>':"";
+    if(kind==="reaction") return "<tr><th>Когда</th><th>Реплика</th>"+act+"</tr>";
     if(kind==="encounter") return "<tr><th>Тип встречи</th><th>Текст</th>"+act+"</tr>";
     if(kind==="thought") return "<tr><th>Вид и режим</th><th>Текст</th>"+act+"</tr>";
     if(kind==="location") return "<tr><th>Локация</th><th>Голодный рейд</th>"+act+"</tr>";
@@ -1981,6 +2018,9 @@
     return bits.length ? '<div class="rpg-sub">'+esc(bits.join(" · "))+"</div>" : "";
   }
   function rpgRenderRowCells(kind, p){
+    if(kind==="reaction"){
+      return '<td>'+esc(rpgReactionLabel(p))+'</td><td>'+esc(p.ru)+rpgLangSub(p.ru,p.en,p.ko)+'</td>';
+    }
     if(kind==="thought"){
       return '<td><span class="rpg-pill">'+esc(rpgSpeciesLabel(p.species))+'</span><div class="rpg-sub">'+esc(RPG_MODES[p.mode||"all"])+'</div></td>'
         +'<td>'+esc(p.ru||"")+rpgLangSub(p.ru,p.en,p.ko)+'</td>';
@@ -2076,6 +2116,11 @@
     var t=rpgState.tab;
     var body={kind:t, ru:el("rpgRu").value.trim(), en:el("rpgEn").value.trim(), ko:el("rpgKo").value.trim()};
     if(t==="thought"||t==="event") body.mode=el("rpgMode").value;
+    if(t==="reaction"){
+      body.action=el("rpgReaction").value;
+      body.species=el("rpgSpecies").value;
+      body.item_code=rpgState.itemReactions.includes(body.action)?el("rpgTargetItem").value:"";
+    }
     if(t==="event") body.location_only=el("rpgLocalOnly").checked;
     if(t==="location"){
       el("rpgLocationPools").querySelectorAll("[data-pool]").forEach(function(block){
@@ -2133,6 +2178,8 @@
         errBox.textContent=(x.data&&(x.data.error||x.data.detail))||"Доступ только для администратора.";
         return;
       }
+      rpgState.actions=x.data.reaction_actions||{};
+      rpgState.itemReactions=x.data.item_reactions||[];
       rpgState.encounterVars=x.data.encounter_vars||{};
       rpgState.entries=x.data.entries||[];
       rpgState.builtins=x.data.builtins||{};

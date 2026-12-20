@@ -3666,9 +3666,11 @@ export const api = {
     return data as { pet: Pet | null; visited: boolean };
   },
   /** Zero-RPG: постраничная подгрузка записей дневника. */
-  getPetDiary: async (opts?: { before?: string; limit?: number }): Promise<{ entries: PetDiaryEntryInfo[]; has_more: boolean }> => {
+  getPetDiary: async (opts?: { before?: string; beforeId?: string; limit?: number; history?: boolean }): Promise<{ entries: PetDiaryEntryInfo[]; has_more: boolean }> => {
     const p = new URLSearchParams();
     if (opts?.before) p.set("before", opts.before);
+    if (opts?.beforeId) p.set("before_id", opts.beforeId);
+    if (opts?.history) p.set("history", "1");
     if (opts?.limit) p.set("limit", String(opts.limit));
     const qs = p.toString() ? `?${p}` : "";
     const res = await fetchWithAuth(`${API_URL}/pets/rpg/diary/${qs}`, { method: "GET", headers: authHeaders() });

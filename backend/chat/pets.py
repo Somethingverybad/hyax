@@ -237,6 +237,9 @@ def move(pet: Pet, me: Profile, chat_id) -> Pet:
         update_cols.extend(["last_chat", "last_chat_at"])
     pet.save(update_fields=update_cols)
     if old != pet.chat_id:
+        if chat and cache.add(f"pet:rpg:visit-line:{pet.id}", 1, 120):
+            from .pet_rpg import record_pet_action
+            record_pet_action(pet, "visit", now)
         _tell_members(pet, [c for c in (old, pet.chat_id) if c], old)
     return pet
 
@@ -320,10 +323,11 @@ def care(pet: Pet, me: Profile, action: str) -> Pet:
         if own:
             pet.owner_cared_at = now
             pet.reminders = 0
-        from .pet_rpg import BOND_CARE_GUEST, BOND_CARE_OWNER, BOND_MAX
+        from .pet_rpg import BOND_CARE_GUEST, BOND_CARE_OWNER, BOND_MAX, record_pet_action
         pet.bond = min(BOND_MAX, int(pet.bond or 0) + (BOND_CARE_OWNER if own else BOND_CARE_GUEST))
         pet.save()
         PetCare.objects.create(pet=pet, carer=me, action=action, created_at=now)
+        record_pet_action(pet, action if own else "guest_" + action, now)
         if not me.is_bot:
             Profile.objects.filter(id=me.id).update(vibe=models.F("vibe") + PET_CARE_VIBE)
     _tell_owner(pet, me, action)
@@ -682,6 +686,8 @@ class PetTrickView(APIView):
                     async_to_sync(layer.group_send)(f"user_{uid}", {"type": "notification", "data": data})
         except Exception:
             logger.exception("pet trick: сокет не ответил")
+        from .pet_rpg import record_pet_action
+        record_pet_action(pet, "trick", timezone.now())
         return Response({"ok": True})
 
 

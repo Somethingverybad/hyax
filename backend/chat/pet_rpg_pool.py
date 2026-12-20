@@ -22,6 +22,7 @@ from .serializers import is_admin_profile
 logger = logging.getLogger(__name__)
 
 VALID_KINDS = (
+    PetRpgPoolEntry.KIND_REACTION,
     PetRpgPoolEntry.KIND_ENCOUNTER,
     PetRpgPoolEntry.KIND_THOUGHT,
     PetRpgPoolEntry.KIND_LOCATION,
@@ -43,6 +44,19 @@ ENCOUNTER_VARS = {
     "monster_trade": ("monster", "given", "got"),
     "monster_gift": ("monster", "got"),
 }
+REACTIONS = {
+    "find": "Находка предмета", "no_room": "Находка не поместилась",
+    "eat_snack": "Перекус", "sell_junk": "Продажа находки", "talisman": "Применение талисмана",
+    "visit": "Вход в чат", "trick": "Фокус",
+    "idle": "Бездействие", "depart": "Начало похода", "hunger_depart": "Побег за едой",
+    "return": "Возвращение", "hunger_return": "Возвращение из голодного рейда", "recall": "Отзыв домой",
+    "battle_win": "Победа", "battle_loss": "Поражение", "trophy": "Трофей для хозяина",
+    "friend": "Новый питомец", "bag_upgrade": "Новая сумка", "level_up": "Новый уровень",
+    "letter": "Весточка из дома", "parcel": "Посылка", "reincarnation": "Смена вида",
+    "feed": "Хозяин покормил", "pet": "Хозяин погладил",
+    "guest_feed": "Угостили в гостях", "guest_pet": "Погладили в гостях",
+}
+ITEM_REACTIONS = ("find", "no_room", "eat_snack", "sell_junk", "talisman")
 THOUGHT_MODES = ("all", "expedition", "hunger", "roam", "follow")
 ALLOWED_VARS = frozenset({"loc", "bag", "bag_type", "bag_acc", "bag_in", "bag_into", "Bag_in", "item"})
 _BRACE_RE = re.compile(r"\{([^{}]*)\}")
@@ -88,7 +102,7 @@ def _validate_ru_template(ru: str, allowed=ALLOWED_VARS, *, gender=True) -> str 
 def _code_for(kind: str, ru_text: str) -> str:
     norm = " ".join((ru_text or "").lower().split())
     h = hashlib.sha1(f"{kind}:{norm}".encode("utf-8")).hexdigest()[:12]
-    prefix = {"encounter": "ec", "thought": "th", "location": "loc", "monster": "mn", "event": "ev", "item": "it"}.get(kind, kind[:2])
+    prefix = {"reaction": "rx", "encounter": "ec", "thought": "th", "location": "loc", "monster": "mn", "event": "ev", "item": "it"}.get(kind, kind[:2])
     return f"{prefix}_{h}"
 
 
@@ -184,13 +198,31 @@ def _clean_payload(kind: str, data: dict, existing: PetRpgPoolEntry | None = Non
         else:
             raw = {**previous, **raw}
 
-    if kind in ("thought", "event", "encounter"):
+    if kind in ("thought", "event", "encounter", "reaction"):
         ru = _clean_text(raw.get("ru"), 220)
         if len(ru) < 3:
             return None, None, "Введите текст на русском (минимум 3 символа)"
         payload = {lang: _clean_text(raw.get(lang), 220) or ru for lang in ("ru", "en", "ko")}
         allowed = ALLOWED_VARS
-        if kind == "encounter":
+        if kind == "reaction":
+            action = _clean_text(raw.get("action"), 24)
+            if action not in REACTIONS:
+                return None, None, "Выберите действие"
+            sp = _clean_text(raw.get("species", "all"), 24).lower()
+            if sp != "all" and sp not in SPECIES_NAMES:
+                return None, None, "Неизвестный вид питомца"
+            payload.update(action=action, species=sp)
+            allowed = ALLOWED_VARS - {"loc", "item"}
+            if action in ITEM_REACTIONS:
+                allowed = allowed | {"item"}
+                if raw.get("item_code"):
+                    codes, error = _selection({"item_codes": [raw["item_code"]]}, "item")
+                    if error:
+                        return None, None, error
+                    payload["item_code"] = codes[0]
+            elif raw.get("item_code"):
+                return None, None, "Для этой реплики нельзя выбрать предмет"
+        elif kind == "encounter":
             action = _clean_text(raw.get("action"), 24)
             if action not in ENCOUNTER_VARS:
                 return None, None, "Выберите тип встречи"
@@ -216,6 +248,8 @@ def _clean_payload(kind: str, data: dict, existing: PetRpgPoolEntry | None = Non
             if err:
                 return None, None, f"{lang.upper()}: {err}"
         key = payload.get("action", payload.get("species", ""))
+        if kind == "reaction":
+            key = f"{key}:{payload['species']}:{payload.get('item_code', '')}"
         code = existing.code if existing else _code_for(kind, f"{key}:{ru}")
         return payload, code, None
 
@@ -396,6 +430,26 @@ def location_entries(location: dict, kind: str, *, hunger=False) -> list[dict]:
     return [e for e in entries if e["code"] in allowed]
 
 
+def reaction_templates(action, species, item_code=None, *, specific_only=False):
+    """Приоритет точного предмета, затем вида питомца, затем общих фраз."""
+    if action not in REACTIONS:
+        return []
+    candidates = []
+    best = -1
+    for row in get_dynamic_entries("reaction"):
+        if row.get("action") != action or row.get("species", "all") not in ("all", species):
+            continue
+        target = row.get("item_code")
+        if (target and target != item_code) or (specific_only and not target):
+            continue
+        priority = 2 * bool(target) + (row.get("species") == species)
+        if priority > best:
+            best, candidates = priority, []
+        if priority == best:
+            candidates.append(row)
+    return candidates
+
+
 def get_dynamic_thoughts(species: str | None = None) -> tuple[list[dict], list[dict]]:
     """Разделяет мысли из Студии на (под конкретный вид, общие для всех видов)."""
     sp_list: list[dict] = []
@@ -410,6 +464,7 @@ def get_dynamic_thoughts(species: str | None = None) -> tuple[list[dict], list[d
                 sp_list.append(th)
         else:
             common_list.append(th)
+    common_list.extend(reaction_templates("idle", species))
     return sp_list, common_list
 
 
@@ -417,6 +472,7 @@ def _builtins_snapshot() -> dict:
     from .pet_rpg_text import PET_ITEMS, SPECIES_NAMES
 
     return {
+        "reaction": [],
         "thought": [],
         "encounter": [],
         "location": [],
@@ -454,6 +510,8 @@ class PetRpgStudioPoolView(APIView):
             "counts": counts,
             "species": snap["species"],
             "encounter_vars": ENCOUNTER_VARS,
+            "reaction_actions": REACTIONS,
+            "item_reactions": ITEM_REACTIONS,
             "builtins": {k: snap[k] for k in VALID_KINDS},
         })
 
@@ -463,7 +521,7 @@ class PetRpgStudioPoolView(APIView):
             return Response({"error": "Редактор словаря питомцев доступен только администратору"}, status=403)
         kind = _clean_text(request.data.get("kind"), 16).lower()
         if kind not in VALID_KINDS:
-            return Response({"error": "Укажите тип записи (thought, location, monster, event, encounter, item)"}, status=400)
+            return Response({"error": "Укажите тип записи (thought, location, monster, event, encounter, item, reaction)"}, status=400)
         payload, code, err = _clean_payload(kind, request.data)
         if err or payload is None or not code:
             return Response({"error": err or "Некорректные данные"}, status=400)
@@ -530,6 +588,8 @@ class PetRpgStudioPoolDetailView(APIView):
             if PetExpedition.objects.filter(location_id=entry.code, status=PetExpedition.STATUS_ACTIVE).exists():
                 return Response({"error": "В этой локации ещё есть питомцы. Дождитесь конца походов."}, status=409)
         if kind == "item":
+            if PetRpgPoolEntry.objects.filter(kind="reaction", payload__item_code=entry.code).exists():
+                return Response({"error": "Сначала отвяжите предмет во вкладке «Реплики»"}, status=409)
             for monster in PetRpgPoolEntry.objects.filter(kind="monster").values_list("payload", flat=True):
                 if entry.code in (monster.get("item_codes") or []):
                     name = monster["name"]["ru"]

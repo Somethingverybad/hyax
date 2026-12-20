@@ -1297,6 +1297,7 @@ class PetExpedition(models.Model):
     finished_at = models.DateTimeField(null=True, blank=True)
     next_step_at = models.DateTimeField(default=timezone.now, db_index=True)
     steps_done = models.PositiveSmallIntegerField(default=0)
+    had_battle = models.BooleanField(db_default=False, default=False)
     luck_bonus = models.FloatField(default=0.0)
     parcel_count = models.PositiveSmallIntegerField(default=0)
     letter_count = models.PositiveSmallIntegerField(default=0)
@@ -1318,6 +1319,7 @@ class PetExpedition(models.Model):
 
 class PetDiaryEntry(models.Model):
     """Запись в дневнике питомца (Zero-RPG, RU / EN / KO)."""
+    in_history = models.BooleanField(db_default=False, default=False)
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     pet = models.ForeignKey(Pet, on_delete=models.CASCADE, related_name="diary_entries")
     expedition = models.ForeignKey(PetExpedition, on_delete=models.SET_NULL, null=True, blank=True, related_name="entries")
@@ -1341,6 +1343,7 @@ class PetDiaryEntry(models.Model):
 
 class PetRpgPoolEntry(models.Model):
     """Ручной словарь Zero-RPG из Студии (локации, мысли, монстры, события, предметы)."""
+    KIND_REACTION = "reaction"
     KIND_ENCOUNTER = "encounter"
     KIND_THOUGHT = "thought"
     KIND_MONSTER = "monster"
@@ -1348,6 +1351,7 @@ class PetRpgPoolEntry(models.Model):
     KIND_LOCATION = "location"
     KIND_ITEM = "item"
     KINDS = (
+        (KIND_REACTION, "Реплика"),
         (KIND_ENCOUNTER, "Встреча"),
         (KIND_THOUGHT, "Мысль"),
         (KIND_LOCATION, "Локация"),

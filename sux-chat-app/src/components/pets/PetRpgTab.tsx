@@ -80,7 +80,7 @@ export default function PetRpgTab({ pet, onPetUpdated, onOpenWardrobe }: PetRpgT
 
   const [state, setState] = useState<PetRpgState | null>(null);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState<null | "start" | "parcel" | "letter" | "follow" | "more">(null);
+  const [busy, setBusy] = useState<null | "start" | "parcel" | "letter" | "follow">(null);
   const [letterOpen, setLetterOpen] = useState(false);
   const [letterText, setLetterText] = useState("");
   const letterInputRef = useRef<HTMLTextAreaElement>(null);
@@ -92,7 +92,6 @@ export default function PetRpgTab({ pet, onPetUpdated, onOpenWardrobe }: PetRpgT
     el.style.height = "0px";
     el.style.height = `${Math.min(88, Math.max(24, el.scrollHeight))}px`;
   }, [letterText, letterOpen]);
-  const [hasMoreDiary, setHasMoreDiary] = useState(false);
   const [, setTick] = useState(0);
   const onPetUpdatedRef = useRef(onPetUpdated);
   onPetUpdatedRef.current = onPetUpdated;
@@ -100,7 +99,6 @@ export default function PetRpgTab({ pet, onPetUpdated, onOpenWardrobe }: PetRpgT
 
   const applyState = useCallback((next: PetRpgState) => {
     setState(next);
-    setHasMoreDiary(next.diary.length >= 40);
     pushPetDiaryState(next);
     if (next.diary[0]?.created_at) markPetDiaryRead(next.diary[0].created_at);
     if (next.pet) {
@@ -247,21 +245,6 @@ export default function PetRpgTab({ pet, onPetUpdated, onOpenWardrobe }: PetRpgT
       toast.success(next.reply ? `🐾 ${next.reply}` : t("📩 Весточка дошла до питомца!"));
     } catch (e) {
       toast.error((e as Error)?.message || t("Не получилось отправить весточку"));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const loadMoreDiary = async () => {
-    if (busy || !diary.length) return;
-    setBusy("more");
-    try {
-      const last = diary[diary.length - 1];
-      const res = await api.getPetDiary({ before: last.created_at, limit: 30 });
-      setState((cur) => (cur ? { ...cur, diary: [...cur.diary, ...res.entries] } : cur));
-      setHasMoreDiary(res.has_more);
-    } catch {
-      toast.error(t("Не удалось загрузить ещё записи"));
     } finally {
       setBusy(null);
     }
@@ -588,7 +571,7 @@ export default function PetRpgTab({ pet, onPetUpdated, onOpenWardrobe }: PetRpgT
           </p>
         ) : (
           <div className="space-y-2.5">
-            {diary.map((entry) => {
+            {diary.slice(0, 20).map((entry) => {
               const badge = petDiaryKindBadge(entry.kind);
               const entryText = entry.texts?.[lang] || entry.texts?.ru || entry.text;
               const loc = entry.location_name?.[lang] || entry.location_name?.ru;
@@ -622,16 +605,6 @@ export default function PetRpgTab({ pet, onPetUpdated, onOpenWardrobe }: PetRpgT
                 </div>
               );
             })}
-            {hasMoreDiary && (
-              <button
-                type="button"
-                disabled={busy === "more"}
-                onClick={() => void loadMoreDiary()}
-                className="w-full h-9 rounded-xl bg-surface-2 text-caption font-semibold text-subtle active:opacity-80 disabled:opacity-50"
-              >
-                {busy === "more" ? t("Загрузка…") : t("Показать более ранние записи")}
-              </button>
-            )}
           </div>
         )}
       </div>

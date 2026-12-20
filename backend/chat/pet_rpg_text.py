@@ -615,6 +615,7 @@ def build_trail_event_text(
     sex: str | None = None,
     bag_tier: int = 0,
     extra_events: list[dict] | None = None,
+    pet_id=None,
 ) -> dict[str, str]:
     loc = location_info(location_id)
     fem = is_feminine(species, sex)
@@ -623,7 +624,7 @@ def build_trail_event_text(
         extra_events = location_entries(loc, "event")
     mode = "hunger" if hunger else "expedition"
     pool = [e for e in extra_events if e.get("ru") and e.get("mode", "expedition") == mode]
-    ev = _pick(pool, rng) if pool else {"ru": "📍 {loc}"}
+    ev = _rotate(pool, pet_id, f"event:{mode}:{location_id if loc.get('event_codes') else 'all'}", rng) if pool else {"ru": "📍 {loc}"}
     base = {
         lang: _safe_format(
             resolve_ru_gender(ev.get(lang) or ev["ru"], fem),
@@ -636,6 +637,40 @@ def build_trail_event_text(
         soft = {"ru": "С посылкой идти веселее.", "en": "The parcel lifts my spirits.", "ko": "소포 덕에 힘이 나."}
         return {lang: f"{base[lang]} {soft[lang]}" for lang in LANGS}
     return base
+
+
+def _rotate(templates, pet_id, scope, rng):
+    """В кеше храним только номера последних вариантов, не тексты дневника."""
+    from django.core.cache import cache
+
+    if not pet_id or len(templates) < 2:
+        return _pick(templates, rng)
+    key = f"pet:rpg:rotation:{pet_id}:{scope}"
+    recent = cache.get(key, [])[:min(20, len(templates) - 1)]
+    available = [i for i in range(len(templates)) if i not in recent]
+    index = _pick(available, rng)
+    cache.set(key, [index, *recent][:20], 7 * 86400)
+    return templates[index]
+
+
+def action_text(pet, action, item=None, *, specific_only=False):
+    from .pet_rpg_pool import reaction_templates
+
+    templates = reaction_templates(action, pet.species, item and item.get("code"), specific_only=specific_only)
+    if not templates:
+        return {}
+    # Выбор реплики не влияет на броски добычи и боя.
+    target = templates[0].get("item_code", "all")
+    template = _rotate(templates, pet.pk, f"action:{action}:{target}", random)
+    out = {}
+    for lang in LANGS:
+        raw = resolve_ru_gender(template.get(lang) or template["ru"], is_feminine(pet.species, pet.sex))
+        label = _encounter_label(item, lang)
+        line = _safe_format(raw, item=label, **bag_forms(pet.bag_tier, lang))
+        if action in ("find", "no_room") and label and "{item}" not in raw and not specific_only:
+            line = f"{label} · {line}"
+        out[lang] = line
+    return out
 
 
 def build_item_found_text(
@@ -779,11 +814,11 @@ def build_bag_upgrade_text(
     return _add_tag(base, species, rng, prob=0.55, sex=sex)
 
 
-def pick_encounter_template(action: str, rng: random.Random) -> dict:
+def pick_encounter_template(action: str, rng: random.Random, pet_id=None) -> dict:
     from .pet_rpg_pool import get_dynamic_entries
 
     templates = [e for e in get_dynamic_entries("encounter") if e.get("action") == action]
-    return _pick(templates, rng) if templates else {}
+    return _rotate(templates, pet_id, "encounter:" + action, rng) if templates else {}
 
 
 def _encounter_label(obj: dict | None, lang: str) -> str:
@@ -803,6 +838,7 @@ def build_encounter_text(
     got_item: dict | None = None,
     rng: random.Random | None = None,
     *,
+    pet_id=None,
     template: dict | None = None,
     monster: dict | None = None,
     xp: int = 0,
@@ -811,7 +847,7 @@ def build_encounter_text(
     rng = rng or random.Random()
     fem = is_feminine(species, sex)
     if template is None:
-        template = pick_encounter_template(action, rng)
+        template = pick_encounter_template(action, rng, pet_id)
     out = {}
     for lang in LANGS:
         values = {
@@ -832,7 +868,7 @@ def build_encounter_text(
             if xp:
                 parts.append(f"+{xp} XP")
             out[lang] = " · ".join(parts)
-    return _monster_dialogue(out, monster, species, sex, rng) if monster else out
+    return _monster_dialogue(out, monster, species, sex, rng, pet_id) if monster else out
 
 
 def build_parcel_text(species: str, hunger: bool, rng: random.Random, *, sex: str | None = None) -> dict[str, str]:
@@ -1114,13 +1150,13 @@ def generate_letter_reply(
     return fallback, False
 
 
-def _monster_dialogue(texts, monster, species, sex, rng):
+def _monster_dialogue(texts, monster, species, sex, rng, pet_id):
     """Выбираем одну сцену для всех языков. У вида питомца приоритет над общими парами."""
     scenes = monster.get("dialogues") or []
     choices = [d for d in scenes if d["species"] == species] or [d for d in scenes if d["species"] == "all"]
     if not choices:
         return texts
-    scene = _pick(choices, rng)
+    scene = _rotate(choices, pet_id, "monster:" + monster.get("code", ""), rng)
     fem = is_feminine(species, sex)
     result = {}
     for lang, summary in texts.items():
@@ -1137,6 +1173,7 @@ def build_battle_text(
     monster: dict,
     *,
     won: bool,
+    pet_id=None,
     xp_gain: int,
     location_id: str = "",
     sex: str | None = None,
@@ -1207,7 +1244,7 @@ def build_battle_text(
                 **bag_forms(bag_tier, lang),
             )
             base[lang] = f"{base[lang]} {suffix}"
-    return _monster_dialogue(base, monster, species, sex, rng)
+    return _monster_dialogue(base, monster, species, sex, rng, pet_id)
 
 
 def build_thought_text(

@@ -51,6 +51,7 @@ from .pet_rpg_text import (
     BAG_TIERS,
     LETTER_DELIVERIES,
     UNKNOWN_LOCATION,
+    action_text,
     bag_info,
     build_bag_upgrade_text,
     build_battle_text,
@@ -88,7 +89,7 @@ HUNGER_DURATION_MIN = (240, 360)     # 4–6 часов
 STEP_INTERVAL_MIN = (22, 36)         # шаг дневника каждые ~25–35 мин
 MAX_STEPS_PER_TRIP = 8
 THOUGHT_INTERVAL = timedelta(minutes=2)  # спокойные мысли в дневнике раз в 2 минуты
-MAX_THOUGHT_ENTRIES_PER_PET = 20         # храним и показываем только 20 последних мыслей (события походов хранятся всегда)
+DIARY_WINDOW = 20  # Все типы записей вместе. История находок запрашивается отдельно.
 
 AUTO_EXPEDITIONS_DAILY_CAP = 3
 MANUAL_EXPEDITIONS_DAILY_CAP = 12
@@ -179,6 +180,16 @@ def _entry_text_for(entry: PetDiaryEntry, lang: str) -> str:
     return texts.get(lang) or texts.get("ru") or entry.text
 
 
+def _diary(pet):
+    return PetDiaryEntry.objects.filter(pet=pet).order_by("-created_at", "-id")
+
+
+def _trim_diary(pet):
+    # Первые 20 — вместе с находками.
+    window = _diary(pet).values("pk")[:DIARY_WINDOW]
+    PetDiaryEntry.objects.filter(pet=pet, in_history=False).exclude(pk__in=window).delete()
+
+
 def _add_diary(
     pet: Pet,
     kind: str,
@@ -188,11 +199,35 @@ def _add_diary(
     location_id: str = "",
     meta: dict | None = None,
     created_at=None,
+    item=None,
 ) -> PetDiaryEntry:
+    # Сохраняем факты (опыт, участники, текст письма) и добавляем реплику к той же записи.
+    info = meta or {}
+    action = kind
+    if kind == "battle":
+        action = "battle_win" if info.get("won") else "battle_loss"
+    elif kind == "item_use":
+        action = info.get("action")
+    elif kind == "loot":
+        action = "friend" if info.get("trophy_kind") == "trophy_pet" else "trophy" if info.get("trophy_kind") else "find"
+
+    remark = action_text(pet, action, item)
+    if item and kind in ("battle", "letter", "encounter"):
+        remark = action_text(pet, "find", item, specific_only=True) or remark
+    if remark:
+        if action == "find" and not info.get("evicted"):
+            texts = remark
+        else:
+            texts = {lang: f"{text} {remark[lang]}" for lang, text in texts.items()}
     lang = owner_lang(pet)
     primary = texts.get(lang) or texts.get("ru") or next(iter(texts.values()), "")
-    return PetDiaryEntry.objects.create(
-        pet=pet,
+    keep = kind in ("loot", "bag_upgrade") or (
+        kind in ("encounter", "battle") and bool(info.get("item_code") or info.get("action") == "trade")
+    )
+    if kind in ("return", "recall", "hunger_return"):
+        keep = any(t.get("kind") == "pet" for t in info.get("trophies", []))
+    entry = PetDiaryEntry.objects.create(
+        pet=pet, in_history=keep,
         expedition=exp,
         kind=kind,
         species=pet.species,
@@ -202,6 +237,8 @@ def _add_diary(
         meta=meta or {},
         created_at=created_at or timezone.now(),
     )
+    _trim_diary(pet)
+    return entry
 
 
 def _push_pet_rpg_ws(pet: Pet, extra: dict | None = None) -> None:
@@ -538,7 +575,7 @@ def _try_social_encounter(pet: Pet, exp: PetExpedition, now, rng: random.Random)
     other_name = pet_display_name(other_pet, owner_lang(pet))
 
     # Одна сцена для обоих дневников. Угощение описываем с разных сторон.
-    template = pick_encounter_template(action_self, rng)
+    template = pick_encounter_template(action_self, rng, pet.pk)
     texts_self = build_encounter_text(
         pet.species,
         other_pet.owner.username,
@@ -557,6 +594,7 @@ def _try_social_encounter(pet: Pet, exp: PetExpedition, now, rng: random.Random)
         my_name,
         pet.species,
         action_other,
+        pet_id=other_pet.pk,
         template=template if action_other == action_self else None,
         given_item=got_self,
         got_item=given_self,
@@ -568,6 +606,7 @@ def _try_social_encounter(pet: Pet, exp: PetExpedition, now, rng: random.Random)
         pet,
         "encounter",
         texts_self,
+        item=got_self if action_self == "trade" else None,
         exp=exp,
         meta={
             "peer_username": other_pet.owner.username,
@@ -582,6 +621,7 @@ def _try_social_encounter(pet: Pet, exp: PetExpedition, now, rng: random.Random)
         other_pet,
         "encounter",
         texts_other,
+        item=given_self if action_other == "trade" else None,
         exp=other_exp,
         meta={
             "peer_username": pet.owner.username,
@@ -866,6 +906,7 @@ def _try_autonomous_item_action(pet: Pet, exp: PetExpedition, now, rng: random.R
             "item_use",
             build_item_use_text(pet.species, "eat_snack", snack["name"], snack["emoji"], rng=rng, sex=pet.sex),
             exp=exp,
+            item=snack,
             meta={"action": "eat_snack", "item": snack["code"]},
             created_at=now,
         )
@@ -884,6 +925,7 @@ def _try_autonomous_item_action(pet: Pet, exp: PetExpedition, now, rng: random.R
             "item_use",
             build_item_use_text(pet.species, "sell_junk", it["name"], it["emoji"], xp_gain=xp_gain, rng=rng, sex=pet.sex),
             exp=exp,
+            item=it,
             meta={"action": "sell_junk", "item": it["code"], "xp": xp_gain},
             created_at=now,
         )
@@ -898,6 +940,7 @@ def _try_autonomous_item_action(pet: Pet, exp: PetExpedition, now, rng: random.R
             "item_use",
             build_item_use_text(pet.species, "talisman", t_item["name"], t_item["emoji"], rng=rng, sex=pet.sex),
             exp=exp,
+            item=t_item,
             meta={"action": "talisman", "item": t_item["code"]},
             created_at=now,
         )
@@ -932,10 +975,10 @@ def _peaceful_encounter(pet: Pet, exp: PetExpedition, monster: dict, offer: dict
             pet.pockets = pockets
 
     texts = build_encounter_text(
-        pet.species, "", "", "", action, given, got, rng=rng, sex=pet.sex, monster=monster, xp=xp,
+        pet.species, "", "", "", action, given, got, rng=rng, sex=pet.sex, monster=monster, xp=xp, pet_id=pet.pk,
     )
     _add_diary(
-        pet, "encounter", texts, exp=exp, created_at=now,
+        pet, "encounter", texts, exp=exp, created_at=now, item=got,
         meta={"action": action, "monster": monster["name"], "emoji": monster["emoji"],
               "attitude": monster["attitude"], "xp": xp,
               "given": given["code"] if given else None, "item_code": got["code"] if got else None},
@@ -1029,7 +1072,7 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
     # Гарантируем минимум 1 стычку за поход: если к 2-му шагу (или к финальному шагу)
     # боя ещё не было — запускаем его обязательно.
     if not handled:
-        has_battle = PetDiaryEntry.objects.filter(expedition=exp, kind="battle").exists()
+        has_battle = exp.had_battle
         is_last_step = (now + timedelta(minutes=STEP_INTERVAL_MIN[1])) >= exp.ends_at
         force_battle = (not has_battle) and (exp.steps_done >= 2 or is_last_step)
         if has_battle:
@@ -1045,6 +1088,7 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
                 _peaceful_encounter(pet, exp, monster, _roll_pet_item(monster), now, rng)
                 handled = True
             elif monster:
+                exp.had_battle = True
                 win_chance = 0.55 if is_hunger else min(0.88, 0.72 + float(exp.luck_bonus or 0.0) * 0.25)
                 won = rng.random() < win_chance
                 battle_xp = rng.randint(14, 26) if won else rng.randint(5, 8)
@@ -1061,6 +1105,7 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
                         pet.species,
                         monster,
                         won=won,
+                        pet_id=pet.pk,
                         xp_gain=battle_xp,
                         location_id=exp.location_id,
                         sex=pet.sex,
@@ -1070,6 +1115,7 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
                     ),
                     exp=exp,
                     location_id=exp.location_id,
+                    item=loot_item,
                     meta={
                         "monster": monster.get("name"),
                         "emoji": monster.get("emoji"),
@@ -1102,10 +1148,16 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
                     bag_tier=int(pet.bag_tier or 0),
                 ),
                 exp=exp,
+                item=item,
                 meta={"item_code": item["code"], "category": item["category"], "evicted": evicted["code"] if evicted else None},
                 created_at=now,
             )
             handled = True
+        else:
+            skipped = action_text(pet, "no_room", item)
+            if skipped:
+                _add_diary(pet, "event", skipped, exp=exp, meta={"skipped_item": item["code"]}, created_at=now)
+                handled = True
 
     # 6. Обычное приключение / ворчание в дневнике
     if not handled:
@@ -1118,6 +1170,7 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
                 is_hunger,
                 exp.parcel_count > 0,
                 rng,
+                pet_id=pet.pk,
                 sex=pet.sex,
                 bag_tier=int(pet.bag_tier or 0),
             ),
@@ -1129,7 +1182,7 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
     step_delta = timedelta(minutes=rng.randint(*STEP_INTERVAL_MIN))
     exp.next_step_at = min(now + step_delta, exp.ends_at)
     pet.save(update_fields=["pockets", "bag_tier", "xp", "rpg_level", "level", "level_at"])
-    exp.save(update_fields=["steps_done", "next_step_at", "luck_bonus", "xp_earned", "encountered_pets", "loot_summary"])
+    exp.save(update_fields=["steps_done", "had_battle", "next_step_at", "luck_bonus", "xp_earned", "encountered_pets", "loot_summary"])
     return exp
 
 
@@ -1518,16 +1571,10 @@ def run_hourly_pet_rpg(
     return stats
 
 
-def _trim_old_thoughts(pet: Pet) -> None:
-    """Оставить не больше MAX_THOUGHT_ENTRIES_PER_PET спокойных мыслей на питомца,
-    чтобы дневник жил годами без раздувания базы (события походов не трогаем)."""
-    overflow_ids = list(
-        PetDiaryEntry.objects.filter(pet=pet, kind="thought")
-        .order_by("-created_at")
-        .values_list("id", flat=True)[MAX_THOUGHT_ENTRIES_PER_PET:]
-    )
-    if overflow_ids:
-        PetDiaryEntry.objects.filter(id__in=overflow_ids).delete()
+def record_pet_action(pet, action, now):
+    texts = action_text(pet, action)
+    if texts:
+        _add_diary(pet, "thought", texts, meta={"action": action}, created_at=now)
 
 
 def maybe_post_pet_thought(
@@ -1563,9 +1610,7 @@ def maybe_post_pet_thought(
         own_items = [it for it in pockets if not str(it.get("kind", "")).startswith("trophy_")]
         pocket_item = rng.choice(own_items) if own_items else None
         avoid = list(
-            PetDiaryEntry.objects.filter(pet=locked)
-            .order_by("-created_at")
-            .values_list("texts__ru", flat=True)[:25]
+            _diary(locked).values_list("texts__ru", flat=True)[:DIARY_WINDOW]
         )
         texts = build_thought_text(
             locked.species,
@@ -1588,7 +1633,6 @@ def maybe_post_pet_thought(
             meta={"mode": mode},
             created_at=now,
         )
-        _trim_old_thoughts(locked)
 
     if created_entry and emit_ws:
         pet.refresh_from_db()
@@ -1713,6 +1757,7 @@ def send_letter(pet: Pet, me: Profile, text: str, now=None, *, rng: random.Rando
 
         # Подталкиваем событие: по ключевым словам или случайно
         low = clean.lower()
+        stash_item = None
         effect_kind = "luck"
         if any(w in low for w in ("дом", "быстр", "скор", "возвращ", "home", "hurry", "fast", "빨리", "집")):
             effect_kind = "speed"
@@ -1726,6 +1771,7 @@ def send_letter(pet: Pet, me: Profile, text: str, now=None, *, rng: random.Rando
                 chosen = make_pet_item(rng.choice(choices), now=now)
                 if try_add_to_pockets(pet, chosen, allow_evict_junk=True)[0]:
                     effect_kind = "stash"
+                    stash_item = chosen
 
         add_xp(pet, LETTER_XP_GAIN, exp=exp, now=now, rng=rng)
         pet.save(update_fields=["bond", "pockets", "xp", "rpg_level"])
@@ -1768,6 +1814,14 @@ def send_letter(pet: Pet, me: Profile, text: str, now=None, *, rng: random.Rando
         },
         created_at=now,
     )
+    if stash_item:
+        _add_diary(
+            pet, "loot", build_item_found_text(
+                pet.species, stash_item["name"], stash_item["emoji"], None, rng,
+                sex=pet.sex, bag_tier=pet.bag_tier,
+            ), exp=exp, item=stash_item, meta={"item_code": stash_item["code"], "source": "stash"},
+            created_at=now + timedelta(microseconds=1),
+        )
     _push_pet_rpg_ws(pet, {"event": "letter_replied", "entry_id": str(entry.id)})
     return {"entry": entry, "reply": reply_text, "ai_generated": ai_generated, "pet": pet, "expedition": exp}
 
@@ -1973,7 +2027,7 @@ def rpg_summary_json(pet: Pet, viewer: Profile | None = None, now=None) -> dict:
     }
 
 
-def rpg_full_json(pet: Pet, me: Profile, now=None, limit: int = 40) -> dict:
+def rpg_full_json(pet: Pet, me: Profile, now=None, limit: int = DIARY_WINDOW) -> dict:
     from .pets import current_level, pet_json
     from .pzd import can_gift_with_pzd
 
@@ -1985,7 +2039,7 @@ def rpg_full_json(pet: Pet, me: Profile, now=None, limit: int = 40) -> dict:
     lv = current_level(pet, now)
     ok_pzd, pzd_days_left = can_gift_with_pzd(me)
 
-    entries = list(PetDiaryEntry.objects.filter(pet=pet).order_by("-created_at")[:limit])
+    entries = list(_diary(pet)[:min(limit, DIARY_WINDOW)])
     return {
         "pet": pet_json(pet, me, now=now, include_rpg=True),
         "summary": summary,
@@ -2116,7 +2170,7 @@ class PetRpgVisitView(APIView):
 
 
 class PetRpgDiaryView(APIView):
-    """GET /api/pets/rpg/diary/?before=<iso>&limit=30 — постраничная лента дневника."""
+    """Окно дневника или отдельный архив находок (?history=1)."""
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
@@ -2125,17 +2179,26 @@ class PetRpgDiaryView(APIView):
         if not pet:
             return Response({"entries": [], "has_more": False})
         try:
-            limit = max(1, min(100, int(request.query_params.get("limit", 30))))
+            limit = max(1, min(DIARY_WINDOW, int(request.query_params.get("limit", DIARY_WINDOW))))
         except (TypeError, ValueError):
-            limit = 30
-        qs = PetDiaryEntry.objects.filter(pet=pet).order_by("-created_at")
+            limit = DIARY_WINDOW
+        qs = _diary(pet)
+        if request.query_params.get("history") == "1":
+            qs = qs.filter(in_history=True)
+        else:
+            qs = qs.filter(pk__in=qs.values("pk")[:DIARY_WINDOW])
         before = (request.query_params.get("before") or "").strip()
         if before:
             try:
                 dt = datetime.fromisoformat(before.replace("Z", "+00:00"))
-                qs = qs.filter(created_at__lt=dt)
+                if timezone.is_naive(dt):
+                    dt = timezone.make_aware(dt)
+                earlier = Q(created_at__lt=dt)
+                if request.query_params.get("before_id"):
+                    earlier |= Q(created_at=dt, pk__lt=uuid.UUID(request.query_params["before_id"]))
+                qs = qs.filter(earlier)
             except ValueError:
-                pass
+                return Response({"error": "Некорректный указатель страницы"}, status=400)
         rows = list(qs[:limit + 1])
         has_more = len(rows) > limit
         rows = rows[:limit]

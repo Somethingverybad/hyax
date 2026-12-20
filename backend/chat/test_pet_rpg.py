@@ -682,7 +682,7 @@ class PetZeroRpgTests(TestCase):
     # ── 15. Спокойные мысли раз в 2 минуты (без спама, без повторов, с лимитом) ──
 
     def test_pet_thoughts_every_two_minutes_non_repeating_and_capped(self):
-        from .pet_rpg import MAX_THOUGHT_ENTRIES_PER_PET, maybe_post_pet_thought, run_pet_thoughts_tick
+        from .pet_rpg import DIARY_WINDOW, maybe_post_pet_thought, run_pet_thoughts_tick
 
         t0 = timezone.now()
         rng = random.Random(7)
@@ -712,7 +712,7 @@ class PetZeroRpgTests(TestCase):
         self.assertEqual(posted_on, 1)
         self.assertEqual(m_push.call_count, 0)  # мысли никогда не шлют пуш-уведомления
 
-        # Проверка авто-обрезки старых мыслей свыше MAX_THOUGHT_ENTRIES_PER_PET (экспедиционные события не трогаются)
+        # Проверка авто-обрезки старых мыслей свыше DIARY_WINDOW (учитываем и события походов)
         PetDiaryEntry.objects.create(
             pet=self.pet, kind="depart", species=self.pet.species,
             text="Пошёл в поход", texts={"ru": "Пошёл в поход", "en": "Off", "ko": "출발"},
@@ -724,12 +724,12 @@ class PetZeroRpgTests(TestCase):
                 text=f"Мысль #{i}", texts={"ru": f"Мысль #{i}"},
                 created_at=t0 - timedelta(minutes=300 - i),
             )
-            for i in range(MAX_THOUGHT_ENTRIES_PER_PET + 10)
+            for i in range(DIARY_WINDOW + 10)
         ]
         PetDiaryEntry.objects.bulk_create(bulk)
         maybe_post_pet_thought(self.pet, now=t0 + timedelta(minutes=10), emit_ws=False, rng=rng)
-        self.assertEqual(PetDiaryEntry.objects.filter(pet=self.pet, kind="thought").count(), MAX_THOUGHT_ENTRIES_PER_PET)
-        self.assertEqual(PetDiaryEntry.objects.filter(pet=self.pet, kind="depart").count(), 1)
+        self.assertEqual(PetDiaryEntry.objects.filter(pet=self.pet).count(), DIARY_WINDOW)
+        self.assertFalse(PetDiaryEntry.objects.filter(pet=self.pet, kind="depart").exists())
 
     # ── 16. Склонения типов сумок и согласование рода по всем видам и полам ───
 
@@ -963,7 +963,7 @@ class PetZeroRpgTests(TestCase):
         from .pet_rpg_text import SPECIES_NAMES
 
         rows = list(PetRpgPoolEntry.objects.filter(source="seed_0198"))
-        self.assertEqual({r.kind for r in rows}, dict(PetRpgPoolEntry.KINDS).keys())
+        self.assertEqual({r.kind for r in rows}, dict(PetRpgPoolEntry.KINDS).keys() - {"reaction"})
         self.assertEqual({r.payload["action"] for r in rows if r.kind == "encounter"}, set(ENCOUNTER_VARS))
         self.assertEqual({r.payload["species"] for r in rows if r.kind == "thought"}, {"all", *SPECIES_NAMES})
         for entry in rows:
@@ -1214,3 +1214,90 @@ class PetZeroRpgTests(TestCase):
                 self.assertEqual(entry.meta["item_code"], "cola_cap")
             else:
                 self.assertIn("Будильник", entry.meta["monster"]["ru"])
+
+    def test_reaction_precedence_validation_and_rotation(self):
+        from .models import PetRpgPoolEntry, Profile
+        from .pet_rpg_pool import REACTIONS, _clean_payload
+        from .pet_rpg_text import action_text
+
+        rows = PetRpgPoolEntry.objects.filter(kind="reaction")
+        self.assertEqual({e.payload["action"] for e in rows}, set(REACTIONS))
+        for e in rows:
+            payload, code, error = _clean_payload("reaction", e.payload)
+            self.assertIsNone(error)
+            self.assertEqual(payload, e.payload)
+            self.assertEqual(code, e.code)
+        item = make_pet_item(next(x for x in PET_ITEMS if x["code"] == "cola_cap"))
+        phrases = [action_text(self.pet, "find", item)["ru"] for _ in range(5)]
+        self.assertEqual(len(set(phrases)), 5)
+        self.assertTrue(all(item["name"]["ru"] in text for text in phrases))
+        self.owner.role = Profile.ROLE_ADMIN
+        self.owner.save(update_fields=["role"])
+        client = client_for(self.owner)
+        url = "/api/pets/rpg/studio/pool/"
+        data = {"kind": "reaction", "action": "find", "item_code": "cola_cap", "ru": "Уникальная {item}"}
+        self.assertEqual(client.post(url, dict(data, item_code="fake"), format="json").status_code, 400)
+        self.assertEqual(client.post(url, dict(data, action="idle"), format="json").status_code, 400)
+        self.assertEqual(client.post(url, data, format="json").status_code, 201)
+        self.assertIn("Уникальная", action_text(self.pet, "find", item)["ru"])
+        self.assertEqual(client.post(url, dict(data, species=self.pet.species, ru="Моя {item}"), format="json").status_code, 201)
+        self.assertIn("Моя", action_text(self.pet, "find", item)["ru"])
+
+    def test_existing_diaries_cleaned_per_pet(self):
+        from importlib import import_module
+        from django.apps import apps
+        from django.db import connection
+
+        other = Pet.objects.create(owner=make_user("other_diary"), species="cat")
+        now = timezone.now()
+        for pet in (self.pet, other):
+            for i in range(25):
+                PetDiaryEntry.objects.create(pet=pet, kind="letter", text=str(i), created_at=now - timedelta(minutes=i))
+            for kind, meta in [("return", {"trophies": [{"kind": "pet"}]}), ("loot", {"item_code": "x"})]:
+                PetDiaryEntry.objects.create(pet=pet, kind=kind, meta=meta, created_at=now - timedelta(days=1))
+        migration = import_module("chat.migrations.0202_diary_window")
+        migration.classify(apps, connection.schema_editor())
+        for pet in (self.pet, other):
+            entries = PetDiaryEntry.objects.filter(pet=pet)
+            self.assertEqual(entries.count(), 22)
+            self.assertEqual(entries.filter(in_history=True).count(), 2)
+            self.assertEqual(list(entries.filter(kind="letter").values_list("text", flat=True)), list(map(str, range(20))))
+
+    def test_diary_window_and_history_are_separate(self):
+        from .pet_rpg import _add_diary, DIARY_WINDOW
+
+        now = timezone.now()
+        text = {"ru": "Запись", "en": "Entry", "ko": "기록"}
+        archive = []
+        for kind, meta in [
+            ("loot", {"item_code": "old_ticket"}), ("loot", {"trophy_kind": "trophy_pet"}),
+            ("encounter", {"action": "trade"}), ("encounter", {"action": "monster_gift", "item_code": "cola_cap"}),
+            ("battle", {"won": True, "item_code": "old_ticket"}), ("bag_upgrade", {}),
+        ]:
+            row = _add_diary(self.pet, kind, text, meta=meta, created_at=now - timedelta(hours=1))
+            archive.append(str(row.id))
+        for i in range(28):
+            _add_diary(self.pet, ["thought", "event", "battle", "encounter"][i % 4], text,
+                       created_at=now - timedelta(seconds=28-i))
+        self.assertEqual(PetDiaryEntry.objects.filter(pet=self.pet).count(), DIARY_WINDOW + len(archive))
+        c = self._client()
+        page = c.get("/api/pets/rpg/diary/?limit=200").data
+        self.assertEqual(len(page["entries"]), DIARY_WINDOW)
+        self.assertFalse(page["has_more"])
+        self.assertFalse(set(archive).intersection(r["id"] for r in page["entries"]))
+        self.assertEqual(len(c.get("/api/pets/rpg/?limit=200").data["diary"]), DIARY_WINDOW)
+        older = c.get("/api/pets/rpg/diary/", {"before": page["entries"][-1]["created_at"]})
+        self.assertEqual(older.data["entries"], [])
+        history = c.get("/api/pets/rpg/diary/?history=1&limit=3").data
+        last = history["entries"][-1]
+        history2 = c.get("/api/pets/rpg/diary/", {"history": "1", "before": last["created_at"], "before_id": last["id"]}).data
+        self.assertEqual({e["id"] for e in history["entries"] + history2["entries"]}, set(archive))
+
+    def test_rotation_memory_is_independent_of_current_location_and_loot(self):
+        from .pet_rpg_text import build_trail_event_text
+
+        events = [{"ru": "Утро в {loc}"}, {"ru": "Ночь в {loc}"}]
+        words = [build_trail_event_text("cat", loc, False, False, random.Random(1), pet_id=self.pet.id,
+                                        extra_events=events)["ru"].split()[0] for loc in ["dump", "market", "pier"]]
+        self.assertNotEqual(words[0], words[1])
+        self.assertEqual(words[0], words[2])
