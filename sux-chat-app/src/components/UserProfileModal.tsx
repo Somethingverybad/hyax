@@ -37,6 +37,8 @@ const LOCALE = { ru: "ru-RU", en: "en-US", ko: "ko-KR" } as const;
 interface UserProfile {
   id: string;
   username: string;
+  vibe?: number;
+  is_premium?: boolean;
   avatar_url?: string | null;
   cover_url?: string | null;
   is_online?: boolean;
@@ -311,7 +313,7 @@ const UserProfileModal = ({
                 ))}
               </div>
 
-              {!isBot && <Vibometer key={profile.id} profileId={profile.id} username={profile.username} initial={(profile as { vibe?: number }).vibe} />}
+              {!isBot && <Vibometer key={profile.id} profileId={profile.id} username={profile.username} profilePremium={profile.is_premium} initial={profile.vibe} />}
               {!isBot && <PetCard profileId={profile.id} />}
               {!isBot && <ProfileCollectionStrip profileId={profile.id} onOpen={() => { onClose(); navigate(`/profile/cards/${profile.id}`); }} />}
 
@@ -455,7 +457,7 @@ const UserProfileModal = ({
 
             <div className="border-t border-border" />
 
-            {!(profile as { is_bot?: boolean }).is_bot && <Vibometer key={profile.id} profileId={profile.id} username={profile.username} initial={(profile as { vibe?: number }).vibe} />}
+            {!(profile as { is_bot?: boolean }).is_bot && <Vibometer key={profile.id} profileId={profile.id} username={profile.username} profilePremium={profile.is_premium} initial={profile.vibe} />}
             {!(profile as { is_bot?: boolean }).is_bot && <PetCard profileId={profile.id} />}
             {!(profile as { is_bot?: boolean }).is_bot && <ProfileCollectionStrip profileId={profile.id} onOpen={() => { onClose(); navigate(`/profile/cards/${profile.id}`); }} />}
 

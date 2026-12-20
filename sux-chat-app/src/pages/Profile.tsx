@@ -403,7 +403,7 @@ const ProfilePage = () => {
   useGlassHeight(glassRef, mint);
   const bio = profile?.bio ? profile.bio.split("\n")[0] : "";
 
-  const vibeCard = profile?.id && <Vibometer key={profile.id} profileId={profile.id} own profilePremium={profile.is_premium} initial={(profile as { vibe?: number }).vibe} />;
+  const vibeCard = profile?.id && <Vibometer key={profile.id} profileId={profile.id} own username={profile.username} profilePremium={profile.is_premium} initial={(profile as { vibe?: number }).vibe} />;
 
   useEffect(() => {
     return onUserMessage((msg) => {

@@ -27,3 +27,14 @@ for (const meter of [undefined, false, true]) {
 assert.equal(vibePremium(undefined, true), true);
 assert.equal(vibePremium(undefined, false), false);
 assert.equal(vibePremium(undefined, undefined), false);
+
+// The public profile and older meter responses can both omit is_premium.
+const peerRank = (username, meter, profile) =>
+  vibeState(3000, cfg, vibePremium(profile, meter, username)).level.name;
+assert.equal(peerRank("knopech"), "Колосс");
+assert.equal(peerRank(" KnOpEcH "), "Колосс");
+assert.equal(peerRank("knopech", false), diamond.name);
+assert.equal(peerRank("knopech", undefined, false), diamond.name);
+assert.equal(peerRank("other"), diamond.name);
+assert.equal(peerRank("other", true), "Колосс");
+assert.equal(peerRank("other", undefined, true), "Колосс");

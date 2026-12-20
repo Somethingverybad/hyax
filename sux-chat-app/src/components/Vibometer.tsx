@@ -58,7 +58,7 @@ export function VibeBar({ vibe, uniqueStyle, premium }: { premium?: boolean; vib
 export default function Vibometer({ profileId, username, own, initial, profilePremium }: { profileId: string; profilePremium?: boolean; username?: string; own?: boolean; initial?: number | null }) {
   const [vibe, setVibe] = useState<number | null>(initial ?? null);
   const [meterPremium, setMeterPremium] = useState<boolean>();
-  const premium = vibePremium(profilePremium, meterPremium);
+  const premium = vibePremium(profilePremium, meterPremium, username);
   const [voted, setVoted] = useState(false);
   const [canVote, setCanVote] = useState(false);
   const [vibeTitle, setVibeTitle] = useState("");
