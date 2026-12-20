@@ -158,3 +158,15 @@ class ProbeTest(unittest.TestCase):
             probe.diagnose(244394835, "secret", 123)
         self.assertIn("Настройки недоступны", stream.getvalue())
         self.assertIn("проверено 0", stream.getvalue())
+
+    def test_share_formats(self):
+        for url in ("https://vk.ru/music?z=audio_playlist-1_42_secret%3Fref%3Dabc",
+                    "https://music.vk.com/playlist/1_42", "m.vk.com/audio_playlist1_42",
+                    "https://vk.com/music/playlist/-1_42_secret?ref=test"):
+            with self.subTest(url=url):
+                msg = event(text="Послушай " + url, attachments=[{"type": "link", "link": {"url": url}}])
+                self.assertEqual(probe.describe(msg, 244394835), ["Ссылка на плейлист"])
+        self.assertIn("Короткая", probe.link_label("https://vk.cc/secret"))
+        for url in ("https://fakevk.com/audio_playlist1_42", "https://vk.com.evil/audio_playlist1_42",
+                    "https://vk.ru/away.php?url=https://vk.com/audio_playlist1_42"):
+            self.assertNotIn("Ссылка на плейлист", probe.describe(event(text=url), 244394835))

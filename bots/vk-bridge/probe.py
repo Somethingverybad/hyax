@@ -8,7 +8,7 @@ import os
 import re
 import sys
 import time
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 from urllib.request import build_opener, Request
 
 
@@ -43,8 +43,25 @@ def connect(group_id, token):
     return config
 
 
-PLAYLIST = re.compile(r"(?:https?://)?(?:m\.)?(?:vk\.(?:com|ru)|vk\.music)/"
-                      r"(?:music/playlist/|audio_playlist|playlist/)-?\d+_\d+", re.I)
+# Only classify links. Never follow a redirect or print the private share code.
+URL = re.compile(r"(?<![\w./@:-])(?:https?://)?(?:(?:www|m)\.)?"
+                 r"(?:vk\.(?:com|ru|music|cc)|music\.vk\.(?:com|ru))/[^\s<>\"]+", re.I)
+PLAYLIST = re.compile(r"/(?:music/playlist/|audio_playlist|playlist/)-?[0-9]+_[0-9]+(?:_[\w-]+)?/?", re.I)
+
+
+def link_label(value):
+    if not isinstance(value, str) or not URL.fullmatch(value):
+        return "Ссылка"
+    url = urlsplit(value if "://" in value else "https://" + value)
+    if url.hostname in ("vk.cc", "www.vk.cc", "m.vk.cc"):
+        return "Короткая ссылка ВК, назначение неизвестно"
+    if PLAYLIST.fullmatch(url.path):
+        return "Ссылка на плейлист"
+    if url.path.rstrip("/") in ("/music", "/audio", "") or re.fullmatch(r"/audios-?[0-9]+", url.path):
+        for key, target in parse_qsl(url.query):
+            if key == "z" and PLAYLIST.fullmatch("/" + target.lstrip("/").split("?", 1)[0]):
+                return "Ссылка на плейлист"
+    return "Ссылка ВК, формат не распознан"
 
 
 def describe(event, group_id):
@@ -57,8 +74,8 @@ def describe(event, group_id):
     if not isinstance(sender, int) or sender <= 0 or msg.get("peer_id") != sender or msg.get("out"):
         return []
     result = []
-    if PLAYLIST.search(msg.get("text") or ""):
-        result.append("Ссылка на плейлист")
+    for match in URL.finditer(msg.get("text") or ""):
+        result.append(link_label(match[0].rstrip(".,!)]>")))
     for item in msg.get("attachments") or []:
         kind = item.get("type")
         body = item.get(kind) or {}
@@ -77,7 +94,9 @@ def describe(event, group_id):
             result.append("Плейлист, треков во вложении: " +
                           (str(len(tracks)) if isinstance(tracks, list) else "список не передан"))
         elif kind == "link":
-            result.append("Ссылка на плейлист" if PLAYLIST.search(body.get("url") or "") else "Ссылка")
+            label = link_label(body.get("url"))
+            if label not in result:
+                result.append(label)
         elif kind == "audio":
             result.append("Аудиозапись")
         else:
