@@ -224,10 +224,11 @@
   margin: 8px -16px 0; border-radius: 20px 20px 0 0; overflow: hidden;
   background: var(--mint-sheet);
 }
-/* Шторка в чате — ровно высотой клавиатуры и уходит под home-индикатор (компенсируем
-   нижний отступ панели ввода), чтобы поле при смене «клавиатура ↔ шторка» не прыгало. */
-.mint-compose-island .mint-sticker-sheet { margin-bottom: calc(-0.75rem - var(--kb-sab, var(--sab, 0px))); }
-.mint-sticker-sheet-inner { display: flex; flex-direction: column; box-sizing: border-box; padding-bottom: var(--sab, 0px); }
+/* Шторка в чате — по высоте клавиатуры. Все отступы внутри анимируемой высоты:
+   внешние margin оставались при свёрнутой шторке, и поле дёргалось на 46–54 px
+   в начале и в конце смены «клавиатура ↔ шторка» (баг-репорт 6d87401b). */
+.mint-compose-island .mint-sticker-sheet { margin-top: 0; margin-bottom: 0; }
+.mint-sticker-sheet-inner { display: flex; flex-direction: column; box-sizing: border-box; padding-top: 8px; }
 .mint-sticker-sheet-inner > .mint-sticker-panel { height: auto !important; flex: 1 1 auto; min-height: 0; }
 .mint-sticker-panel input:not([type="file"]) {
   height: 28px; border-radius: 999px; padding: 0 14px; font-size: 12px;

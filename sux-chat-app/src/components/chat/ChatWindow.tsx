@@ -379,6 +379,10 @@ const readByOthers = (m: Message) => (m.read_by || []).some((r) => r.id !== (m.s
 
 /** Последняя высота экранной клавиатуры — под неё подгоняется шторка стикеров «Мяты». */
 const KB_HEIGHT_KEY = "hyax:kb-height";
+/** Кривые клавиатуры iOS — те же, что в main.tsx (IOS_OPEN / IOS_CLOSE). */
+const IOS_NATIVE = Capacitor.getPlatform() === "ios";
+const IOS_KB_OPEN = "cubic-bezier(0.38, 0.8, 0.125, 1)";
+const IOS_KB_CLOSE = "cubic-bezier(0.3, 1, 0.3, 1)";
 let lastKbHeight: number = (() => {
   try { const v = parseInt(localStorage.getItem(KB_HEIGHT_KEY) || "", 10); return v > 120 && v < 700 ? v : 328; } catch { return 328; }
 })();
@@ -1993,6 +1997,14 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   /** Тап по полю при открытой панели: панель уходит вместе с выездом клавиатуры. */
   const panelToKeyboard = () => {
     if (!stickersOpen || !isTouchDevice() || panelSwapRef.current === "toKeyboard") return;
+    // iPhone: клавиатура трогается сразу по фокусу, а событие моста опаздывало или не
+    // приходило вовсе — панель висела над выехавшей клавиатурой, и поле подскакивало
+    // (баг-репорт 6d87401b). Сворачиваем сразу кривой клавиатуры iOS.
+    if (IOS_NATIVE) {
+      panelSwapRef.current = null;
+      animatePanel(panelRef.current?.offsetHeight || 0, 0, 375, IOS_KB_OPEN, 0, () => setStickersOpen(false));
+      return;
+    }
     panelSwapRef.current = "toKeyboard";
     window.clearTimeout(panelSwapTimer.current);
     // Клавиатура так и не выехала (внешняя, событие не пришло) — закрываем как раньше.
@@ -2019,7 +2031,14 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   // высоты, разворачивается по событию клавиатуры. Закрыли — сбрасываем всё.
   useLayoutEffect(() => {
     const el = panelRef.current;
-    if (stickersOpen && el && panelSwapRef.current === "toPanel") { el.style.overflow = "hidden"; el.style.height = "0px"; }
+    if (stickersOpen && el && panelSwapRef.current === "toPanel") {
+      el.style.overflow = "hidden"; el.style.height = "0px";
+      if (IOS_NATIVE) {
+        // iPhone: клавиатура уже уезжает — разворачиваем сразу её же кривой закрытия.
+        panelSwapRef.current = null;
+        animatePanel(0, el.scrollHeight, 425, IOS_KB_CLOSE, 0);
+      }
+    }
     if (!stickersOpen) { panelSwapRef.current = null; window.clearTimeout(panelSwapTimer.current); }
   }, [stickersOpen]);
 
@@ -7016,7 +7035,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
           {/* «Мята»: панель стикеров — шторкой под полем ввода, как в макете. */}
           {stickersOpen && mintM && (
             <div ref={panelRef} className="mint-sticker-sheet">
-              <div className="mint-sticker-sheet-inner" style={{ height: `calc(${sheetKb + 4}px)` }}>
+              <div className="mint-sticker-sheet-inner" style={{ height: `calc(${sheetKb}px - var(--sab, 0px))` }}>
               <Suspense fallback={null}><StickerPicker
                 onSelect={(sticker, effect) => { setStickersOpen(false); void sendSticker(sticker, effect); }}
                 sounds={sounds}
