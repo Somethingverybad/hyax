@@ -61,12 +61,12 @@ export function startUserSocket(userId: string): WebSocketService {
       // Оплатили WYX Premium (вебхук lava.top) — включаем мультиаккаунт сразу,
       // без перезапуска: обновляем кеш профиля и запись аккаунта.
       if (msg?.data?.type === "premium_updated") {
-        const d = msg.data as { is_premium?: boolean; premium_until?: string | null };
+        const d = msg.data as { is_premium?: boolean; premium_lifetime?: boolean; premium_until?: string | null };
         const forUid = uid;
         void import("@/lib/session-cache").then(({ readCache, writeCache }) => {
           if (!forUid || uid !== forUid) return;
           const cur = readCache<Record<string, unknown>>("user") || { id: forUid };
-          writeCache("user", { ...cur, is_premium: !!d.is_premium, premium_until: d.premium_until ?? null });
+          writeCache("user", { ...cur, is_premium: !!d.is_premium, premium_lifetime: !!d.premium_lifetime, premium_until: d.premium_until ?? null });
           window.dispatchEvent(new CustomEvent("hyax:premium-updated", { detail: d }));
           if (d.is_premium) {
             void Promise.all([import("sonner"), import("@/lib/i18n")]).then(([{ toast }, { t }]) => {

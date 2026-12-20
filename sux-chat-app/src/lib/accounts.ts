@@ -20,7 +20,7 @@ export interface StoredAccount {
   username: string;
   avatar_url?: string | null;
   aura_color?: string | null;
-  /** Премиум-статус аккаунта (с сервера `is_premium` или временный фолбэк). */
+  /** Премиум-статус аккаунта (с сервера `is_premium`). */
   is_premium?: boolean;
   accessToken: string;
   refreshToken: string;
@@ -28,13 +28,9 @@ export interface StoredAccount {
   lastUsedAt: number;
 }
 
-/** Есть ли Premium у конкретного профиля/аккаунта.
- *  Если сервер уже прислал `is_premium` — доверяем ему; иначе (OTA до выкладки
- *  бэкенда) временный доступ открыт только для `knopech`. */
+/** Решение о доступе принимает сервер по ID профиля. */
 export function hasPremiumProfile(p?: { is_premium?: boolean; username?: string | null } | null): boolean {
-  if (!p) return false;
-  if (typeof p.is_premium === "boolean") return p.is_premium;
-  return (p.username || "").trim().toLowerCase() === "knopech";
+  return p?.is_premium === true;
 }
 
 export const MAX_ACCOUNTS = 5;

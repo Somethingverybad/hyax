@@ -1,4 +1,3 @@
-import { hasPremiumProfile } from "./accounts.ts";
 import type { VibeLevel, VibeLevelsConfig } from "@/api/client";
 
 // Only the client extends the ladder. Never persist these ranks in the shared admin config.
@@ -18,14 +17,14 @@ export const NEGATIVE_VIBE_COLOR = "#ef4444";
 
 // В своём профиле шкала должна совпадать с карточкой подписки.
 // Старые ответы /vibe могут вообще не содержать is_premium.
-export function vibePremium(profilePremium?: boolean, meterPremium?: boolean, username?: string): boolean {
+export function vibePremium(profilePremium?: boolean, meterPremium?: boolean): boolean {
   // Только данные владельца карточки. Подписка смотрящего здесь не участвует.
-  return hasPremiumProfile({ is_premium: profilePremium ?? meterPremium, username });
+  return (profilePremium ?? meterPremium) === true;
 }
 
 // В Мониторинге статус относится к строке участника, независимо от прав администратора.
 export function monitoredVibe(user: { username: string; role: string; is_premium?: boolean; vibe: number }, cfg: VibeLevelsConfig) {
-  const premium = vibePremium(user.is_premium, user.role === "premium" ? true : undefined, user.username);
+  const premium = vibePremium(user.is_premium, user.role === "premium" ? true : undefined);
   return { premium, ...vibeState(user.vibe, cfg, premium) };
 }
 

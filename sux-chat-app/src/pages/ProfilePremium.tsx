@@ -19,6 +19,7 @@ type CachedUser = {
   email?: string;
   is_premium?: boolean;
   premium_until?: string | null;
+  premium_lifetime?: boolean;
   allow_adult?: boolean;
 };
 
@@ -142,7 +143,7 @@ export default function ProfilePremium() {
         setPaid(true);
         setPaidUntil(order.premium_until || null);
         if (me?.username && order.username.toLowerCase() === me.username.toLowerCase()) {
-          const next = { ...me, is_premium: order.is_premium, premium_until: order.premium_until };
+          const next = { ...me, is_premium: order.is_premium, premium_lifetime: order.premium_lifetime, premium_until: order.premium_until };
           setMe(next);
           writeCache("user", { ...(readCache<Record<string, unknown>>("user") || {}), ...next });
         }
@@ -189,6 +190,7 @@ export default function ProfilePremium() {
               username: me.username,
               avatar_url: null,
               is_premium: hasPremiumProfile(me),
+              premium_lifetime: me.premium_lifetime,
               premium_until: me.premium_until ?? null,
             };
           } else {
@@ -197,6 +199,7 @@ export default function ProfilePremium() {
         }
       }
       setAccount(verified);
+      if (verified.premium_lifetime) { setError(t("Бессрочный Premium")); return; }
       const result = await api.createPremiumCheckout({ username: verified.username, email: email.trim(), periodicity: selected, currency, lang: getLang(), payment_method: paymentMethod });
       const url = new URL(result.payment_url);
       if (url.protocol !== "https:") throw new Error("Платёжный сервис вернул неверную ссылку");
@@ -236,7 +239,7 @@ export default function ProfilePremium() {
           <div className="premium-label">Выберите период</div>
           {loading ? <div className="premium-loading"><Loader2 className="animate-spin" /> Загружаем тарифы…</div> : <div className="premium-plans">{plans?.plans.map((plan: PremiumPlan) => <button key={plan.periodicity} type="button" className="premium-plan" aria-pressed={selected === plan.periodicity} onClick={() => setSelected(plan.periodicity)}><span className="premium-plan-months">{periodName(plan.months)}{plan.periodicity === "ONE_TIME" ? " · разово" : ""}</span>{plan.badge && <span className="premium-badge">{plan.badge}{plan.months === 12 ? " · выгодно" : ""}</span>}<strong>{plan.rub} ₽</strong><small>{plan.periodicity === "ONE_TIME" ? "Один платёж" : `${Math.round(plan.rub / plan.months)} ₽ в месяц`}</small></button>)}</div>}
           {currency !== "RUB" && <p className="premium-note">Цены указаны в рублях. Итоговую сумму в {currency} покажет платёжный сервис.</p>}
-          <label className="premium-field"><span>Ваш ник или логин в WYX</span><input autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Например, knopech" /><small>{account ? <>Аккаунт найден: <b>{account.username}</b>{account.is_premium ? (accountUntilDate ? ` · Premium до ${formatPremiumDate(account.premium_until)}, продлится после оплаты` : " · Premium продлится после оплаты") : ""}</> : "Подписка активируется именно на этот аккаунт после оплаты"}</small></label>
+          <label className="premium-field"><span>Ваш ник или логин в WYX</span><input autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Ник или логин" /><small>{account ? <>Аккаунт найден: <b>{account.username}</b>{account.premium_lifetime ? " · " + t("Бессрочный Premium") : account.is_premium ? (accountUntilDate ? ` · Premium до ${formatPremiumDate(account.premium_until)}, продлится после оплаты` : " · Premium продлится после оплаты") : ""}</> : "Подписка активируется именно на этот аккаунт после оплаты"}</small></label>
           <label className="premium-field"><span>Email для чека{paymentMethod === "lava" && selected !== "ONE_TIME" ? " и управления подпиской" : ""}</span><input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" /><small>{paymentMethod !== "lava" || selected === "ONE_TIME" ? "На эту почту придёт чек об оплате. За 3 дня до окончания срока WYX_premium напомнит о продлении." : "На эту почту lava.top пришлёт чек и ссылку для отмены автопродления."}</small></label>
           {availableMethods.length > 0 && (
             <div className="premium-field">
@@ -262,7 +265,7 @@ export default function ProfilePremium() {
           )}
           {error && <p className="premium-error" role="alert">{error}</p>}
           {orderId && <div className="premium-pending"><span>{isRu ? "Счёт открыт в платёжном сервисе. После оплаты проверьте статус." : appLang === "ko" ? "결제 창이 열렸습니다. 결제 후 상태를 확인하세요." : "Checkout opened. Check payment status once completed."}</span><button type="button" disabled={checking} onClick={() => void checkOrder()}>{checking ? (isRu ? "Проверяем…" : "…") : (isRu ? "Проверить оплату" : appLang === "ko" ? "결제 확인" : "Check payment")}</button></div>}
-          <button type="button" className="premium-cta" disabled={busy || !plans?.enabled || !availableMethods.length} onClick={() => void checkout()}>{busy ? <Loader2 className="animate-spin" size={21} /> : paymentMethod === "sbp" ? "Оплатить через СБП" : paymentMethod === "tpay" ? "Оплатить через T-Pay" : isRu ? "Оплатить картой / PayPal" : appLang === "ko" ? "카드 / PayPal로 결제" : "Pay with Card / PayPal"}</button>
+          <button type="button" className="premium-cta" disabled={busy || account?.premium_lifetime || !plans?.enabled || !availableMethods.length} onClick={() => void checkout()}>{busy ? <Loader2 className="animate-spin" size={21} /> : paymentMethod === "sbp" ? "Оплатить через СБП" : paymentMethod === "tpay" ? "Оплатить через T-Pay" : isRu ? "Оплатить картой / PayPal" : appLang === "ko" ? "카드 / PayPal로 결제" : "Pay with Card / PayPal"}</button>
           {!loading && !plans?.enabled && <p className="premium-error">{isRu ? "Оплата временно недоступна" : appLang === "ko" ? "결제를 일시적으로 사용할 수 없습니다" : "Payments are temporarily unavailable"}</p>}
           <p className="premium-legal">{isRu ? <>Оплата обрабатывается через защищённый шлюз {paymentMethod === "lava" ? "lava.top (зарубежные карты и PayPal)" : "ЮKassa (СБП / T-Pay)"}. Нажимая кнопку, вы соглашаетесь с <a href="/terms">правилами сервиса</a> и <a href="/privacy">политикой конфиденциальности</a>.</> : appLang === "ko" ? <>결제는 보안 게이트웨이 lava.top(해외 카드 및 PayPal)을 통해 처리됩니다. 계속하면 <a href="/terms?lang=ko">이용약관</a> 및 <a href="/privacy?lang=ko">개인정보 처리방침</a>에 동의하게 됩니다.</> : <>Payments are processed securely via lava.top (international cards &amp; PayPal). By continuing, you agree to the <a href="/terms?lang=en">Terms of Service</a> and <a href="/privacy?lang=en">Privacy Policy</a>.</>}</p>
         </>}

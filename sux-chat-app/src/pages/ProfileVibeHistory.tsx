@@ -35,7 +35,7 @@ const ProfileVibeHistory = () => {
   const navigate = useNavigate();
   const [data, setData] = useState<VibeHistory | null>(null);
   const owner = readCache<{ username?: string; is_premium?: boolean }>("user");
-  const premium = vibePremium(data?.is_premium, owner?.is_premium, owner?.username);
+  const premium = vibePremium(data?.is_premium, owner?.is_premium);
   const { level } = vibeState(data?.vibe ?? 0, useVibeLevels(), premium);
   const [failed, setFailed] = useState(false);
   const [visibleCount, setVisibleCount] = useState(PAGE_STEP);

@@ -82,6 +82,7 @@ export interface Profile {
   is_admin?: boolean;
   is_premium?: boolean;
   premium_until?: string | null;
+  premium_lifetime?: boolean;
   allow_adult?: boolean;
   aura_color?: string | null;
   aura_text?: string | null;
@@ -412,7 +413,7 @@ const ProfilePage = () => {
       if (payload.type === "premium_updated" && typeof payload.is_premium === "boolean") {
         const premium = payload.is_premium;
         const until = typeof payload.premium_until === "string" ? payload.premium_until : null;
-        setProfile((cur) => cur && { ...cur, is_premium: premium, premium_until: until });
+        setProfile((cur) => cur && { ...cur, is_premium: premium, premium_lifetime: payload.premium_lifetime === true, premium_until: until });
       }
       if (payload.type === "vibe" || payload.type === "pzd_updated") {
         setProfile((cur) => {
@@ -577,6 +578,7 @@ const ProfilePage = () => {
                 <span className="premium-teaser-icon"><Sparkles size={21} strokeWidth={1.8} /></span>
                 <span className="premium-teaser-copy"><strong>WYX Premium</strong><small>{(() => {
                   if (!hasPremiumProfile(profile)) return t("Откройте больше возможностей");
+                  if (profile?.premium_lifetime) return t("Бессрочный Premium");
                   const until = profile?.premium_until ? new Date(profile.premium_until) : null;
                   if (until && !Number.isNaN(until.getTime()) && until.getTime() > Date.now()) {
                     return t("Активна до {date}", { date: until.toLocaleDateString(getLang(), { day: "numeric", month: "long", year: "numeric" }) });

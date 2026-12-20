@@ -600,6 +600,7 @@ export interface Profile {
   is_premium?: boolean;
   /** Дата окончания оплаченной подписки Premium (ISO), только в своём профиле. */
   premium_until?: string | null;
+  premium_lifetime?: boolean;
   /** Личная почта @wyx.su: доступность, наличие ящика, адрес, непрочитанные и режим отображения. */
   wyx_mail_eligible?: boolean;
   has_wyx_mail?: boolean;
@@ -2160,8 +2161,8 @@ export type PremiumPlans = {
   plans: PremiumPlan[];
   direct_url: string;
 };
-export type PremiumAccount = { id: string; username: string; avatar_url: string | null; is_premium: boolean; premium_until: string | null };
-export type PremiumOrder = { order_id: string; status: string; provider?: string; periodicity: string; username: string; is_premium: boolean; premium_until: string | null };
+export type PremiumAccount = { id: string; username: string; avatar_url: string | null; is_premium: boolean; premium_until: string | null; premium_lifetime?: boolean };
+export type PremiumOrder = { order_id: string; status: string; provider?: string; periodicity: string; username: string; is_premium: boolean; premium_until: string | null; premium_lifetime?: boolean };
 
 export interface LinkPreview {
   url: string;

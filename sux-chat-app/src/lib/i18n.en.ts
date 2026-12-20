@@ -1950,6 +1950,7 @@ const en: Record<string, string> = {
   "подмигивает": "winks at",
   "В чате": "In chat",
   "Показывать": "Show",
+  "Бессрочный Premium": "Lifetime Premium",
   "Премиум": "Premium",
   "Порядок": "Order",
   "Действие 18+ видят только те, кто включил «Показывать 18+»": "18+ actions are visible only to people who turned on “Show 18+”",
