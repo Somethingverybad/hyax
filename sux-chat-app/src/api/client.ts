@@ -1519,6 +1519,7 @@ export interface WallState {
 
 export interface Chat {
   id: string;
+  last_message?: { text: string; sender_id: string; read?: boolean } | null;
   participants: Profile[];
   /** «Мой звук в этом чате»: с ним собеседники слышат мои сообщения здесь (null — как в профиле). */
   my_sound?: NotificationSoundInfo | null;

@@ -3370,6 +3370,31 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   // Лента встала — переход на телефоне может ехать (lib/navAnim, Chat.tsx).
   const [positionedId, setPositionedId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
+  const [startingBot, setStartingBot] = useState(false);
+  const startRequest = useRef<ReturnType<typeof nextClientSendMeta> | null>(null);
+  const startBusy = useRef(false);
+  const showBotStart = !!chatId && peer?.is_bot && !isGroup && !saved && !isSecret &&
+    !loaded && !chatFromList?.last_message && (!currentChatInfo?.kind || currentChatInfo.kind === "direct");
+  const startBotHere = async () => {
+    if (!chatId || !showBotStart || startBusy.current || !activeRef.current) return;
+    startBusy.current = true;
+    setStartingBot(true);
+    // В уже созданной личке /start запускает бота и после очистки истории.
+    // При повторе после сетевого сбоя сервер узнает тот же client_id.
+    const meta = startRequest.current ??= nextClientSendMeta();
+    try {
+      const sent = await api.sendMessage(chatId, "/start", undefined, undefined, undefined, meta);
+      startRequest.current = null;
+      if (chatIdRef.current !== chatId) return;
+      setMessages(prev => prev.some(m => m.id === sent.id) ? prev : sortByTime([...prev, sent]));
+      void syncSince(chatId);
+    } catch {
+      if (chatIdRef.current === chatId) toast.error(tr("Не удалось начать"));
+    } finally {
+      startBusy.current = false;
+      setStartingBot(false);
+    }
+  };
   const feedReady = (id: string | null | undefined) => {
     if (id && chatIdRef.current === id) setPositionedId(id);
   };
@@ -6585,6 +6610,18 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
               )}
             </div>
           )}
+        </div>
+      ) : showBotStart ? (
+        <div ref={setComposeNode} className={cn("chat-compose px-4 py-3 pad-safe-bottom", mintM && "mint-compose-island")}>
+          <div className="max-w-4xl mx-auto rounded-full pointer-events-auto">
+            <button type="button" onClick={startBotHere}
+              disabled={startingBot || (positionedId !== chatId && !loadError)}
+              aria-busy={startingBot}
+              className="w-full h-12 rounded-full bg-primary text-primary-foreground text-body font-semibold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-60">
+              {startingBot && <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />}
+              {tr("Начать")}
+            </button>
+          </div>
         </div>
       ) : (
       <div ref={setComposeNode} className={cn("chat-compose px-4 py-2 md:px-4 md:pt-2 md:pb-0 pad-safe-bottom bg-surface-2 md:bg-transparent border-t border-border md:border-t-0", mintM && "mint-compose-island")}>
