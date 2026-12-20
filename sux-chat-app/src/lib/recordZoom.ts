@@ -20,15 +20,19 @@ export function createRecordZoom(drawZoom?: (value: number) => void) {
       else steps.push({ time: (performance.now() - start) / 1000, value });
       listeners.forEach(fn => fn());
     },
-    cut(file: File, mirror: boolean) {
-      parts.push({ file, mirror, steps: steps.splice(0) });
+    hasParts: () => parts.length > 0,
+    cut(file: File | null, mirror: boolean) {
+      // При очень быстром переключении WebKit отдаёт только заголовок.
+      // Сбрасываем время зума даже у пропущенного фрагмента.
+      const previous = steps.splice(0);
+      if (file) parts.push({ file, mirror, steps: previous });
       start = performance.now();
       steps.push({ time: 0, value });
     },
-    async join(file: File, mirror: boolean) {
+    async join(file: File | null, mirror: boolean) {
       if (!parts.length) return null;
       const { joinCamera } = await import("./joinCamera");
-      return joinCamera([...parts, { file, mirror, steps }]);
+      return joinCamera(file ? [...parts, { file, mirror, steps }] : parts);
     },
     async finish(file: File) {
       if (!steps.length) return file;

@@ -1997,9 +1997,9 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
           <div ref={recStageRef}
             className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 px-4 pt-[calc(var(--glass-h,0px)+12px)] pb-[calc(var(--compose-h,0px)+12px)] bg-background/70 backdrop-blur-md animate-in fade-in duration-200">
             {recording ? (
-              <LivePreview zoom={recZoom} size={recSize} stream={recStream} dimmed={switchingCam || cancelArmed || recPhase === "finishing"} facing={recFacing} shape={noteShape} onToggleFlip={toggleNoteFlip} />
+              <LivePreview zoom={recZoom} size={recSize} stream={recStream} dimmed={switchingCam || cancelArmed || recPhase === "finishing"} facing={recFacing} shape={noteShape} />
             ) : (
-              <GlassTriangle size={recSize} shape={noteShape} onClick={toggleNoteFlip} innerClassName="bg-transparent">
+              <GlassTriangle size={recSize} shape={noteShape} innerClassName="bg-transparent">
                 <LoadingSkeleton className="absolute inset-0" />
               </GlassTriangle>
             )}

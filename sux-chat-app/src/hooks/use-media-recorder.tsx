@@ -95,10 +95,17 @@ async function waitMicLive(stream: MediaStream, maxMs = MIC_WAIT_MS): Promise<nu
   }
 }
 
+const MIN_RECORDING_BYTES = 1200;
+function warnSkippedPart() {
+  toast.warning(tr("Камера не записала часть видео. Этот фрагмент пропущен."), { id: "camera-skipped" });
+}
+
 async function finishZoom(recording: VoiceRecording | null, zoom: RecordZoom | null) {
   if (!recording || !zoom) return recording;
   try {
-    const joined = await zoom.join(recording.file, !!recording.mirror);
+    const last = recording.file.size >= MIN_RECORDING_BYTES ? recording.file : null;
+    if (!last && zoom.hasParts()) warnSkippedPart();
+    const joined = await zoom.join(last, !!recording.mirror);
     if (joined) return { ...recording, ...joined, mirror: false };
     return { ...recording, file: await zoom.finish(recording.file) };
   } catch (err) {
@@ -260,7 +267,8 @@ export function useMediaRecorder() {
     const elapsed = Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000));
     let recording: VoiceRecording | null = null;
     // Слишком короткое нажатие — это промах по кнопке, а не сообщение.
-    if (!cancelledRef.current && blob.size >= 1200 && elapsed >= 1) {
+    const hasParts = kindNow === "video" && zoomRef.current?.hasParts();
+    if (!cancelledRef.current && (blob.size >= MIN_RECORDING_BYTES || hasParts) && elapsed >= 1) {
       const name = kindNow === "video" ? `video.${ext}` : `voice.${ext}`;
       recording = {
         file: new File([blob], name, { type }),
@@ -432,7 +440,7 @@ export function useMediaRecorder() {
         cleanup();
         if (recording) {
           applog.info(`rec stop ok (${kindNow}, ${elapsed}s, ${Math.round(blob.size / 1024)}KB, ${type})`);
-        } else if (!cancelled && elapsed >= 2 && blob.size < 1200) {
+        } else if (!cancelled && elapsed >= 2 && blob.size < MIN_RECORDING_BYTES) {
           applog.warn(`rec stop empty (${kindNow}, ${elapsed}s, ${blob.size}B, ${type})`);
           toast.error(tr("Не удалось сохранить запись — попробуйте ещё раз"));
         }
@@ -504,7 +512,11 @@ export function useMediaRecorder() {
             return null;
           }
           const file = new File(chunksRef.current, "video.mp4", { type: "video/mp4" });
-          if (file.size < 1200) throw new Error("Empty camera segment");
+          const usable = file.size >= MIN_RECORDING_BYTES;
+          if (!usable) {
+            warnSkippedPart();
+            applog.warn(`rec skip short segment (${file.size}B, ${Math.round(performance.now() - segmentStart)}ms)`);
+          }
           const previous = streamRef.current!;
           previous.getVideoTracks().forEach(t => t.stop());
           const open = async (mode: Facing) => {
@@ -535,7 +547,7 @@ export function useMediaRecorder() {
           fresh.onerror = old.onerror;
           try { fresh.start(1000); } catch { fresh.start(); }
           segmentStart = performance.now();
-          controller.cut(file, before === "user");
+          controller.cut(usable ? file : null, before === "user");
           chunksRef.current = [];
           recorderRef.current = recorder = fresh;
           facingRef.current = mode;

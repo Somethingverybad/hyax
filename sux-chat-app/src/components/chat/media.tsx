@@ -1,3 +1,4 @@
+import { focusCamera, framePoint } from "@/lib/cameraFocus";
 import type { RecordZoom } from "@/lib/recordZoom";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { LoadingSkeleton } from "@/components/LoadingSkeleton";
@@ -301,10 +302,21 @@ export function ZoomControl({ zoom }: { zoom: RecordZoom }) {
 }
 
 /** Живое изображение с камеры во время записи. */
-export const LivePreview = ({ zoom, stream, dimmed, facing, flip, shape, onToggleFlip, size = 160 }: { zoom: RecordZoom | null; stream: MediaStream | null; dimmed: boolean; facing: "user" | "environment"; flip?: boolean; shape?: VideoNoteShape; onToggleFlip?: () => void; size?: number }) => {
+export const LivePreview = ({ zoom, stream, dimmed, facing, flip, shape, size = 160 }: { zoom: RecordZoom | null; stream: MediaStream | null; dimmed: boolean; facing: "user" | "environment"; flip?: boolean; shape?: VideoNoteShape; size?: number }) => {
   const scale = useSyncExternalStore(zoom?.subscribe ?? noSubscription, zoom?.get ?? initialScale);
   const pinch = useRef<{ distance: number; scale: number } | null>(null);
   const suppressTap = useRef(false);
+  const [target, setTarget] = useState<{ x: number; y: number } | null>(null);
+  const request = useRef(0);
+  useEffect(() => {
+    setTarget(null);
+    return () => { request.current++; };
+  }, [stream]);
+  useEffect(() => {
+    if (!target) return;
+    const timeout = window.setTimeout(() => setTarget(null), 850);
+    return () => window.clearTimeout(timeout);
+  }, [target]);
   const ref = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     if (ref.current && stream) {
@@ -327,17 +339,30 @@ export const LivePreview = ({ zoom, stream, dimmed, facing, flip, shape, onToggl
       }}
       onTouchEnd={() => { pinch.current = null; }}
       onTouchCancel={() => { pinch.current = null; }}>
-      <GlassTriangle size={size} flip={flip} shape={shape} onClick={() => {
-        if (!suppressTap.current) onToggleFlip?.();
-        suppressTap.current = false;
-      }}>
+      <GlassTriangle size={size} flip={flip} shape={shape}>
         <video
+          onClick={async e => {
+            e.stopPropagation();
+            if (suppressTap.current) { suppressTap.current = false; return; }
+            const track = stream?.getVideoTracks()[0];
+            const video = e.currentTarget;
+            if (!track || dimmed || !video.videoWidth || !video.videoHeight) return;
+            const frame = video.parentElement!.getBoundingClientRect();
+            const x = e.clientX, y = e.clientY;
+            const front = facing === "user";
+            const point = framePoint(video.getBoundingClientRect(), video.videoWidth, video.videoHeight, front, x, y);
+            const id = ++request.current;
+            const applied = await focusCamera(track, point, front).catch(() => false);
+            if (request.current === id && applied) setTarget({ x: x - frame.left, y: y - frame.top });
+          }}
           ref={ref}
           muted
           playsInline
           className={cn("absolute inset-0 w-full h-full object-cover transition-opacity", dimmed && "opacity-40")}
           style={{ transform: `scale(${facing === "user" ? -scale : scale}, ${scale})` }}
         />
+        {target && <span aria-hidden className="pointer-events-none absolute h-11 w-11 rounded-lg border-2 border-primary shadow-md"
+          style={{ left: target.x - 22, top: target.y - 22 }} />}
       </GlassTriangle>
     </div>
   );

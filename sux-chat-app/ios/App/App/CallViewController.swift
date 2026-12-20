@@ -1,3 +1,4 @@
+import AVFoundation
 import UIKit
 import WebKit
 import Capacitor
@@ -37,6 +38,7 @@ class CallViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(NativeLangPlugin())
         bridge?.registerPluginInstance(MusicUploadPlugin())
         bridge?.registerPluginInstance(ScreenAwakePlugin())
+        bridge?.registerPluginInstance(CameraFocusPlugin())
         bridge?.registerPluginInstance(NativeSocketPlugin())
         bridge?.registerPluginInstance(NearbyTransportPlugin())
         bridge?.registerPluginInstance(NativeAppIconPlugin())
@@ -90,5 +92,53 @@ private final class ComposeSelectionHandler: NSObject, WKScriptMessageHandler {
     init(owner: CallViewController) { self.owner = owner }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         owner?.composeHasSelection = (message.body as? NSNumber)?.boolValue ?? false
+    }
+}
+
+/// Настройка фокуса уже открытой камеры. Не запускает второй AVCaptureSession.
+@objc(CameraFocusPlugin)
+final class CameraFocusPlugin: CAPPlugin, CAPBridgedPlugin {
+    let identifier = "CameraFocusPlugin"
+    let jsName = "CameraFocus"
+    let pluginMethods = [CAPPluginMethod(name: "focus", returnType: CAPPluginReturnPromise)]
+    private let queue = DispatchQueue(label: "wyx.video.focus")
+
+    @objc func focus(_ call: CAPPluginCall) {
+        guard let x = call.getDouble("x"), let y = call.getDouble("y"),
+              (0...1).contains(x), (0...1).contains(y),
+              AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
+            call.resolve(["applied": false])
+            return
+        }
+        let front = call.getBool("front") ?? false
+        DispatchQueue.main.async {
+            let orientation = self.bridge?.viewController?.view.window?.windowScene?.interfaceOrientation
+            // Веб-часть уже сняла зеркало фронтальной камеры и цифровой зум.
+            let point: CGPoint
+            switch orientation {
+            case .landscapeLeft: point = CGPoint(x: 1 - x, y: 1 - y)
+            case .landscapeRight: point = CGPoint(x: x, y: y)
+            case .portraitUpsideDown: point = CGPoint(x: 1 - y, y: x)
+            default: point = CGPoint(x: y, y: 1 - x)
+            }
+            self.queue.async {
+                guard let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video,
+                                                           position: front ? .front : .back),
+                      camera.isFocusPointOfInterestSupported,
+                      camera.isFocusModeSupported(.continuousAutoFocus) else {
+                    call.resolve(["applied": false])
+                    return
+                }
+                do {
+                    try camera.lockForConfiguration()
+                    defer { camera.unlockForConfiguration() }
+                    camera.focusPointOfInterest = point
+                    camera.focusMode = .continuousAutoFocus
+                    call.resolve(["applied": true])
+                } catch {
+                    call.resolve(["applied": false])
+                }
+            }
+        }
     }
 }

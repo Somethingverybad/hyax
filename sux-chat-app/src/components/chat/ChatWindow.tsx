@@ -918,8 +918,16 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   const [lockProgress, setLockProgress] = useState(0);
   const recLockedRef = useRef(false);
   const lockGestureRef = useRef(false); // палец ещё лежит после закрепления
-  // Расшифровки, свёрнутые обратно по «Свернуть»: показываем снова «Аа».
-  const [hiddenTranscripts, setHiddenTranscripts] = useState<Set<string>>(() => new Set());
+  // Фоновая готовность текста и выбор пользователя независимы.
+  const [openTranscripts, setOpenTranscripts] = useState<Set<string>>(() => new Set());
+  useEffect(() => { setOpenTranscripts(new Set()); }, [chatId, userId, active]);
+  const toggleTranscript = (id: string, show: boolean) => setOpenTranscripts(prev => {
+    if (prev.has(id) === show) return prev;
+    const next = new Set(prev);
+    if (show) next.add(id);
+    else next.delete(id);
+    return next;
+  });
   // Сообщение, для которого открыт выбор реакции, и раскрыт ли полный набор.
   const [reactFor, setReactFor] = useState<Message | null>(null);
   // Какая кнопка сейчас нажата: пока ответ не ушёл, повторное нажатие не пускаем.
@@ -4326,7 +4334,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   // приедет через sync по updated_at (опрос раз в 3 с) — отдельно ждать не надо.
   // Длиннее минуты не расшифровываем (сервер тоже откажет): кнопка остаётся,
   // по нажатию — объяснение, почему нет.
-  const transcribeTooLong = (m: Message) => (m.voice_duration || 0) > VOICE_TRANSCRIBE_MAX
+  const transcribeTooLong = (m: Message) => (m.voice_duration || m.video_duration || 0) > VOICE_TRANSCRIBE_MAX
     && !(m.transcript_status === "done" && m.voice_transcript);
   const transcribeVoice = async (m: Message) => {
     if (transcribeTooLong(m)) { toast(tr("Сообщение слишком длинное для расшифровки")); return; }
@@ -4345,7 +4353,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   const translateVoice = async (m: Message) => {
     closeMenu();
     if (transcribeTooLong(m)) { toast(tr("Сообщение слишком длинное для расшифровки")); return; }
-    setHiddenTranscripts((s) => { if (!s.has(m.id)) return s; const n = new Set(s); n.delete(m.id); return n; });
+    toggleTranscript(m.id, true);
     setShowOrig((s) => { const k = `t:${m.id}`; if (!s.has(k)) return s; const n = new Set(s); n.delete(k); return n; });
     const ready = m.transcript_status === "done" && !!m.voice_transcript;
     if (!ready) setMessages(prev => prev.map(x => (x.id === m.id ? { ...x, transcript_status: "pending" } : x)));
@@ -4970,7 +4978,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
           show: !isSecret && !!menuMessage.voice_url && !menuMessage.content?.trim() && !menuMessage.pending,
           onClick: () => {
             const m = menuMessage;
-            if (m.transcript_translations?.[myLang]) { closeMenu(); setShowOrig((s) => { const k = `t:${m.id}`; const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; }); }
+            if (m.transcript_translations?.[myLang]) { toggleTranscript(m.id, true); closeMenu(); setShowOrig((s) => { const k = `t:${m.id}`; const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; }); }
             else void translateVoice(m);
           } },
         { label: pinned?.id === menuMessage.id ? tr("Открепить") : tr("Закрепить"), icon: <Pin className="w-5 h-5" />, show: !menuMessage.pending, onClick: () => togglePin(menuMessage, pinned?.id !== menuMessage.id) },
@@ -5484,10 +5492,10 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
           <div ref={recStageRef}
             className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 px-4 pt-[calc(var(--glass-h,0px)+12px)] pb-[calc(var(--compose-h,0px)+12px)] bg-background/70 backdrop-blur-md animate-in fade-in duration-200">
             {recording ? (
-              <LivePreview zoom={recZoom} size={recSize} stream={recStream} dimmed={switchingCam || cancelArmed || recPhase === "finishing"} facing={recFacing} shape={noteShape} onToggleFlip={toggleNoteFlip} />
+              <LivePreview zoom={recZoom} size={recSize} stream={recStream} dimmed={switchingCam || cancelArmed || recPhase === "finishing"} facing={recFacing} shape={noteShape} />
             ) : (
               // Камера ещё просыпается — рамка треугольника на месте сразу.
-              <GlassTriangle size={recSize} shape={noteShape} onClick={toggleNoteFlip} innerClassName="bg-transparent">
+              <GlassTriangle size={recSize} shape={noteShape} innerClassName="bg-transparent">
                 <LoadingSkeleton className="absolute inset-0" />
               </GlassTriangle>
             )}
@@ -5740,31 +5748,30 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
 
             // «Аа» и расшифровка — общие для голосового и треугольника (видео
             // расшифровывает тот же whisper по звуковой дорожке).
-            const aaButton = !message.pending && !isSecret && (message.transcript_status !== "done" || hiddenTranscripts.has(message.id)) && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  // Расшифровка уже есть, но свёрнута — просто раскрываем.
-                                  if (message.transcript_status === "done") setHiddenTranscripts((prev) => { const n = new Set(prev); n.delete(message.id); return n; });
-                                  else transcribeVoice(message);
-                                }}
-                                disabled={message.transcript_status === "pending"}
-                                className="w-8 h-8 shrink-0 rounded-md bg-black/20 text-xs font-semibold disabled:opacity-50"
-                                title={message.transcript_status === "done" ? tr("Показать расшифровку") : tr("Расшифровать")}
-                              >
-                                {message.transcript_status === "pending" ? "…" : tr("Аа")}
-                              </button>
-                            );
-            const transcriptUi = (
+            const showingTranscript = !isSecret && openTranscripts.has(message.id);
+            const aaButton = !message.pending && !isSecret && (!showingTranscript || message.transcript_status === "error") && (
+              <button type="button" onClick={e => {
+                e.stopPropagation();
+                if (transcribeTooLong(message)) { toast(tr("Сообщение слишком длинное для расшифровки")); return; }
+                toggleTranscript(message.id, true);
+                if (message.transcript_status !== "done" && message.transcript_status !== "pending") {
+                  void transcribeVoice(message);
+                }
+              }}
+                className="w-8 h-8 shrink-0 rounded-md bg-black/20 text-xs font-semibold"
+                title={tr("Показать расшифровку")} aria-label={tr("Показать расшифровку")}>
+                {tr("Аа")}
+              </button>
+            );
+            const transcriptUi = showingTranscript && (
               <>
                           {message.transcript_status === "pending" && (
-                            <p className="mt-1 text-xs opacity-70">{tr("Распознаю…")}</p>
+                            <button type="button" className="mt-1 text-xs opacity-70" onClick={e => { e.stopPropagation(); toggleTranscript(message.id, false); }}>{tr("Распознаю…")} · {tr("Свернуть")}</button>
                           )}
                           {message.transcript_status === "error" && (
                             <p className="mt-1 text-xs opacity-70">{tr("Не удалось расшифровать — попробуй ещё раз.")}</p>
                           )}
-                          {message.transcript_status === "done" && message.voice_transcript && !hiddenTranscripts.has(message.id) && (
+                          {message.transcript_status === "done" && message.voice_transcript && (
                             <div className="mt-1.5 border-t border-white/15 pt-1.5">
                               {(() => {
                                 // Перевод расшифровки на мой язык (автоперевод), тап по пометке — оригинал.
@@ -5785,7 +5792,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                               <div className="mt-1 flex items-center gap-3 text-xs opacity-75">
                                 <button type="button" onClick={async (e) => { e.stopPropagation(); const trT = message.transcript_translations?.[myLang]; const txt = trT && !showOrig.has(`t:${message.id}`) ? trT : (message.voice_transcript || ""); try { await writeClipboard(txt); toast.success(tr("Текст скопирован")); } catch { toast.error(tr("Не удалось скопировать")); } }} className="inline-flex items-center gap-1 active:opacity-60">
                                   <Copy className="w-3.5 h-3.5" />{tr("Скопировать")}</button>
-                                <button type="button" onClick={(e) => { e.stopPropagation(); setHiddenTranscripts((prev) => new Set(prev).add(message.id)); }} className="inline-flex items-center gap-1 active:opacity-60">
+                                <button type="button" onClick={(e) => { e.stopPropagation(); toggleTranscript(message.id, false); }} className="inline-flex items-center gap-1 active:opacity-60">
                                   <ChevronUp className="w-3.5 h-3.5" />{tr("Свернуть")}</button>
                               </div>
                             </div>
@@ -6095,8 +6102,8 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                           </div>
                           {/* Треугольник без пузыря — расшифровке даём свой пузырёк, иначе текст
                               лежал бы прямо на фоне чата. Край — по стороне сообщения. */}
-                          {(message.transcript_status === "pending" || message.transcript_status === "error"
-                            || (message.transcript_status === "done" && !!message.voice_transcript && !hiddenTranscripts.has(message.id))) && (
+                          {showingTranscript && (message.transcript_status === "pending" || message.transcript_status === "error"
+                            || (message.transcript_status === "done" && !!message.voice_transcript)) && (
                             <div className={cn("mt-1.5 w-fit max-w-[min(300px,80vw)] px-3 pb-2 pt-0.5 msg-bubble", isOwn ? "msg-own ml-auto" : "msg-peer")}>
                               {transcriptUi}
                             </div>

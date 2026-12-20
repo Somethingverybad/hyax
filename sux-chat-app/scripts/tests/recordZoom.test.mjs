@@ -75,3 +75,23 @@ test("Camera cuts retain zoom, reset relative timestamps and mirror only the fro
     ["front2", true, [[0, 1.5], [0.8, 1]]],
   ]);
 });
+
+test("An empty middle or final camera segment keeps earlier video and the next zoom timeline", async () => {
+  const { create, advance } = setup(null, parts => Array.from(parts, part => [
+    part.file, Array.from(part.steps, s => [s.time, s.value]),
+  ]));
+  const zoom = create();
+  zoom.cut(null, false);
+  assert.equal(zoom.hasParts(), false);
+  zoom.cut("front", true);
+  advance(600);
+  zoom.set(2);
+  zoom.cut(null, false);
+  assert.equal(zoom.hasParts(), true);
+  assert.deepEqual(await zoom.join(null, false), [["front", [[0, 1]]]]);
+  advance(400);
+  zoom.set(1);
+  assert.deepEqual(await zoom.join("rear", false), [
+    ["front", [[0, 1]]], ["rear", [[0, 2], [0.4, 1]]],
+  ]);
+});
