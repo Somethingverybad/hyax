@@ -167,3 +167,25 @@ class MonitoringTests(TestCase):
         self.p.premium_until = None
         self.p.role = "premium"
         self.assertEqual(kinds(), ["admin", "role"])
+
+    def test_legacy_lava_requires_contract_and_exact_period(self):
+        from .premium_access import monitoring_orders, monitoring_premium
+        def source():
+            orders = monitoring_orders([self.p], self.now)
+            return monitoring_premium(self.p, orders, self.now)["premium_sources"][0]["kind"]
+
+        order = self.order
+        order.buyer = self.p
+        order.provider = "lava"
+        order.periodicity = "MONTHLY"
+        order.entitlement_until = None
+        order.last_event = "payment.success"
+        order.raw_webhook = {"eventType": order.last_event, "contractId": order.contract_id}
+        order.save()
+        self.assertEqual(source(), "unknown")
+        order.paid_at = self.end - timedelta(days=31)
+        order.save()
+        self.assertEqual(source(), "purchase")
+        order.raw_webhook["contractId"] = "another"
+        order.save()
+        self.assertEqual(source(), "unknown")
