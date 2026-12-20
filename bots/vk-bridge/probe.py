@@ -1,4 +1,6 @@
 """One-off VK community check. No outgoing messages, media downloads or disk state."""
+from stickers import NoRedirect, animation_links
+
 import argparse
 import getpass
 import json
@@ -7,16 +9,11 @@ import re
 import sys
 import time
 from urllib.parse import urlencode, urlsplit
-from urllib.request import build_opener, HTTPRedirectHandler, Request
+from urllib.request import build_opener, Request
 
 
 class ProbeError(Exception):
     pass
-
-
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
 
 
 def read_json(request):
@@ -63,8 +60,11 @@ def describe(event, group_id):
             body = {}
         if kind == "sticker":
             fields = [k for k in ("sticker_id", "product_id", "images", "images_with_background",
-                                  "animation_url") if body.get(k)]
+                                  "animation_url", "animations") if body.get(k)]
             result.append("Стикер, поля: " + (", ".join(fields) or "нет"))
+            links = animation_links(body)
+            if links:
+                result.append("Ссылки на анимацию: " + ", ".join(links))
             result.append("Есть ID набора" if body.get("product_id") else "Нет ID набора")
         elif kind in ("audio_playlist", "playlist"):
             tracks = body.get("audios") or body.get("tracks")

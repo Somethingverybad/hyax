@@ -45,3 +45,39 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(api.call_count, 2)
         self.assertIn("Ссылка на плейлист", stream.getvalue())
         self.assertNotRegex(stream.getvalue(), "private|secret")
+
+    def test_animation_variants_do_not_leak_links(self):
+        sticker = {"animations": [{"type": "dark", "url": "https://example.org/private"},
+                                  {"type": "light", "url": "https://example.org/private2"}],
+                   "animation_url": "https://example.org/private3"}
+        result = probe.describe(event(attachments=[{"type": "sticker", "sticker": sticker}]), 244394835)
+        self.assertIn("Ссылки на анимацию: dark, light, default", result)
+        self.assertNotIn("private", str(result))
+        self.assertFalse(probe.animation_links(dict(sticker, is_allowed=False)))
+
+    def test_lottie_roundtrip(self):
+        import gzip
+        import json
+        from stickers import to_tgs
+        doc = {"w":512,"h":512,"fr":30,"ip":0,"op":60,"layers":[{"ty":4,"shapes":[]}]}
+        result = to_tgs(json.dumps(doc).encode())
+        self.assertEqual(json.loads(gzip.decompress(to_tgs(result))), doc)
+        for bad in ({"layers":[]},{"op":0},{"assets":[{"p":"img.png"}]}, {"layers":[{"x":"script"}]}):
+            with self.assertRaises(ValueError):
+                to_tgs(json.dumps(dict(doc, **bad)).encode())
+
+    def test_fixed_vk_origin(self):
+        import stickers
+        with patch.object(stickers, "build_opener") as build:
+            for bad in ("1?key=2", "https://example.org", "0", "1/../admin", "-2"):
+                with self.assertRaises(ValueError):
+                    stickers.fetch_animation(bad)
+            build.assert_not_called()
+            response = build.return_value.open.return_value.__enter__.return_value
+            response.status = 200
+            response.headers.get_content_type.return_value = "application/json"
+            response.read.return_value = b"{}"
+            self.assertEqual(stickers.fetch_animation(108762), b"{}")
+            req = build.return_value.open.call_args[0][0]
+            self.assertEqual(req.full_url, "https://vk.ru/sticker/3-108762.json")
+            self.assertNotIn("Authorization", req.headers)
