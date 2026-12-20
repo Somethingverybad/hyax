@@ -475,7 +475,7 @@ def summary(range_key="24h", tz_offset_min=0):
                 "is_premium": is_premium_profile(p),
                 "vibe_title": p.vibe_title or "", "vibe_badge_style": p.vibe_badge_style or "",
             }
-            for p in humans.filter(vibe__gt=0).order_by("-vibe", "username")[:100]
+            for p in humans.filter(vibe__gt=0).prefetch_related("premium_grants").order_by("-vibe", "username")[:100]
         ],
     }
 
@@ -1008,7 +1008,7 @@ def users_metrics_list(q="", sort="vibe", limit=100):
     if clean_q:
         qs = qs.filter(username__icontains=clean_q)
 
-    profiles = list(qs.only(
+    profiles = list(qs.prefetch_related("premium_grants").only(
         "id", "username", "avatar_url", "role", "vibe", "vibe_saved",
         "vibe_title", "vibe_badge_style", "pzd_balance", "created_at",
         "last_seen", "premium_until",

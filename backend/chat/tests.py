@@ -5469,8 +5469,8 @@ class PremiumTests(TestCase):
                 self.assertTrue(deliver_purchase_notification(order.pk))
                 self.assertFalse(deliver_purchase_notification(order.pk))
                 self.assertEqual(premium_bot().avatar_url, "/media/wyx.png")
-                self.assertEqual(Message.objects.filter(sender=premium_bot()).count(), 1)
-                button_message = Message.objects.filter(sender=premium_bot()).first()
+                self.assertEqual(Message.objects.filter(sender=premium_bot(), chat__participants=self.p).count(), 1)
+                button_message = Message.objects.filter(sender=premium_bot(), chat__participants=self.p).first()
                 self.assertEqual(button_message.buttons[0][0]["text"], "Продлить")
                 self.client.force_authenticate(user=self.p.user)
                 opened = self.client.post(f"/api/messages/{button_message.pk}/press/",
@@ -5483,7 +5483,7 @@ class PremiumTests(TestCase):
                 type(self.p).objects.filter(pk=self.p.pk).update(premium_until=due)
                 self.assertEqual(deliver_due_reminders(), 1)
                 self.assertEqual(deliver_due_reminders(), 0)
-                self.assertEqual(Message.objects.filter(sender=premium_bot()).count(), 2)
+                self.assertEqual(Message.objects.filter(sender=premium_bot(), chat__participants=self.p).count(), 2)
 
     def test_direct_one_time_product_identified_without_checkout(self):
         from unittest import mock

@@ -2691,3 +2691,46 @@ class WyxMailMessage(models.Model):
 
     def __str__(self) -> str:
         return f"[{self.direction}] {self.from_address} -> {self.delivered_to or self.to_addresses}: {self.subject[:40]}"
+
+
+class PremiumGrant(models.Model):
+    """Отдельное право на Premium, не платёж и не роль пользователя."""
+    class Source(models.TextChoices):
+        ADMIN = "admin", "Администратор"
+        PZD = "pzd", "Покупка за PZD"
+        PET = "pet", "Находка питомца"
+
+    profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="premium_grants", verbose_name="Профиль")
+    source = models.CharField("Источник", max_length=12, choices=Source.choices, default=Source.ADMIN, editable=False)
+    reference = models.CharField("ID события", max_length=128, null=True, blank=True, editable=False)
+    reason = models.CharField("Основание", max_length=200)
+    created_at = models.DateTimeField("Выдано", auto_now_add=True)
+    expires_at = models.DateTimeField("Действует до", null=True, blank=True, help_text="Оставьте пустым для бессрочного доступа.")
+    revoked_at = models.DateTimeField("Отозвано", null=True, blank=True, editable=False)
+    granted_by = models.ForeignKey(User, null=True, on_delete=models.SET_NULL, editable=False, related_name="+", verbose_name="Кто выдал")
+    revoked_by = models.ForeignKey(User, null=True, on_delete=models.SET_NULL, editable=False, related_name="+", verbose_name="Кто отозвал")
+
+    class Meta:
+        verbose_name = "Выдача Premium"
+        verbose_name_plural = "Выдачи Premium"
+        constraints = [
+            models.UniqueConstraint(fields=["source", "reference"], name="premium_grant_event"),
+            models.UniqueConstraint(fields=["profile"], condition=models.Q(revoked_at=None, expires_at=None),
+                                    name="one_lifetime_grant_per_profile"),
+        ]
+
+    def __str__(self):
+        return f"{self.profile} · {self.get_source_display()} · {self.reason}"
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        if self._state.adding and self.expires_at and self.expires_at <= timezone.now():
+            raise ValidationError({"expires_at": "Укажите будущую дату."})
+        if self.profile_id and self.profile.is_bot:
+            raise ValidationError({"profile": "Выберите профиль человека."})
+        if self._state.adding and self.profile_id and not self.expires_at and self.profile.premium_grants.filter(
+                revoked_at=None, expires_at=None).exists():
+            raise ValidationError({"profile": "Уже есть бессрочный доступ."})
+
+    def active_at(self, now):
+        return self.revoked_at is None and (self.expires_at is None or self.expires_at > now)

@@ -37,7 +37,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import PremiumOrder, Profile
-from .serializers import is_premium_profile
+from .premium_access import is_premium_profile, premium_status
 from .premium_notifications import deliver_purchase_notification
 from .yookassa import (
     YOOKASSA_METHODS,
@@ -278,8 +278,7 @@ def _notify_premium_change(profile: Profile) -> None:
                 "type": "notification",
                 "data": {
                     "type": "premium_updated",
-                    "is_premium": is_premium_profile(profile),
-                    "premium_until": profile.premium_until.isoformat() if profile.premium_until else None,
+                    **premium_status(profile),
                 },
             },
         )
@@ -333,8 +332,7 @@ class PremiumLookupView(APIView):
             "id": str(profile.id),
             "username": profile.username,
             "avatar_url": profile.avatar_url or None,
-            "is_premium": is_premium_profile(profile),
-            "premium_until": profile.premium_until.isoformat() if profile.premium_until else None,
+            **premium_status(profile),
         })
 
 
@@ -518,6 +516,9 @@ class PremiumCheckoutView(APIView):
         if not profile:
             return Response({"error": "Укажите существующий ник или логин WYX"}, status=404)
 
+        if premium_status(profile)["premium_lifetime"]:
+            return Response({"error": "У этого пользователя уже есть бессрочный Premium."}, status=409)
+
         if raw_method in YOOKASSA_METHODS:
             if currency != "RUB":
                 return Response(
@@ -638,8 +639,7 @@ class PremiumOrderStatusView(APIView):
             "provider": order.provider,
             "periodicity": order.periodicity,
             "username": p.username,
-            "is_premium": is_premium_profile(p),
-            "premium_until": p.premium_until.isoformat() if p.premium_until else None,
+            **premium_status(p),
         })
 
 

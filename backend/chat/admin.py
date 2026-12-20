@@ -11,7 +11,7 @@ from .models import (
     AppIconEdition, AppIconGift, ChatAction, CollectibleSeries,
     Block, BugReport, Channel, Chat, ChatParticipant, Friendship, Message, NotificationSound,
     Pet, PetDiaryEntry, PetEdition, PetExpedition, PetRpgPoolEntry,
-    PremiumOrder, Profile, Referral, ReferralClick, Report, SoundPack, StickerPack, TgLeave, Theme,
+    PremiumGrant, PremiumOrder, Profile, Referral, ReferralClick, Report, SoundPack, StickerPack, TgLeave, Theme,
     WyxMailbox, WyxMailMessage,
 )
 
@@ -603,3 +603,60 @@ class PetRpgPoolEntryAdmin(admin.ModelAdmin):
     list_filter = ("kind", "source")
     search_fields = ("code",)
     date_hierarchy = "created_at"
+
+
+@admin.register(PremiumGrant)
+class PremiumGrantAdmin(admin.ModelAdmin):
+    """Выдача отдельной записью. Ошибочную выдачу отзываем, оставляя историю."""
+    list_display = ("profile", "source", "term", "active", "reason", "created_at", "granted_by", "revoked_at")
+    list_select_related = ("profile", "granted_by", "revoked_by")
+    list_filter = ("source", "created_at", "revoked_at")
+    search_fields = ("profile__username", "profile__user__username", "reason", "reference")
+    autocomplete_fields = ("profile",)
+    ordering = ("-created_at",)
+    actions = ("revoke",)
+
+    def get_fields(self, request, obj=None):
+        if obj is None:
+            return ("profile", "expires_at", "reason")
+        return ("profile", "source", "reason", "expires_at", "created_at", "granted_by", "reference", "revoked_at", "revoked_by")
+
+    def get_readonly_fields(self, request, obj=None):
+        return self.get_fields(request, obj) if obj else ()
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description="Срок")
+    def term(self, obj):
+        return obj.expires_at or "Бессрочно"
+
+    @admin.display(description="Активно", boolean=True)
+    def active(self, obj):
+        return obj.active_at(timezone.now())
+
+    @staticmethod
+    def notify_after_commit(profile_id):
+        from django.db import transaction
+        from .premium import _notify_premium_change
+        transaction.on_commit(lambda: _notify_premium_change(Profile.objects.get(pk=profile_id)), robust=True)
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            obj.granted_by = request.user
+            super().save_model(request, obj, form, change)
+            self.notify_after_commit(obj.profile_id)
+
+    @admin.action(description="Отозвать выбранные выдачи Premium", permissions=["change"])
+    def revoke(self, request, queryset):
+        from django.db import transaction
+        now = timezone.now()
+        with transaction.atomic():
+            grants = list(queryset.select_for_update(of=("self",)).filter(
+                Q(expires_at=None) | Q(expires_at__gt=now), revoked_at=None))
+            PremiumGrant.objects.filter(pk__in=[g.pk for g in grants]).update(revoked_at=now, revoked_by=request.user)
+            for grant in grants:
+                self.log_change(request, grant, "Выдача Premium отозвана")
+            for profile_id in {g.profile_id for g in grants}:
+                self.notify_after_commit(profile_id)
+        self.message_user(request, f"Отозвано выдач: {len(grants)}")
