@@ -28,12 +28,17 @@ function setup(signMedia = async (s) => s) {
     }
   }
   const exports = {};
+  const actions = new Map();
+  const mediaSession = {
+    setActionHandler(action, handler) { actions.set(action, handler); },
+    setPositionState() { this.positionCleared = true; },
+  };
   vm.runInNewContext(code, {
-    exports, Audio, navigator: {}, window: {}, localStorage: { getItem: () => null },
+    exports, Audio, navigator: {mediaSession}, window: {MediaMetadata: class { constructor(data) { Object.assign(this, data); } }}, localStorage: { getItem: () => null },
     require: (name) => name === 'react' ? {} : name.includes('applog')
       ? { applog: { info() {}, warn() {} } } : { api: { signMedia }, mediaUrl: (s) => s },
   });
-  return { p: exports, pending, audio: () => audio };
+  return { p: exports, mediaSession, actions, pending, audio: () => audio };
 }
 const voice = (id) => ({ id, raw: `/${id}.m4a`, title: id, kind: 'voice' });
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -82,4 +87,26 @@ test('failed play clears selection so tapping the voice retries loading', async 
   const retry = h.p.playQueue([voice('one')], 0);
   await tick(); h.pending[1].resolve(); await retry;
   assert.equal(h.p.playerState().playing, true);
+});
+
+test('pause retains Now Playing, closing clears metadata and remote controls', async () => {
+  const h = setup();
+  const start = h.p.playQueue([voice('voice')], 0);
+  await tick(); h.pending[0].resolve(); await start;
+  h.actions.get('pause')();
+  assert.equal(h.mediaSession.metadata.title, 'voice');
+  assert.equal(h.mediaSession.playbackState, 'paused');
+  h.actions.get('pause')();
+  assert.equal(h.pending.length, 1);
+  h.p.stop();
+  h.audio().onpause();
+  assert.equal(h.mediaSession.metadata, null);
+  assert.equal(h.mediaSession.playbackState, 'none');
+  assert.equal(h.mediaSession.positionCleared, true);
+  for (const key of ['play','pause','nexttrack','previoustrack']) assert.equal(h.actions.get(key), null);
+  const replay = h.p.playQueue([voice('new')], 0);
+  await tick(); h.pending[1].resolve(); await replay;
+  assert.equal(h.mediaSession.metadata.title, 'new');
+  h.audio().onended(); await tick();
+  assert.equal(h.mediaSession.metadata, null);
 });

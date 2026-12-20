@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   ArrowDown,
@@ -94,6 +94,32 @@ export default function PetDiaryChannelView({ userId, active = true, onBack, onO
   const [shareText, setShareText] = useState("");
   const [showScrollDown, setShowScrollDown] = useState(false);
   const [, setTick] = useState(0);
+
+  // The chat list remains mounted during navigation and can still measure
+  // its own search/filters. Give the active diary its own higher-priority inset.
+  const heading = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = heading.current;
+    if (!active || !isMobile || !el) return;
+    const root = document.documentElement.style;
+    const measure = () => {
+      // Layer transforms during a swipe must not affect the final position.
+      const height = el.offsetHeight;
+      if (height && root.getPropertyValue("--diary-player-top") !== height + "px") {
+        root.setProperty("--diary-player-top", height + "px");
+      }
+    };
+    measure();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    observer?.observe(el);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+      root.removeProperty("--diary-player-top");
+      window.dispatchEvent(new CustomEvent("hyax:player-top"));
+    };
+  }, [active, isMobile]);
 
   const feedRef = useRef<HTMLDivElement>(null);
   const letterInputRef = useRef<HTMLTextAreaElement>(null);
@@ -274,8 +300,8 @@ export default function PetDiaryChannelView({ userId, active = true, onBack, onO
   const summary = state?.summary ?? pet?.rpg ?? null;
   const level = summary?.rpg_level ?? pet?.rpg_level ?? 1;
   const bond = summary?.bond ?? 0;
-  const pocketsUsed = summary?.pockets_used ?? 0;
-  const pocketsCap = summary?.pockets_capacity ?? 3;
+  const pocketsUsed = summary?.slots_used ?? 0;
+  const pocketsCap = summary?.slots_total ?? 3;
   const isHunger = activeExp?.kind === "hunger";
   const expLoc = activeExp ? (activeExp.location_name?.[lang] || activeExp.location_name?.ru || activeExp.location_id) : "";
 
@@ -289,6 +315,7 @@ export default function PetDiaryChannelView({ userId, active = true, onBack, onO
 
   return (
     <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-background relative">
+      <div ref={heading} className="shrink-0">
       {/* Шапка канала */}
       <div
         className={cn(
@@ -447,6 +474,11 @@ export default function PetDiaryChannelView({ userId, active = true, onBack, onO
             </div>
           )}
         </div>
+      )}
+
+      </div>
+      {active && isMobile && (
+        <div aria-hidden className="shrink-0" style={{height: "calc(var(--player-h, 0px) + var(--call-h, 0px))"}} />
       )}
 
       {/* Лента записей канала (от старых к новым, свежие внизу). Обёртка с overflow-hidden

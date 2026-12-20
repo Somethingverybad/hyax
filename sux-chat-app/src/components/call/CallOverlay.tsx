@@ -844,7 +844,7 @@ const CallWidget = ({ peer, isGroup, status, muted, onToggleMute, onHangup, onEx
     <div
       ref={box}
       className="player-bar fixed left-0 right-0 z-30 px-2 pt-1 md:left-auto md:right-3 md:w-[380px]"
-      style={{ top: "calc(var(--player-top, calc(var(--sat) + 56px)) + var(--player-h, 0px))" }}
+      style={{ top: "calc(var(--diary-player-top, var(--player-top, calc(var(--sat) + 56px))) + var(--player-h, 0px))" }}
     >
       <div className="rounded-lg border border-success/40 bg-surface-2 shadow-lg flex items-center gap-2 px-2 py-2">
         <button type="button" onClick={onExpand} className="min-w-0 flex-1 flex items-center gap-2.5 text-left" aria-label={t("Вернуться к звонку")}>

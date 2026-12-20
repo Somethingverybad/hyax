@@ -1,5 +1,5 @@
 import { t as tr } from "@/lib/i18n";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { Pause, Play, SkipBack, SkipForward, X, Volume1, Volume2, VolumeX } from "lucide-react";
 import { currentTrack, fmtTime, next, prev, seek, setVolume, stop, toggle, usePlayer } from "@/lib/player";
@@ -78,14 +78,21 @@ const MiniPlayer = () => {
   const inItsChat = !!t && t.kind === "voice" && !!t.chatId && s.openChat === t.chatId;
 
   // Высота полосы — наружу: по ней сдвигается закреплённое сообщение.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = document.documentElement;
     // На «Музыке» полоски нет — и места она не занимает (иначе виджет
     // свёрнутого звонка висел бы ниже пустоты).
     if (!t || onMusicTab || inItsChat) { root.style.setProperty("--player-h", "0px"); return; }
-    const h = box.current?.offsetHeight || 56;
-    root.style.setProperty("--player-h", `${h}px`);
-    return () => { root.style.setProperty("--player-h", "0px"); };
+    const el = box.current;
+    if (!el) return;
+    const measure = () => root.style.setProperty("--player-h", el.offsetHeight + "px");
+    measure();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    observer?.observe(el);
+    return () => {
+      observer?.disconnect();
+      root.style.setProperty("--player-h", "0px");
+    };
   }, [t?.id, !!t, onMusicTab, inItsChat]);
 
   if (!t || onMusicTab || inItsChat) return null;
@@ -96,7 +103,7 @@ const MiniPlayer = () => {
     <div
       ref={box}
       className="player-bar fixed left-0 right-0 z-[19] px-2 md:left-auto md:right-3 md:w-[380px]"
-      style={{ top: "var(--player-top, calc(var(--sat) + 56px))" }}
+      style={{ top: "var(--diary-player-top, var(--player-top, calc(var(--sat) + 56px)))" }}
     >
       <div className="rounded-lg border border-border bg-surface-2 shadow-lg overflow-hidden">
         <SeekBar time={s.time} duration={s.duration} live={!!s.live} />

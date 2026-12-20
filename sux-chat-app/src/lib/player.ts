@@ -129,17 +129,33 @@ const resolve = async (t: Track) =>
   t.raw.startsWith("s3://") ? await api.signMedia(t.raw) : mediaUrl(t.raw);
 
 /** Метаданные для экрана блокировки и наушников (где поддерживается). */
+let ownsSession = false;
+function clearSession() {
+  if (!ownsSession) return;
+  ownsSession = false;
+  const session = navigator.mediaSession;
+  if (!session) return;
+  // WebKit may support only a subset of actions. Clear each independently.
+  for (const action of ["play", "pause", "nexttrack", "previoustrack"] as const) {
+    try { session.setActionHandler(action, null); } catch { /* unsupported */ }
+  }
+  try { session.setPositionState?.(); } catch { /* unsupported */ }
+  try { session.playbackState = "none"; } catch { /* unsupported */ }
+  try { session.metadata = null; } catch { /* unsupported */ }
+}
+
 const updateSession = () => {
   const nav = navigator as Navigator & { mediaSession?: any };
   const t = currentTrack();
   if (!nav.mediaSession || !t) return;
+  ownsSession = true;
   try {
     const MM = (window as any).MediaMetadata;
     if (MM) nav.mediaSession.metadata = new MM({ title: t.title, artist: t.artist || "WYX" });
     nav.mediaSession.playbackState = state.playing ? "playing" : "paused";
     if (MM && state.live) nav.mediaSession.metadata = new MM({ title: t.title, artist: `${t.artist ? `${t.artist} · ` : ""}📻 ${state.live.name}` });
-    nav.mediaSession.setActionHandler("play", () => void toggle());
-    nav.mediaSession.setActionHandler("pause", () => void toggle());
+    nav.mediaSession.setActionHandler("play", () => { if (!state.playing) void toggle(); });
+    nav.mediaSession.setActionHandler("pause", () => { if (state.playing) void toggle(); });
     // В эфире треки переключает расписание — кнопки наушников не трогают его.
     nav.mediaSession.setActionHandler("nexttrack", state.live ? null : () => void next());
     nav.mediaSession.setActionHandler("previoustrack", state.live ? null : () => void prev());
@@ -423,6 +439,7 @@ export function stop() {
   state = { queue: [], index: -1, playing: false, time: 0, duration: 0,
             shuffle: state.shuffle, repeat: state.repeat, volume: state.volume, live: null, liveMuted: false, openChat: state.openChat };
   heard = new Set();
+  clearSession();
   emit();
 }
 
