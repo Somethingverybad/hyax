@@ -12,6 +12,9 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import build_opener, Request
 
 
+LISTEN_MINUTES = 10
+
+
 class ProbeError(Exception):
     pass
 
@@ -81,8 +84,8 @@ def describe(event, group_id):
 
 def listen(group_id, token):
     config = connect(group_id, token)
-    print("Long Poll подключён. В течение двух минут отправьте сообществу ссылку на плейлист и стикер.", flush=True)
-    deadline = time.monotonic() + 120
+    print(f"Long Poll подключён. В течение {LISTEN_MINUTES} минут отправьте сообществу ссылку на плейлист и стикер.", flush=True)
+    deadline = time.monotonic() + LISTEN_MINUTES * 60
     count = reconnects = 0
     while time.monotonic() < deadline:
         query = urlencode({"act": "a_check", "key": config["key"], "ts": config["ts"],

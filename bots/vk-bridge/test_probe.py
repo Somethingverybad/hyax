@@ -37,12 +37,14 @@ class ProbeTest(unittest.TestCase):
     def test_poll(self):
         stream = io.StringIO()
         server = {"response": {"server": "https://lp.vk.com/check", "key": "secret", "ts": "1"}}
-        with patch.object(probe.time, "monotonic", side_effect=[0, 1, 2, 121]), \
+        with patch.object(probe.time, "monotonic", side_effect=[0, 599, 599, 600]), \
              patch.object(probe, "read_json", side_effect=[server, {
                  "ts": "2", "updates": [event(text="private https://vk.com/audio_playlist1_3")]}]) as api, \
              redirect_stdout(stream):
             probe.listen(244394835, "secret")
         self.assertEqual(api.call_count, 2)
+        self.assertIn("wait=1", api.call_args.args[0].full_url)
+        self.assertIn("10 минут", stream.getvalue())
         self.assertIn("Ссылка на плейлист", stream.getvalue())
         self.assertNotRegex(stream.getvalue(), "private|secret")
 
