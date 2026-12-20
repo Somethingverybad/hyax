@@ -993,12 +993,12 @@ def activity_overview_summary(now=None, tz_offset_min=0):
     }
 
 
-def users_metrics_list(q="", sort="vibe", limit=100):
+def users_metrics_list(q="", sort="vibe", limit=100, premium_only=False, offset=0):
     """Список пользователей для вкладки «Пользователи» в мониторинге."""
     from django.db.models import Count, Sum
     from . import presence
     from .models import Message, Profile, UserActivityHour
-    from .serializers import is_premium_profile
+    from .premium_access import monitoring_orders, monitoring_premium
 
     now = timezone.now()
     since_30d = now - timedelta(days=30)
@@ -1045,6 +1045,7 @@ def users_metrics_list(q="", sort="vibe", limit=100):
             if since is not None:
                 cur["online_s"] = int(since) if cur["online_s"] is None else max(cur["online_s"], int(since))
 
+    orders = monitoring_orders(profiles, now)
     items = []
     for p in profiles:
         vibe_val, _ = _effective_vibe(p)
@@ -1056,7 +1057,7 @@ def users_metrics_list(q="", sort="vibe", limit=100):
             "username": p.username,
             "avatar_url": p.avatar_url,
             "role": p.role,
-            "is_premium": is_premium_profile(p),
+            **monitoring_premium(p, orders, now),
             "vibe": vibe_val,
             "vibe_title": p.vibe_title or "",
             "vibe_badge_style": p.vibe_badge_style or "",
@@ -1070,6 +1071,10 @@ def users_metrics_list(q="", sort="vibe", limit=100):
             "online_connected": bool(live_st),
         })
 
+    premium = [item for item in items if item["is_premium"]]
+    total = len(items)
+    if premium_only:
+        items = premium
     if sort == "pzd":
         items.sort(key=lambda x: (-x["pzd_balance"], -x["vibe"], x["username"].lower()))
     elif sort == "time":
@@ -1083,7 +1088,9 @@ def users_metrics_list(q="", sort="vibe", limit=100):
 
     return {
         "total": len(items),
-        "users": items[:limit],
+        "total_all": total,
+        "premium_count": len(premium),
+        "users": items[offset:offset + limit],
     }
 
 
@@ -1111,7 +1118,7 @@ def user_metrics_detail(profile_id, range_key="30d", tz_offset_min=0):
         VibeVote,
     )
     from .pets import PET_CARE_VIBE
-    from .serializers import is_premium_profile
+    from .premium_access import monitoring_orders, monitoring_premium
 
     p = Profile.objects.filter(id=profile_id, is_bot=False).first()
     if not p:
@@ -1374,7 +1381,7 @@ def user_metrics_detail(profile_id, range_key="30d", tz_offset_min=0):
             "username": p.username,
             "avatar_url": p.avatar_url,
             "role": p.role,
-            "is_premium": is_premium_profile(p),
+            **monitoring_premium(p, monitoring_orders([p], now), now),
             "created_at": p.created_at.isoformat() if p.created_at else None,
             "last_seen": p.last_seen.isoformat() if p.last_seen else None,
             "vibe": vibe_now,
