@@ -1,3 +1,4 @@
+import { vibePremium } from "@/lib/vibeState";
 import VibeRank from "@/components/VibeRank";
 import { useEffect, useState } from "react";
 import { Sparkles, Check, ChevronRight, ShieldCheck, Crown } from "lucide-react";
@@ -54,9 +55,10 @@ export function VibeBar({ vibe, uniqueStyle, premium }: { premium?: boolean; vib
  * лайки своих идей (+10) и плейлистов (+5, chat/playlist_stats.py).
  * Сервер: chat/ideabox.py (VibeView).
  */
-export default function Vibometer({ profileId, username, own, initial }: { profileId: string; username?: string; own?: boolean; initial?: number | null }) {
+export default function Vibometer({ profileId, username, own, initial, profilePremium }: { profileId: string; profilePremium?: boolean; username?: string; own?: boolean; initial?: number | null }) {
   const [vibe, setVibe] = useState<number | null>(initial ?? null);
-  const [premium, setPremium] = useState(false);
+  const [meterPremium, setMeterPremium] = useState<boolean>();
+  const premium = vibePremium(profilePremium, meterPremium);
   const [voted, setVoted] = useState(false);
   const [canVote, setCanVote] = useState(false);
   const [vibeTitle, setVibeTitle] = useState("");
@@ -71,7 +73,7 @@ export default function Vibometer({ profileId, username, own, initial }: { profi
     let off = false;
     api.getVibe(profileId).then((s) => {
       if (!off) {
-        setPremium(s.is_premium === true);
+        setMeterPremium(s.is_premium);
         setVibe(s.vibe); setVoted(s.voted); setCanVote(s.can_vote); setCanAdjust(!!s.can_adjust);
         setVibeTitle(s.vibe_title || ""); setVibeBadgeStyle(s.vibe_badge_style || "");
       }

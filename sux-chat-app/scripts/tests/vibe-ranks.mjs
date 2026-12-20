@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { vibeState } from "../../src/lib/vibeState.ts";
+import { vibePremium, vibeState } from "../../src/lib/vibeState.ts";
 
 const diamond = { name: "Бриллиантовый", min_vibe: 500, glow: true, color: "#94a3b8" };
 const cfg = { levels: Object.freeze([diamond]), bar_length: 500 };
@@ -18,3 +18,12 @@ assert.equal(vibeState(-1, cfg, true).level.name, "В минусе");
 assert.equal(vibeState(4000, cfg, true).fill, 1);
 assert.equal(vibeState(4000, { ...cfg, levels: [] }, true).level, null);
 assert.equal(vibeState(900, { ...cfg, levels: [{ ...diamond, min_vibe: 900 }] }, true).next.min_vibe, 1050);
+
+// 1526: opening the meter must not downgrade a Premium profile after GET /vibe.
+for (const meter of [undefined, false, true]) {
+  assert.equal(vibeState(11101, cfg, vibePremium(true, meter)).level.name, "Колосс");
+  assert.equal(vibeState(11101, cfg, vibePremium(false, meter)).level, diamond);
+}
+assert.equal(vibePremium(undefined, true), true);
+assert.equal(vibePremium(undefined, false), false);
+assert.equal(vibePremium(undefined, undefined), false);

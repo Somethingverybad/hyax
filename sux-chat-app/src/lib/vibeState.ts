@@ -15,6 +15,12 @@ export type DisplayLevel = VibeLevel & { emblem?: typeof ranks[number][3] };
 /** Вайб ниже нуля (жалобы, выключенный звук входящих): шкала целиком красная. */
 export const NEGATIVE_VIBE_COLOR = "#ef4444";
 
+// В своём профиле шкала должна совпадать с карточкой подписки.
+// Старые ответы /vibe могут вообще не содержать is_premium.
+export function vibePremium(profilePremium?: boolean, meterPremium?: boolean): boolean {
+  return (profilePremium ?? meterPremium) === true;
+}
+
 export function vibeState(v: number, cfg: VibeLevelsConfig, premium = false): { level: DisplayLevel | null; next: DisplayLevel | null; fill: number; glow: boolean } {
   const levels: DisplayLevel[] = [...cfg.levels].sort((a, b) => a.min_vibe - b.min_vibe);
   if (premium === true && levels.length) {

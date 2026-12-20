@@ -1,4 +1,5 @@
 import { useVibeLevels, vibeState } from "@/lib/vibeLevels";
+import { readCache } from "@/lib/session-cache";
 import VibeRank from "@/components/VibeRank";
 import { useMediaUrl } from "@/hooks/use-media-url";
 import { useEffect, useState } from "react";
@@ -32,7 +33,8 @@ const ProfileVibeHistory = () => {
   const t = useT();
   const navigate = useNavigate();
   const [data, setData] = useState<VibeHistory | null>(null);
-  const { level } = vibeState(data?.vibe ?? 0, useVibeLevels(), data?.is_premium);
+  const premium = data?.is_premium ?? readCache<{ is_premium?: boolean }>("user")?.is_premium;
+  const { level } = vibeState(data?.vibe ?? 0, useVibeLevels(), premium);
   const [failed, setFailed] = useState(false);
   const [visibleCount, setVisibleCount] = useState(PAGE_STEP);
   useEffect(() => { api.vibeHistory().then(setData).catch(() => setFailed(true)); }, []);
@@ -88,7 +90,7 @@ const ProfileVibeHistory = () => {
                 {data.vibe}
               </span>
             </div>
-            <VibeBar vibe={data.vibe} premium={data.is_premium} uniqueStyle={data.vibe_title ? (data.vibe_badge_style || "gold") : null} />
+            <VibeBar vibe={data.vibe} premium={premium} uniqueStyle={data.vibe_title ? (data.vibe_badge_style || "gold") : null} />
             {data.silent && <p className="mt-2 text-caption text-subtle">{t("Пока выключен звук входящих, другим вайбометр показывает минус. Здесь — настоящий.")}</p>}
           </div>
         )}

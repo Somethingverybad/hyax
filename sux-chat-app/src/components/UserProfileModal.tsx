@@ -311,7 +311,7 @@ const UserProfileModal = ({
                 ))}
               </div>
 
-              {!isBot && <Vibometer profileId={profile.id} username={profile.username} initial={(profile as { vibe?: number }).vibe} />}
+              {!isBot && <Vibometer key={profile.id} profileId={profile.id} username={profile.username} initial={(profile as { vibe?: number }).vibe} />}
               {!isBot && <PetCard profileId={profile.id} />}
               {!isBot && <ProfileCollectionStrip profileId={profile.id} onOpen={() => { onClose(); navigate(`/profile/cards/${profile.id}`); }} />}
 
@@ -455,7 +455,7 @@ const UserProfileModal = ({
 
             <div className="border-t border-border" />
 
-            {!(profile as { is_bot?: boolean }).is_bot && <Vibometer profileId={profile.id} username={profile.username} initial={(profile as { vibe?: number }).vibe} />}
+            {!(profile as { is_bot?: boolean }).is_bot && <Vibometer key={profile.id} profileId={profile.id} username={profile.username} initial={(profile as { vibe?: number }).vibe} />}
             {!(profile as { is_bot?: boolean }).is_bot && <PetCard profileId={profile.id} />}
             {!(profile as { is_bot?: boolean }).is_bot && <ProfileCollectionStrip profileId={profile.id} onOpen={() => { onClose(); navigate(`/profile/cards/${profile.id}`); }} />}
 
