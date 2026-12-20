@@ -1,4 +1,6 @@
 """Общий расчёт доступа. Оплаченный срок на Profile меняет только биллинг."""
+from datetime import timedelta
+
 from django.utils import timezone
 
 
@@ -33,18 +35,38 @@ def is_premium_profile(profile):
 
 
 def monitoring_orders(profiles, now):
-    """Один запрос для всего списка. Сопоставляем заказ с текущим сроком, не по нику."""
+    """Пакетный поиск для всего списка. Сопоставляем заказ с текущим сроком, не по нику."""
     from django.db.models import F
     from .models import PremiumOrder
 
-    ids = [p.pk for p in profiles if p.premium_until and p.premium_until > now]
+    ids = {p.pk: p.premium_until for p in profiles if p.premium_until and p.premium_until > now}
     orders = {}
     for order in (PremiumOrder.objects.filter(
-            profile_id__in=ids, entitlement_until=F("profile__premium_until"),
+            profile_id__in=list(ids), entitlement_until=F("profile__premium_until"),
             status__in=[PremiumOrder.PAID, PremiumOrder.CANCELLED])
             .only("profile_id", "buyer_id", "provider", "periodicity", "paid_at", "applied_events", "contract_id")
             .order_by("-paid_at", "-pk")):
         orders.setdefault(order.profile_id, order)
+    # Старый обработчик Lava записывал paid_at и срок профиля от одного now.
+    # Для месячного тарифа без продления разница составляла ровно 31 день.
+    missing = ids.keys() - orders.keys()
+    if missing:
+        ambiguous = set()
+        for order in PremiumOrder.objects.filter(
+                profile_id__in=missing, entitlement_until__isnull=True,
+                provider="lava", status=PremiumOrder.PAID, periodicity="MONTHLY",
+                paid_at__isnull=False, last_event="payment.success").exclude(contract_id=""):
+            event = order.raw_webhook
+            if (not isinstance(event, dict) or event.get("eventType") != "payment.success"
+                    or not order.contract_id or event.get("contractId") != order.contract_id
+                    or "manual:simulated_purchase" in (order.applied_events or [])
+                    or order.paid_at + timedelta(days=31) != ids[order.profile_id]):
+                continue
+            if order.profile_id in orders:
+                ambiguous.add(order.profile_id)
+            orders[order.profile_id] = order
+        for pk in ambiguous:
+            del orders[pk]
     return orders
 
 
