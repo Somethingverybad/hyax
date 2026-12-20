@@ -65,13 +65,23 @@ def import_pack(owner, pack_id, title, items):
                 files.append(target)
                 dest.write(data)
         with transaction.atomic():
-            pack = StickerPack.objects.create(id=pack_id, author_id=owner, name=title,
-                                              is_public=False, open_add=False, kind='sticker')
+            pack, created = StickerPack.objects.select_for_update().get_or_create(
+                id=pack_id, author_id=owner, defaults=dict(name=title, is_public=False,
+                                                           open_add=False, kind='sticker'))
+            if pack.is_public or pack.open_add or pack.kind != 'sticker':
+                raise PermissionDenied()
+            last = pack.stickers.order_by('-order').values_list('order', flat=True).first()
+            offset = 0 if last is None else last + 1
+            if pack.stickers.count() + len(files) > 250:
+                raise ValidationError('Набор заполнен')
             Sticker.objects.bulk_create([
-                Sticker(pack=pack, file_url='/media/stickers/' + f.name, file_name=f.name, order=i)
-                for i, f in enumerate(files)
+                Sticker(id=uuid.uuid5(pack_id, sid), pack=pack, file_url='/media/stickers/' + f.name,
+                        file_name=f.name, order=offset + i)
+                for i, (sid, f) in enumerate(zip(items, files))
             ])
-            UserStickerPack.objects.create(user_id=owner, pack=pack)
+            if not created:
+                pack.save(update_fields=['updated_at'])
+            UserStickerPack.objects.get_or_create(user_id=owner, pack=pack)
     except Exception:
         for path in files:
             path.unlink(missing_ok=True)
@@ -105,20 +115,33 @@ class VkStickerImport(APIView):
         if not re.fullmatch(ID, product):
             raise ValidationError('Неверный набор')
         pack_id = uuid.uuid5(BRIDGE, f'{owner}:{product}')
-        if StickerPack.objects.filter(pk=pack_id, author_id=owner).exists():
-            return Response({'id': str(pack_id), 'status': 'done'})
         key = f'vk:pack:{owner}:{pack_id}'
         lock = f'vk:busy:{owner}'
         if not cache.add(lock, str(pack_id), 420):
-            if cache.get(lock) == str(pack_id):
-                return Response({'id': str(pack_id), 'status': 'working'}, status=202)
             return Response({'error': 'Дождитесь окончания переноса'}, status=409)
+        try:
+            pack = StickerPack.objects.filter(pk=pack_id, author_id=owner).first()
+            if pack:
+                existing = set(pack.stickers.values_list('id', flat=True))
+                # Before incremental imports only complete packs were created, with random IDs.
+                legacy = len(items) > 1 and len(existing) == len(items) and all(i.version == 4 for i in existing)
+                items = {sid: flag for sid, flag in items.items()
+                         if uuid.uuid5(pack_id, sid) not in existing}
+                if legacy or not items:
+                    cache.delete(lock)
+                    return Response({'id': str(pack_id), 'status': 'done', 'duplicate': True})
+                if pack.is_public or pack.open_add or pack.kind != 'sticker':
+                    raise PermissionDenied()
+        except Exception:
+            cache.delete(lock)
+            raise
         cache.set(key, 'working', 420)
         threading.Thread(target=worker, args=(owner, pack_id, title, items, key, lock), daemon=True).start()
         return Response({'id': str(pack_id), 'status': 'working'}, status=202)
 
     def get(self, request, pk):
         owner = owner_for(getattr(request.user, 'profile', None))
-        if StickerPack.objects.filter(pk=pk, author_id=owner).exists():
-            return Response({'status': 'done'})
-        return Response({'status': cache.get(f'vk:pack:{owner}:{pk}', 'failed')})
+        state = cache.get(f'vk:pack:{owner}:{pk}')
+        if state is None:
+            state = 'done' if StickerPack.objects.filter(pk=pk, author_id=owner).exists() else 'failed'
+        return Response({'status': state})
