@@ -1341,12 +1341,14 @@ class PetDiaryEntry(models.Model):
 
 class PetRpgPoolEntry(models.Model):
     """Ручной словарь Zero-RPG из Студии (локации, мысли, монстры, события, предметы)."""
+    KIND_ENCOUNTER = "encounter"
     KIND_THOUGHT = "thought"
     KIND_MONSTER = "monster"
     KIND_EVENT = "event"
     KIND_LOCATION = "location"
     KIND_ITEM = "item"
     KINDS = (
+        (KIND_ENCOUNTER, "Встреча"),
         (KIND_THOUGHT, "Мысль"),
         (KIND_LOCATION, "Локация"),
         (KIND_MONSTER, "Монстр"),

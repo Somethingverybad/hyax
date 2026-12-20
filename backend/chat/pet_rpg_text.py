@@ -1,5 +1,5 @@
 """Конструктор записей дневника Zero-RPG в духе Годвиля (RU / EN / KO),
-характеры всех 12 видов питомцев, каталоги сумок, локаций и предметов,
+характеры всех видов питомцев, каталоги сумок, локаций и предметов,
 а также остроумные ответы на «Весточку из дома» через OpenRouter Haiku с фолбэком.
 """
 from __future__ import annotations
@@ -673,45 +673,6 @@ def build_depart_text(
     return _add_tag(base, species, rng, prob=0.7, sex=sex)
 
 
-BUILTIN_TRAIL_EVENTS: tuple[dict, ...] = (
-    {
-        "ru": "{поспорил|поспорила} с говорящей вороной о курсе PZD и {остался|осталась} при своём мнении.",
-        "en": "debated PZD economics with a talking crow and walked away undefeated.",
-        "ko": "말하는 까마귀와 PZD 시세로 토론하고 당당히 판정승을 거뒀다.",
-    },
-    {
-        "ru": "{нашёл|нашла} нацарапанную карту сокровищ, которая вела ровно к ближайшей лавочке.",
-        "en": "discovered a scratched treasure map leading straight to a park bench.",
-        "ko": "보물 지도를 발견했는데 따라가 보니 동네 벤치였다.",
-    },
-    {
-        "ru": "{устроил|устроила} гляделки с бродячим роботом-пылесосом — робот моргнул первым.",
-        "en": "had a staring contest with a feral robot vacuum — it blinked first.",
-        "ko": "야생 로봇청소기와 눈싸움을 벌였다 — 청소기가 먼저 깜빡였다.",
-    },
-    {
-        "ru": "{подслушал|подслушала} сплетни про редкий дроп и {записал|записала} координаты на лапе.",
-        "en": "overheard rumors of rare loot and jotted the coordinates on a paw.",
-        "ko": "희귀 전리품 소문을 엿듣고 발바닥에 좌표를 적어 뒀다.",
-    },
-    {
-        "ru": "{обошёл|обошла} три лужи по паркурной траектории, почувствовав себя легендой.",
-        "en": "parkoured around three puddles and felt like an absolute legend.",
-        "ko": "물웅덩이 세 개를 파쿠르로 피하며 전설이 된 기분을 느꼈다.",
-    },
-    {
-        "ru": "{помог|помогла} заблудившемуся ёжику найти Wi-Fi и {получил|получила} +100 к карме.",
-        "en": "helped a lost hedgehog find Wi-Fi and earned +100 karma.",
-        "ko": "길 잃은 고슴도치에게 와이파이를 찾아 주고 카르마 +100을 얻었다.",
-    },
-    {
-        "ru": "{встретил|встретила} бродячего старьёвщика, {послушал|послушала} байки и {пошёл|пошла} дальше налегке.",
-        "en": "chatted with a wandering junk peddler, swapped tales, and pressed onward.",
-        "ko": "떠돌이 고물상과 수다를 떨고 가벼운 발걸음으로 다시 출발했다.",
-    },
-)
-
-
 def build_trail_event_text(
     species: str,
     location_id: str,
@@ -725,74 +686,24 @@ def build_trail_event_text(
 ) -> dict[str, str]:
     loc = location_info(location_id)
     fem = is_feminine(species, sex)
-    if hunger:
-        pool = (
-            {
-                "ru": "{Попробовал|Попробовала} выменять у голубя корку хлеба на жалобный взгляд. Голубь оказался жёстким переговорщиком.",
-                "en": "Tried trading a tragic stare for a pigeon's bread crust. The pigeon drove a hard bargain.",
-                "ko": "비둘기에게 애처로운 눈빛으로 빵 껍질을 흥정했다. 비둘기는 만만한 상대가 아니었다.",
-            },
-            {
-                "ru": "Долго {смотрел|смотрела} в витрину шаурмичной в «{loc}». Хозяин, тебе там вообще икается?",
-                "en": "Stared longingly into a kebab window at “{loc}”. Owner, are your ears burning yet?",
-                "ko": "「{loc}」의 케밥 가게 창문을 한참 쳐다봤다. 주인님, 지금 귀 안 간지러워?",
-            },
-            {
-                "ru": "{Составил|Составила} подробный список претензий к обслуживанию миски. Получилось три тома.",
-                "en": "Drafted a formal complaint about bowl service quality. Reached three volumes.",
-                "ko": "밥그릇 서비스 불만 보고서를 작성했다. 벌써 세 권 분량이다.",
-            },
-            {
-                "ru": "{Обнюхал|Обнюхала} подозрительный куст в «{loc}» в поисках съедобного. {Нашёл|Нашла} только философскую тоску.",
-                "en": "Sniffed a suspicious bush in “{loc}” for anything edible. Found only existential gloom.",
-                "ko": "「{loc}」의 수상한 덤불을 킁킁거리며 먹을 걸 찾았다. 철학적인 허무함만 발견했다.",
-            },
-        )
-        tpl = _pick(pool, rng)
-        base = {
-            lang: _safe_format(resolve_ru_gender(tpl[lang], fem) if lang == "ru" else tpl[lang], loc=loc["name"][lang])
-            for lang in LANGS
-        }
-        if softened:
-            soft = {
-                "ru": "Ладно, после хозяйской посылки ворчу уже не так злобно.",
-                "en": "Fine, after that care parcel I'm grumbling a bit less furiously.",
-                "ko": "그래도 주인이 소포를 보내줘서 덜 화나긴 하네.",
-            }
-            return {lang: f"{base[lang]} {soft[lang]}" for lang in LANGS}
-        return _add_tag(base, species, rng, prob=0.55, sex=sex)
-
-    # Если в Студии добавлены свои события — подмешиваем их наравне со встроенными.
-    custom = [e for e in (extra_events or []) if isinstance(e, dict) and e.get("ru")]
-    if custom:
-        share = max(0.35, len(custom) / (len(custom) + len(BUILTIN_TRAIL_EVENTS)))
-        if rng.random() < share:
-            ev = _pick(custom, rng)
-            base = {
-                lang: _safe_format(
-                    resolve_ru_gender(ev.get(lang) or ev["ru"], fem) if lang == "ru" else (ev.get(lang) or ev["ru"]),
-                    loc=loc["name"][lang],
-                    **bag_forms(bag_tier, lang),
-                )
-                for lang in LANGS
-            }
-            return _add_tag(base, species, rng, prob=0.45, sex=sex)
-
-    # Обычные события: модульный конструктор (завязка + развязка)
-    openers = (
-        {"ru": "На тропе в «{loc}»", "en": "Along the trail in “{loc}”,", "ko": "「{loc}」 길목에서"},
-        {"ru": "За старым забором в «{loc}»", "en": "Behind an old fence in “{loc}”,", "ko": "「{loc}」의 낡은 담장 뒤에서"},
-        {"ru": "Возле подозрительного люка в «{loc}»", "en": "Near a suspicious manhole in “{loc}”,", "ko": "「{loc}」의 수상한 맨홀 옆에서"},
-        {"ru": "На привале посреди «{loc}»", "en": "During a quick break in “{loc}”,", "ko": "「{loc}」 한가운데서 쉬다가"},
-        {"ru": "Свернув не туда в «{loc}»", "en": "After taking a wrong turn in “{loc}”,", "ko": "「{loc}」에서 길을 살짝 잘못 들어서"},
-    )
-    op = _pick(openers, rng)
-    ev = _pick(BUILTIN_TRAIL_EVENTS, rng)
+    if extra_events is None:
+        from .pet_rpg_pool import get_dynamic_entries
+        extra_events = get_dynamic_entries("event")
+    mode = "hunger" if hunger else "expedition"
+    pool = [e for e in extra_events if e.get("ru") and e.get("mode", "expedition") == mode]
+    ev = _pick(pool, rng) if pool else {"ru": "📍 {loc}"}
     base = {
-        lang: f"{op[lang].format(loc=loc['name'][lang])} {resolve_ru_gender(ev[lang], fem) if lang == 'ru' else ev[lang]}"
+        lang: _safe_format(
+            resolve_ru_gender(ev.get(lang) or ev["ru"], fem),
+            loc=loc["name"][lang],
+            **bag_forms(bag_tier, lang),
+        )
         for lang in LANGS
     }
-    return _add_tag(base, species, rng, prob=0.7, sex=sex)
+    if hunger and softened:
+        soft = {"ru": "С посылкой идти веселее.", "en": "The parcel lifts my spirits.", "ko": "소포 덕에 힘이 나."}
+        return {lang: f"{base[lang]} {soft[lang]}" for lang in LANGS}
+    return base
 
 
 def build_item_found_text(
@@ -936,6 +847,20 @@ def build_bag_upgrade_text(
     return _add_tag(base, species, rng, prob=0.55, sex=sex)
 
 
+def pick_encounter_template(action: str, rng: random.Random) -> dict:
+    from .pet_rpg_pool import get_dynamic_entries
+
+    templates = [e for e in get_dynamic_entries("encounter") if e.get("action") == action]
+    return _pick(templates, rng) if templates else {}
+
+
+def _encounter_label(obj: dict | None, lang: str) -> str:
+    if not obj:
+        return ""
+    names = obj["name"]
+    return f"{obj.get('emoji', '')} {names.get(lang) or names['ru']}".strip()
+
+
 def build_encounter_text(
     species: str,
     peer_username: str,
@@ -946,35 +871,36 @@ def build_encounter_text(
     got_item: dict | None = None,
     rng: random.Random | None = None,
     *,
+    template: dict | None = None,
+    monster: dict | None = None,
+    xp: int = 0,
     sex: str | None = None,
 ) -> dict[str, str]:
     rng = rng or random.Random()
     fem = is_feminine(species, sex)
-    if action == "trade" and given_item and got_item:
-        base = {
-            "ru": resolve_ru_gender(f"У костра {{встретил|встретила}} питомца @{peer_username} ({peer_pet_name}). Посидели, обсудили хозяев и махнулись не глядя: {{отдал|отдала}} «{given_item['name']['ru']}», {{получил|получила}} {got_item['emoji']} «{got_item['name']['ru']}»!", fem),
-            "en": f"Ran into @{peer_username}'s pet ({peer_pet_name}) by a campfire. Gossiped about our humans and swapped loot: gave “{given_item['name']['en']}”, got {got_item['emoji']} “{got_item['name']['en']}”!",
-            "ko": f"모닥불 옆에서 @{peer_username}님의 펫({peer_pet_name})을 만났다. 주인 수다를 떨다가 물물교환! 「{given_item['name']['ko']}」 주고 {got_item['emoji']} 「{got_item['name']['ko']}」 득템!",
+    if template is None:
+        template = pick_encounter_template(action, rng)
+    out = {}
+    for lang in LANGS:
+        values = {
+            "owner": peer_username, "pet": peer_pet_name, "species": species_label(peer_species, lang),
+            "given": _encounter_label(given_item, lang), "got": _encounter_label(got_item, lang),
+            "monster": _encounter_label(monster, lang), "xp": xp,
         }
-    elif action == "shared_food" and given_item:
-        base = {
-            "ru": resolve_ru_gender(f"{{Пересёкся|Пересеклась}} на тропе с питомцем @{peer_username} ({peer_pet_name}) и благородно {{поделился|поделилась}} заначкой {given_item['emoji']} «{given_item['name']['ru']}». Настоящее походное братство!", fem),
-            "en": f"Met @{peer_username}'s pet ({peer_pet_name}) on the trail and nobly shared my {given_item['emoji']} “{given_item['name']['en']}”. True trail camaraderie!",
-            "ko": f"길에서 @{peer_username}님의 펫({peer_pet_name})을 만나 비상식량 {given_item['emoji']} 「{given_item['name']['ko']}」을(를) 나눠 줬다. 이게 바로 모험 우정!",
-        }
-    elif action == "received_food" and got_item:
-        base = {
-            "ru": resolve_ru_gender(f"У костра {{встретил|встретила}} питомца @{peer_username} ({peer_pet_name}) — добрейшая душа, угостил меня {got_item['emoji']} «{got_item['name']['ru']}»! Вот бы все были такими.", fem),
-            "en": f"Bumped into @{peer_username}'s pet ({peer_pet_name}) at a campfire — what a legend, treated me to {got_item['emoji']} “{got_item['name']['en']}”!",
-            "ko": f"모닥불에서 @{peer_username}님의 펫({peer_pet_name})을 만났는데 {got_item['emoji']} 「{got_item['name']['ko']}」을(를) 나눠 줬다! 진짜 천사네.",
-        }
-    else:
-        base = {
-            "ru": resolve_ru_gender(f"У костра {{пересёкся|пересеклась}} с питомцем @{peer_username} ({peer_pet_name}, {species_label(peer_species, 'ru')}). Вместе поспорили за блестяшку, пожарили сухари и разошлись с опытом!", fem),
-            "en": f"Crossed paths with @{peer_username}'s pet ({peer_pet_name}, {species_label(peer_species, 'en')}) at a campfire. Argued over a shiny pebble, toasted crumbs, and parted wiser!",
-            "ko": f"모닥불에서 @{peer_username}님의 펫({peer_pet_name}, {species_label(peer_species, 'ko')})과 마주쳤다. 반짝이는 돌을 두고 실랑이하다가 크루통 구워 먹고 경험치를 쌓았다!",
-        }
-    return _add_tag(base, species, rng, prob=0.4, sex=sex)
+        raw = template.get(lang) or template.get("ru")
+        if raw:
+            out[lang] = _safe_format(resolve_ru_gender(raw, fem), **values)
+        else:
+            # Если редактор удалил все реплики, всё равно показываем результат сделки.
+            parts = [values["monster"] or f"{peer_pet_name} (@{peer_username})"]
+            if given_item:
+                parts.append("− " + values["given"])
+            if got_item:
+                parts.append("+ " + values["got"])
+            if xp:
+                parts.append(f"+{xp} XP")
+            out[lang] = " · ".join(parts)
+    return out
 
 
 def build_parcel_text(species: str, hunger: bool, rng: random.Random, *, sex: str | None = None) -> dict[str, str]:
@@ -1255,524 +1181,6 @@ def generate_letter_reply(
     return fallback, False
 
 
-# ── Спокойные мысли и размышления питомца (раз в 2 минуты для живого дневника) ──
-
-THOUGHT_SPECIES: dict[str, list[dict[str, str]]] = {
-    "bloodsucker": [
-        {
-            "ru": "Сижу в тени, слушаю треск счётчика — тихо, аж подозрительно. Самое время подумать о вечном и тушёнке.",
-            "en": "Sitting in the shade listening to the Geiger counter click — suspiciously quiet. Good time to ponder eternity and canned stew.",
-            "ko": "그늘에 앉아 가이거 카운터 소리를 듣는 중 — 수상할 만큼 조용하다. 영원과 통조림에 대해 생각하기 딱 좋은 시간.",
-        },
-        {
-            "ru": "Если долго смотреть в аномалию, она начинает смотреть {bag_into}. Держу добро покрепче.",
-            "en": "Stare into an anomaly long enough, and it stares back {bag_into}. Keeping my gear safe.",
-            "ko": "이상 현상을 오래 들여다보면 그쪽도 내 {bag_type}을(를) 들여다보기 시작한다. 단속 철저히 하는 중.",
-        },
-        {
-            "ru": "Интересно, у хозяина сегодня болты в карманах есть или опять на удачу пошёл?",
-            "en": "Wonder if my owner remembered to pack bolts today, or just relying on pure luck again.",
-            "ko": "주인님 오늘 주머니에 볼트 챙겼으려나, 아니면 또 운에 맡기고 나갔으려나.",
-        },
-        {
-            "ru": "Ветер с Кордона приносит запах костра и чьих-то забытых бутербродов. Зона сегодня спокойная.",
-            "en": "Wind from the Cordon carries campfire smoke and someone's forgotten sandwiches. The Zone feels calm today.",
-            "ko": "바람에 모닥불 냄새와 누군가 두고 간 샌드위치 냄새가 실려 온다. 오늘 구역은 평화롭네.",
-        },
-    ],
-    "worm": [
-        {
-            "ru": "Кручу в голове новый бит — бум-ц, шурх-шурх, и погнали по мягкому грунту.",
-            "en": "Spinning a fresh beat in my head — boom-tss, rustle-rustle, rolling smooth through soft soil.",
-            "ko": "머릿속으로 새 비트 돌리는 중 — 붐칫, 사각사각, 부드러운 흙 위를 스무스하게.",
-        },
-        {
-            "ru": "Без наушников тихо, зато земля качает на низах. Чистый андеграунд, бро.",
-            "en": "Quiet without headphones, but the earth still bumps on the low end. Pure underground, bro.",
-            "ko": "이어폰 없이도 땅속 저음이 울려 퍼진다. 이게 진짜 언더그라운드지, 브로.",
-        },
-        {
-            "ru": "Думаю зачитать куплет про {bag_acc}, но идеальная рифма пока не ложится. Работаю над флоу.",
-            "en": "Trying to write a verse about {bag_acc}, still hunting for the cleanest rhyme. Working on the flow.",
-            "ko": "{bag_type}에 대한 벌스를 써보려는데 딱 맞는 라임이 아직 안 떠오르네. 플로우 다듬는 중.",
-        },
-        {
-            "ru": "Если ползти ровно в ритм — любая дорога ощущается как клип. Респект гравитации.",
-            "en": "Crawl right on beat and any road feels like a music video. Respect to gravity.",
-            "ko": "박자에 맞춰 기어가면 어떤 길도 뮤직비디오 같다. 중력에 리스펙트.",
-        },
-    ],
-    "cat": [
-        {
-            "ru": "Уронить кружку или ещё пять минут полежать? Философия — сложная штука.",
-            "en": "Knock over a mug or nap five more minutes? Philosophy is hard.",
-            "ko": "머그컵을 밀어 떨어뜨릴까, 5분만 더 누워 있을까? 철학은 어렵다.",
-        },
-        {
-            "ru": "{Поймал|Поймала} солнечный зайчик взглядом и великодушно {отпустил|отпустила} — пусть живёт, я сегодня {добрый|добрая}.",
-            "en": "Caught a sunbeam with my eyes and generously let it go — I'm feeling merciful today.",
-            "ko": "햇살 한 줄기를 눈으로 붙잡았다가 너그럽게 놓아줬다. 오늘은 기분이 좋으니까.",
-        },
-        {
-            "ru": "Показалось, что где-то за три квартала шуршит пакет с вкусняшками. Нет, точно не показалось.",
-            "en": "Swear I heard a treat bag crinkle three blocks away. Definitely didn't imagine it.",
-            "ko": "세 블록 밖에서 간식 봉지 바스락거리는 소리가 들린 것 같다. 착각일 리가 없어.",
-        },
-        {
-            "ru": "{Посидел|Посидела} с важным видом, {посмотрел|посмотрела} в стену, {сделал|сделала} выводы. Делиться выводами не буду.",
-            "en": "Sat looking dignified, stared at a wall, drew conclusions. Won't be sharing them.",
-            "ko": "근엄한 표정으로 벽을 바라보며 깊은 결론을 내렸다. 물론 알려줄 생각은 없다.",
-        },
-    ],
-    "kitty": [
-        {
-            "ru": "{Пытался|Пыталась} поймать собственный хвост, потом {передумал|передумала} и просто {сел|села} мяукнуть в пустоту.",
-            "en": "Tried catching my own tail, changed my mind, and just meowed softly at nothing.",
-            "ko": "내 꼬리를 잡으려다 마음을 바꿔서 그냥 허공에 작게 야옹 했다.",
-        },
-        {
-            "ru": "Лапки тёплые, усы на месте, мир большой и непонятный — значит всё идёт отлично!",
-            "en": "Paws warm, whiskers intact, big confusing world outside — everything's going great!",
-            "ko": "발바닥 따뜻하고 수염 멀쩡하고 세상은 넓고 신기하니까 다 잘 돌아가는 중!",
-        },
-        {
-            "ru": "{Задумался|Задумалась}: если долго мять воздух лапками, он станет мягче? Проверяю теорию.",
-            "en": "Wondering if kneading the air long enough makes it softer. Testing the theory.",
-            "ko": "허공에 꾹꾹이를 오래 하면 공기가 더 폭신해질까? 진지하게 실험 중.",
-        },
-    ],
-    "dog": [
-        {
-            "ru": "{Подумал|Подумала}: а вдруг хозяин сейчас улыбнулся? Хвост на всякий случай сам вильнул.",
-            "en": "Thought: what if my owner just smiled? Tail wagged on its own just in case.",
-            "ko": "문득 주인님이 지금 웃고 있을까 생각했더니 꼬리가 저절로 흔들렸다.",
-        },
-        {
-            "ru": "{Нюхал|Нюхала} ветер — пахнет приключениями и чуть-чуть колбасой. Отличный день!",
-            "en": "Sniffed the breeze — smells like adventure and a tiny hint of sausage. Great day!",
-            "ko": "바람 냄새를 맡아보니 모험 냄새랑 소시지 향이 살짝 섞여 있다. 최고의 날!",
-        },
-        {
-            "ru": "{Прикинул|Прикинула} хитрый маршрут, потом {отвлёкся|отвлеклась} на птичку и {забыл|забыла}, куда {шёл|шла}. Но настроение супер.",
-            "en": "Planned a clever route, got distracted by a bird, forgot where I was going. Still thrilled.",
-            "ko": "기막힌 경로를 짰다가 새 한 마리에 정신 팔려서 까먹었다. 그래도 기분 최고!",
-        },
-    ],
-    "frog": [
-        {
-            "ru": "Сижу, квакаю про себя. Среда может быть далеко, но душой я уже там.",
-            "en": "Sitting here croaking softly. Wednesday may be far away, but my soul is already there.",
-            "ko": "조용히 속으로 개굴거리는 중. 수요일은 멀었을지 몰라도 내 영혼은 이미 거기 있다.",
-        },
-        {
-            "ru": "{Смотрел|Смотрела} на лужу три минуты. Вода мокрая, жизнь спокойная, комары ленивые.",
-            "en": "Stared at a puddle for three minutes. Water is wet, life is calm, mosquitoes are lazy.",
-            "ko": "물웅덩이를 3분 동안 바라봤다. 물은 젖어 있고 삶은 평온하며 모기들은 게으르다.",
-        },
-        {
-            "ru": "{Подумал|Подумала} поймать муху, но она выглядела очень занятой — не {стал|стала} отвлекать.",
-            "en": "Considered catching a fly, but it looked super busy — decided not to interrupt.",
-            "ko": "파리를 잡아먹을까 하다가 엄청 바빠 보여서 방해하지 않기로 했다.",
-        },
-    ],
-    "rabbit": [
-        {
-            "ru": "{Пошевелил|Пошевелила} ушами в обе стороны — сигнал отличный, новости вокруг спокойные.",
-            "en": "Twitched my ears both ways — reception is clear, quiet news all around.",
-            "ko": "귀를 양쪽으로 쫑긋거려 보니 수신 상태 양호, 주변은 평화롭다.",
-        },
-        {
-            "ru": "Прикидываю, сколько морковок поместится {bag_into}, если сложить их идеально ровно.",
-            "en": "Calculating how many carrots fit {bag_into} if I stack them with geometric precision.",
-            "ko": "당근을 완벽하게 차곡차곡 쌓으면 {bag_into} 몇 개나 들어갈지 계산 중.",
-        },
-        {
-            "ru": "Ветер мягкий, лапы не устали — самое время просто посидеть и похрустеть мыслями.",
-            "en": "Gentle breeze, rested paws — perfect moment to just sit and crunch on some thoughts.",
-            "ko": "바람은 부드럽고 발도 안 피곤해서 그냥 앉아 생각을 오독오독 씹기 딱 좋다.",
-        },
-    ],
-    "bunny": [
-        {
-            "ru": "{Подпрыгнул|Подпрыгнула} на месте просто так — {убедился|убедилась}, что пружинки в лапках работают как надо!",
-            "en": "Did one tiny hop in place — confirmed the springs in my paws still work great!",
-            "ko": "그냥 제자리에서 깡총 뛰어봤다 — 발바닥 스프링 이상 무!",
-        },
-        {
-            "ru": "{Посчитал|Посчитала} облака, {сбился|сбилась} на четвёртом, потому что оно было похоже на булочку.",
-            "en": "Counted the clouds and lost track at four because it looked like a sweet bun.",
-            "ko": "구름을 세다가 네 번째가 빵처럼 생겨서 숫자를 까먹었다.",
-        },
-        {
-            "ru": "Уши {сложил|сложила} домиком и слушаю, как тихо шуршит мир вокруг.",
-            "en": "Folded my ears cozy and listened to the gentle rustle of the world around.",
-            "ko": "귀를 포근하게 접고 세상이 사각거리는 소리에 귀 기울이는 중.",
-        },
-    ],
-    "misa": [
-        {
-            "ru": "Поправила образ, оценила освещение — даже на привале надо выглядеть на все сто.",
-            "en": "Adjusted my look, checked the lighting — even during a quiet break, style comes first.",
-            "ko": "스타일 점검 완료, 조명도 합격 — 쉬는 시간에도 완벽해야지.",
-        },
-        {
-            "ru": "Иногда тишина даже лучше драмы. Но только минут на пять, потом скучно!",
-            "en": "Sometimes peace and quiet beats drama. Only for about five minutes though!",
-            "ko": "가끔은 드라마보다 고요함이 낫기도 해. 물론 딱 5분 정도만!",
-        },
-        {
-            "ru": "Записала важную мысль: если не знаешь, что делать — сделай вид, что всё по плану.",
-            "en": "Noted an important rule: when unsure what happens next, act like it's all part of the plan.",
-            "ko": "중요한 메모: 뭘 해야 할지 모를 땐 다 계획대로인 척하면 된다.",
-        },
-    ],
-    "popoi": [
-        {
-            "ru": "Прыг-скок по мыслям — одна смешнее другой! Интересно, как там хозяин?",
-            "en": "Bouncing from thought to thought — each sillier than the last! Wonder how my owner's doing?",
-            "ko": "생각에서 생각으로 통통 튀는 중 — 하나같이 웃겨! 주인님은 지금 뭐 하고 있을까?",
-        },
-        {
-            "ru": "Если сложить два облачка вместе, получится подушка. Проверенный научный факт.",
-            "en": "Stack two clouds together and you get a pillow. Certified scientific fact.",
-            "ko": "구름 두 개를 겹치면 베개가 된다. 검증된 과학적 사실.",
-        },
-        {
-            "ru": "Покрутился на месте ради настроения — сработало на все сто!",
-            "en": "Did a little spin purely for the vibes — worked like a charm!",
-            "ko": "기분 전환 겸 제자리에서 한 바퀴 빙글 돌았더니 효과 만점!",
-        },
-    ],
-    "snowman": [
-        {
-            "ru": "Стою, ловлю прохладный сквозняк — главное не думать про батареи и горячий чай.",
-            "en": "Standing still catching a cool draft — rule one: don't think about radiators or hot tea.",
-            "ko": "시원한 바람을 쐬며 서 있는 중 — 절대 난로나 뜨거운 차 생각은 금지.",
-        },
-        {
-            "ru": "{Поправил|Поправила} морковку-нос: ракурс стал гораздо солиднее.",
-            "en": "Straightened my carrot nose — instantly looks much more distinguished.",
-            "ko": "당근 코를 살짝 바로잡았더니 훨씬 늠름해 보인다.",
-        },
-        {
-            "ru": "Смотрю на небо и гадаю, завезут ли сегодня свежих снежинок.",
-            "en": "Looking up at the sky wondering if they'll deliver fresh snowflakes today.",
-            "ko": "하늘을 올려다보며 오늘 새 눈송이가 내려올지 점쳐 보는 중.",
-        },
-    ],
-    "tree": [
-        {
-            "ru": "Позвенела шариками для профилактики — атмосфера праздника сама себя не поддержит.",
-            "en": "Jingled my ornaments for maintenance — festive vibes don't sustain themselves.",
-            "ko": "오너먼트를 살짝 딸랑거려 봤다 — 축제 분위기는 스스로 유지해야지.",
-        },
-        {
-            "ru": "Пахну хвоей и спокойствием. Кому надо передохнуть — присаживайтесь под ветки.",
-            "en": "Smelling like pine needles and calm. Anyone needing a breather is welcome under my branches.",
-            "ko": "솔향과 평온함이 솔솔. 잠시 쉬고 싶은 분은 가지 아래로 오세요.",
-        },
-        {
-            "ru": "Задумалась: гирлянда мигает в такт моим мыслям или мысли — в такт гирлянде?",
-            "en": "Wondering if my fairy lights blink to the rhythm of my thoughts, or the other way around.",
-            "ko": "전구가 내 생각에 맞춰 깜빡이는 걸까, 내 생각이 전구에 맞추는 걸까?",
-        },
-    ],
-    "strawberry": [
-        {
-            "ru": "{Поправил|Поправила} клубничную шляпку и {поймал|поймала} солнечный лучик крылышками — день обещает быть сладким!",
-            "en": "Adjusted my berry hat and caught a sunbeam on my wings — today feels extra sweet!",
-            "ko": "딸기 모자를 고쳐 쓰고 날개로 햇살을 받았다 — 오늘 하루가 달콤할 예감!",
-        },
-        {
-            "ru": "Интересно, если посыпать дорогу волшебной пыльцой, вырастет ли рядом пирожное?",
-            "en": "Wonder if sprinkling fairy dust along the trail makes a pastry sprout nearby?",
-            "ko": "길에 마법 가루를 뿌리면 옆에서 케이크가 자라날까?",
-        },
-        {
-            "ru": "{Заглянул|Заглянула} {bag_into} проверить блестяшки — пара клубничных искорок точно на месте.",
-            "en": "Peeked {bag_into} to check my shinies — a pinch of strawberry sparkles is still right there.",
-            "ko": "반짝이들이 잘 있나 {bag_into} 슬쩍 들여다봤다 — 딸기 반짝이 이상 무!",
-        },
-    ],
-}
-
-THOUGHT_BY_MODE: dict[str, list[dict[str, str]]] = {
-    "expedition": [
-        {
-            "ru": "{Присел|Присела} на минутку в локации «{loc}», смотрю по сторонам — воздух свежий, идти приятно.",
-            "en": "Paused for a minute in {loc}, looking around — crisp air, pleasant walk.",
-            "ko": "{loc}에서 잠시 앉아 주변을 둘러보는 중 — 공기도 상쾌하고 걷기 좋다.",
-        },
-        {
-            "ru": "{Перебрал|Перебрала} {bag_acc} на ходу: всё на месте, ничего не потерялось.",
-            "en": "Checked {bag_acc} on the move: everything's accounted for, nothing lost.",
-            "ko": "걸으면서 {bag_type} 안을 슬쩍 확인했다. 다 제자리에 있고 잃어버린 건 없다.",
-        },
-        {
-            "ru": "В локации «{loc}» сейчас тихо — только ветер шелестит и мысли бегут впереди лап.",
-            "en": "Nice and quiet around {loc} right now — just the rustling wind and thoughts running ahead of my paws.",
-            "ko": "지금 {loc} 주변은 아주 조용하다 — 바람 소리와 앞서가는 생각들뿐.",
-        },
-        {
-            "ru": "{Покрутил|Покрутила} в лапах «{item}» и {положил|положила} обратно {bag_into} — вдруг пригодится позже в «{loc}».",
-            "en": "Turned “{item}” over in my paws and tucked it back {bag_into} — might come in handy around {loc}.",
-            "ko": "「{item}」을(를) 잠시 만지작거리다 다시 {bag_into} 넣었다 — {loc}에서 나중에 쓸모가 있을지도.",
-        },
-        {
-            "ru": "Иду не спеша, считаю шаги и гадаю, что нового напишет хозяин, когда заглянет в дневник.",
-            "en": "Strolling unhurriedly, counting steps and wondering what my owner's up to right now.",
-            "ko": "느긋하게 발걸음을 세며 주인님이 일기를 열어볼 때 어떤 표정일지 상상하는 중.",
-        },
-    ],
-    "hunger": [
-        {
-            "ru": "Живот тихо спел грустную балладу. Эх, хозяин, а ведь могла быть миска вкусняшек…",
-            "en": "My tummy just sang a quiet ballad. Ah owner, a nice bowl of snacks would've been lovely…",
-            "ko": "배에서 조용한 발라드가 흘러나온다. 주인님, 맛있는 밥 한 그릇이면 딱 좋았을 텐데…",
-        },
-        {
-            "ru": "Показалось, что вон тот камень похож на бутерброд. {Подошёл|Подошла} ближе — нет, всё-таки камень.",
-            "en": "Thought that rock looked like a sandwich. Walked closer — nope, still a rock.",
-            "ko": "저 돌멩이가 샌드위치처럼 보여서 가까이 가봤다. 역시 그냥 돌이었다.",
-        },
-        {
-            "ru": "Иду по запаху невидимой котлеты. Навигатор встроен в нос, держим курс.",
-            "en": "Following the scent of an imaginary cutlet. Nose-mounted GPS locked on target.",
-            "ko": "보이지 않는 커틀릿 냄새를 따라가는 중. 코 내장 내비게이션 풀가동.",
-        },
-        {
-            "ru": "Если закрыть глаза и представить пир, становится чуть веселее. Но перекусить всё равно надо!",
-            "en": "Closing my eyes and imagining a feast helps a little. Still need a real snack though!",
-            "ko": "눈 감고 진수성찬을 상상하니 조금 나아지긴 하는데… 그래도 진짜 간식이 필요해!",
-        },
-    ],
-    "follow": [
-        {
-            "ru": "{Устроился|Устроилась} поудобнее рядом с хозяином в чатах — наблюдаю, как пролетают сообщения.",
-            "en": "Curled up comfortably alongside my owner in chats — watching messages drift by.",
-            "ko": "채팅창에서 주인님 곁에 편하게 자리 잡고 메시지들이 오가는 걸 구경하는 중.",
-        },
-        {
-            "ru": "Хорошо, когда никуда не надо спешить: просто сидишь рядышком и греешь экран.",
-            "en": "Nice when there's no rush: just hanging out nearby and keeping the screen warm.",
-            "ko": "서두를 일 없이 그저 곁에 앉아 화면을 데우고 있는 것도 참 좋다.",
-        },
-        {
-            "ru": "Поглядываю на строку ввода — вдруг хозяин сейчас напишет что-нибудь гениальное.",
-            "en": "Peeking at the message bar — maybe my owner is about to type something brilliant.",
-            "ko": "입력창을 슬쩍 보는 중 — 주인님이 뭔가 기막힌 말을 쓰려는 건 아닐까.",
-        },
-        {
-            "ru": "{Посмотрел|Посмотрела} {bag_in} — порядок! Если что, к приключениям всегда {готов|готова}.",
-            "en": "Checked {bag_in} — all neat and tidy! Always ready whenever adventure calls.",
-            "ko": "{bag_type} 점검 완료! 언제든 모험이 시작돼도 준비 끝.",
-        },
-    ],
-    "roam": [
-        {
-            "ru": "Прогуливаюсь {сам|сама} по себе, смотрю по сторонам — день спокойный и приятный.",
-            "en": "Wandering on my own, taking in the sights — calm, easygoing day.",
-            "ko": "혼자 느긋하게 산책하며 주위를 둘러보는 중 — 평화롭고 기분 좋은 하루.",
-        },
-        {
-            "ru": "Думаю: сходить заглянуть к хозяину в чат или ещё немного побродить вокруг?",
-            "en": "Debating whether to pop into my owner's chat or stroll around a little longer.",
-            "ko": "주인님 채팅방에 슬쩍 들러볼까, 아니면 조금 더 돌아다닐까 고민 중.",
-        },
-        {
-            "ru": "{Заглянул|Заглянула} {bag_into}, {пересчитал|пересчитала} мелочи и довольно {вздохнул|вздохнула}.",
-            "en": "Peeked {bag_into}, counted my odds and ends, and let out a content sigh.",
-            "ko": "{bag_into} 들여다보며 소소한 물건들을 세어보고 흐뭇하게 한숨 쉬었다.",
-        },
-        {
-            "ru": "{Нашёл|Нашла} уютное место с хорошим видом, сижу и никуда не тороплюсь.",
-            "en": "Found a cozy spot with a nice view, sitting back in no rush at all.",
-            "ko": "전망 좋은 아늑한 자리를 찾아서 느긋하게 쉬는 중.",
-        },
-        {
-            "ru": "На всякий случай {обошёл|обошла} большую лужу по кругу — вдруг там вход в секретный уровень.",
-            "en": "Walked carefully around a big puddle just in case it leads to a secret level.",
-            "ko": "혹시 숨겨진 레벨 입구일지 몰라서 큰 물웅덩이를 조심히 돌아갔다.",
-        },
-        {
-            "ru": "{Постоял|Постояла} у витрины, {посмотрел|посмотрела} на своё отражение и {одобрил|одобрила}: всё при мне.",
-            "en": "Paused by a shop window, checked my reflection, and approved: looking solid.",
-            "ko": "가게 유리창에 비친 내 모습을 보고 만족스럽게 고개를 끄덕였다.",
-        },
-    ],
-}
-
-# Общий большой словарь спокойных, ироничных и абсурдных мыслей (RU / EN / KO),
-# чтобы дневник долго не повторялся даже при записях раз в 2 минуты.
-THOUGHT_COMMON: tuple[dict[str, str], ...] = (
-    {
-        "ru": "{Решил|Решила} проверить гравитацию, уронив камешек. Работает. Лапа подтверждает.",
-        "en": "Decided to test gravity by dropping a pebble. It works. My paw confirms.",
-        "ko": "돌멩이를 떨어뜨려 중력을 테스트했다. 잘 작동한다. 발가락이 증인이다.",
-    },
-    {
-        "ru": "{Пытался|Пыталась} мыслить нестандартно, но {понял|поняла}, что я и есть та самая коробка, и в ней уютно.",
-        "en": "Tried to think outside the box, then realized I am the box and it is quite cozy.",
-        "ko": "틀 밖에서 생각해보려 했지만 내가 바로 그 상자라는 걸 깨달았다. 꽤 아늑하다.",
-    },
-    {
-        "ru": "Моё расписание на сегодня: немного походить, немного подумать и много не спешить.",
-        "en": "Today's schedule: walk a bit, think a bit, and take my sweet time doing both.",
-        "ko": "오늘 일정: 조금 걷기, 조금 생각하기, 그리고 아주 느긋하게 있기.",
-    },
-    {
-        "ru": "Ветер сдул с лапы пылинку. Буду считать это великой победой дня.",
-        "en": "A breeze blew a speck of dust off my paw. Counting this as today's major victory.",
-        "ko": "바람이 발에 묻은 먼지를 날려 줬다. 오늘의 대승리로 기록한다.",
-    },
-    {
-        "ru": "{Смотрел|Смотрела} на облако. Оно сначала было похоже на рыбу, потом на тапок, потом просто растаяло.",
-        "en": "Watched a cloud. First it looked like a fish, then a slipper, then it just dissolved.",
-        "ko": "구름을 봤다. 처음엔 물고기, 다음엔 슬리퍼 같더니 그냥 사라져 버렸다.",
-    },
-    {
-        "ru": "Есть подозрение, что кто-то сверху читает этот дневник. Передаю привет!",
-        "en": "I suspect someone up above is reading this diary. Sending a quick wave!",
-        "ko": "위에서 누군가 이 일기를 읽고 있는 것 같다. 안녕하세요!",
-    },
-    {
-        "ru": "{Задумался|Задумалась}: если выучить все дороги, станет ли короче путь к миске?",
-        "en": "Wondering if learning every road actually makes the walk to the food bowl shorter.",
-        "ko": "모든 길을 다 외우면 밥그릇으로 가는 길이 진짜 짧아질까?",
-    },
-    {
-        "ru": "{Провёл|Провела} переговоры с собственной тенью. Пока ничья, но она подозрительно повторяет мои движения.",
-        "en": "Held negotiations with my own shadow. Currently a tie, though it keeps copying my moves.",
-        "ko": "내 그림자와 협상했다. 아직 무승부지만 자꾸 내 동작을 따라 해서 수상하다.",
-    },
-    {
-        "ru": "Если идти медленно, мир кажется подробнее. Если бежать — веселее. Выбираю золотую середину.",
-        "en": "Walk slow and the world looks detailed. Run fast and it feels fun. Picking the middle.",
-        "ko": "천천히 걸으면 세상이 자세히 보이고, 뛰면 신난다. 적당히 중간으로 간다.",
-    },
-    {
-        "ru": "{Поймал|Поймала} себя на мысли, что уже три минуты считаю плитки на тротуаре. Счёт: 42.",
-        "en": "Caught myself counting sidewalk tiles for three minutes straight. Current total: 42.",
-        "ko": "어느새 3분째 보도블록 개수를 세고 있었다. 현재 기록: 42개.",
-    },
-    {
-        "ru": "Где-то вдалеке пролетел голубь с таким важным видом, будто несёт секретный пакет.",
-        "en": "A pigeon flew past looking so serious you'd swear it's carrying a secret parcel.",
-        "ko": "비둘기 한 마리가 무슨 일급 기밀 소포라도 든 것처럼 진지하게 날아갔다.",
-    },
-    {
-        "ru": "Хорошо бы сейчас найти кнопку «поставить усталость на паузу».",
-        "en": "Would love to find a button that puts tiredness on pause right now.",
-        "ko": "지금 피곤함을 일시정지하는 버튼이 있으면 딱 좋겠다.",
-    },
-    {
-        "ru": "{Проверил|Проверила} {bag_acc} на наличие внезапных сокровищ. Сокровищ нет, зато порядок.",
-        "en": "Checked {bag_acc} for surprise treasures. No treasures, but very tidy.",
-        "ko": "혹시 깜짝 보물이 있나 {bag_acc}을(를) 확인했다. 보물은 없지만 깔끔하다.",
-    },
-    {
-        "ru": "Иногда лучшая стратегия — сделать вид, что ты просто гуляешь по делам.",
-        "en": "Sometimes the best strategy is acting like you're simply out on important errands.",
-        "ko": "가끔은 그냥 중요한 볼일 보러 나온 척하는 게 최고의 전략이다.",
-    },
-    {
-        "ru": "{Послушал|Послушала} тишину. В ней отчётливо слышно, как тикает время и зовут приключения.",
-        "en": "Listened to the silence. You can clearly hear time ticking and adventure calling.",
-        "ko": "고요함에 귀를 기울였다. 시간 가는 소리와 모험의 부름이 똑똑히 들린다.",
-    },
-    {
-        "ru": "Интересно, существует ли обратная сторона радуги, и есть ли там печеньки?",
-        "en": "Wonder if there's a back side to a rainbow, and whether they have cookies there.",
-        "ko": "무지개 뒷면이 있을까? 거기엔 쿠키도 있을까?",
-    },
-    {
-        "ru": "{Захотел|Захотела} придумать себе героический девиз, но {остановился|остановилась} на «и так сойдёт».",
-        "en": "Tried inventing a heroic motto, ended up settling on 'good enough for now'.",
-        "ko": "멋진 영웅 좌우명을 지어보려다가 그냥 '이 정도면 됐지'로 정했다.",
-    },
-    {
-        "ru": "Если вдруг {стану|стану} легендой, пусть в учебниках напишут, что я всегда вовремя {отдыхал|отдыхала}.",
-        "en": "If I ever become a legend, let the history books note I always took breaks on time.",
-        "ko": "나중에 전설이 된다면 역사책에 제때 잘 쉬었다고 꼭 적어 줬으면 좋겠다.",
-    },
-    {
-        "ru": "На миг показалось, что {услышал|услышала} звук уведомления. Нет, это просто ветер в листьях.",
-        "en": "Thought I heard a notification ping for a second. Nope, just wind in the leaves.",
-        "ko": "잠깐 알림음이 들린 줄 알았다. 아니네, 그냥 나뭇잎 스치는 바람 소리였다.",
-    },
-    {
-        "ru": "{Придумал|Придумала} отличный план на завтра, но уже {забыл|забыла} его. Значит, будет импровизация.",
-        "en": "Came up with a brilliant plan for tomorrow and already forgot it. Improvisation it is.",
-        "ko": "내일을 위한 완벽한 계획을 세웠는데 벌써 까먹었다. 그냥 즉흥으로 가자.",
-    },
-    {
-        "ru": "Если долго смотреть на закрытую дверь, она всё равно не откроется. Зато думать не мешает.",
-        "en": "Staring at a closed door still won't open it. Great for thinking, though.",
-        "ko": "닫힌 문을 오래 쳐다봐도 열리진 않는다. 그래도 생각 정리엔 좋다.",
-    },
-    {
-        "ru": "Стараюсь держать нос по ветру — главное, чтобы ветер не передумал в последний момент.",
-        "en": "Trying to keep my nose to the wind — hoping the wind doesn't change its mind last second.",
-        "ko": "바람 방향을 잘 살피는 중 — 막판에 바람이 변덕만 안 부리면 된다.",
-    },
-    {
-        "ru": "Сегодня отличный день, чтобы ни с кем не спорить и просто радоваться мелочам.",
-        "en": "Today's a great day to argue with nobody and enjoy the little things.",
-        "ko": "오늘은 아무와도 다투지 않고 소소한 것들에 기뻐하기 좋은 날이다.",
-    },
-    {
-        "ru": "{Поймал|Поймала} дзен прямо на ровном месте. Сижу, берегу, чтобы не спугнуть.",
-        "en": "Caught a moment of pure zen out of nowhere. Sitting still so I don't scare it away.",
-        "ko": "평범한 길에서 순수한 평온을 발견했다. 도망갈까 봐 가만히 지켜보는 중.",
-    },
-    {
-        "ru": "Проведя ревизию {bag_in}, {обнаружил|обнаружила} только воздух и здоровый оптимизм.",
-        "en": "Took inventory {bag_in} and found nothing but air and healthy optimism.",
-        "ko": "{bag_type} 안을 점검해 보니 공기와 건전한 낙관주의뿐이었다.",
-    },
-    {
-        "ru": "Мне кажется, или деревья сегодня особенно внимательно следят за прохожими?",
-        "en": "Is it just me, or are the trees watching passersby extra carefully today?",
-        "ko": "기분 탓인가, 오늘 나무들이 지나가는 사람들을 유심히 지켜보는 것 같다.",
-    },
-    {
-        "ru": "Когда не знаешь, что делать, просто поправь осанку и иди с загадочным видом.",
-        "en": "When unsure what to do, fix your posture and stroll on mysteriously.",
-        "ko": "뭘 해야 할지 모를 땐 자세를 바로 세우고 미스터리한 표정으로 걸으면 된다.",
-    },
-    {
-        "ru": "Моё внутреннее чувство юмора только что пошутило. {Усмехнулся|Усмехнулась} про себя.",
-        "en": "My inner sense of humor just cracked a joke. Quietly chuckled to myself.",
-        "ko": "내 안의 유머 감각이 방금 농담을 던졌다. 혼자 피식 웃었다.",
-    },
-    {
-        "ru": "Пора бы уже изобрести самораспаковывающийся бутерброд. Надо запомнить идею.",
-        "en": "Someone should invent a self-unwrapping sandwich already. Filing that idea away.",
-        "ko": "누가 자동으로 포장지가 벗겨지는 샌드위치 좀 발명해 줬으면 좋겠다.",
-    },
-    {
-        "ru": "Мир полон загадок. Например, куда всегда исчезают вторые носки?",
-        "en": "The world is full of mysteries. Like where single socks keep disappearing to.",
-        "ko": "세상은 수수께끼투성이다. 예를 들어 한쪽 양말들은 대체 어디로 사라지는 걸까?",
-    },
-    {
-        "ru": "Слегка {задумался|задумалась} о смысле жизни, но меня отвлёк симпатичный листик.",
-        "en": "Briefly pondered the meaning of life, then got distracted by a cool leaf.",
-        "ko": "인생의 의미를 잠깐 고민했는데 예쁜 나뭇잎에 정신이 팔렸다.",
-    },
-    {
-        "ru": "Иногда даже просто ничего не делать — это очень важное дело.",
-        "en": "Sometimes doing absolutely nothing is a very important task.",
-        "ko": "가끔은 아무것도 안 하는 것도 아주 중요한 일이다.",
-    },
-    {
-        "ru": "Сначала {думал|думала}, что всё в шоколаде, но {принюхался|принюхалась}…",
-        "en": "At first I thought everything was chocolate, then I sniffed closer…",
-        "ko": "처음엔 모든 게 초콜릿처럼 달콤한 줄 알았는데 가까이서 냄새를 맡아봤다…",
-    },
-)
-
-# ── Встроенные монстры для битв в походах (дополняются из OpenRouter раз в неделю) ──
 MONSTERS: tuple[dict, ...] = (
     {
         "code": "feral_vacuum",
@@ -1936,11 +1344,12 @@ def build_thought_text(
 
     loc = location_info(location_id) if location_id else location_info("courtyard")
 
-    species_pool = list(THOUGHT_SPECIES.get(species) or THOUGHT_SPECIES["cat"]) + (
-        list(extra_species_pool) if extra_species_pool else []
-    )
-    mode_pool = THOUGHT_BY_MODE.get(mode) or THOUGHT_BY_MODE["roam"]
-    common_pool = list(THOUGHT_COMMON) + (list(extra_pool) if extra_pool else [])
+    if extra_pool is None and extra_species_pool is None:
+        from .pet_rpg_pool import get_dynamic_thoughts
+        extra_species_pool, extra_pool = get_dynamic_thoughts(species)
+    species_pool = [t for t in extra_species_pool or () if t.get("mode", "all") in ("all", mode)]
+    mode_pool = [t for t in extra_pool or () if t.get("mode") == mode]
+    common_pool = [t for t in extra_pool or () if t.get("mode", "all") == "all"]
 
     def _render(tpl: dict[str, str]) -> dict[str, str]:
         out: dict[str, str] = {}
@@ -1952,7 +1361,7 @@ def build_thought_text(
             if pocket_item:
                 nm = pocket_item.get("name")
                 item_name = (nm.get(lang) or nm.get("ru") or "") if isinstance(nm, dict) else str(nm or "")
-            pre = resolve_ru_gender(raw, fem) if lang == "ru" else raw
+            pre = resolve_ru_gender(raw, fem)
             out[lang] = _safe_format(
                 pre,
                 loc=loc["name"][lang],
@@ -1990,4 +1399,4 @@ def build_thought_text(
             except ValueError:
                 return len(avoid_list) + 1
         return max(candidates, key=_recency)
-    return candidates[0] if candidates else _render(THOUGHT_SPECIES["cat"][0])
+    return candidates[0] if candidates else {}

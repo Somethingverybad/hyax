@@ -502,6 +502,8 @@ class PetZeroRpgTests(TestCase):
         from .pet_editions import pick_expedition_pet_friend
 
         day_msk = datetime(2026, 12, 18, 14, 0, tzinfo=MSK)
+        # Исключаем из выборки другие тиражи, созданные миграциями.
+        PetEdition.objects.update(active=False)
         # Бесплатный безлимитный и украшение НЕ должны попадать в пул друзей
         PetEdition.objects.update_or_create(species="tree", defaults={"edition_size": 0, "price_pzd": 0, "auto": "manual", "active": True})
         PetEdition.objects.update_or_create(species="acc:santa_hat", defaults={"edition_size": 0, "price_pzd": 0, "auto": "manual", "active": True})
@@ -736,7 +738,6 @@ class PetZeroRpgTests(TestCase):
             BAG_TIERS,
             LETTER_DELIVERIES,
             SPECIES_VOICES,
-            THOUGHT_BY_MODE,
             bag_forms,
             build_bag_upgrade_text,
             build_depart_text,
@@ -810,7 +811,7 @@ class PetZeroRpgTests(TestCase):
                         build_reincarnation_text("cat", sp, sex=sex),
                         build_level_up_text(sp, 5, rng, sex=sex),
                     ]
-                    for mode in THOUGHT_BY_MODE:
+                    for mode in ("follow", "roam", "expedition", "hunger"):
                         for _ in range(6):
                             samples.append(
                                 build_thought_text(sp, mode=mode, location_id="flea_market", bag_tier=tier, pocket_item=sample_item, sex=sex, rng=rng)
@@ -902,12 +903,13 @@ class PetZeroRpgTests(TestCase):
         self.assertEqual(r_it.status_code, 201, r_it.data)
         self.assertTrue(any(x["name"]["ru"] == "Сыр судьбы" and x["value"] == 33 for x in get_dynamic_items()))
 
-        # GET возвращает все 5 записей и справочник встроенных
+        # GET возвращает записи редактора вместе с новым словарём
         r_list = client.get("/api/pets/rpg/studio/pool/")
         self.assertEqual(r_list.status_code, 200)
-        self.assertEqual(len(r_list.data["entries"]), 5)
+        self.assertEqual(sum(e["source"] == "studio" for e in r_list.data["entries"]), 5)
         self.assertTrue(len(r_list.data["builtins"]["location"]) >= 10)
-        self.assertTrue(len(r_list.data["builtins"]["thought"]) >= 30)
+        self.assertFalse(r_list.data["builtins"]["thought"])
+        self.assertFalse(r_list.data["builtins"]["event"])
 
         # PATCH обновляет запись и сбрасывает кэш
         r_patch = client.patch(
@@ -921,8 +923,8 @@ class PetZeroRpgTests(TestCase):
 
         # Интеграция мыслей и событий с гендером и сумками
         sp_th, common_th = get_dynamic_thoughts("cat")
-        self.assertEqual(len(sp_th), 1)
-        self.assertEqual(len(common_th), 0)
+        self.assertIn(r_th.data["entry"]["payload"], sp_th)
+        self.assertTrue(common_th)
         rendered_ev = build_trail_event_text(
             "tree", loc_code, False, False, random.Random(1), sex="f",
             extra_events=[r_ev.data["entry"]["payload"]],
@@ -953,3 +955,88 @@ class PetZeroRpgTests(TestCase):
             for b in battles:
                 self.assertNotIn("{", b.text)
                 self.assertNotIn("|", b.text)
+
+    def test_studio_dictionary_round_trip_and_coverage(self):
+        from .models import PetRpgPoolEntry
+        from .pet_rpg_pool import ENCOUNTER_VARS, _clean_payload
+        from .pet_rpg_text import SPECIES_NAMES
+
+        rows = list(PetRpgPoolEntry.objects.filter(source="seed_0198"))
+        self.assertEqual({r.kind for r in rows}, dict(PetRpgPoolEntry.KINDS).keys())
+        self.assertEqual({r.payload["action"] for r in rows if r.kind == "encounter"}, set(ENCOUNTER_VARS))
+        self.assertEqual({r.payload["species"] for r in rows if r.kind == "thought"}, {"all", *SPECIES_NAMES})
+        for entry in rows:
+            with self.subTest(code=entry.code):
+                payload, code, error = _clean_payload(entry.kind, entry.payload)
+                self.assertIsNone(error)
+                self.assertEqual(payload, entry.payload)
+                self.assertEqual(code, entry.code)
+
+    def test_edit_encounter_reloads_engine_and_validates_action(self):
+        from .models import PetRpgPoolEntry, Profile
+        from .pet_rpg_text import build_encounter_text
+
+        self.owner.role = Profile.ROLE_ADMIN
+        self.owner.save(update_fields=["role"])
+        client = client_for(self.owner)
+        url = "/api/pets/rpg/studio/pool/"
+        entry = PetRpgPoolEntry.objects.filter(kind="encounter", payload__action="campfire").first()
+        PetRpgPoolEntry.objects.filter(kind="encounter", payload__action="campfire").exclude(pk=entry.pk).delete()
+        detail = f"{url}{entry.pk}/"
+
+        def render():
+            return build_encounter_text("cat", "peer", "Мур", "kitty", "campfire", sex="f")
+
+        render()
+        for invalid in ({"ru": "Привет {got}"}, {"ru": "Привет", "ko": "{xp}"}, {"ru": "Привет", "action": "bad"}):
+            self.assertEqual(client.patch(detail, invalid, format="json").status_code, 400)
+        result = client.patch(detail, {"ru": "{Увидел|Увидела} имя {pet} в чате @{owner}."}, format="json")
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(render()["ru"], "Увидела имя Мур в чате @peer.")
+        self.assertEqual(client.delete(detail).status_code, 200)
+        self.assertEqual(render()["ru"], "Мур (@peer)")
+
+    def test_peaceful_monsters_in_expedition(self):
+        from .pet_rpg_pool import get_dynamic_entries, get_dynamic_items
+
+        exp = start_expedition(self.pet, trigger="manual")
+        monsters = get_dynamic_entries("monster")
+        artifact = next(it for it in get_dynamic_items() if it["category"] == "artifact")
+        junk = make_pet_item(next(it for it in get_dynamic_items() if it["category"] == "junk"))
+        trophy = {"kind": "trophy_pet", "code": "friend"}
+        full = [trophy, make_pet_item(artifact), make_pet_item(artifact)]
+        for attitude, action, pockets, roll in [
+            ("friendly", "monster_gift", [trophy], 0.1),
+            ("friendly", "monster_chat", full, 0.1),
+            ("neutral", "monster_chat", full, 0.1),
+            ("neutral", "monster_trade", [trophy, junk], 0.1),
+            ("neutral", "monster_sale", [trophy, junk], 0.9),
+        ]:
+            with self.subTest(attitude=attitude, action=action):
+                monster = next(m for m in monsters if m["attitude"] == attitude)
+                self.pet.pockets = pockets
+                self.pet.bag_tier = 0
+                exp.steps_done = 0
+                now = timezone.now()
+                exp.ends_at = now + timedelta(hours=2)
+                rng = mock.Mock(wraps=random.Random(10))
+                rng.random.side_effect = [0.99, 0.99, 0.01, roll]
+                rng.choice.return_value = monster
+                rng.choices.return_value = [artifact]
+                with mock.patch("chat.pet_rpg._roll_trophy_for_step", return_value=None):
+                    step_expedition(self.pet, exp, now, rng=rng)
+                self.pet.refresh_from_db()
+                entry = PetDiaryEntry.objects.get(expedition=exp, kind="encounter", created_at=now)
+                self.assertEqual(entry.meta["action"], action)
+                self.assertEqual(self.pet.pockets[0], trophy)
+                self.assertIn(monster["name"]["ru"], entry.texts["ru"])
+                for text in entry.texts.values():
+                    self.assertNotIn("{", text)
+                if action == "monster_chat":
+                    self.assertEqual(self.pet.pockets, full)
+                elif action == "monster_sale":
+                    self.assertEqual(self.pet.pockets, [trophy])
+                    self.assertGreater(entry.meta["xp"], 0)
+                else:
+                    self.assertEqual([it["code"] for it in self.pet.pockets], ["friend", artifact["code"]])
+        self.assertFalse(PetDiaryEntry.objects.filter(expedition=exp, kind="battle").exists())

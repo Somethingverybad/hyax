@@ -22,6 +22,7 @@ from .serializers import is_admin_profile
 logger = logging.getLogger(__name__)
 
 VALID_KINDS = (
+    PetRpgPoolEntry.KIND_ENCOUNTER,
     PetRpgPoolEntry.KIND_THOUGHT,
     PetRpgPoolEntry.KIND_LOCATION,
     PetRpgPoolEntry.KIND_MONSTER,
@@ -32,6 +33,17 @@ VALID_TIERS = ("common", "uncommon", "rare")
 VALID_ITEM_CATEGORIES = ("snack", "talisman", "artifact", "junk")
 VALID_ITEM_RARITIES = ("common", "uncommon", "rare", "epic")
 DEFAULT_ITEM_VALUE = {"common": 8, "uncommon": 18, "rare": 30, "epic": 45}
+ENCOUNTER_VARS = {
+    "campfire": ("owner", "pet", "species"),
+    "trade": ("owner", "pet", "species", "given", "got"),
+    "shared_food": ("owner", "pet", "species", "given"),
+    "received_food": ("owner", "pet", "species", "got"),
+    "monster_chat": ("monster",),
+    "monster_sale": ("monster", "given", "xp"),
+    "monster_trade": ("monster", "given", "got"),
+    "monster_gift": ("monster", "got"),
+}
+THOUGHT_MODES = ("all", "expedition", "hunger", "roam", "follow")
 ALLOWED_VARS = frozenset({"loc", "bag", "bag_type", "bag_acc", "bag_in", "bag_into", "Bag_in", "item"})
 _BRACE_RE = re.compile(r"\{([^{}]*)\}")
 
@@ -39,14 +51,14 @@ POOL_CACHE_TTL = 60
 
 
 def _cache_key(kind: str) -> str:
-    return f"pet:rpg:pool:v2:{kind}"
+    return f"pet:rpg:pool:v3:{kind}"
 
 
 def invalidate_pool_cache(kind: str | None = None) -> None:
     kinds = (kind,) if kind else VALID_KINDS
     for k in kinds:
         cache.delete(_cache_key(k))
-    cache.delete("pet:rpg:pool:v2:loc_map")
+    cache.delete("pet:rpg:pool:v3:loc_map")
 
 
 def _clean_text(s: object, max_len: int = 240) -> str:
@@ -56,30 +68,27 @@ def _clean_text(s: object, max_len: int = 240) -> str:
     return txt[:max_len]
 
 
-def _validate_ru_template(ru: str, *, allow_vars: bool = True) -> str | None:
+def _validate_ru_template(ru: str, allowed=ALLOWED_VARS, *, gender=True) -> str | None:
     """Проверить русскую строку на (а)/(ла), непарные скобки и неизвестные переменные."""
     if "(а)" in ru or "(ла)" in ru or "/а)" in ru:
         return "Вместо (а)/(ла) используйте разметку {муж|жен}, например {пошёл|пошла}"
-    if ru.count("{") != ru.count("}"):
+    if any(c in _BRACE_RE.sub("", ru) for c in "{}"):
         return "Непарные фигурные скобки { }"
     for m in _BRACE_RE.finditer(ru):
         inner = m.group(1)
-        if "|" in inner:
+        if gender and "|" in inner:
             parts = inner.split("|")
             if len(parts) != 2 or not parts[0].strip() or not parts[1].strip():
                 return f"Некорректная форма рода {{{inner}}} — используйте {{муж|жен}}"
-        elif allow_vars:
-            if inner not in ALLOWED_VARS:
-                return f"Неизвестная переменная {{{inner}}}. Доступны: {{loc}}, {{bag_acc}}, {{bag_in}}, {{bag_into}}, {{муж|жен}}"
-        else:
-            return f"Неизвестная вставка {{{inner}}}"
+        elif inner not in allowed:
+            return f"Недоступная вставка {{{inner}}}"
     return None
 
 
 def _code_for(kind: str, ru_text: str) -> str:
     norm = " ".join((ru_text or "").lower().split())
     h = hashlib.sha1(f"{kind}:{norm}".encode("utf-8")).hexdigest()[:12]
-    prefix = {"thought": "th", "location": "loc", "monster": "mn", "event": "ev", "item": "it"}.get(kind, kind[:2])
+    prefix = {"encounter": "ec", "thought": "th", "location": "loc", "monster": "mn", "event": "ev", "item": "it"}.get(kind, kind[:2])
     return f"{prefix}_{h}"
 
 
@@ -103,22 +112,47 @@ def _clean_payload(kind: str, data: dict, existing: PetRpgPoolEntry | None = Non
     if not isinstance(raw, dict):
         return None, None, "Некорректные данные"
 
-    if kind in (PetRpgPoolEntry.KIND_THOUGHT, PetRpgPoolEntry.KIND_EVENT):
+    if existing:
+        previous = existing.payload
+        if "name" in previous:
+            names = raw.get("name", raw)
+            if not isinstance(names, dict):
+                return None, None, "Некорректное название"
+            raw = {**previous, **raw, "name": {**previous["name"], **names}}
+        else:
+            raw = {**previous, **raw}
+
+    if kind in ("thought", "event", "encounter"):
         ru = _clean_text(raw.get("ru"), 220)
         if len(ru) < 3:
             return None, None, "Введите текст на русском (минимум 3 символа)"
-        err = _validate_ru_template(ru, allow_vars=True)
-        if err:
-            return None, None, err
-        en = _clean_text(raw.get("en"), 220) or ru
-        ko = _clean_text(raw.get("ko"), 220) or ru
-        payload: dict = {"ru": ru, "en": en, "ko": ko}
-        if kind == PetRpgPoolEntry.KIND_THOUGHT:
-            sp = _clean_text(raw.get("species") or "all", 24).lower() or "all"
-            if sp != "all" and sp not in SPECIES_NAMES:
-                return None, None, "Неизвестный вид питомца"
-            payload["species"] = sp
-        code = existing.code if existing else _code_for(kind, f"{payload.get('species', '')}:{ru}")
+        payload = {lang: _clean_text(raw.get(lang), 220) or ru for lang in ("ru", "en", "ko")}
+        allowed = ALLOWED_VARS
+        if kind == "encounter":
+            action = _clean_text(raw.get("action"), 24)
+            if action not in ENCOUNTER_VARS:
+                return None, None, "Выберите тип встречи"
+            payload["action"] = action
+            allowed = ENCOUNTER_VARS[action]
+        else:
+            default = "all" if kind == "thought" else "expedition"
+            mode = raw.get("mode", default)
+            if mode not in (THOUGHT_MODES if kind == "thought" else ("expedition", "hunger")):
+                return None, None, "Неизвестный режим"
+            payload["mode"] = mode
+            if kind == "thought":
+                sp = _clean_text(raw.get("species", "all"), 24).lower()
+                if sp != "all" and sp not in SPECIES_NAMES:
+                    return None, None, "Неизвестный вид питомца"
+                payload["species"] = sp
+            else:
+                allowed = ALLOWED_VARS - {"item"}
+        for lang in ("ru", "en", "ko"):
+            err = _validate_ru_template(payload[lang], allowed, gender=payload[lang] == ru)
+            if err:
+                return None, None, f"{lang.upper()}: {err}"
+        key = payload.get("action", payload.get("species", ""))
+        code = existing.code if existing else _code_for(kind, f"{key}:{ru}")
         return payload, code, None
 
     if kind == PetRpgPoolEntry.KIND_LOCATION:
@@ -147,6 +181,9 @@ def _clean_payload(kind: str, data: dict, existing: PetRpgPoolEntry | None = Non
         en = _clean_text(name_raw.get("en"), 80) or ru
         ko = _clean_text(name_raw.get("ko"), 80) or ru
         emoji = _clean_text(raw.get("emoji"), 8) or "👾"
+        attitude = raw.get("attitude", "hostile")
+        if attitude not in ("hostile", "neutral", "friendly"):
+            return None, None, "Неизвестное отношение монстра"
         tier = _clean_text(raw.get("tier") or "common", 16).lower()
         if tier not in VALID_TIERS:
             tier = "common"
@@ -155,6 +192,7 @@ def _clean_payload(kind: str, data: dict, existing: PetRpgPoolEntry | None = Non
             "code": code,
             "emoji": emoji,
             "tier": tier,
+            "attitude": attitude,
             "name": {"ru": ru, "en": en, "ko": ko},
         }
         return payload, code, None
@@ -194,7 +232,7 @@ def _clean_payload(kind: str, data: dict, existing: PetRpgPoolEntry | None = Non
 
 # ── Кэшируемые выборки для движка Zero-RPG ──────────────────────────────────
 
-def get_dynamic_entries(kind: str, limit: int = 200) -> list[dict]:
+def get_dynamic_entries(kind: str, limit: int | None = None) -> list[dict]:
     """Вернуть записи указанного типа из таблицы Студии (с коротким кэшем)."""
     key = _cache_key(kind)
     cached = cache.get(key)
@@ -204,7 +242,7 @@ def get_dynamic_entries(kind: str, limit: int = 200) -> list[dict]:
         rows = list(
             PetRpgPoolEntry.objects.filter(kind=kind)
             .order_by("-created_at")
-            .values("code", "payload")[:500]
+            .values("code", "payload")
         )
     except Exception:
         return []
@@ -225,7 +263,7 @@ def get_dynamic_entries(kind: str, limit: int = 200) -> list[dict]:
 
 def get_dynamic_locations() -> list[dict]:
     out = []
-    for loc in get_dynamic_entries(PetRpgPoolEntry.KIND_LOCATION, 200):
+    for loc in get_dynamic_entries(PetRpgPoolEntry.KIND_LOCATION):
         nm = loc.get("name")
         if isinstance(nm, dict) and nm.get("ru") and loc.get("id"):
             ru = nm["ru"]
@@ -241,16 +279,16 @@ def get_dynamic_locations() -> list[dict]:
 def resolve_custom_location(loc_id: str) -> dict | None:
     if not loc_id:
         return None
-    lmap = cache.get("pet:rpg:pool:v2:loc_map")
+    lmap = cache.get("pet:rpg:pool:v3:loc_map")
     if lmap is None:
         lmap = {loc["id"]: loc for loc in get_dynamic_locations()}
-        cache.set("pet:rpg:pool:v2:loc_map", lmap, POOL_CACHE_TTL)
+        cache.set("pet:rpg:pool:v3:loc_map", lmap, POOL_CACHE_TTL)
     return lmap.get(loc_id)
 
 
 def get_dynamic_items() -> list[dict]:
     out = []
-    for it in get_dynamic_entries(PetRpgPoolEntry.KIND_ITEM, 200):
+    for it in get_dynamic_entries(PetRpgPoolEntry.KIND_ITEM):
         nm = it.get("name")
         if isinstance(nm, dict) and nm.get("ru") and it.get("code"):
             ru = nm["ru"]
@@ -271,41 +309,28 @@ def get_dynamic_thoughts(species: str | None = None) -> tuple[list[dict], list[d
     """Разделяет мысли из Студии на (под конкретный вид, общие для всех видов)."""
     sp_list: list[dict] = []
     common_list: list[dict] = []
-    for th in get_dynamic_entries(PetRpgPoolEntry.KIND_THOUGHT, 300):
+    for th in get_dynamic_entries(PetRpgPoolEntry.KIND_THOUGHT):
         ru = th.get("ru")
         if not ru:
             continue
-        item = {"ru": ru, "en": th.get("en") or ru, "ko": th.get("ko") or ru}
         sp = str(th.get("species") or "all").lower()
         if sp and sp != "all":
             if species and sp == species:
-                sp_list.append(item)
+                sp_list.append(th)
         else:
-            common_list.append(item)
+            common_list.append(th)
     return sp_list, common_list
 
 
 def _builtins_snapshot() -> dict:
-    from .pet_rpg_text import (
-        BUILTIN_TRAIL_EVENTS,
-        LOCATIONS,
-        MONSTERS,
-        PET_ITEMS,
-        SPECIES_NAMES,
-        THOUGHT_COMMON,
-        THOUGHT_SPECIES,
-    )
-
-    thoughts = [{"species": "all", **t} for t in THOUGHT_COMMON]
-    for sp, items in THOUGHT_SPECIES.items():
-        for t in items:
-            thoughts.append({"species": sp, **t})
+    from .pet_rpg_text import LOCATIONS, MONSTERS, PET_ITEMS, SPECIES_NAMES
 
     return {
-        "thought": thoughts,
+        "thought": [],
+        "encounter": [],
         "location": list(LOCATIONS),
         "monster": list(MONSTERS),
-        "event": list(BUILTIN_TRAIL_EVENTS),
+        "event": [],
         "item": list(PET_ITEMS),
         "species": [{"id": "all", "label": "Все виды"}] + [
             {"id": k, "label": v["ru"]} for k, v in SPECIES_NAMES.items()
@@ -327,7 +352,7 @@ class PetRpgStudioPoolView(APIView):
         qs = PetRpgPoolEntry.objects.all().order_by("-created_at")
         if kind in VALID_KINDS:
             qs = qs.filter(kind=kind)
-        entries = [_serialize_entry(e) for e in qs[:1000]]
+        entries = [_serialize_entry(e) for e in qs]
         counts = {k: 0 for k in VALID_KINDS}
         for e in entries:
             if e["kind"] in counts:
@@ -337,13 +362,8 @@ class PetRpgStudioPoolView(APIView):
             "entries": entries,
             "counts": counts,
             "species": snap["species"],
-            "builtins": {
-                "thought": snap["thought"],
-                "location": snap["location"],
-                "monster": snap["monster"],
-                "event": snap["event"],
-                "item": snap["item"],
-            },
+            "encounter_vars": ENCOUNTER_VARS,
+            "builtins": {k: snap[k] for k in VALID_KINDS},
         })
 
     def post(self, request):
@@ -352,7 +372,7 @@ class PetRpgStudioPoolView(APIView):
             return Response({"error": "Редактор словаря питомцев доступен только администратору"}, status=403)
         kind = _clean_text(request.data.get("kind"), 16).lower()
         if kind not in VALID_KINDS:
-            return Response({"error": "Укажите тип записи (thought, location, monster, event, item)"}, status=400)
+            return Response({"error": "Укажите тип записи (thought, location, monster, event, encounter, item)"}, status=400)
         payload, code, err = _clean_payload(kind, request.data)
         if err or payload is None or not code:
             return Response({"error": err or "Некорректные данные"}, status=400)

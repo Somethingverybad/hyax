@@ -72,6 +72,7 @@ from .pet_rpg_text import (
     generate_letter_reply,
     location_info,
     norm_lang,
+    pick_encounter_template,
     species_label,
 )
 
@@ -538,12 +539,15 @@ def _try_social_encounter(pet: Pet, exp: PetExpedition, now, rng: random.Random)
     my_name = pet_display_name(pet, owner_lang(other_pet))
     other_name = pet_display_name(other_pet, owner_lang(pet))
 
+    # Одна сцена для обоих дневников. Угощение описываем с разных сторон.
+    template = pick_encounter_template(action_self, rng)
     texts_self = build_encounter_text(
         pet.species,
         other_pet.owner.username,
         other_name,
         other_pet.species,
         action_self,
+        template=template,
         given_item=given_self,
         got_item=got_self,
         rng=rng,
@@ -555,6 +559,7 @@ def _try_social_encounter(pet: Pet, exp: PetExpedition, now, rng: random.Random)
         my_name,
         pet.species,
         action_other,
+        template=template if action_other == action_self else None,
         given_item=got_self,
         got_item=given_self,
         rng=rng,
@@ -903,6 +908,42 @@ def _try_autonomous_item_action(pet: Pet, exp: PetExpedition, now, rng: random.R
     return False
 
 
+def _peaceful_encounter(pet: Pet, exp: PetExpedition, monster: dict, offer: dict, now, rng) -> None:
+    """Мирная встреча. Торгуем только барахлом, трофеи хозяина неприкосновенны."""
+    action = "monster_chat"
+    given = got = None
+    xp = 0
+    if monster["attitude"] == "friendly":
+        added, _ = try_add_to_pockets(pet, offer, allow_evict_junk=False)
+        if added:
+            action, got = "monster_gift", offer
+    else:
+        pockets = _normalize_pockets(pet)
+        junk = [(i, it) for i, it in enumerate(pockets)
+                if it.get("kind") == "pet_item" and it.get("category") == "junk"]
+        if junk:
+            idx, given = min(junk, key=lambda pair: pair[1]["value"])
+            if offer["code"] != given["code"] and offer["value"] >= given["value"] and rng.random() < 0.5:
+                action, got = "monster_trade", offer
+                pockets[idx] = got
+            else:
+                action = "monster_sale"
+                pockets.pop(idx)
+                xp = max(10, int(given["value"]) // 2 + 8)
+                add_xp(pet, xp, exp=exp, now=now, rng=rng)
+            pet.pockets = pockets
+
+    texts = build_encounter_text(
+        pet.species, "", "", "", action, given, got, rng=rng, sex=pet.sex, monster=monster, xp=xp,
+    )
+    _add_diary(
+        pet, "encounter", texts, exp=exp, created_at=now,
+        meta={"action": action, "monster": monster["name"], "emoji": monster["emoji"],
+              "attitude": monster["attitude"], "xp": xp,
+              "given": given["code"] if given else None, "item_code": got["code"] if got else None},
+    )
+
+
 def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Random | None = None) -> PetExpedition:
     """Выполнить один игровой шаг экспедиции (событие, лут, встреча, авто-предмет или апгрейд сумки)."""
     now = now or timezone.now()
@@ -996,44 +1037,50 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
             battle_chance = 0.20 if is_hunger else 0.32
         if force_battle or rng.random() < battle_chance:
             from .pet_rpg_pool import get_dynamic_entries
-            monster_pool = list(MONSTERS) + get_dynamic_entries("monster", 200)
-            monster = rng.choice(monster_pool)
-            win_chance = 0.55 if is_hunger else min(0.88, 0.72 + float(exp.luck_bonus or 0.0) * 0.25)
-            won = rng.random() < win_chance
-            battle_xp = rng.randint(14, 26) if won else rng.randint(5, 8)
-            add_xp(pet, battle_xp, exp=exp, now=now, rng=rng)
-            loot_item = None
-            if won and not is_hunger and rng.random() < 0.35:
-                cand = _roll_pet_item()
-                added, _evicted = try_add_to_pockets(pet, cand, allow_evict_junk=True)
-                if added:
-                    loot_item = cand
-            _add_diary(
-                pet,
-                "battle",
-                build_battle_text(
-                    pet.species,
-                    monster,
-                    won=won,
-                    xp_gain=battle_xp,
+            monsters = list(MONSTERS) + get_dynamic_entries("monster")
+            if force_battle:
+                monsters = [m for m in monsters if m.get("attitude", "hostile") == "hostile"]
+            monster = rng.choice(monsters)
+            if monster.get("attitude") in ("neutral", "friendly"):
+                _peaceful_encounter(pet, exp, monster, _roll_pet_item(), now, rng)
+                handled = True
+            else:
+                win_chance = 0.55 if is_hunger else min(0.88, 0.72 + float(exp.luck_bonus or 0.0) * 0.25)
+                won = rng.random() < win_chance
+                battle_xp = rng.randint(14, 26) if won else rng.randint(5, 8)
+                add_xp(pet, battle_xp, exp=exp, now=now, rng=rng)
+                loot_item = None
+                if won and not is_hunger and rng.random() < 0.35:
+                    cand = _roll_pet_item()
+                    added, _evicted = try_add_to_pockets(pet, cand, allow_evict_junk=True)
+                    if added:
+                        loot_item = cand
+                _add_diary(
+                    pet,
+                    "battle",
+                    build_battle_text(
+                        pet.species,
+                        monster,
+                        won=won,
+                        xp_gain=battle_xp,
+                        location_id=exp.location_id,
+                        sex=pet.sex,
+                        loot_item=loot_item,
+                        bag_tier=int(pet.bag_tier or 0),
+                        rng=rng,
+                    ),
+                    exp=exp,
                     location_id=exp.location_id,
-                    sex=pet.sex,
-                    loot_item=loot_item,
-                    bag_tier=int(pet.bag_tier or 0),
-                    rng=rng,
-                ),
-                exp=exp,
-                location_id=exp.location_id,
-                meta={
-                    "monster": monster.get("name"),
-                    "emoji": monster.get("emoji"),
-                    "won": won,
-                    "xp": battle_xp,
-                    **({"item_code": loot_item["code"]} if loot_item else {}),
-                },
-                created_at=now,
-            )
-            handled = True
+                    meta={
+                        "monster": monster.get("name"),
+                        "emoji": monster.get("emoji"),
+                        "won": won,
+                        "xp": battle_xp,
+                        **({"item_code": loot_item["code"]} if loot_item else {}),
+                    },
+                    created_at=now,
+                )
+                handled = True
 
     # 4. Самоуправление собственными вещами питомца
     if not handled and rng.random() < 0.30:
@@ -1064,7 +1111,6 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
 
     # 6. Обычное приключение / ворчание в дневнике
     if not handled:
-        from .pet_rpg_pool import get_dynamic_entries
         _add_diary(
             pet,
             "hunger_event" if is_hunger else "event",
@@ -1076,7 +1122,6 @@ def step_expedition(pet: Pet, exp: PetExpedition, now=None, *, rng: random.Rando
                 rng,
                 sex=pet.sex,
                 bag_tier=int(pet.bag_tier or 0),
-                extra_events=None if is_hunger else get_dynamic_entries("event", 200),
             ),
             exp=exp,
             meta={"xp": xp_gain},
@@ -1522,10 +1567,8 @@ def maybe_post_pet_thought(
         avoid = list(
             PetDiaryEntry.objects.filter(pet=locked)
             .order_by("-created_at")
-            .values_list("text", flat=True)[:25]
+            .values_list("texts__ru", flat=True)[:25]
         )
-        from .pet_rpg_pool import get_dynamic_thoughts
-        extra_sp, extra_common = get_dynamic_thoughts(locked.species)
         texts = build_thought_text(
             locked.species,
             mode=mode,
@@ -1534,10 +1577,10 @@ def maybe_post_pet_thought(
             pocket_item=pocket_item,
             sex=locked.sex,
             avoid=avoid,
-            extra_pool=extra_common,
-            extra_species_pool=extra_sp,
             rng=rng,
         )
+        if not texts:
+            return None
         created_entry = _add_diary(
             locked,
             kind="thought",
@@ -1680,7 +1723,8 @@ def send_letter(pet: Pet, me: Profile, text: str, now=None, *, rng: random.Rando
                 exp.ends_at = max(now + timedelta(minutes=10), exp.ends_at - timedelta(minutes=12))
         elif rng.random() < 0.45:
             effect_kind = "stash"
-            chosen = rng.choice(PET_ITEMS)
+            from .pet_rpg_pool import get_dynamic_items
+            chosen = rng.choice(list(PET_ITEMS) + get_dynamic_items())
             try_add_to_pockets(pet, make_pet_item(chosen, now=now), allow_evict_junk=True)
 
         add_xp(pet, LETTER_XP_GAIN, exp=exp, now=now, rng=rng)
@@ -1868,7 +1912,8 @@ def LOCATION_BY_ID_SAFE(loc_id: str) -> dict | None:
     for loc in LOCATIONS:
         if loc["id"] == loc_id:
             return loc
-    return None
+    from .pet_rpg_pool import resolve_custom_location
+    return resolve_custom_location(loc_id)
 
 
 def expedition_json(exp: PetExpedition, now=None) -> dict:
