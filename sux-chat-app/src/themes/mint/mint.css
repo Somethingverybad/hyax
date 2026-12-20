@@ -228,6 +228,13 @@
    внешние margin оставались при свёрнутой шторке, и поле дёргалось на 46–54 px
    в начале и в конце смены «клавиатура ↔ шторка» (баг-репорт 6d87401b). */
 .mint-compose-island .mint-sticker-sheet { margin-top: 0; margin-bottom: 0; }
+/* iPhone: шторка ровно на месте клавиатуры, вне раскладки панели — высота панели и
+   отступ ленты не меняются, всё едет одним трансформом (main.tsx, hyax:sheet). */
+.mint-compose-island .mint-sticker-dock {
+  position: absolute; left: 0; right: 0; margin: 0;
+  top: calc(100% - var(--sab, 0px) + var(--mint-nav-space, 0px));
+}
+.mint-sticker-dock > .mint-sticker-sheet-inner { padding-bottom: var(--sab, 0px); }
 .mint-sticker-sheet-inner { display: flex; flex-direction: column; box-sizing: border-box; padding-top: 8px; }
 .mint-sticker-sheet-inner > .mint-sticker-panel { height: auto !important; flex: 1 1 auto; min-height: 0; }
 .mint-sticker-panel input:not([type="file"]) {

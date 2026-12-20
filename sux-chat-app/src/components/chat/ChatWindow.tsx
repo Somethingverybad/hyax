@@ -1948,7 +1948,27 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     try { localStorage.setItem(KB_HEIGHT_KEY, String(v)); } catch { /* приватный режим */ }
     setSheetKb(v);
   };
-  const panelSwapRef = useRef<"toKeyboard" | "toPanel" | null>(null);
+  // iPhone + «Мята»: шторка лежит на месте клавиатуры вне раскладки, а поле и
+  // ленту держит поднятыми main.tsx (событие hyax:sheet) — при смене
+  // «клавиатура ↔ шторка» не двигается ничего (баг-репорт 6d87401b).
+  const sheetDock = IOS_NATIVE && mintTheme && isMobile === true && document.documentElement.dataset.kbSheet === "1";
+  const [dockShown, setDockShown] = useState(false);
+  const dockHeldRef = useRef(false);
+  const holdDock = (h: number) => {
+    if (!h && !dockHeldRef.current) return;
+    dockHeldRef.current = h > 0;
+    window.dispatchEvent(new CustomEvent("hyax:sheet", { detail: { height: h } }));
+  };
+  const dockOpen = sheetDock && stickersOpen && active;
+  useLayoutEffect(() => {
+    holdDock(dockOpen ? sheetKb : 0);
+    if (dockOpen) { setDockShown(true); return; }
+    // Закрывается — уезжает вниз вместе с полем, убираем после переезда.
+    const t = window.setTimeout(() => setDockShown(false), 460);
+    return () => window.clearTimeout(t);
+  }, [dockOpen, sheetKb]);
+  useEffect(() => () => holdDock(0), []);
+  const panelSwapRef = useRef<"toKeyboard" | "toPanel" | "dock" | null>(null);
   const panelSwapTimer = useRef(0);
   const kbHeightRef = useRef(0);
   const resetPanelStyle = (el: HTMLElement | null) => {
@@ -1972,11 +1992,20 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   };
   useEffect(() => {
     const on = (e: Event) => {
-      const d = (e as CustomEvent<{ height: number; duration?: number; ease?: string; ts?: number }>).detail || { height: 0 };
-      kbHeightRef.current = Math.max(0, d.height || 0);
-      if (d.height > 120) rememberKbHeight(d.height);
+      const d = (e as CustomEvent<{ height: number; kb?: number; duration?: number; ease?: string; ts?: number }>).detail || { height: 0 };
+      const kb = Math.max(0, d.kb ?? d.height ?? 0);
+      kbHeightRef.current = kb;
+      if (kb > 120) rememberKbHeight(kb);
       const swap = panelSwapRef.current;
       if (!swap) return;
+      if (swap === "dock") {
+        // Клавиатура накрыла шторку — убираем её, когда уже не видно.
+        if (kb > 0) {
+          window.clearTimeout(panelSwapTimer.current);
+          panelSwapTimer.current = window.setTimeout(() => { panelSwapRef.current = null; setStickersOpen(false); }, 420);
+        }
+        return;
+      }
       const ms = d.duration || 250, ease = d.ease || "ease-out";
       // Событие доходит с опозданием на пару кадров — догоняем, как и подъём в main.tsx.
       const late = d.ts ? Math.min(Math.max(0, Date.now() - d.ts), ms - 16) : 0;
@@ -1996,7 +2025,16 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   }, []);
   /** Тап по полю при открытой панели: панель уходит вместе с выездом клавиатуры. */
   const panelToKeyboard = () => {
-    if (!stickersOpen || !isTouchDevice() || panelSwapRef.current === "toKeyboard") return;
+    if (!stickersOpen || !isTouchDevice() || panelSwapRef.current === "toKeyboard" || panelSwapRef.current === "dock") return;
+    if (sheetDock) {
+      // Клавиатура уже открыта (поиск в шторке) — шторка просто уходит под неё.
+      if (kbHeightRef.current > 0) { setStickersOpen(false); return; }
+      panelSwapRef.current = "dock";
+      window.clearTimeout(panelSwapTimer.current);
+      // Клавиатура не выехала (внешняя) — закрываем сами.
+      panelSwapTimer.current = window.setTimeout(() => { panelSwapRef.current = null; setStickersOpen(false); }, 900);
+      return;
+    }
     // iPhone: клавиатура трогается сразу по фокусу, а событие моста опаздывало или не
     // приходило вовсе — панель висела над выехавшей клавиатурой, и поле подскакивало
     // (баг-репорт 6d87401b). Сворачиваем сразу кривой клавиатуры iOS.
@@ -2018,7 +2056,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   const keyboardToPanel = () => {
     const kbOpen = kbHeightRef.current > 0;
     hideKeyboard();
-    if (!kbOpen) return;
+    if (!kbOpen || sheetDock) return;
     panelSwapRef.current = "toPanel";
     window.clearTimeout(panelSwapTimer.current);
     panelSwapTimer.current = window.setTimeout(() => {
@@ -7033,9 +7071,9 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
             )}
           </div>
           {/* «Мята»: панель стикеров — шторкой под полем ввода, как в макете. */}
-          {stickersOpen && mintM && (
-            <div ref={panelRef} className="mint-sticker-sheet">
-              <div className="mint-sticker-sheet-inner" style={{ height: `calc(${sheetKb}px - var(--sab, 0px))` }}>
+          {(sheetDock ? stickersOpen || dockShown : stickersOpen) && mintM && (
+            <div ref={panelRef} className={cn("mint-sticker-sheet", sheetDock && "mint-sticker-dock", !stickersOpen && "pointer-events-none")}>
+              <div className="mint-sticker-sheet-inner" style={{ height: sheetDock ? `${sheetKb}px` : `calc(${sheetKb}px - var(--sab, 0px))` }}>
               <Suspense fallback={null}><StickerPicker
                 onSelect={(sticker, effect) => { setStickersOpen(false); void sendSticker(sticker, effect); }}
                 sounds={sounds}

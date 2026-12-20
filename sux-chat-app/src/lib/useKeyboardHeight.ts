@@ -10,7 +10,9 @@ import { useEffect, useState } from "react";
 let current = 0;
 if (typeof window !== "undefined") {
   window.addEventListener("hyax:keyboard", (e) => {
-    current = Math.max(0, Math.round((e as CustomEvent<{ height: number }>).detail?.height || 0));
+    // kb — сама клавиатура; height на iPhone включает шторку стикеров на её месте.
+    const d = (e as CustomEvent<{ height: number; kb?: number }>).detail;
+    current = Math.max(0, Math.round(d?.kb ?? d?.height ?? 0));
   });
 }
 

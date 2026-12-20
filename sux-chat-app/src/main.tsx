@@ -344,17 +344,34 @@ if (Cap.isNativePlatform()) {
   // итог тот же, но двигается только transform.
   const IOS_OPEN = { ms: 375, ease: "cubic-bezier(0.38, 0.8, 0.125, 1)" };
   const IOS_CLOSE = { ms: 425, ease: "cubic-bezier(0.3, 1, 0.3, 1)" };
+  // Шторка стикеров «Мяты» встаёт ровно на место клавиатуры (ChatWindow, событие
+  // hyax:sheet): подъём один на двоих. Пока клавиатура и шторка сменяют друг
+  // друга, он не меняется — поле и лента не двигаются вовсе. Раньше это были две
+  // встречные анимации, и поле скакало на каждом расхождении (6d87401b).
+  let iosKb = 0, iosSheet = 0;
   const iosKeyboard = (d: { height: number; ts: number }) => {
     let h = Math.max(0, Math.round(d.height));
     // Клавиатура во весь экран не бывает: так выглядела пустая рамка от iOS
     // после выбора фото (баг-репорт 6776f3ae) — считаем, что клавиатуры нет.
     if (h >= window.innerHeight - 1) { applog.warn(`kbsync bogus h=${h} inner=${window.innerHeight}`); h = 0; }
-    if (h === lastOffset) return;
+    iosKb = h;
+    iosLift(d.ts);
+  };
+  const iosLift = (ts: number) => {
+    const d = { ts };
+    // Клавиатура открыта из поиска внутри шторки — шторка целиком стоит над ней.
+    const inSheet = iosSheet > 0 && !!document.activeElement?.closest?.(".mint-sticker-dock");
+    const h = iosKb > 0 ? iosKb + (inSheet ? iosSheet : 0) : iosSheet;
+    if (h === lastOffset) {
+      // Подъём прежний, но клавиатура сменилась шторкой или наоборот — слушателям.
+      window.dispatchEvent(new CustomEvent("hyax:keyboard", { detail: { height: h, kb: iosKb, duration: IOS_OPEN.ms, ease: IOS_OPEN.ease, ts, translate: true } }));
+      return;
+    }
     const a = h > Math.max(0, lastOffset) ? IOS_OPEN : IOS_CLOSE;
     const late = Math.min(Math.max(0, Date.now() - d.ts), a.ms - 16);
     lastOffset = h;
     keyboardHeight = h;
-    applog.info(`kbsync h=${h} late=${Math.round(late)}ms`);
+    applog.info(`kbsync h=${h} late=${Math.round(late)}ms${iosSheet ? ` kb=${iosKb} sheet=${iosSheet}` : ""}`);
     // Стиль — прямо на панели ввода и ленте, а не переменными на :root.
     // Переменная на корне наследуется всем деревом: браузер пересчитывал
     // стили всего документа со всеми сообщениями ленты, и первый кадр после
@@ -369,7 +386,7 @@ if (Cap.isNativePlatform()) {
     // открытия лежали ниже и прыгали на первом символе (баг-репорты 8ce658e6,
     // 85c94555, 0311d654, 3f693d29; в симуляторе не воспроизводилось). Панель
     // ввода трансформом на устройстве стояла верно всегда.
-    window.dispatchEvent(new CustomEvent("hyax:keyboard", { detail: { height: h, duration: a.ms, ease: a.ease, ts: d.ts, translate: true } }));
+    window.dispatchEvent(new CustomEvent("hyax:keyboard", { detail: { height: h, kb: iosKb, duration: a.ms, ease: a.ease, ts: d.ts, translate: true } }));
     document.querySelectorAll<HTMLElement>(".pad-safe-bottom, .kb-lift, .chat-scroll").forEach((el) => {
       el.style.transition = tr;
       el.style.transform = h ? `translateY(calc(-1 * ${lift}))` : "translateY(0)";
@@ -384,7 +401,14 @@ if (Cap.isNativePlatform()) {
     // Подписка на слушатель нужна лишь как проверка, что плагин в сборке есть.
     window.addEventListener("hyax:kbframe", (e) => iosKeyboard((e as CustomEvent<{ height: number; ts: number }>).detail));
     KeyboardSync.addListener("change", () => {})
-      .then(() => { nativeSync = true; root.style.setProperty("--kb-sab", "var(--sab)"); })
+      .then(() => {
+        nativeSync = true; root.style.setProperty("--kb-sab", "var(--sab)");
+        root.dataset.kbSheet = "1";
+        window.addEventListener("hyax:sheet", (e) => {
+          iosSheet = Math.max(0, Math.round((e as CustomEvent<{ height: number }>).detail?.height || 0));
+          iosLift(Date.now());
+        });
+      })
       .catch(() => { /* старая нативная сборка без плагина — остаётся штатный путь */ });
   }
 
