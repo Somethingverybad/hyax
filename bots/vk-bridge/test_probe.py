@@ -170,3 +170,17 @@ class ProbeTest(unittest.TestCase):
         for url in ("https://fakevk.com/audio_playlist1_42", "https://vk.com.evil/audio_playlist1_42",
                     "https://vk.ru/away.php?url=https://vk.com/audio_playlist1_42"):
             self.assertNotIn("Ссылка на плейлист", probe.describe(event(text=url), 244394835))
+
+    def test_mobile_playlist_redirect(self):
+        direct = probe.parse_playlist("https://vk.ru/music/playlist/123_456_private")
+        mobile = "https://m.vk.ru/audio?act=audio_playlist123_456"
+        self.assertEqual(direct, probe.PlaylistRef(123, 456))
+        self.assertEqual(direct.access_key, "private")
+        self.assertNotIn("private", repr(direct))
+        self.assertEqual(direct, probe.parse_playlist(mobile))
+        self.assertEqual(probe.parse_playlist(mobile).access_key, "")
+        msg = event(attachments=[{"type": "link", "link": {"url": mobile}}])
+        self.assertEqual(probe.describe(msg, 244394835), ["Ссылка на плейлист"])
+        for bad in ("https://vk.cc/music/playlist/123_456", "https://vk.ru/away?act=audio_playlist123_456",
+                    "https://m.vk.ru/audio?act=audio_playlist123", "https://m.vk.ru/audio?act=audio_playlist1_2/evil"):
+            self.assertIsNone(probe.parse_playlist(bad))

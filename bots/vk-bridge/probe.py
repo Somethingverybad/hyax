@@ -2,6 +2,7 @@
 from stickers import NoRedirect, animation_links
 
 import argparse
+from dataclasses import dataclass, field
 import getpass
 import json
 import os
@@ -46,21 +47,43 @@ def connect(group_id, token):
 # Only classify links. Never follow a redirect or print the private share code.
 URL = re.compile(r"(?<![\w./@:-])(?:https?://)?(?:(?:www|m)\.)?"
                  r"(?:vk\.(?:com|ru|music|cc)|music\.vk\.(?:com|ru))/[^\s<>\"]+", re.I)
-PLAYLIST = re.compile(r"/(?:music/playlist/|audio_playlist|playlist/)-?[0-9]+_[0-9]+(?:_[\w-]+)?/?", re.I)
+PLAYLIST = re.compile(r"/(?:music/playlist/|audio_playlist|playlist/)"
+                      r"(-?[0-9]{1,19})_([0-9]{1,19})(?:_([a-zA-Z0-9_-]{1,256}))?/?", re.I)
+
+
+@dataclass(frozen=True)
+class PlaylistRef:
+    owner_id: int
+    playlist_id: int
+    access_key: str = field(default="", repr=False, compare=False)
+
+
+def parse_playlist(value):
+    if not isinstance(value, str) or not URL.fullmatch(value):
+        return None
+    url = urlsplit(value if re.match(r"https?://", value, re.I) else "https://" + value)
+    if url.hostname.endswith("vk.cc"):
+        return None
+    match = PLAYLIST.fullmatch(url.path)
+    path = url.path.rstrip("/")
+    if not match and (path in ("/music", "/audio", "") or re.fullmatch(r"/audios-?[0-9]+", path)):
+        for key, target in parse_qsl(url.query):
+            if key == "z" or (key == "act" and path == "/audio" and target.startswith("audio_playlist")):
+                match = PLAYLIST.fullmatch("/" + target.lstrip("/").split("?", 1)[0])
+                if match:
+                    break
+    if match:
+        return PlaylistRef(int(match[1]), int(match[2]), match[3] or "")
+    return None
 
 
 def link_label(value):
     if not isinstance(value, str) or not URL.fullmatch(value):
         return "Ссылка"
-    url = urlsplit(value if "://" in value else "https://" + value)
-    if url.hostname in ("vk.cc", "www.vk.cc", "m.vk.cc"):
-        return "Короткая ссылка ВК, назначение неизвестно"
-    if PLAYLIST.fullmatch(url.path):
+    if parse_playlist(value):
         return "Ссылка на плейлист"
-    if url.path.rstrip("/") in ("/music", "/audio", "") or re.fullmatch(r"/audios-?[0-9]+", url.path):
-        for key, target in parse_qsl(url.query):
-            if key == "z" and PLAYLIST.fullmatch("/" + target.lstrip("/").split("?", 1)[0]):
-                return "Ссылка на плейлист"
+    if re.match(r"(?:https?://)?(?:(?:www|m)\.)?vk\.cc/", value, re.I):
+        return "Короткая ссылка ВК, назначение неизвестно"
     return "Ссылка ВК, формат не распознан"
 
 
