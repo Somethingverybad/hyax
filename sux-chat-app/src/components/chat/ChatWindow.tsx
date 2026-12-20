@@ -377,6 +377,12 @@ function removeMessages(ids: string[], scope: "me" | "all") {
 /** Вторая галочка: сообщение прочитал кто-то кроме автора (в группе — хоть один). */
 const readByOthers = (m: Message) => (m.read_by || []).some((r) => r.id !== (m.sender?.id || m.sender_id));
 
+/** Последняя высота экранной клавиатуры — под неё подгоняется шторка стикеров «Мяты». */
+const KB_HEIGHT_KEY = "hyax:kb-height";
+let lastKbHeight: number = (() => {
+  try { const v = parseInt(localStorage.getItem(KB_HEIGHT_KEY) || "", 10); return v > 120 && v < 700 ? v : 328; } catch { return 328; }
+})();
+
 const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, group, onGroupUpdated, messagePing, pingChatId, active = true, reactionEvent, onRov, saved, chats, savedChatId, onLatest, unreadAtOpen }: ChatWindowProps) => {
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -1927,6 +1933,17 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   // пока клавиатуры ещё нет, и она толкала его обратно наверх (баг-репорт 2154d82b);
   // так сумма «панель + подъём за клавиатурой» почти не меняется.
   const panelRef = useRef<HTMLDivElement>(null);
+  // «Мята» на телефоне: шторка стикеров той же высоты, что клавиатура, — поле ввода
+  // при смене «клавиатура ↔ шторка» остаётся на месте (баг-репорт e4185fa8: панель
+  // была на ~40 px выше клавиатуры и подпрыгивала вместе с полем).
+  const [sheetKb, setSheetKb] = useState(lastKbHeight);
+  const rememberKbHeight = (h: number) => {
+    const v = Math.round(h);
+    if (v === lastKbHeight) return;
+    lastKbHeight = v;
+    try { localStorage.setItem(KB_HEIGHT_KEY, String(v)); } catch { /* приватный режим */ }
+    setSheetKb(v);
+  };
   const panelSwapRef = useRef<"toKeyboard" | "toPanel" | null>(null);
   const panelSwapTimer = useRef(0);
   const kbHeightRef = useRef(0);
@@ -1953,6 +1970,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     const on = (e: Event) => {
       const d = (e as CustomEvent<{ height: number; duration?: number; ease?: string; ts?: number }>).detail || { height: 0 };
       kbHeightRef.current = Math.max(0, d.height || 0);
+      if (d.height > 120) rememberKbHeight(d.height);
       const swap = panelSwapRef.current;
       if (!swap) return;
       const ms = d.duration || 250, ease = d.ease || "ease-out";
@@ -6998,6 +7016,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
           {/* «Мята»: панель стикеров — шторкой под полем ввода, как в макете. */}
           {stickersOpen && mintM && (
             <div ref={panelRef} className="mint-sticker-sheet">
+              <div className="mint-sticker-sheet-inner" style={{ height: `calc(${sheetKb + 4}px)` }}>
               <Suspense fallback={null}><StickerPicker
                 onSelect={(sticker, effect) => { setStickersOpen(false); void sendSticker(sticker, effect); }}
                 sounds={sounds}
@@ -7008,6 +7027,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                 standardEmoji={!isMobile}
                 onDraw={!isSecret ? () => { setStickersOpen(false); setGraffiti("draw"); } : undefined}
               /></Suspense>
+              </div>
             </div>
           )}
         </div>
