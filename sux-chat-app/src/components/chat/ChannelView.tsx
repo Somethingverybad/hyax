@@ -2877,6 +2877,7 @@ const ChannelView = ({ channelId, userId, premium, onBack, onDeleted, wall = fal
 
       {commentsFor && (
         <CommentsSheet
+          wall={wall}
           post={commentsFor}
           canComment={wall ? !banned : subscribed}
           bannedText={wall ? tr("Вам запретили писать на Стену") : undefined}
@@ -2908,6 +2909,7 @@ interface PostCommentRow {
   author: { id: string; username: string; avatar_url?: string | null } | null;
   content: string;
   created_at: string;
+  edited_at?: string | null;
   deleted?: boolean;
   /** Вложение: фото или музыка (один файл). */
   file_url?: string; file_name?: string; file_kind?: "image" | "audio" | ""; file_width?: number | null; file_height?: number | null;
@@ -2970,8 +2972,8 @@ const COMMENT_FOLD_FROM = 3;
  * трёх уровней сдвиг не растёт, а у ответа пишется, кому он. Удалённый
  * комментарий с ответами остаётся заглушкой — ответы не теряют, к чему они.
  */
-const CommentsSheet = ({ post, canComment, bannedText, onAuthor, onClose, onCountChange, userId, canModerate }: {
-  post: Post; canComment: boolean; bannedText?: string; onAuthor?: (id: string) => void; onClose: () => void; onCountChange: (n: number) => void;
+const CommentsSheet = ({ wall, post, canComment, bannedText, onAuthor, onClose, onCountChange, userId, canModerate }: {
+  wall: boolean; post: Post; canComment: boolean; bannedText?: string; onAuthor?: (id: string) => void; onClose: () => void; onCountChange: (n: number) => void;
   userId: string; canModerate: boolean;
 }) => {
   const [comments, setComments] = useState<PostCommentRow[]>([]);
@@ -3062,14 +3064,38 @@ const CommentsSheet = ({ post, canComment, bannedText, onAuthor, onClose, onCoun
   const countDown = (id: string): number => (kids.get(id) || []).reduce((n, k) => n + (k.deleted ? 0 : 1) + countDown(k.id), 0);
   const rootOf = (c: PostCommentRow): string => { let x = c; while (x.parent && byId.has(x.parent)) x = byId.get(x.parent)!; return x.id; };
 
+  const [editing, setEditing] = useState<{ row: PostCommentRow; text: string; custom: CustomEmojiRange[] } | null>(null);
+  const beginEdit = (row: PostCommentRow) => {
+    setEditing({ row, text, custom });
+    setText(row.content);
+    setCustom((row.entities || []).flatMap(e => e.type === "custom_emoji" && e.emoji_id
+      ? [{ offset: e.offset, length: e.length, emoji_id: e.emoji_id, url: e.url }] : []));
+    setAttachMenu(false);
+    setEmojiOpen(false);
+    inputRef.current?.focus();
+  };
+  const endEdit = () => {
+    if (!editing) return;
+    setText(editing.text);
+    setCustom(editing.custom);
+    setEditing(null);
+    setEmojiOpen(false);
+  };
+  const canSubmit = !sending && (!!text.trim() || (editing ? !!editing.row.file_url : !!attach));
   const add = async () => {
     const body = text.trim();
-    if ((!body && !attach) || sending) return;
+    if (!canSubmit) return;
     const lead = text.length - text.trimStart().length;
     const entities = custom.map((r) => ({ type: "custom_emoji" as const, offset: r.offset - lead, length: r.length, emoji_id: r.emoji_id }))
       .filter((r) => r.offset >= 0 && r.offset + r.length <= body.length);
     setSending(true);
     try {
+      if (editing) {
+        const updated = await api.editPostComment(editing.row.id, body, entities);
+        setComments(rows => rows.map(row => row.id === updated.id ? updated : row));
+        endEdit();
+        return;
+      }
       let file: Parameters<typeof api.addPostComment>[3];
       if (attach) {
         setProgress(0);
@@ -3126,15 +3152,20 @@ const CommentsSheet = ({ post, canComment, bannedText, onAuthor, onClose, onCoun
                   {onAuthor && c.author?.id ? <button type="button" className="font-bold active:opacity-70" onClick={() => onAuthor(c.author!.id)}>{c.author.username}</button> : <b>{c.author?.username}</b>}
                   {/* Глубже предела отступ не растёт — пишем, кому ответ. */}
                   {depth > COMMENT_MAX_DEPTH && parent?.author && <span className="text-xs text-muted-foreground"> → {parent.author.username}</span>}
-                  {" "}<span className="text-xs text-muted-foreground">{fmtTime(c.created_at)}</span>
+                  {" "}<span className="text-xs text-muted-foreground">{fmtTime(c.created_at)}{c.edited_at && <> · {tr("изменено")}</>}</span>
                 </p>
                 {c.content && <p className="text-sm break-words whitespace-pre-wrap">{c.entities?.length
                   ? <FormattedText text={c.content} entities={c.entities} seed={c.id} /> : <Linkify text={c.content} />}</p>}
                 {c.file_url && c.file_kind === "image" && <CommentImage raw={c.file_url} w={c.file_width} h={c.file_height} onOpen={setViewer} />}
                 {c.file_url && c.file_kind === "audio" && <CommentAudio id={`comment-${c.id}`} raw={c.file_url} name={c.file_name || ""} />}
-                <div className="flex items-center gap-4 mt-0.5 text-xs text-muted-foreground">
-                  {canComment && <button type="button" onClick={() => reply(c)} className="font-medium active:opacity-70">{tr("Ответить")}</button>}
-                  {(mine || canModerate) && (
+                <div className="flex flex-wrap items-center gap-x-4 mt-0.5 text-xs text-muted-foreground">
+                  {canComment && !editing && <button type="button" onClick={() => reply(c)} className="font-medium active:opacity-70">{tr("Ответить")}</button>}
+                  {wall && mine && canComment && !editing && (
+                    <button type="button" disabled={sending} onClick={() => beginEdit(c)} className="flex items-center gap-1 py-1.5 active:opacity-70">
+                      <Pencil className="w-3.5 h-3.5" /> {tr("Изменить")}
+                    </button>
+                  )}
+                  {!editing && (mine || canModerate) && (
                     <button type="button" onClick={() => void del(c.id)} className="active:opacity-70 flex items-center gap-1" aria-label={tr("Удалить")}>
                       <Trash2 className="w-3.5 h-3.5" /> {tr("Удалить")}
                     </button>
@@ -3193,7 +3224,14 @@ const CommentsSheet = ({ post, canComment, bannedText, onAuthor, onClose, onCoun
         </div>
         {canComment ? (
           <div className="border-t border-border shrink-0">
-            {replyTo && (
+            {editing && (
+              <div className="flex items-center gap-2 px-3 pt-2 text-xs text-primary">
+                <Pencil className="w-4 h-4" />
+                <span className="flex-1">{editing.row.file_url ? tr("Изменить подпись") : tr("Изменить комментарий")}</span>
+                <button type="button" disabled={sending} onClick={endEdit} className="p-2">{tr("Отмена")}</button>
+              </div>
+            )}
+            {!editing && replyTo && (
               <div className="flex items-center gap-2 px-3 pt-2 text-xs">
                 <span className="w-0.5 self-stretch rounded-full bg-primary" aria-hidden />
                 <span className="flex-1 min-w-0 truncate text-muted-foreground">
@@ -3202,7 +3240,7 @@ const CommentsSheet = ({ post, canComment, bannedText, onAuthor, onClose, onCoun
                 <button type="button" onClick={() => setReplyTo(null)} className="p-1 text-muted-foreground" aria-label={tr("Не отвечать")}><X className="w-4 h-4" /></button>
               </div>
             )}
-            {attach && (
+            {!editing && attach && (
               <div className="flex items-center gap-2 px-3 pt-2">
                 {attach.kind === "image" && attach.preview
                   ? <img src={attach.preview} alt="" className="w-12 h-12 rounded-md object-cover shrink-0" />
@@ -3222,13 +3260,13 @@ const CommentsSheet = ({ post, canComment, bannedText, onAuthor, onClose, onCoun
               </button>
               <div className="relative flex-1 min-w-0 flex items-end rounded-full bg-secondary shadow-sm focus-within:ring-1 focus-within:ring-primary/50">
                 <div className="relative flex-1 min-w-0 flex">
-                  <textarea ref={inputRef} value={text} onChange={(e) => onType(e.target.value, e.target.selectionStart)} rows={1}
+                  <textarea ref={inputRef} readOnly={sending} value={text} onChange={(e) => onType(e.target.value, e.target.selectionStart)} rows={1}
                     onFocus={() => { if (emojiOpen && isTouchDevice()) window.setTimeout(() => setEmojiOpen(false), 150); }}
-                    placeholder={replyTo ? tr("Ответ…") : attach ? tr("Подпись…") : tr("Сообщение")}
+                    placeholder={editing ? tr("Изменить комментарий") : replyTo ? tr("Ответ…") : attach ? tr("Подпись…") : tr("Сообщение")}
                     className={cn("flex-1 min-w-0 resize-none bg-transparent pl-4 pr-1 py-2.5 outline-none max-h-28", custom.length > 0 && "compose-has-custom")} />
                   {custom.length > 0 && <ComposeMirror text={text} ranges={custom} target={inputRef} />}
                 </div>
-                <div className="relative shrink-0">
+                <div hidden={!!editing} className="relative shrink-0">
                 <button type="button" {...keepFocusTap(() => { setEmojiOpen(false); setAttachMenu((v) => !v); })} disabled={sending} aria-label={tr("Прикрепить")}
                   className={cn("w-10 h-10 mr-0.5 mb-0.5 rounded-full flex items-center justify-center bg-card text-muted-foreground disabled:opacity-40", attach && "text-primary")}>
                   <Paperclip className="w-5 h-5" />
@@ -3241,8 +3279,8 @@ const CommentsSheet = ({ post, canComment, bannedText, onAuthor, onClose, onCoun
                 )}
                 </div>
               </div>
-              <button type="button" onClick={() => void add()} disabled={(!text.trim() && !attach) || sending} aria-label={tr("Отправить")} className="w-11 h-11 rounded-full shrink-0 flex items-center justify-center bg-primary text-primary-foreground shadow-sm disabled:opacity-40">
-                {sending ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />}
+              <button type="button" onClick={() => void add()} disabled={!canSubmit} aria-label={editing ? tr("Сохранить") : tr("Отправить")} className="w-11 h-11 rounded-full shrink-0 flex items-center justify-center bg-primary text-primary-foreground shadow-sm disabled:opacity-40">
+                {sending ? <Loader2 className="w-5 h-5 animate-spin" /> : editing ? <Check className="w-5 h-5" /> : <Send className="w-5 h-5" />}
               </button>
             </div>
             {emojiOpen && (

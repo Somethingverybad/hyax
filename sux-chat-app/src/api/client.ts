@@ -3858,6 +3858,14 @@ export const api = {
     if (!res.ok) throw new LError(d.error || "Ошибка");
     return d;
   },
+  editPostComment: async (commentId: string, content: string, entities: { type: "custom_emoji"; offset: number; length: number; emoji_id: string }[]) => {
+    const res = await fetchWithAuth(`${API_URL}/posts/comments/${commentId}/`, {
+      method: "PATCH", headers: authHeaders(), body: JSON.stringify({ content, entities }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new LError(data.error || "Ошибка");
+    return data;
+  },
   deletePostComment: async (commentId: string): Promise<void> => {
     const res = await fetchWithAuth(`${API_URL}/posts/comments/${commentId}/`, { method: "DELETE", headers: authHeaders() });
     if (!res.ok) throw new LError((await res.json().catch(() => ({})))?.error || "Не удалось удалить комментарий");
