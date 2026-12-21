@@ -1129,6 +1129,7 @@ export interface MessageHit {
 }
 
 export interface StickerPackInfo {
+  updated_at?: string;
   id: string;
   name: string;
   description?: string | null;

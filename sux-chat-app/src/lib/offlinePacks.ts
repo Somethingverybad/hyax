@@ -109,7 +109,7 @@ export function currentPackScope(): string {
 export function isPackSavedForCurrentUser(pack?: OfflinePackRecord | null): boolean {
   if (!pack) return false;
   const scope = currentPackScope();
-  if (pack.authorId && scope !== "guest" && pack.authorId === scope) return true;
+  // Авторство сохраняется и после удаления набора из клавиатуры.
   return (pack.savedScopes || []).includes(scope);
 }
 
@@ -354,7 +354,7 @@ export async function cachePackFromServer(
   const items = rawItems.length ? normalizeItems(packInfo.id, packInfo.name, rawItems) : prev?.items || [];
   const savedSet = new Set<string>(prev?.savedScopes || []);
   const authorId = packInfo.author?.id ? String(packInfo.author.id) : prev?.authorId ?? null;
-  if (packInfo.is_saved || (authorId && scope !== "guest" && authorId === scope)) {
+  if (packInfo.is_saved) {
     savedSet.add(scope);
   } else if (!(prev?.pendingSaveScopes || []).includes(scope)) {
     savedSet.delete(scope);
@@ -670,7 +670,8 @@ export async function syncMyPacksWithServer(opts?: {
   const job = (async () => {
     try {
       await flushPendingServerOps(scope);
-      const rows = (await api.getMyStickerPacks()) || [];
+      const rows = await api.getMyStickerPacks();
+      if (!Array.isArray(rows) || rows.some(r => !(r?.pack || r)?.id)) throw new Error("Invalid pack list");
       const packMetas = rows.map((r: any) => r?.pack || r).filter((p: any) => p?.id);
       const serverIds = new Set<string>(packMetas.map((p: any) => String(p.id)));
 
@@ -684,7 +685,7 @@ export async function syncMyPacksWithServer(opts?: {
           prev?.serverUpdatedAt && serverUpdatedAt && prev.serverUpdatedAt !== serverUpdatedAt,
         );
         const targetedRefresh = opts?.onlyPackId ? opts.onlyPackId === packId : false;
-        const countMismatch = !prev || (expectedCount > 0 && prev.items.length !== expectedCount);
+        const countMismatch = !prev || (p.stickers_count != null && prev.items.length !== expectedCount);
 
         // Запрашиваем список стикеров только для нового или реально изменившегося пака — без 15 запросов подряд!
         let items = prev?.items || [];

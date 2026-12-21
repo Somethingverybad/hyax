@@ -162,9 +162,10 @@ export default function MailSidebar({
 
   const copyText = async (val: string, label: string) => {
     if (!val) return;
-    const ok = await writeClipboard(val);
-    if (ok) toast.success(label);
-    else toast.error(t("Не удалось скопировать"));
+    try {
+      await writeClipboard(val);
+      toast.success(label);
+    } catch { toast.error(t("Не удалось скопировать")); }
   };
 
   return (
@@ -269,7 +270,7 @@ export default function MailSidebar({
                         key={mb.id}
                         className={cn(
                           "w-full rounded-xl px-2.5 py-1.5 flex items-center gap-2 transition-colors",
-                          active ? "bg-primary/12" : "hover:bg-surface-2",
+                          active ? "bg-primary/10 shadow-[inset_3px_0_0_hsl(var(--primary))]" : "hover:bg-surface-2",
                         )}
                       >
                         <button
@@ -325,7 +326,7 @@ export default function MailSidebar({
                         }}
                         className={cn(
                           "w-full rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2 text-left transition-colors",
-                          active ? "bg-primary/12" : "hover:bg-surface-2",
+                          active ? "bg-primary/10 shadow-[inset_3px_0_0_hsl(var(--primary))]" : "hover:bg-surface-2",
                         )}
                       >
                         <span className="min-w-0 flex-1">
@@ -660,7 +661,7 @@ export default function MailSidebar({
             {contacts.map((c: WyxMailContact) => {
               const selected = selectedPeer === c.peer;
               const displayTitle = c.name && c.name.toLowerCase() !== c.peer ? c.name : c.peer;
-              const showEmailSub = Boolean(c.name && c.name.toLowerCase() !== c.peer);
+
               return (
                 <div
                   key={c.peer}
@@ -668,15 +669,16 @@ export default function MailSidebar({
                   tabIndex={0}
                   onClick={() => onSelectPeer(c.peer)}
                   onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
                       onSelectPeer(c.peer);
                     }
                   }}
                   className={cn(
-                    "group relative px-4 py-3 flex items-start gap-3 cursor-pointer transition-colors select-none",
+                    "group relative px-3.5 py-3.5 flex items-start gap-3 cursor-pointer transition-colors select-none border-b border-border/50",
                     selected
-                      ? "bg-primary/12"
+                      ? "bg-primary/10 shadow-[inset_3px_0_0_hsl(var(--primary))]"
                       : c.unread_count > 0
                         ? "bg-surface-1/60 hover:bg-surface-2/80"
                         : "hover:bg-surface-2/60 active:bg-surface-2",
@@ -691,38 +693,27 @@ export default function MailSidebar({
                     {mailInitials(c.name, c.peer)}
                   </div>
 
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1" title={c.peer}>
                     <div className="flex items-center justify-between gap-2">
                       <span
                         className={cn(
-                          "truncate text-[14.5px]",
+                          "truncate text-[15px] leading-5",
                           c.unread_count > 0 ? "font-bold text-foreground" : "font-medium text-foreground",
                         )}
                       >
                         {displayTitle}
                       </span>
-                      <span className="text-[11.5px] text-subtle shrink-0 tabular-nums">
+                      <span className={cn("text-xs shrink-0 tabular-nums", c.unread_count ? "text-primary font-semibold" : "text-muted-foreground")}>
                         {formatMailListTime(c.last_at)}
                       </span>
                     </div>
-
-                    {(showEmailSub || (!aliasFilter && aliases.length > 1 && c.delivered_to)) && (
-                      <div className="text-[11.5px] text-subtle flex items-center gap-1.5 truncate">
-                        {showEmailSub && <span className="truncate">{c.peer}</span>}
-                        {!aliasFilter && aliases.length > 1 && c.delivered_to && (
-                          <span className="shrink-0 rounded bg-surface-3 px-1.5 py-0.2 text-[10.5px] text-primary/90 font-medium">
-                            → {c.delivered_to}
-                          </span>
-                        )}
-                      </div>
-                    )}
 
                     <div className="flex items-center gap-1.5 mt-0.5">
                       {c.has_attachments && <Paperclip className="w-3 h-3 text-subtle shrink-0" />}
                       <span
                         className={cn(
-                          "text-small truncate flex-1",
-                          c.unread_count > 0 ? "text-foreground font-medium" : "text-subtle",
+                          "text-sm leading-5 truncate flex-1",
+                          c.unread_count > 0 ? "text-foreground font-semibold" : "text-foreground/90",
                         )}
                       >
                         {c.last_subject || t("(без темы)")}
@@ -730,9 +721,9 @@ export default function MailSidebar({
                     </div>
 
                     <div className="flex items-center justify-between gap-2 mt-0.5">
-                      <span className="text-caption text-subtle truncate flex-1">
+                      <span className="text-[13px] leading-5 text-muted-foreground truncate flex-1">
                         {c.last_direction === "out" ? `${t("Вы")}: ` : ""}
-                        {c.snippet || "—"}
+                        {c.snippet?.replace(/\s+/g, " ").trim() || "—"}
                       </span>
 
                       <div className="flex items-center gap-1.5 shrink-0">
@@ -743,7 +734,7 @@ export default function MailSidebar({
                               e.stopPropagation();
                               void copyText(c.latest_otp, `${t("Код скопирован")}: ${c.latest_otp}`);
                             }}
-                            className="h-5 px-2 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-800 dark:text-amber-300 text-[11px] font-mono font-semibold inline-flex items-center gap-1 hover:bg-amber-500/25 active:scale-95"
+                            className="h-7 px-2 rounded-lg bg-primary/10 text-foreground text-xs font-mono font-semibold inline-flex items-center gap-1 hover:bg-amber-500/25 active:scale-95"
                             title={t("Скопировать код")}
                           >
                             <KeyRound className="w-2.5 h-2.5" />
@@ -763,7 +754,7 @@ export default function MailSidebar({
                             e.stopPropagation();
                             onToggleArchivePeer(c.peer, c.is_archived);
                           }}
-                          className="hidden md:inline-flex opacity-0 group-hover:opacity-100 w-6 h-6 rounded-md items-center justify-center text-subtle hover:text-foreground hover:bg-surface-3 transition-opacity"
+                          className="hidden md:group-hover:inline-flex md:group-focus-within:inline-flex w-7 h-7 rounded-md items-center justify-center text-subtle hover:text-foreground hover:bg-surface-3 transition-opacity"
                           title={c.is_archived ? t("Вернуть из архива") : t("В архив")}
                         >
                           {c.is_archived ? <ArchiveRestore className="w-3.5 h-3.5" /> : <Archive className="w-3.5 h-3.5" />}
@@ -773,21 +764,19 @@ export default function MailSidebar({
                           type="button"
                           onClick={async (e) => {
                             e.stopPropagation();
-                            const ok = await confirmDialog({
-                              title: t("Удалить переписку?"),
-                              description: `${displayTitle} (${c.peer})`,
-                              confirmText: t("Удалить"),
-                              destructive: true,
-                            });
+                            const ok = await confirmDialog(t("Удалить переписку?") + "\n" + c.peer, { ok: t("Удалить"), danger: true });
                             if (ok) onDeletePeer(c.peer);
                           }}
-                          className="hidden md:inline-flex opacity-0 group-hover:opacity-100 w-6 h-6 rounded-md items-center justify-center text-subtle hover:text-destructive hover:bg-surface-3 transition-opacity"
+                          className="hidden md:group-hover:inline-flex md:group-focus-within:inline-flex w-7 h-7 rounded-md items-center justify-center text-subtle hover:text-destructive hover:bg-surface-3 transition-opacity"
                           title={t("Удалить")}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </div>
+                    {!aliasFilter && aliases.length > 1 && c.delivered_to && (
+                      <div className="truncate mt-1 text-xs text-muted-foreground">→ {c.delivered_to}</div>
+                    )}
                   </div>
                 </div>
               );

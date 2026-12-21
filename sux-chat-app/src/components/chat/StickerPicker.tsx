@@ -115,7 +115,7 @@ function hydratePickerFromOfflineRecords(records: OfflinePackRecord[]): UserStic
       emoji: s.emoji || undefined,
       keyword: s.keyword,
     }));
-    if (mappedItems.length > 0) {
+    if (mappedItems.length > 0 || r.stickers_count === 0) {
       pickerCache.stickers.set(r.id, mappedItems);
     }
     const preview =
@@ -290,6 +290,8 @@ const StickerPicker = ({
   // сразу в 0 мс, без лишних сетевых запросов на каждое переключение панели.
   const [packs, setPacks] = useState<UserStickerPack[]>(() => ensureInitialPickerPacks() || []);
   const [activePackId, setActivePackId] = useState<string | null>(activePackIdInit);
+  const [packStatus, setPackStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [retry, setRetry] = useState(0);
   const [stickers, setStickers] = useState<Sticker[]>(() => (activePackIdInit() && pickerCache.stickers.get(activePackIdInit()!)) || []);
   const [loading, setLoading] = useState(() => !pickerCache.packs);
   // Открыли панель снова — каждый список на том же месте, что в прошлый раз
@@ -388,7 +390,11 @@ const StickerPicker = ({
       toast.success(t("Добавлено: {n}", { n: addedRef.current }));
       invalidateStickerIndex();
       void syncMyPacksWithServer({ force: true, onlyPackId: activePackId || undefined });
-      if (activePackId) setStickers((await api.getStickers(activePackId)) || []);
+      if (activePackId) {
+        const items = (await api.getStickers(activePackId)) || [];
+        pickerCache.stickers.set(activePackId, items);
+        setStickers(items);
+      }
     }
   };
   const uploadOne = async (file: File, kw: string) => {
@@ -507,7 +513,11 @@ const StickerPicker = ({
     setBusy(true);
     try {
       await api.updateSticker(editing.id, { keyword: editKeyword.trim() });
-      setStickers((prev) => prev.map((x) => (x.id === editing.id ? { ...x, keyword: editKeyword.trim() } : x)));
+      const update = (x: Sticker) => x.id === editing.id ? { ...x, keyword: editKeyword.trim() } : x;
+      for (const [id, items] of pickerCache.stickers) {
+        if (items.some(x => x.id === editing.id)) pickerCache.stickers.set(id, items.map(update));
+      }
+      setStickers(prev => prev.map(update));
       invalidateStickerIndex();
       void syncMyPacksWithServer({ force: true, onlyPackId: editing.pack || activePackId || undefined });
       setEditing(null);
@@ -519,6 +529,9 @@ const StickerPicker = ({
     setBusy(true);
     try {
       await api.deleteSticker(editing.id);
+      for (const [id, items] of pickerCache.stickers) {
+        if (items.some(x => x.id === editing.id)) pickerCache.stickers.set(id, items.filter(x => x.id !== editing.id));
+      }
       setStickers((prev) => prev.filter((x) => x.id !== editing.id));
       invalidateStickerIndex();
       void syncMyPacksWithServer({ force: true, onlyPackId: editing.pack || activePackId || undefined });
@@ -552,6 +565,7 @@ const StickerPicker = ({
     }
     if (!activePackId) {
       setStickers([]);
+      setPackStatus("ready");
       return;
     }
     let alive = true;
@@ -564,6 +578,7 @@ const StickerPicker = ({
       cachedList.length > 0 &&
       Date.now() - pickerCache.recentFetchedAt < RECENT_TTL_MS;
     const hasPackCached = activePackId !== RECENT && cachedList && cachedList.length > 0;
+    setPackStatus(isRecentFresh || hasPackCached ? "ready" : "loading");
     if (isRecentFresh || hasPackCached) {
       return () => { alive = false; };
     }
@@ -576,15 +591,16 @@ const StickerPicker = ({
         } else {
           pickerCache.stickers.set(activePackId, list);
         }
-        if (alive) setStickers(list);
+        if (alive) {
+          setStickers(list);
+          setPackStatus("ready");
+        }
       } catch {
-        if (alive && !pickerCache.stickers.has(activePackId)) setStickers([]);
+        if (alive) setPackStatus("error");
       }
     })();
     return () => { alive = false; };
-  }, [activePackId]);
-  // Правки в открытом паке (добавили, удалили, сменили макрос) — тоже в кэш.
-  useEffect(() => { if (activePackId) pickerCache.stickers.set(activePackId, stickers); }, [stickers, activePackId]);
+  }, [activePackId, retry]);
 
   const mint = useMint();
   // «Мята»: переключатель «Стикеры | Звуки» — белая таблетка внизу панели.
@@ -987,7 +1003,18 @@ const StickerPicker = ({
 
       {/* Сетка стикеров */}
       <div ref={stickerScroll} className="flex-1 overflow-y-auto p-2">
-        {stickers.length === 0 ? (
+        {stickers.length === 0 && packStatus !== "ready" ? (
+          <div className="h-full flex flex-col items-center justify-center gap-3 text-sm text-muted-foreground" role="status">
+            {packStatus === "loading" ? t("Загрузка…") : (
+              <>
+                <p>{t("Не удалось загрузить стикеры")}</p>
+                <button type="button" className="text-primary font-semibold py-2 px-4" onClick={() => setRetry(n => n + 1)}>
+                  {t("Повторить")}
+                </button>
+              </>
+            )}
+          </div>
+        ) : stickers.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center gap-3">
             <p className="text-sm text-muted-foreground px-6 text-center">{activePackId === RECENT ? t("Здесь появятся стикеры, которые вы отправляете чаще всего") : t("В наборе пусто")}</p>
             {canAdd && (
