@@ -47,7 +47,6 @@ import { takeSharedItems, setPendingShare, type SharedPayload } from "@/lib/shar
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { getTheme } from "@/lib/theme";
 import { MINI_APPS_ON } from "@/lib/miniapp";
-import { isTestOtaBundle } from "@/lib/ota";
 
 // Гироскоп для коллекционных карточек — от касания в приложении, а не только по карточке.
 installCardMotionAutoGrant();
@@ -608,7 +607,7 @@ const App = () => {
               <Route path="/saved" element={<ChatRoute savedMode />} />
               <Route path="/wall" element={<ChatRoute wallMode />} />
               <Route path="/mail" element={<ChatRoute mailMode />} />
-              <Route path="/nearby" element={isTestOtaBundle() ? <Nearby /> : <Navigate to="/chat" replace />} />
+              <Route path="/nearby" element={<Nearby />} />
               {/* Музыка: плейлисты из того, что присылали в переписке. */}
               <Route path="/music" element={<MusicRoute />} />
               <Route path="/profile" element={<ProfileRoute />} />
