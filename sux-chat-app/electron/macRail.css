@@ -1,0 +1,62 @@
+/* Loaded by the macOS shell, including on OTA releases with the old dock API. */
+html {
+  --mac-title: 28px;
+  --app-height: calc(100dvh - var(--mac-title) - var(--sab, 0px)) !important;
+  background: transparent !important;
+}
+body {
+  margin-top: var(--mac-title) !important;
+  height: calc(100dvh - var(--mac-title)) !important;
+}
+#wyx-mac-title {
+  -webkit-app-region: drag;
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 2147483647;
+  height: var(--mac-title);
+  text-align: center;
+  font: 600 13px/28px -apple-system, system-ui, sans-serif;
+  user-select: none;
+  color: #bbb;
+  background: #343536;
+  border-bottom: 1px solid #111;
+}
+html[data-base="light"] #wyx-mac-title { background: #efefef; color: #444; border-color: #ccc; }
+@media (min-width: 768px) and (min-height: 500px) {
+  html:has(.wyx-desktop-dock) #wyx-mac-title { right: 62px; }
+  .nav-rail-pad:has(.wyx-desktop-dock), html:has(.wyx-desktop-dock) .nav-rail-pad {
+    --wyx-dock-space: 62px !important;
+    padding-right: 62px !important;
+  }
+  .nav-rail-wrap.wyx-desktop-dock {
+    width: 62px !important;
+    right: 0 !important;
+    top: calc(50dvh - var(--mac-title)) !important;
+    bottom: auto !important;
+    height: max-content !important;
+    max-height: calc(100dvh - 48px) !important;
+    transform: translateY(-50%) !important;
+    padding: 9px 0 !important;
+    gap: 6px !important;
+    border-radius: 0 14px 14px 0 !important;
+    --tint: calc(.30 + .65 * var(--wyx-glass-opacity, .18));
+    background: linear-gradient(120deg, rgb(255 255 255 / 6%), transparent 42%), rgb(18 26 30 / var(--tint)) !important;
+    backdrop-filter: blur(var(--wyx-glass-blur, 18px)) saturate(155%) !important;
+    box-shadow: inset 0 1px rgb(255 255 255 / 8%) !important;
+    border: 1px solid rgb(255 255 255 / 12%) !important;
+    border-left: none !important;
+  }
+  html[data-base="light"] .wyx-desktop-dock { background: rgb(246 249 245 / var(--tint)) !important; }
+  .wyx-desktop-dock .nav-rail-tabs {
+    flex: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    border: none !important;
+    padding: 0 4px !important;
+  }
+  .wyx-desktop-dock .mint-rail-item { height: 50px !important; }
+  .wyx-desktop-dock .mint-rail-pill { top: calc(50px * var(--i)) !important; left: 4px !important; height: 48px !important; }
+  .wyx-desktop-dock .nav-rail-extra { flex: none !important; }
+  .wyx-desktop-dock :is(button.rail-player, .wyx-desktop-new) { width: 38px !important; height: 38px !important; }
+}

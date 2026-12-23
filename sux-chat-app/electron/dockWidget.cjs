@@ -5,16 +5,16 @@
  * показывается как продолжение правой кромки окна. Иначе прячется, и
  * рендерер возвращает стандартную панель внутрь окна.
  */
-const { BrowserWindow, ipcMain, screen } = require('electron');
+const { BrowserWindow, ipcMain, screen, powerMonitor } = require('electron');
 const os = require('os');
 
 const W = 62;
 const IS_MAC = process.platform === 'darwin';
 const DARWIN_MAJOR = IS_MAC ? (parseInt(os.release().split('.')[0], 10) || 0) : 0;
 const IS_NATIVE_MAC_GLASS = IS_MAC && DARWIN_MAJOR >= 18;
-const IS_WIN11_GLASS = process.platform === 'win32' && (parseInt(os.release().split('.')[2], 10) || 0) >= 22000;
+const IS_WIN11_GLASS = process.platform === 'win32' && (parseInt(os.release().split('.')[2], 10) || 0) >= 22621;
 const HAS_NATIVE_GLASS = IS_NATIVE_MAC_GLASS || IS_WIN11_GLASS;
-const IS_GLASS = IS_MAC || IS_WIN11_GLASS;
+const IS_GLASS = IS_MAC || process.platform === 'win32' || process.platform === 'linux';
 
 const ICONS = {
   chat: {
@@ -71,7 +71,21 @@ let focusTimer = null;
 let verifyTimer = null;
 let postVerifyTimer = null;
 let positioning = false;
-let clampedBoundsKey = null;
+// Ограниченная серия попыток после перестановки окон Stage Manager.
+// Обычные обновления меню и счётчиков не должны запускать её заново.
+const RETRY_MS = [320, 1100, 2800];
+let retryTimer = null;
+let retryIndex = 0;
+let lastFailureAt = 0;
+let blockedKey = null;
+let lastSentState = null;
+
+function resetRecovery() {
+  clearTimeout(retryTimer);
+  retryTimer = null;
+  retryIndex = 0;
+  blockedKey = null;
+}
 let lastMainBoundsKey = null;
 let earClickUntil = 0;
 const DRAG_SETTLE_MS = 280;
@@ -81,6 +95,7 @@ function boundsKeyOf(b) {
 }
 
 function clearTimers() {
+  resetRecovery();
   if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
   if (blurTimer) { clearTimeout(blurTimer); blurTimer = null; }
   if (focusTimer) { clearTimeout(focusTimer); focusTimer = null; }
@@ -224,8 +239,8 @@ function html() {
             : 'rgba(18,18,22,' + (a * 0.90).toFixed(3) + ')';
         } else if (IS_GLASS) {
           earEl.style.background = s.light
-            ? 'rgba(244,244,248,' + (0.18 + a * 0.76).toFixed(3) + ')'
-            : 'rgba(18,18,22,' + (0.14 + a * 0.80).toFixed(3) + ')';
+            ? 'rgba(244,244,248,' + (0.48 + a * 0.52).toFixed(3) + ')'
+            : 'rgba(18,18,22,' + (0.42 + a * 0.58).toFixed(3) + ')';
         } else {
           earEl.style.background = s.bg || (s.light ? '#f4f4f6' : '#0a0a0a');
         }
@@ -310,7 +325,12 @@ function ensureWindow(main) {
     ...(IS_WIN11_GLASS ? { backgroundMaterial: 'acrylic' } : {}),
     webPreferences: { nodeIntegration: true, contextIsolation: false, webSecurity: false, backgroundThrottling: false },
   });
+  const created = win;
+  lastSentState = null;
   win.on('closed', () => {
+    if (win !== created) return;
+    clearTimers();
+    dragging = false;
     win = null;
     lastBounds = null;
     sendAttached(false, true);
@@ -320,15 +340,15 @@ function ensureWindow(main) {
     win.on('move', () => {
       if (positioning || dragging || !win || win.isDestroyed() || !win.isVisible()) return;
       const curMain = deps.getMainWindow();
-      if (isEarClamped(curMain, win)) markClampedAndHide(curMain);
+      if (isEarClamped(curMain, created)) checkAfterMove(created);
     });
   }
-  win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html()));
   win.webContents.once('did-finish-load', () => {
-    if (!win || win.isDestroyed()) return;
-    win.webContents.send('state', state);
+    if (win !== created || created.isDestroyed()) return;
+    lastSentState = null;
     reposition(true);
   });
+  win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html()));
   return win;
 }
 
@@ -342,7 +362,8 @@ function isEarClamped(main, w) {
   if (!main || main.isDestroyed() || !w || w.isDestroyed()) return false;
   const mb = main.getBounds();
   const wb = w.getBounds();
-  return Math.abs(wb.x - (mb.x + mb.width)) > 4;
+  return Math.abs(wb.x - (mb.x + mb.width)) > 4 ||
+    (lastBounds && Math.abs(wb.y - lastBounds.y) > 4);
 }
 
 function hideEarSilently() {
@@ -362,11 +383,49 @@ function hideEar() {
   sendAttached(false);
 }
 
-function markClampedAndHide(main) {
-  if (main && !main.isDestroyed()) {
-    try { clampedBoundsKey = boundsKeyOf(main.getBounds()); } catch {}
+function checkAfterMove(w) {
+  // Событие дочернего окна может прийти раньше move основного.
+  if (verifyTimer || postVerifyTimer) return;
+  postVerifyTimer = setTimeout(() => {
+    postVerifyTimer = null;
+    const main = deps.getMainWindow();
+    if (w !== win || w.isDestroyed() || dragging || !w.isVisible()) return;
+    if (isEarClamped(main, w)) recoverPosition(main);
+  }, 150);
+}
+
+function recoverPosition(main) {
+  if (!main || main.isDestroyed() || dragging || retryTimer) return;
+  const key = boundsKeyOf(main.getBounds());
+  if (key !== lastMainBoundsKey) {
+    onMainDragOrResize();
+    return;
   }
-  hideEar();
+  // Даже поздние смещения после показа входят в ту же серию.
+  const now = Date.now();
+  if (now - lastFailureAt > 8000) retryIndex = 0;
+  lastFailureAt = now;
+  blockedKey = key;
+  hideEarSilently();
+  lastBounds = null;
+  if (retryIndex >= RETRY_MS.length) {
+    sendAttached(false);
+    return;
+  }
+  // Первая поправка проходит без скачка вёрстки. Если macOS упорно
+  // сдвигает панель, оставляем рабочую навигацию внутри окна.
+  if (retryIndex > 0) sendAttached(false);
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    blockedKey = null;
+    if (!dragging && deps.getMainWindow() === main) reposition(false, false, true);
+  }, RETRY_MS[retryIndex++]);
+}
+
+function refreshPlacement() {
+  resetRecovery();
+  lastBounds = null;
+  reposition();
 }
 
 function reposition(forceNotify = false, isMoveEvent = false, animate = false) {
@@ -388,10 +447,8 @@ function reposition(forceNotify = false, isMoveEvent = false, animate = false) {
   const b = main.getBounds();
   const curKey = boundsKeyOf(b);
   lastMainBoundsKey = curKey;
-  if (IS_MAC && clampedBoundsKey === curKey) {
-    hideEar();
-    return;
-  }
+  if (IS_MAC && blockedKey === curKey) return;
+  if (blockedKey) resetRecovery();
 
   const wa = screen.getDisplayMatching(b).workArea;
   const h = calcHeight(state.items.length);
@@ -430,7 +487,10 @@ function reposition(forceNotify = false, isMoveEvent = false, animate = false) {
   }
 
   if (!w.webContents.isLoading()) {
-    w.webContents.send('state', state);
+    if (lastSentState !== state) {
+      w.webContents.send('state', state);
+      lastSentState = state;
+    }
     if (IS_MAC) {
       if (wasHidden) {
         if (verifyTimer) { clearTimeout(verifyTimer); verifyTimer = null; }
@@ -453,41 +513,41 @@ function reposition(forceNotify = false, isMoveEvent = false, animate = false) {
             return;
           }
           if (isEarClamped(curMain, win)) {
-            markClampedAndHide(curMain);
+            recoverPosition(curMain);
             return;
           }
           try { win.setOpacity(1); } catch {}
           if (animate) win.webContents.send('reveal');
-          sendAttached(true, true);
+          sendAttached(true, forceNotify);
           postVerifyTimer = setTimeout(() => {
             postVerifyTimer = null;
             const m2 = deps.getMainWindow();
             if (!dragging && m2 && !m2.isDestroyed() && win && !win.isDestroyed() && win.isVisible() && isEarClamped(m2, win)) {
-              markClampedAndHide(m2);
+              recoverPosition(m2);
             }
-          }, 220);
+          }, 550);
         }, 75);
       } else {
+        if (verifyTimer) return;
         if (isEarClamped(main, w)) {
-          markClampedAndHide(main);
+          checkAfterMove(w);
           return;
         }
         try { w.setOpacity(1); } catch {}
-        sendAttached(true, true);
+        sendAttached(true, forceNotify);
       }
     } else {
       if (wasHidden) {
         if (animate) w.webContents.send('reveal');
         w.showInactive();
       }
-      sendAttached(true, true);
+      sendAttached(true, forceNotify);
     }
   }
 }
 
 function onMainDragOrResize() {
   const main = deps.getMainWindow();
-  if (focusTimer) { clearTimeout(focusTimer); focusTimer = null; }
   if (!isMainOrEarFocused(main)) {
     if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
     dragging = false;
@@ -498,8 +558,9 @@ function onMainDragOrResize() {
   if (curKey === lastMainBoundsKey && !dragging) {
     return;
   }
+  if (focusTimer) { clearTimeout(focusTimer); focusTimer = null; }
   lastMainBoundsKey = curKey;
-  clampedBoundsKey = null;
+  resetRecovery();
   if (!dragging) {
     dragging = true;
     hideEarSilently();
@@ -525,6 +586,7 @@ function onMainBlur() {
     if (!isMainOrEarFocused(main)) {
       if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
       dragging = false;
+      resetRecovery();
       hideEarSilently();
     }
   }, 60);
@@ -533,7 +595,10 @@ function onMainBlur() {
 function onMainFocus() {
   if (blurTimer) { clearTimeout(blurTimer); blurTimer = null; }
   if (dragging) return;
-  if (win && !win.isDestroyed() && win.isVisible() && win.getOpacity() >= 0.99) return;
+  if (win && !win.isDestroyed() && win.isVisible() && win.getOpacity() >= 0.99) {
+    if (isEarClamped(deps.getMainWindow(), win)) checkAfterMove(win);
+    return;
+  }
   if (focusTimer) clearTimeout(focusTimer);
   focusTimer = setTimeout(() => {
     focusTimer = null;
@@ -552,8 +617,14 @@ function attach(main) {
     }
     main.on('blur', onMainBlur);
     main.on('focus', onMainFocus);
+    screen.on('display-metrics-changed', refreshPlacement);
+    powerMonitor.on('resume', refreshPlacement);
+    main.once('closed', () => {
+      screen.removeListener('display-metrics-changed', refreshPlacement);
+      powerMonitor.removeListener('resume', refreshPlacement);
+    });
     for (const ev of ['maximize', 'unmaximize', 'minimize', 'restore', 'show', 'hide', 'enter-full-screen', 'leave-full-screen']) {
-      main.on(ev, () => reposition(false, false, false));
+      main.on(ev, refreshPlacement);
     }
   } else {
     main.on('move', () => reposition(false, true));
@@ -564,7 +635,6 @@ function attach(main) {
   main.on('closed', () => {
     clearTimers();
     dragging = false;
-    clampedBoundsKey = null;
     lastMainBoundsKey = null;
     earClickUntil = 0;
     if (win && !win.isDestroyed()) win.close();
@@ -591,6 +661,7 @@ function init(d) {
       newLabel: (next && next.newLabel) || 'Новый чат',
       playerLabel: (next && next.playerLabel) || 'Музыка',
     };
+    if (!state.visible || !wasVisible) resetRecovery();
     reposition(!wasVisible && state.visible);
   });
   ipcMain.on('dock-widget-cmd', (_e, cmd) => {

@@ -142,6 +142,7 @@
       "output": "release"
     },
     "asar": true,
+    "beforePack": "./scripts/build-mac-glass.cjs",
     "files": [
       "dist/**/*",
       "electron/**/*",
@@ -188,6 +189,7 @@
       "darkModeSupport": true,
       "x64ArchFiles": "Contents/Resources/bin/nearby-mpc",
       "extraResources": [
+        { "from": "electron/macos/glass.node", "to": "bin/glass.node" },
         {
           "from": "electron/macos/nearby-mpc",
           "to": "bin/nearby-mpc"
