@@ -32,3 +32,4 @@ dist/
 node_modules/
 dist/
 .DS_Store
+/electron/macos/glass.node

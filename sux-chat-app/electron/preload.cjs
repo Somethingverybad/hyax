@@ -57,7 +57,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setPlayerWidget: (on) => ipcRenderer.send('player-widget', !!on),
   playerWidgetEnabled: () => ipcRenderer.invoke('player-widget-enabled'),
   // Выносная панель навигации справа от окна (electron/dockWidget.cjs).
-  dockState: (s) => ipcRenderer.send('dock-state', s),
+  dockState: process.platform === 'darwin' ? undefined : (s) => ipcRenderer.send('dock-state', s),
   onDockCmd: (cb) => { const h = (_e, cmd) => cb(cmd); ipcRenderer.on('dock-cmd', h); return () => ipcRenderer.removeListener('dock-cmd', h); },
   onDockAttached: (cb) => { const h = (_e, on) => cb(!!on); ipcRenderer.on('dock-attached', h); return () => ipcRenderer.removeListener('dock-attached', h); },
   // ⌘/Ctrl+Shift+Y или пункт трея — перевести текст из буфера обмена.
@@ -91,3 +91,58 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onFileError: (cb) => { const h = (_e, p) => cb(p); ipcRenderer.on('nearby-file-error', h); return () => ipcRenderer.removeListener('nearby-file-error', h); },
   },
 });
+
+// On macOS the React rail is part of the same surface as the conversation.
+// Only observe layout changes. Moving the native window needs no JS work.
+if (process.platform === 'darwin' && process.isMainFrame) {
+  window.addEventListener('DOMContentLoaded', () => {
+    const root = document.documentElement;
+    const bar = document.createElement('div');
+    bar.id = 'wyx-mac-title';
+    bar.textContent = 'WYX Мессенджер';
+    document.body.prepend(bar);
+    let rail = undefined, rect, outside = false;
+    function passThrough(value) {
+      if (outside === value) return;
+      outside = value;
+      ipcRenderer.send('mac-rail-outside', value);
+    }
+    function layout() {
+      const w = innerWidth, h = innerHeight;
+      rect = rail?.getBoundingClientRect();
+      passThrough(false);
+      if (!rect?.width || !rect.height || rect.left < w - 64 || rect.height >= h) {
+        rect = null;
+        root.style.removeProperty('clip-path');
+        ipcRenderer.send('mac-rail-shape', 1, 0, 1);
+        return;
+      }
+      const x = Math.round(rect.left), t = Math.round(rect.top), b = Math.round(rect.bottom);
+      ipcRenderer.send('mac-rail-shape', x / w, t / h, b / h);
+      // One outline clips backgrounds, dialogs and the title bar consistently.
+      const path = 'M12 0 H'+(x-12)+' Q'+x+' 0 '+x+' 12 V'+t+
+        ' H'+(w-14)+' q14 0 14 14 V'+(b-14)+' q0 14 -14 14 H'+x+
+        ' V'+(h-12)+' q0 12 -12 12 H12 Q0 '+h+' 0 '+(h-12)+' V12 Q0 0 12 0 Z';
+      root.style.setProperty('clip-path', 'path("'+path+'")', 'important');
+    }
+    const size = new ResizeObserver(layout);
+    function sync() {
+      if (rail?.isConnected) return;
+      const next = document.querySelector('.wyx-desktop-dock');
+      if (rail === next) return;
+      size.disconnect();
+      rail = next;
+      if (rail) size.observe(rail);
+      layout();
+    }
+    new MutationObserver(sync).observe(document.getElementById('root') || document.body, { childList: true, subtree: true });
+    sync();
+    window.addEventListener('resize', layout);
+    window.addEventListener('mousemove', e => {
+      passThrough(!!rect && !e.buttons && e.clientX >= rect.left && (e.clientY < rect.top || e.clientY >= rect.bottom));
+    }, true);
+    window.addEventListener('pagehide', () => passThrough(false));
+    window.addEventListener('blur', () => passThrough(false));
+    window.addEventListener('focus', () => passThrough(false));
+  }, { once: true });
+}

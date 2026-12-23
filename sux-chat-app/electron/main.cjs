@@ -11,7 +11,8 @@ const ota = require('./ota.cjs');
 const report = require('./report.cjs');
 const playerWidget = require('./playerWidget.cjs');
 const { createNearbyBridge } = require('./nearby.cjs');
-const dockWidget = require('./dockWidget.cjs');
+const singleWindow = process.platform === 'darwin';
+const dockWidget = singleWindow ? null : require('./dockWidget.cjs');
 
 // Каталог данных переименование не задело: Electron берёт его из поля name в
 // package.json (hyax-messenger), а не из productName, — проверено на сборке
@@ -198,34 +199,76 @@ function serveDist() {
 
 let mainWindow = null;
 
+let macGlass;
 function detectWindowGlass() {
   if (process.platform === 'darwin') {
-    const darwinMajor = parseInt(os.release().split('.')[0], 10) || 0;
-    return darwinMajor >= 18 ? 'native' : 'css';
+    try {
+      macGlass = require(app.isPackaged ? path.join(process.resourcesPath, 'bin/glass.node') : './macos/glass.node');
+      return 'native';
+    } catch (e) {
+      logLine('mac glass unavailable', e.message);
+      return 'css';
+    }
   }
   if (process.platform === 'win32') {
     const build = parseInt(os.release().split('.')[2], 10) || 0;
-    return build >= 22000 ? 'native' : 'none';
+    return build >= 22621 ? 'native' : 'css';
   }
-  return 'none';
+  return process.platform === 'linux' ? 'css' : 'none';
+}
+
+function attachMacRail(win) {
+  // Keep the shell independent of the currently installed OTA bundle.
+  const css = fs.readFileSync(path.join(__dirname, 'macRail.css'), 'utf8');
+  let ignored = false;
+  const reset = () => {
+    if (ignored && !win.isDestroyed()) win.setIgnoreMouseEvents(false);
+    ignored = false;
+  };
+  const onPointer = (event, outside) => {
+    if (win.isDestroyed() || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return;
+    if (!outside) return reset();
+    if (!ignored) win.setIgnoreMouseEvents(true, { forward: true });
+    ignored = true;
+  };
+  const onShape = (event, edge, top, bottom) => {
+    if (!macGlass || win.isDestroyed() || event.sender !== win.webContents ||
+        event.senderFrame !== win.webContents.mainFrame) return;
+    if (![edge, top, bottom].every(Number.isFinite) ||
+        edge < 0.8 || edge > 1 || top < 0 || bottom > 1 || top >= bottom) return;
+    try {
+      macGlass.update(win.getNativeWindowHandle(), edge, top, bottom);
+    } catch (e) { logLine('mac glass update', e.message); }
+  };
+  ipcMain.on('mac-rail-shape', onShape);
+  ipcMain.on('mac-rail-outside', onPointer);
+  win.webContents.on('dom-ready', () => {
+    reset();
+    win.webContents.insertCSS(css, { cssOrigin: 'user' }).catch(e => logLine('mac rail CSS', e));
+  });
+  win.webContents.on('did-start-loading', reset);
+  win.on('hide', reset);
+  win.on('closed', () => {
+    ipcMain.removeListener('mac-rail-outside', onPointer);
+    ipcMain.removeListener('mac-rail-shape', onShape);
+  });
 }
 
 function createWindow() {
   const glassMode = detectWindowGlass();
   logLine('windowGlass', glassMode);
-  const isNativeMacGlass = process.platform === 'darwin' && glassMode === 'native';
   const isCssGlass = glassMode === 'css';
   const isWin11Glass = process.platform === 'win32' && glassMode === 'native';
 
   mainWindow = new BrowserWindow({
-    width: 1100,
+    width: singleWindow ? Math.min(1162, screen.getPrimaryDisplay().workArea.width) : 1100,
     height: 760,
     minWidth: 420,
     minHeight: 600,
     show: false,
     backgroundColor: glassMode === 'none' ? '#0a0a0a' : '#00000000',
-    ...(isNativeMacGlass ? { vibrancy: 'hud', visualEffectState: 'active' } : {}),
-    ...(isCssGlass ? { transparent: true } : {}),
+    ...(singleWindow ? { titleBarStyle: 'hidden', hasShadow: false } : {}),
+    ...(singleWindow || isCssGlass ? { transparent: true } : {}),
     ...(isWin11Glass ? { backgroundMaterial: 'acrylic' } : {}),
     title: 'WYX',
     ...(process.platform === 'linux' ? { icon: LINUX_ICON } : {}),
@@ -256,7 +299,8 @@ function createWindow() {
   for (const event of ['show', 'restore']) win.on(event, () => syncDecorations(false));
   win.webContents.on('did-finish-load', () => syncDecorations(!win.isVisible() || win.isMinimized()));
   mainWindow.once('ready-to-show', () => mainWindow.show());
-  dockWidget.attach(mainWindow);
+  dockWidget?.attach(mainWindow);
+  if (singleWindow) attachMacRail(win);
   mainWindow.on('closed', () => { mainWindow = null; });
 
   // Внешние ссылки — в системный браузер, а не в новое окно приложения.
@@ -904,7 +948,7 @@ if (!gotLock) {
       getMain: () => mainWindow, focusMain: focusMainWindow, readSettings, writeSettings, tr, getLang: getShellLang,
       onMenuChange: () => { if (tray) tray.setContextMenu(buildTrayMenu()); },
     });
-    dockWidget.init({ getMainWindow: () => mainWindow });
+    dockWidget?.init({ getMainWindow: () => mainWindow });
     createTray();
     // Сочетание может быть занято другой программой — тогда остаётся пункт трея.
     try {
