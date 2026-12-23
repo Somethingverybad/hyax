@@ -1,18 +1,19 @@
 import type { VibeLevel, VibeLevelsConfig } from "@/api/client";
 
 // Only the client extends the ladder. Never persist these ranks in the shared admin config.
+// Fixed scores for the production ladder (Diamond at 500). Never follow a live leaderboard.
 const ranks = [
-  [75, "Viber", "#45c8ff", "wave"],
-  [150, "Здоровяк", "#e79536", "weight"],
-  [350, "Скала", "#789bbf", "rock"],
-  [600, "Тестостерон", "#ff5149", "bolt"],
-  [800, "Vibe Hunter", "#a3db47", "hunter"],
-  [1000, "Берсерк", "#df52a2", "axes"],
-  [1500, "Титан", "#9666ff", "shield"],
-  [2000, "Vibe Train", "#ffb438", "train"],
-  [2500, "Колосс", "#dba32a", "crown"],
-  [3500, "Vibe Beast", "#ff7048", "beast"],
-  [4500, "Аурафармер", "#34d5b8", "aura"],
+  [600, "Viber", "#45c8ff", "wave"],
+  [900, "Здоровяк", "#e79536", "weight"],
+  [1100, "Скала", "#789bbf", "rock"],
+  [1300, "Тестостерон", "#ff5149", "bolt"],
+  [1450, "Vibe Hunter", "#a3db47", "hunter"],
+  [2000, "Берсерк", "#df52a2", "axes"],
+  [2200, "Титан", "#9666ff", "shield"],
+  [5000, "Vibe Train", "#ffb438", "train"],
+  [9000, "Колосс", "#dba32a", "crown"],
+  [11000, "Vibe Beast", "#ff7048", "beast"],
+  [13500, "Аурафармер", "#34d5b8", "aura"],
 ] as const;
 
 export type DisplayLevel = VibeLevel & { emblem?: typeof ranks[number][3] };
@@ -23,9 +24,9 @@ export const NEGATIVE_VIBE_COLOR = "#ef4444";
 export function vibeState(v: number, cfg: VibeLevelsConfig, premium = false): { level: DisplayLevel | null; next: DisplayLevel | null; fill: number; glow: boolean } {
   const levels: DisplayLevel[] = [...cfg.levels].sort((a, b) => a.min_vibe - b.min_vibe);
   if (premium === true && levels.length) {
-    const base = Math.max(500, levels[levels.length - 1].min_vibe);
-    for (const [offset, name, color, emblem] of ranks) {
-      levels.push({ min_vibe: base + offset, name, color, emblem, glow: true });
+    const shift = Math.max(0, levels[levels.length - 1].min_vibe - 500);
+    for (const [score, name, color, emblem] of ranks) {
+      levels.push({ min_vibe: score + shift, name, color, emblem, glow: true });
     }
   }
   if (v < 0) {
