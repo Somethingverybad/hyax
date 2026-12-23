@@ -2,15 +2,16 @@ import type { VibeLevel, VibeLevelsConfig } from "@/api/client";
 
 // Only the client extends the ladder. Never persist these ranks in the shared admin config.
 const ranks = [
-  [75, "Вайбер", "#45c8ff", "wave"],
+  [75, "Viber", "#45c8ff", "wave"],
   [150, "Здоровяк", "#e79536", "weight"],
   [350, "Скала", "#789bbf", "rock"],
   [600, "Тестостерон", "#ff5149", "bolt"],
-  [800, "Вайбхантер", "#a3db47", "hunter"],
+  [800, "Vibe Hunter", "#a3db47", "hunter"],
   [1000, "Берсерк", "#df52a2", "axes"],
   [1500, "Титан", "#9666ff", "shield"],
+  [2000, "Vibe Train", "#ffb438", "train"],
   [2500, "Колосс", "#dba32a", "crown"],
-  [3500, "Вайббист", "#ff7048", "beast"],
+  [3500, "Vibe Beast", "#ff7048", "beast"],
   [4500, "Аурафармер", "#34d5b8", "aura"],
 ] as const;
 

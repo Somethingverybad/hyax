@@ -39,6 +39,18 @@
 .vibe-rank[data-emblem="hunter"]::after {
   background: linear-gradient(90deg, transparent 35%, #baff5033 49%, #cbff86 50%, transparent 51%);
 }
+.vibe-rank[data-emblem="train"] {
+  color: #fff5da;
+  background:
+    linear-gradient(115deg, var(--metal) 29px, transparent 29px),
+    repeating-linear-gradient(115deg, #ffb438 0 3px, transparent 3px 6px) right / 10px 100% no-repeat,
+    linear-gradient(#364251, #111820 65%, #273340);
+}
+.vibe-rank[data-emblem="train"]::after {
+  background:
+    linear-gradient(90deg, transparent, #fff6ce) left 3px / 75% 1px no-repeat,
+    linear-gradient(90deg, transparent, #ffc75e) right bottom 4px / 85% 2px no-repeat;
+}
 .vibe-rank[data-emblem="beast"] {
   background:
     linear-gradient(115deg, var(--metal) 29px, transparent 29px),

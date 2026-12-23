@@ -1,11 +1,11 @@
-import { AudioLines, Crosshair, Crown, Dumbbell, Mountain, PawPrint, Shield, Sparkles, Swords, Zap } from "lucide-react";
+import { AudioLines, Crosshair, Crown, Dumbbell, Mountain, PawPrint, Shield, Sparkles, Swords, TrainFront, Zap } from "lucide-react";
 import type { DisplayLevel } from "@/lib/vibeState";
 import { t } from "@/lib/i18n";
 import "./VibeRank.css";
 
 const icons = {
   wave: AudioLines, weight: Dumbbell, rock: Mountain, bolt: Zap, hunter: Crosshair,
-  axes: Swords, shield: Shield, crown: Crown, beast: PawPrint, aura: Sparkles,
+  axes: Swords, shield: Shield, train: TrainFront, crown: Crown, beast: PawPrint, aura: Sparkles,
 };
 
 export default function VibeRank({ level }: { level: DisplayLevel }) {
