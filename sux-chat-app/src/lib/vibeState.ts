@@ -8,6 +8,7 @@ const ranks = [
   [1000, "Берсерк", "#df52a2", "axes"],
   [1500, "Титан", "#9666ff", "shield"],
   [2500, "Колосс", "#dba32a", "crown"],
+  [4500, "Аурафармер", "#34d5b8", "aura"],
 ] as const;
 
 export type DisplayLevel = VibeLevel & { emblem?: typeof ranks[number][3] };

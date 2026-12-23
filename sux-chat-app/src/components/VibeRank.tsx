@@ -1,9 +1,9 @@
-import { Crown, Dumbbell, Mountain, Shield, Swords, Zap } from "lucide-react";
+import { Crown, Dumbbell, Mountain, Shield, Sparkles, Swords, Zap } from "lucide-react";
 import type { DisplayLevel } from "@/lib/vibeState";
 import { t } from "@/lib/i18n";
 import "./VibeRank.css";
 
-const icons = { weight: Dumbbell, rock: Mountain, bolt: Zap, axes: Swords, shield: Shield, crown: Crown };
+const icons = { weight: Dumbbell, rock: Mountain, bolt: Zap, axes: Swords, shield: Shield, crown: Crown, aura: Sparkles };
 
 export default function VibeRank({ level }: { level: DisplayLevel }) {
   const Icon = level.emblem && icons[level.emblem];

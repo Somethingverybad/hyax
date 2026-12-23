@@ -23,6 +23,17 @@
 .vibe-rank svg { color: #12121b; margin-right: 5px; }
 .vibe-rank[data-emblem="bolt"] svg { fill: currentColor; }
 .vibe-rank[data-emblem="crown"] { color: #ffe69b; letter-spacing: .13em; }
+.vibe-rank[data-emblem="aura"] {
+  color: #defff9;
+  text-shadow: 0 0 6px #53ffe788, 0 1px 2px #080919;
+  background:
+    linear-gradient(115deg, #adfff0, var(--metal) 29px, transparent 29px),
+    radial-gradient(ellipse at 75% 120%, #713bc9, transparent 65%),
+    linear-gradient(115deg, #145a58, #11122d 70%);
+}
+.vibe-rank[data-emblem="aura"]::after {
+  background: linear-gradient(115deg, transparent 15%, #5cffe466, #d9baff55, transparent 85%);
+}
 .vibe-rank::after {
   content: "";
   position: absolute;
