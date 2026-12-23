@@ -23,6 +23,29 @@
 .vibe-rank svg { color: #12121b; margin-right: 5px; }
 .vibe-rank[data-emblem="bolt"] svg { fill: currentColor; }
 .vibe-rank[data-emblem="crown"] { color: #ffe69b; letter-spacing: .13em; }
+.vibe-rank[data-emblem="wave"] {
+  background:
+    linear-gradient(115deg, var(--metal) 29px, transparent 29px),
+    repeating-linear-gradient(90deg, #52dfff1c 0 2px, transparent 2px 5px),
+    linear-gradient(#164772, #111734);
+}
+.vibe-rank[data-emblem="hunter"] {
+  color: #edffd8;
+  background:
+    linear-gradient(115deg, var(--metal) 29px, transparent 29px),
+    repeating-radial-gradient(circle at 16px 50%, transparent 0 9px, #baff501c 9px 10px),
+    linear-gradient(120deg, #304427, #101b16);
+}
+.vibe-rank[data-emblem="hunter"]::after {
+  background: linear-gradient(90deg, transparent 35%, #baff5033 49%, #cbff86 50%, transparent 51%);
+}
+.vibe-rank[data-emblem="beast"] {
+  background:
+    linear-gradient(115deg, var(--metal) 29px, transparent 29px),
+    repeating-linear-gradient(125deg, transparent 0 6px, #ff673a44 7px 9px) right / 26px 100% no-repeat,
+    linear-gradient(110deg, #170c10, #702317);
+}
+.vibe-rank[data-emblem="beast"] svg { fill: currentColor; }
 .vibe-rank[data-emblem="aura"] {
   color: #defff9;
   text-shadow: 0 0 6px #53ffe788, 0 1px 2px #080919;
