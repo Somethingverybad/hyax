@@ -2413,6 +2413,7 @@ const ko: Record<string, string> = {
   "Титан": "타이탄",
   "Колосс": "거신",
   "Mega Viber": "메가 바이버",
+  "Vibe Copter": "바이브 콥터",
   "Giga Viber": "기가 바이버",
   "Tera Viber": "테라 바이버",
   "Viber": "바이버",

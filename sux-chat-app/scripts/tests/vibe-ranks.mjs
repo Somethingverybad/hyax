@@ -16,6 +16,7 @@ const ranks = [
   [11000, "Vibe Beast"],
   [13500, "Аурафармер"],
   [17500, "Mega Viber"],
+  [20000, "Vibe Copter"],
   [25000, "Giga Viber"],
   [40000, "Tera Viber"],
 ];

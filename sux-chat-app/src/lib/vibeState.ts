@@ -15,6 +15,7 @@ const ranks = [
   [11000, "Vibe Beast", "#ff7048", "beast"],
   [13500, "Аурафармер", "#34d5b8", "aura"],
   [17500, "Mega Viber", "#38c5ff", "mega"],
+  [20000, "Vibe Copter", "#64e6b2", "copter"],
   [25000, "Giga Viber", "#e282ff", "giga"],
   [40000, "Tera Viber", "#ffc65a", "tera"],
 ] as const;
