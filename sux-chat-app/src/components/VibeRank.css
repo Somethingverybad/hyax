@@ -69,6 +69,29 @@
 .vibe-rank[data-emblem="aura"]::after {
   background: linear-gradient(115deg, transparent 15%, #5cffe466, #d9baff55, transparent 85%);
 }
+.vibe-rank[data-emblem="mega"] {
+  background:
+    linear-gradient(115deg, var(--metal) 29px, transparent 29px),
+    repeating-linear-gradient(115deg, #35dfff22 0 2px, transparent 2px 7px),
+    linear-gradient(135deg, #1274ab, #101631 75%);
+}
+.vibe-rank[data-emblem="giga"] {
+  background:
+    linear-gradient(115deg, var(--metal) 29px, transparent 29px),
+    repeating-radial-gradient(ellipse at 70% 140%, transparent 0 7px, #f4aeff33 8px 9px),
+    linear-gradient(120deg, #230a41, #74218b);
+}
+.vibe-rank[data-emblem="tera"] {
+  color: #fff0bb;
+  text-shadow: 0 0 6px #ffb44188, 0 1px 2px #000;
+  background:
+    linear-gradient(115deg, #fff6c7, var(--metal) 29px, transparent 29px),
+    radial-gradient(ellipse at 70% 120%, #b95413, transparent 65%),
+    linear-gradient(135deg, #50280d, #15131b 70%);
+}
+.vibe-rank[data-emblem="tera"]::after {
+  background: linear-gradient(115deg, transparent 25%, #ffb63966, #fff6bb99, transparent 65%);
+}
 .vibe-rank::after {
   content: "";
   position: absolute;

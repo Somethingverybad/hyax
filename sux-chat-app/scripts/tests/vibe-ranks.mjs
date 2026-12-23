@@ -15,6 +15,9 @@ const ranks = [
   [9000, "Колосс"],
   [11000, "Vibe Beast"],
   [13500, "Аурафармер"],
+  [17500, "Mega Viber"],
+  [25000, "Giga Viber"],
+  [40000, "Tera Viber"],
 ];
 let previous = diamond;
 for (const [score, name] of ranks) {
@@ -34,7 +37,7 @@ assert.equal(vibeState(-1, cfg, true).level.name, "В минусе");
 assert.equal(vibeState(9046, cfg, true).level.name, "Колосс");
 assert.equal(vibeState(11117, cfg, true).level.name, "Vibe Beast");
 assert.equal(vibeState(13752, cfg, true).level.name, "Аурафармер");
-assert.equal(vibeState(13500, cfg, true).next, null);
-assert.equal(vibeState(14000, cfg, true).fill, 1);
+assert.equal(vibeState(40000, cfg, true).next, null);
+assert.equal(vibeState(40500, cfg, true).fill, 1);
 assert.equal(vibeState(14000, { ...cfg, levels: [] }, true).level, null);
 assert.equal(vibeState(900, { ...cfg, levels: [{ ...diamond, min_vibe: 900 }] }, true).next.min_vibe, 1000);
