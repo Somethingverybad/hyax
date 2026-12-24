@@ -1272,7 +1272,17 @@ export interface RoomBriefUser {
   avatar_url?: string | null;
 }
 
+export interface GroupRoom {
+  id: string | null;
+  owner: boolean;
+  can_start: boolean;
+  hosts: string[];
+  mode: RoomMode;
+  count: number;
+}
+
 export interface RoomInfo {
+  group_chat_id?: string | null;
   id: string;
   name: string;
   cover_url?: string | null;
@@ -2988,6 +2998,15 @@ export const api = {
   stopStation: async (id: string): Promise<void> => {
     const res = await fetchWithAuth(`${API_URL}/radio/${id}/`, { method: "DELETE", headers: authHeaders() });
     if (!res.ok && res.status !== 204) throw new LError("Не удалось остановить эфир");
+  },
+
+  groupRoom: async (chatId: string, change?: { method: "POST" | "PUT"; hosts: string[] }): Promise<GroupRoom> => {
+    const res = await fetchWithAuth(`${API_URL}/rooms/group/${chatId}/`, {
+      method: change?.method ?? "GET", headers: authHeaders(),
+      body: change ? JSON.stringify({ hosts: change.hosts }) : undefined,
+    });
+    if (!res.ok) throw new LError("Комната группы недоступна");
+    return res.json();
   },
 
   listRooms: async (): Promise<{ rooms: RoomInfo[]; channels: { id: string; name: string; avatar_url?: string | null }[] }> => {

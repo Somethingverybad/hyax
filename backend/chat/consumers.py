@@ -1750,7 +1750,7 @@ def _room_join_state(room_id, user):
     profile = Profile.objects.filter(user=user).first()
     if not profile:
         return None, None, "no_profile", None
-    room = _resolve_room(room_id)
+    room = _resolve_room(room_id, profile)
     if not room:
         return None, profile, "not_found", None
     if _is_banned(room, profile) and not _can_control(room, profile):
@@ -1800,6 +1800,7 @@ class RoomConsumer(AsyncWebsocketConsumer):
             await self.close(code=4003 if status in ("banned", "locked") else 4004)
             return
 
+        self.group_chat_id = room.group_chat_id
         self.canonical_room_id = str(room.id)
         self.room_group_name = f"room_{self.canonical_room_id}"
         self.profile_id = str(profile.id)
@@ -1853,7 +1854,18 @@ class RoomConsumer(AsyncWebsocketConsumer):
                 )
             )
 
+    async def _still_in_group(self):
+        if not self.group_chat_id:
+            return True
+        from .models import ChatParticipant
+        if await ChatParticipant.objects.filter(chat_id=self.group_chat_id, user_id=self.profile_id).aexists():
+            return True
+        await self.close(code=4003)
+        return False
+
     async def room_state_event(self, event):
+        if not await self._still_in_group():
+            return
         payload = dict(event.get("payload") or {})
         control_ids = set(payload.pop("control_ids", []) or [])
         owner_ids = set(payload.pop("owner_ids", []) or [])
@@ -1863,7 +1875,7 @@ class RoomConsumer(AsyncWebsocketConsumer):
 
         room_info = dict(payload.get("room") or {})
         owner_id = (room_info.get("owner") or {}).get("id")
-        is_owner = self.profile_id in owner_ids or owner_id == self.profile_id
+        is_owner = self.profile_id in owner_ids or (not self.group_chat_id and owner_id == self.profile_id)
         if is_owner:
             my_role = "owner"
         elif self.profile_id in mod_ids or self.profile_id in control_ids:
@@ -1892,9 +1904,13 @@ class RoomConsumer(AsyncWebsocketConsumer):
         await self.send(text_data=json.dumps({"type": "room.state", **payload}))
 
     async def room_chat_event(self, event):
+        if not await self._still_in_group():
+            return
         await self.send(text_data=json.dumps({"type": "room.chat", "message": event.get("payload")}))
 
     async def room_reaction_event(self, event):
+        if not await self._still_in_group():
+            return
         await self.send(text_data=json.dumps({"type": "room.reaction", **(event.get("payload") or {})}))
 
     async def room_relock_event(self, event):
@@ -1919,5 +1935,5 @@ class RoomConsumer(AsyncWebsocketConsumer):
             await self.close(code=4003)
 
     async def room_closed_event(self, event):
-        await self.send(text_data=json.dumps({"type": "room.closed"}))
+        await self.send(text_data=json.dumps({"type": "room.closed", **(event.get("payload") or {})}))
         await self.close(code=1000)

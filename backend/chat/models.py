@@ -2341,6 +2341,7 @@ class Room(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     owner = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="rooms")
+    group_chat = models.OneToOneField(Chat, on_delete=models.CASCADE, null=True, blank=True, related_name="group_room")
     channel = models.ForeignKey(Chat, on_delete=models.CASCADE, null=True, blank=True, related_name="rooms")
     name = models.CharField(max_length=120)
     cover_url = models.CharField(max_length=500, blank=True, default="")

@@ -978,6 +978,8 @@ def _process_job(job_id) -> None:
         can_auto_play = bool(
             job.play_now and (job.approved_by_id or _can_control(room, job.submitted_by))
         )
+        if room.group_chat_id and room.mode == "idle":
+            can_auto_play = False
         if can_auto_play or (room.mode == "video" and not room.video_url):
             room.mode = "video"
             room.video_url = v_item.url

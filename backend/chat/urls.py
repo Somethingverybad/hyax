@@ -8,7 +8,7 @@ from .vk_import import VkStickerImport, VkTesters
 from .scheduled import ScheduledItemView, ScheduledListView, ScheduledSendView
 from .radio import StationsView, StationView, StationControlView, StationListenView
 from .rooms import (
-    RoomsView,
+    RoomsView, GroupRoomView,
     RoomDetailView,
     RoomCoverView,
     RoomUnlockView,
@@ -231,6 +231,7 @@ urlpatterns = [
     path('radio/<uuid:pk>/', StationView.as_view(), name='radio-station'),
     path('radio/<uuid:pk>/control/', StationControlView.as_view(), name='radio-control'),
     path('radio/<uuid:pk>/listen/', StationListenView.as_view(), name='radio-listen'),
+    path('rooms/group/<uuid:pk>/', GroupRoomView.as_view(), name='group-room'),
     path('rooms/', RoomsView.as_view(), name='rooms'),
     path('rooms/<uuid:pk>/', RoomDetailView.as_view(), name='room-detail'),
     path('rooms/<uuid:pk>/cover/', RoomCoverView.as_view(), name='room-cover'),

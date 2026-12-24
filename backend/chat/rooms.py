@@ -83,6 +83,8 @@ def _brief(p):
 def _is_owner_role(room: Room, me) -> bool:
     if not me:
         return False
+    if room.group_chat_id:
+        return room.group_chat.creator_id == me.id
     if room.channel_id:
         return ChatParticipant.objects.filter(
             chat_id=room.channel_id, user=me, role__in=("owner", "admin")
@@ -121,6 +123,8 @@ def _can_suggest(room: Room, me) -> bool:
 
 
 def _owner_ids(room: Room) -> set[str]:
+    if room.group_chat_id:
+        return {str(room.group_chat.creator_id)}
     if room.channel_id:
         return {
             str(uid)
@@ -169,12 +173,19 @@ def _has_unlocked(room: Room, me) -> bool:
     ).exists()
 
 
-def _resolve_room(pk) -> Room | None:
+def _resolve_room(pk, me, *, allow_idle=False) -> Room | None:
     try:
         uid = uuid.UUID(str(pk))
     except (ValueError, TypeError):
         return None
-    qs = Room.objects.select_related("owner", "channel", "playlist")
+    qs = Room.objects.select_related("owner", "channel", "playlist", "group_chat")
+    if not me or me.is_bot:
+        qs = qs.filter(group_chat=None)
+    else:
+        groups = ChatParticipant.objects.filter(user=me, chat__kind="group").values("chat_id")
+        qs = qs.filter(Q(group_chat=None) | Q(group_chat_id__in=groups))
+    if not allow_idle:
+        qs = qs.exclude(group_chat__isnull=False, mode="idle")
     return qs.filter(id=uid).first() or qs.filter(legacy_station_id=uid).first()
 
 
@@ -193,7 +204,7 @@ def visible_rooms(me):
             ).values_list("chat_id", flat=True)
         )
         return (
-            Room.objects.exclude(id__in=banned_ids)
+            Room.objects.filter(group_chat=None).exclude(id__in=banned_ids)
             .filter(Q(owner=me) | Q(channel_id__in=admins))
             .select_related("owner", "channel", "playlist")
         )
@@ -218,7 +229,7 @@ def visible_rooms(me):
         Block.objects.filter(blocked=me).values_list("blocker_id", flat=True)
     )
     return (
-        Room.objects.exclude(id__in=banned_ids)
+        Room.objects.filter(group_chat=None).exclude(id__in=banned_ids)
         .filter(
             Q(owner=me)
             | Q(channel_id__in=channels)
@@ -472,7 +483,8 @@ def _messages_payload(room: Room):
 def _base_room_dict(room: Room, now):
     return {
         "id": str(room.id),
-        "name": room.name,
+        "group_chat_id": str(room.group_chat_id) if room.group_chat_id else None,
+        "name": (room.group_chat.name or "Группа") if room.group_chat_id else room.name,
         "cover_url": _room_cover(room),
         "visibility": room.visibility,
         "guest_policy": room.guest_policy or "suggest",
@@ -774,6 +786,73 @@ def auto_pause_video_if_controller_left(room_id, remaining_profile_ids: set[str]
 # ---- Эндпоинты ----
 
 
+class GroupRoomView(APIView):
+    """The group owns one permanent room. Only its creator chooses hosts."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def _summary(self, chat, room, me):
+        owner = chat.creator_id == me.id
+        hosts = list(room.members.filter(role="moderator").values_list("profile_id", flat=True)) if room else []
+        live = bool(room and room.mode != "idle")
+        return Response({
+            "id": str(room.id) if room else None,
+            "owner": owner,
+            "can_start": owner or me.id in hosts,
+            "hosts": [str(uid) for uid in hosts],
+            "mode": room.mode if live else "idle",
+            "count": room.participants.filter(seen_at__gte=timezone.now() - LISTENER_TTL).count() if live else 0,
+        })
+
+    def get(self, request, pk):
+        me = _me(request)
+        chat = Chat.objects.filter(pk=pk, kind="group", participants=me).first() if me and not me.is_bot else None
+        if not chat:
+            return Response(status=404)
+        room = Room.objects.filter(group_chat=chat).first()
+        if room and _is_banned(room, me):
+            return Response(status=403)
+        return self._summary(chat, room, me)
+
+    @transaction.atomic
+    def post(self, request, pk):
+        me = _me(request)
+        if not me or me.is_bot:
+            return Response(status=403)
+        chat = Chat.objects.select_for_update().filter(pk=pk, kind="group", creator=me).first()
+        if not chat or not ChatParticipant.objects.filter(chat=chat, user=me).exists():
+            return Response(status=403)
+        ids = request.data.get("hosts", [])
+        if not isinstance(ids, list):
+            return Response(status=400)
+        try:
+            hosts = {uuid.UUID(str(uid)) for uid in ids}
+        except ValueError:
+            return Response(status=400)
+        valid = ChatParticipant.objects.select_for_update().filter(
+            chat=chat, user_id__in=hosts, user__is_bot=False
+        ).values_list("user_id", flat=True)
+        if me.id in hosts or set(valid) != hosts:
+            return Response({"error": "Выберите ведущих из участников группы"}, status=400)
+        if request.method == "PUT" and not Room.objects.filter(group_chat=chat).exists():
+            return Response(status=404)
+        room, created = Room.objects.get_or_create(
+            group_chat=chat, defaults={"owner": me, "name": chat.name or "Группа",
+                                      "visibility": "link", "guest_policy": "suggest"},
+        )
+        if not created and request.method == "POST":
+            return self._summary(chat, room, me)
+        room.members.exclude(profile_id__in=hosts).delete()
+        RoomMember.objects.bulk_create([
+            RoomMember(room=room, profile_id=uid, role="moderator", assigned_by=me)
+            for uid in hosts
+        ], ignore_conflicts=True)
+        if room.mode != "idle":
+            transaction.on_commit(lambda: broadcast_room(room))
+        return self._summary(chat, room, me)
+
+    put = post
+
+
 class RoomsView(APIView):
     """GET — список видимых комнат + каналы, от имени которых можно создать.
     POST — создать комнату {name, visibility?, password?, mode?, playlist_id?, channel_id?, shuffle?}."""
@@ -876,7 +955,7 @@ class RoomDetailView(APIView):
         me = _me(request)
         if not me:
             return Response({"error": "Нет профиля"}, status=403)
-        room = _resolve_room(pk)
+        room = _resolve_room(pk, me)
         if not room:
             return Response({"error": "Комната не найдена"}, status=404)
         if _is_banned(room, me) and not _can_control(room, me):
@@ -887,7 +966,9 @@ class RoomDetailView(APIView):
 
     def patch(self, request, pk):
         me = _me(request)
-        room = _resolve_room(pk)
+        room = _resolve_room(pk, me)
+        if room and room.group_chat_id:
+            return Response({"error": "Управляйте комнатой из группы"}, status=403)
         if not room or not _can_control(room, me):
             return Response({"error": "Комната не найдена"}, status=404)
 
@@ -948,7 +1029,9 @@ class RoomDetailView(APIView):
 
     def delete(self, request, pk):
         me = _me(request)
-        room = _resolve_room(pk)
+        room = _resolve_room(pk, me)
+        if room and room.group_chat_id:
+            return Response({"error": "Управляйте комнатой из группы"}, status=403)
         if not room or not _can_control(room, me):
             return Response({"error": "Комната не найдена"}, status=404)
         room_id = str(room.id)
@@ -965,7 +1048,9 @@ class RoomCoverView(APIView):
 
     def post(self, request, pk):
         me = _me(request)
-        room = _resolve_room(pk)
+        room = _resolve_room(pk, me)
+        if room and room.group_chat_id:
+            return Response({"error": "Управляйте комнатой из группы"}, status=403)
         if not room:
             return Response({"error": "Комната не найдена"}, status=404)
         if not _can_control(room, me):
@@ -992,7 +1077,9 @@ class RoomCoverView(APIView):
 
     def delete(self, request, pk):
         me = _me(request)
-        room = _resolve_room(pk)
+        room = _resolve_room(pk, me)
+        if room and room.group_chat_id:
+            return Response({"error": "Управляйте комнатой из группы"}, status=403)
         if not room or not _can_control(room, me):
             return Response({"error": "Комната не найдена"}, status=404)
         _drop_room_cover(room)
@@ -1010,7 +1097,7 @@ class RoomUnlockView(APIView):
         me = _me(request)
         if not me:
             return Response({"error": "Нет профиля"}, status=403)
-        room = _resolve_room(pk)
+        room = _resolve_room(pk, me)
         if not room:
             return Response({"error": "Комната не найдена"}, status=404)
         if _is_banned(room, me) and not _can_control(room, me):
@@ -1039,7 +1126,7 @@ class RoomModeView(APIView):
 
     def post(self, request, pk):
         me = _me(request)
-        room = _resolve_room(pk)
+        room = _resolve_room(pk, me, allow_idle=True)
         if not room:
             return Response({"error": "Комната не найдена"}, status=404)
         if not _can_control(room, me):
@@ -1095,6 +1182,8 @@ class RoomModeView(APIView):
             if room.mode == "music" and not room.paused_at:
                 room.paused_at = now
             room.mode = "memes"
+            if room.group_chat_id:
+                room.meme_playing = True
             room.video_playing = False
             room.video_updated_at = now
             room.meme_updated_at = now
@@ -1105,6 +1194,13 @@ class RoomModeView(APIView):
             room.video_playing = False
             room.video_updated_at = now
 
+        if room.group_chat_id and mode == "idle":
+            room.meme_playing = False
+            with transaction.atomic():
+                room.save()
+                room.participants.all().delete()
+                transaction.on_commit(lambda: _broadcast_event(room.id, "room_closed_event", {"session": True}))
+            return Response(room_state(room, me))
         room.save()
         broadcast_room(room)
         return Response(room_state(room, me))
@@ -1116,7 +1212,7 @@ class RoomControlView(APIView):
 
     def post(self, request, pk):
         me = _me(request)
-        room = _resolve_room(pk)
+        room = _resolve_room(pk, me)
         if not room:
             return Response({"error": "Комната не найдена"}, status=404)
         if not _can_control(room, me):
@@ -1411,7 +1507,7 @@ class RoomParticipantView(APIView):
         me = _me(request)
         if not me:
             return Response({"error": "Нет профиля"}, status=403)
-        room = _resolve_room(pk)
+        room = _resolve_room(pk, me)
         if not room:
             return Response({"error": "Комната не найдена"}, status=404)
         if _is_banned(room, me) and not _can_control(room, me):
@@ -1452,7 +1548,7 @@ class RoomParticipantView(APIView):
 
     def delete(self, request, pk):
         me = _me(request)
-        room = _resolve_room(pk)
+        room = _resolve_room(pk, me)
         if not room:
             return Response(status=204)
         deleted, _ = RoomParticipant.objects.filter(room=room, profile=me).delete()
@@ -1467,7 +1563,7 @@ class RoomChatView(APIView):
 
     def post(self, request, pk):
         me = _me(request)
-        room = _resolve_room(pk)
+        room = _resolve_room(pk, me)
         if not room:
             return Response({"error": "Комната не найдена"}, status=404)
         if _is_banned(room, me) and not _can_control(room, me):
@@ -1503,7 +1599,7 @@ class RoomReactionView(APIView):
 
     def post(self, request, pk):
         me = _me(request)
-        room = _resolve_room(pk)
+        room = _resolve_room(pk, me)
         if not room:
             return Response({"error": "Комната не найдена"}, status=404)
         if _is_banned(room, me) and not _can_control(room, me):
@@ -1529,7 +1625,9 @@ class RoomKickView(APIView):
 
     def post(self, request, pk):
         me = _me(request)
-        room = _resolve_room(pk)
+        room = _resolve_room(pk, me)
+        if room and room.group_chat_id:
+            return Response({"error": "Управляйте комнатой из группы"}, status=403)
         if not room:
             return Response({"error": "Комната не найдена"}, status=404)
         if not _can_control(room, me):
@@ -1566,7 +1664,9 @@ class RoomUnbanView(APIView):
 
     def post(self, request, pk):
         me = _me(request)
-        room = _resolve_room(pk)
+        room = _resolve_room(pk, me)
+        if room and room.group_chat_id:
+            return Response({"error": "Управляйте комнатой из группы"}, status=403)
         if not room:
             return Response({"error": "Комната не найдена"}, status=404)
         if not _can_control(room, me):
@@ -1721,14 +1821,16 @@ class RoomMembersView(APIView):
 
     def get(self, request, pk):
         me = _me(request)
-        room = _resolve_room(pk)
+        room = _resolve_room(pk, me)
         if not room or not _has_unlocked(room, me):
             return Response({"error": "Комната не найдена"}, status=404)
         return Response({"members": _members_payload(room)})
 
     def post(self, request, pk):
         me = _me(request)
-        room = _resolve_room(pk)
+        room = _resolve_room(pk, me)
+        if room and room.group_chat_id:
+            return Response({"error": "Управляйте комнатой из группы"}, status=403)
         if not room or not _is_owner_role(room, me):
             return Response({"error": "Управлять ролями может только владелец"}, status=403)
         role = str(request.data.get("role") or "").strip()
@@ -1767,7 +1869,9 @@ class RoomMembersView(APIView):
 
     def delete(self, request, pk):
         me = _me(request)
-        room = _resolve_room(pk)
+        room = _resolve_room(pk, me)
+        if room and room.group_chat_id:
+            return Response({"error": "Управляйте комнатой из группы"}, status=403)
         if not room or not _is_owner_role(room, me):
             return Response({"error": "Управлять ролями может только владелец"}, status=403)
         uid = str(request.data.get("user_id") or request.query_params.get("user_id") or "").strip()
@@ -1789,7 +1893,7 @@ class RoomContentView(APIView):
         me = _me(request)
         if not me or me.is_bot:
             return Response({"error": "Нет доступа"}, status=403)
-        room = _resolve_room(pk)
+        room = _resolve_room(pk, me)
         if not room:
             return Response({"error": "Комната не найдена"}, status=404)
         if _is_banned(room, me) and not _can_control(room, me):
@@ -1983,7 +2087,7 @@ class RoomContentView(APIView):
 
     def delete(self, request, pk):
         me = _me(request)
-        room = _resolve_room(pk)
+        room = _resolve_room(pk, me)
         if not room or not _has_unlocked(room, me):
             return Response({"error": "Комната не найдена"}, status=404)
         kind = str(request.data.get("kind") or request.query_params.get("kind") or "").strip()
@@ -2025,14 +2129,14 @@ class RoomSuggestionsView(APIView):
 
     def get(self, request, pk):
         me = _me(request)
-        room = _resolve_room(pk)
+        room = _resolve_room(pk, me)
         if not room or not _has_unlocked(room, me):
             return Response({"error": "Комната не найдена"}, status=404)
         return Response({"suggestions": _suggestions_payload(room, me, can_control=_can_control(room, me))})
 
     def post(self, request, pk):
         me = _me(request)
-        room = _resolve_room(pk)
+        room = _resolve_room(pk, me)
         if not room or not _can_control(room, me):
             return Response({"error": "Нет прав"}, status=403)
         sid = request.data.get("suggestion_id")
@@ -2104,7 +2208,7 @@ class RoomSuggestionsView(APIView):
 
     def delete(self, request, pk):
         me = _me(request)
-        room = _resolve_room(pk)
+        room = _resolve_room(pk, me)
         if not room or not _has_unlocked(room, me):
             return Response({"error": "Комната не найдена"}, status=404)
         sid = request.data.get("suggestion_id") or request.query_params.get("suggestion_id")
@@ -2250,7 +2354,7 @@ class RoomTorrentInspectView(APIView):
     def post(self, request, pk):
         from .torrents import MAX_TORRENT_META_BYTES, MAX_VIDEO_BYTES, TorrentValidationError, parse_torrent_bytes, validate_torrent_files
         me = _me(request)
-        room = _resolve_room(pk)
+        room = _resolve_room(pk, me)
         err = _check_room_torrent_access(room, me)
         if err:
             return err
@@ -2302,7 +2406,7 @@ class RoomTorrentView(APIView):
             validate_video_url,
         )
         me = _me(request)
-        room = _resolve_room(pk)
+        room = _resolve_room(pk, me)
         err = _check_room_torrent_access(room, me)
         if err:
             return err
@@ -2410,7 +2514,7 @@ class RoomTorrentJobActionView(APIView):
     def post(self, request, pk, job_id):
         from .torrents import ACTIVE_JOB_STATUSES, pick_best_storage_node
         me = _me(request)
-        room = _resolve_room(pk)
+        room = _resolve_room(pk, me)
         if not room or not _can_control(room, me):
             return Response({"error": "Нет прав"}, status=403)
         job = RoomTorrentJob.objects.filter(room=room, id=job_id).first()
@@ -2447,7 +2551,7 @@ class RoomTorrentJobActionView(APIView):
 
     def delete(self, request, pk, job_id):
         me = _me(request)
-        room = _resolve_room(pk)
+        room = _resolve_room(pk, me)
         if not room or not _has_unlocked(room, me):
             return Response({"error": "Комната не найдена"}, status=404)
         job = RoomTorrentJob.objects.filter(room=room, id=job_id).first()

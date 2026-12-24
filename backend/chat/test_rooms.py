@@ -123,7 +123,7 @@ class RoomsApiTests(APITestCase):
         # Stranger sees public room and cannot control it
         self.assertEqual([x["id"] for x in self.c_stranger.get("/api/rooms/").data["rooms"]], [room_id])
         forb = self.c_stranger.post(f"/api/rooms/{room_id}/control/", {"action": "skip"}, format="json")
-        self.assertEqual(forb.status_code, 404)
+        self.assertEqual(forb.status_code, 403)
 
         # Owner seeks to 45s on Track 1 then pauses
         sk = self.c_owner.post(f"/api/rooms/{room_id}/control/", {"action": "seek", "position": 45}, format="json")

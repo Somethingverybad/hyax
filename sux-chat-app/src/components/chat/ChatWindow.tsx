@@ -1,3 +1,4 @@
+import GroupRoomButton from "./GroupRoomButton";
 import { CameraSelector, RecordingBar } from "./RecordingControls";
 import { useEffect, useLayoutEffect, useState, useRef, useMemo, useCallback, type ReactNode, memo, lazy, Suspense } from "react";
 import { writeClipboard } from "@/lib/clipboard";
@@ -5233,6 +5234,9 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   }, [active, isMobile]);
 
   const otherUnread = (chats || []).reduce((n, c) => n + (c.id !== chatId ? ((c as { unread_count?: number }).unread_count || 0) : 0), 0);
+  const groupRoomButton = isGroup && group && active && !peer && !saved && !reqPending
+    ? <GroupRoomButton key={group.id} chat={group} userId={userId} compact={mintM} />
+    : null;
   const headerMenu = (
                 <>
                   <span className="fixed inset-0 z-40" onClick={() => setHeaderMenuOpen(false)} aria-hidden />
@@ -5346,6 +5350,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                   : saved ? tr("Сообщения для себя") : ""} />
               </span>
             </LiquidIsland>
+            {groupRoomButton}
             {/* flex, не строчный: у строчной обёртки под аватаром оставался зазор базовой линии, и аватар стоял на 3px выше кнопки «назад» и островка. */}
             <span className="relative flex">
               <Aura active={!!peer && !peer.is_bot && !!peer.is_online} owner={peer} size={43}>
@@ -5414,6 +5419,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
               </span>
             </span>
           </LiquidIsland>
+          {groupRoomButton}
           {(peer || isGroup) && (
             <span className="relative">
               <button
@@ -5512,6 +5518,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
               <Phone className="w-5 h-5" />
             </button>
           )}
+          {groupRoomButton}
           {(peer || isGroup) && (
             <span className="relative">
               <button

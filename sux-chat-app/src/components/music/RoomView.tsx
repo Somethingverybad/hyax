@@ -1,3 +1,4 @@
+import { confirmDialog } from "@/lib/confirm";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -274,6 +275,8 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
   };
 
   const switchMode = async (mode: RoomMode, playlistId?: string) => {
+    const ending = mode === "idle" && !!rm?.group_chat_id;
+    if (ending && !await confirmDialog(tr("Завершить сеанс для всех? Комната и ведущие сохранятся."), { ok: tr("Завершить") })) return;
     if (mode === "music" && !playlistId && !rm?.playlist_id) {
       setPlaylistPickOpen(true);
       return;
@@ -284,6 +287,12 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
         mode,
         playlist_id: playlistId,
       });
+      if (ending) {
+        leaveRoom();
+        onListChanged();
+        onBack();
+        return;
+      }
       applyStateFromControl(next);
       setPlaylistPickOpen(false);
       onListChanged();
@@ -477,6 +486,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
           )}
         </div>
 
+        {!rm?.group_chat_id && <>
         <button
           type="button"
           onClick={() => setShareOpen(true)}
@@ -497,6 +507,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
           </button>
         )}
 
+        </>}
         <button
           type="button"
           onClick={() => {
@@ -573,7 +584,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                     ["music", tr("Музыка"), Music2],
                     ["video", tr("Видео"), Film],
                     ["memes", tr("Мемы"), Images],
-                    ["idle", tr("Ожидание"), Sparkles],
+                    ["idle", activeState.room.group_chat_id ? tr("Завершить для всех") : tr("Ожидание"), Sparkles],
                   ] as const).map(([m, label, Icon]) => (
                     <button
                       key={m}
@@ -1936,7 +1947,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                             </p>
                           )}
                         </div>
-                        {activeState.room.can_manage_roles && !p.is_owner && p.id !== meId && (
+                        {!activeState.room.group_chat_id && activeState.room.can_manage_roles && !p.is_owner && p.id !== meId && (
                           <select
                             value={p.role || "listener"}
                             disabled={busy}
@@ -1959,7 +1970,7 @@ const RoomView = ({ roomId, initialRoom, playlists, onBack, onListChanged }: Pro
                             <option value="moderator">{tr("Модератор")}</option>
                           </select>
                         )}
-                        {activeState.room.can_control && !p.is_owner && p.id !== meId && (
+                        {!activeState.room.group_chat_id && activeState.room.can_control && !p.is_owner && p.id !== meId && (
                           <div className="flex items-center gap-1">
                             <button
                               type="button"

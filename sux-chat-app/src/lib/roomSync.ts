@@ -436,7 +436,7 @@ function connectSocket(canonicalRoomId: string) {
       }
       if (kind === "room.closed") {
         leaveRoom(true);
-        state = { ...state, error: tr("Комната закрыта владельцем") };
+        state = { ...state, error: msg.session ? tr("Сеанс завершён") : tr("Комната закрыта владельцем") };
         emit();
       }
     },
