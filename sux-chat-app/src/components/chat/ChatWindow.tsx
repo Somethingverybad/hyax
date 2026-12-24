@@ -1226,7 +1226,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         const view: ActionView = msg.sender?.id === userId ? "self" : msg.action_target?.id === userId ? "you" : "third";
         const who = msg.sender?.username || tr("Кто-то");
         const whom = msg.action_target?.username || "";
-        const phrase = actionTemplate(msg.action, myLang, view).replace("{who}", who).replace("{whom}", whom);
+        const phrase = actionTemplate(msg.action, myLang, view, msg.client_id || msg.id).replace("{who}", who).replace("{whom}", whom);
         return `${msg.action.emoji ? `${msg.action.emoji} ` : ""}${phrase}`.trim();
       },
     });
@@ -1495,7 +1495,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     const view: ActionView = last.action_target?.id === userId ? "you" : "third";
     const who = last.sender?.username || tr("Кто-то");
     const whom = last.action_target?.username || "";
-    const phrase = actionTemplate(last.action!, myLang, view).split(/(\{who\}|\{whom\})/).filter(Boolean).map((part, i) =>
+    const phrase = actionTemplate(last.action!, myLang, view, last.client_id || last.id).split(/(\{who\}|\{whom\})/).filter(Boolean).map((part, i) =>
       part === "{who}" ? <b key={i}>{who}</b> : part === "{whom}" ? <b key={i}>{whom}</b> : <span key={i}>{part}</span>);
     const target = last.action_target;
     const opponent = target?.id === userId ? readCache<Profile>("user") :
@@ -3818,7 +3818,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         const sent = await api.sendAction(forChat, action.id, targetId, extra);
         setMessages((prev) => confirmSent(prev, tempId, sent));
         if (scene && forChat === chatIdRef.current && target && sent?.action?.slug === action.slug) {
-          const phrase = sceneCaption(action, myLang, sent.sender?.username || me?.username || tr("Кто-то"), sent.action_target?.username || target.username);
+          const phrase = sceneCaption(action, myLang, sent.sender?.username || me?.username || tr("Кто-то"), sent.action_target?.username || target.username, sent.client_id || sent.id);
           setActionFx({ key: Date.now(), emoji: action.emoji, phrase,
             battle: { scene, outgoing: true, sender: me?.id === userId ? me : { id: userId }, target } });
         }
@@ -5703,7 +5703,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
               const view: ActionView = isOwn ? "self" : message.action_target?.id === userId ? "you" : "third";
               const who = message.sender?.username || tr("Кто-то");
               const whom = message.action_target?.username || "";
-              const tpl = actionTemplate(message.action, myLang, view);
+              const tpl = actionTemplate(message.action, myLang, view, message.client_id || message.id);
               const phraseNodes = tpl.split(/(\{who\}|\{whom\})/).filter(Boolean).map((part, i) =>
                 part === "{who}" ? <b key={i}>{who}</b> : part === "{whom}" ? <b key={i}>{whom}</b> : <span key={i}>{part}</span>);
               return (

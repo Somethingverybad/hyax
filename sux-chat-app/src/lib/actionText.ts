@@ -5,6 +5,8 @@
  * собирает тем же алгоритмом, что здесь (backend/chat/action_text.py): глагол
  * — по первому слову, предлог в конце фразы ставит «вас»/«вам»/«вами» после себя.
  */
+import { sceneFor } from "./actionScenes.ts";
+import { sceneJoke } from "./sceneJokes.ts";
 import type { ChatActionInfo } from "@/api/client";
 
 export type ActionView = "self" | "you" | "third";
@@ -55,13 +57,15 @@ const mogTemplates = {
   ko: "@{who} 님이 @{whom} 님을 압도해요",
 };
 
-export function sceneCaption(action: ChatActionInfo, lang: string, who: string, whom: string): string {
-  return actionTemplate(action, lang, "self")
+export function sceneCaption(action: ChatActionInfo, lang: string, who: string, whom: string, key?: string): string {
+  return actionTemplate(action, lang, "self", key)
     .replace(/\{who(m)?\}/g, (_, target) => target ? whom : who);
 }
 
 /** Шаблон с {who}/{whom} для языка и того, кто читает. */
-export function actionTemplate(a: ChatActionInfo, lang: string, view: ActionView): string {
+export function actionTemplate(a: ChatActionInfo, lang: string, view: ActionView, key?: string): string {
+  const scene = key && sceneFor(a.slug);
+  if (scene && key) return sceneJoke(scene, lang, key);
   const l = lang === "en" || lang === "ko" ? lang : "ru";
   // Older cached Mog messages contain second-person phrases without both handles.
   if (a.slug === "mog") return mogTemplates[l];
