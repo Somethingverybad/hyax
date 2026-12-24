@@ -137,6 +137,9 @@ document.addEventListener(
   (e) => {
     const el = e.target as HTMLElement;
     if (!el || !el.matches?.("input, textarea")) return;
+    // В Electron нет экранной клавиатуры. Центрирование нижнего поля
+    // прокручивало и внешнюю рамку под заголовок macOS.
+    if (window.electronAPI) return;
     setTimeout(() => el.scrollIntoView({ block: "center", behavior: "smooth" }), 250);
   },
   true,

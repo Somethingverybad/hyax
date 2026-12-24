@@ -143,6 +143,17 @@ html, body, #root {
   margin: 0;
 }
 
+/* На Mac 28px окна заняты заголовком. overflow:hidden допускает
+   программную прокрутку рамки при фокусе или scrollIntoView. */
+body:has(> #wyx-mac-title) > #root {
+  position: fixed;
+  inset: var(--mac-title) 0 0;
+  overflow: clip;
+}
+body:has(> #wyx-mac-title) > #root > .wyx-app-frame {
+  overflow: clip;
+}
+
 /* Основной контейнер приложения */
 .app-container {
   border-radius: 0px;

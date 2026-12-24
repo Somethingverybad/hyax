@@ -552,7 +552,7 @@ const App = () => {
         <ToastTapDismiss />
         
         {/* Основной контейнер с закругленными углами */}
-        <div className="w-screen h-screen overflow-hidden bg-background relative">
+        <div className="wyx-app-frame w-screen h-screen overflow-hidden bg-background relative">
           
           {/* Кнопки с исключением из перетаскивания */}
 
