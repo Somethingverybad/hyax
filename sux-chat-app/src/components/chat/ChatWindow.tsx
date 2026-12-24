@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { getLang, t as tr, tn, LANG_NAMES, type Lang } from "@/lib/i18n";
 import { actionName, actionPhrase, nextClientSendMeta } from "@/api/client";
+import { withSceneJoke } from "@/lib/sceneJokes";
 import { sceneFor, sceneSound } from "@/lib/actionScenes";
 import { actionTemplate, sceneCaption, type ActionView } from "@/lib/actionText";
 import ActionEffect, { type ActionPlay } from "@/components/chat/ActionEffect";
@@ -3792,6 +3793,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     }
   };
 
+  const lastQueuedJoke = useRef(new Map<string, string>());
   const sendAction = async (action: ChatActionInfo, targetId?: string) => {
     if (!chatId) return;
     const forChat = chatId;
@@ -3799,6 +3801,28 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     const target = action.solo ? null : targetId ? (group?.participants || []).find((p) => p.id === targetId) || (peer && peer.id === targetId ? peer : null) : peer;
     const me = readCache<Profile>("user");
     const meta = nextClientSendMeta();
+    const scene = sceneFor(action.slug);
+    const historyKey = `last-joke:${userId}:${forChat}:${scene}`;
+    if (scene) {
+      // Also cover a double tap before the optimistic row has rendered.
+      const queued = lastQueuedJoke.current.get(historyKey);
+      const previous: string[] = [];
+      // Include the latest visible action and the last confirmed one in case a send fails.
+      const rows = messagesListRef.current;
+      for (let i = rows.length - 1; i >= 0; i--) {
+        const row = rows[i];
+        if (row.action?.slug !== action.slug) continue;
+        if (!row.pending || !previous.length) previous.push(row.client_id || row.id);
+        if (!row.pending) break;
+      }
+      try {
+        const saved = localStorage.getItem(historyKey);
+        if (saved) previous.push(saved);
+      } catch { /* storage unavailable */ }
+      if (queued) previous.push(queued);
+      meta.client_id = withSceneJoke(scene, meta.client_id, previous);
+      lastQueuedJoke.current.set(historyKey, meta.client_id);
+    }
     const tempId = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const optimistic: Message = {
       id: tempId, content: `${action.emoji} ${action.verb}${target ? ` ${target.username}` : ""}`, file_url: null, file_name: null,
@@ -3809,13 +3833,15 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     setMessages((prev) => [...prev, optimistic]);
     lastSendTimeRef.current = Date.now();
     setTimeout(() => scrollToBottom(true), 50);
-    const scene = sceneFor(action.slug);
     if (scene) prepareActionSound(sceneSound(scene));
     else void playSfx("/sounds/send.mp3", { volume: 0.3 });
     try {
       await enqueueSend(forChat, async () => {
         const extra = scene ? { ...meta, [scene === "mog" ? "mog_test" : "edits_test"]: true } : meta;
         const sent = await api.sendAction(forChat, action.id, targetId, extra);
+        if (scene && sent?.action?.slug === action.slug) {
+          try { localStorage.setItem(historyKey, sent.client_id || sent.id); } catch { /* use chat history */ }
+        }
         setMessages((prev) => confirmSent(prev, tempId, sent));
         if (scene && forChat === chatIdRef.current && target && sent?.action?.slug === action.slug) {
           const phrase = sceneCaption(action, myLang, sent.sender?.username || me?.username || tr("Кто-то"), sent.action_target?.username || target.username, sent.client_id || sent.id);

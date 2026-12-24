@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
+import { sceneJoke, withSceneJoke } from "../../src/lib/sceneJokes.ts";
 import { edits, sceneFor } from "../../src/lib/actionScenes.ts";
 import { actionTemplate, sceneCaption } from "../../src/lib/actionText.ts";
 
@@ -19,8 +20,9 @@ for (const lang of ["ru", "en", "ko"]) {
 for (const slug of ["mog", ...Object.keys(edits).map(key => "edit-" + key)]) {
   for (const lang of ["ru", "en", "ko"]) {
     const variants = new Set();
-    for (let i = 0; i < 10; i++) {
-      const key = "message-" + i;
+    const count = slug === "edit-mewing" ? 15 : 13;
+    for (let i = 0; i < count; i++) {
+      const key = "message.j" + i;
       const caption = sceneCaption({ slug }, lang, "alice", "bob", key);
       assert.equal(caption.match(/@alice/g)?.length, 1);
       assert.equal(caption.match(/@bob/g)?.length, 1);
@@ -30,7 +32,16 @@ for (const slug of ["mog", ...Object.keys(edits).map(key => "edit-" + key)]) {
       }
       variants.add(caption);
     }
-    assert.equal(variants.size, slug === "edit-mewing" ? 5 : 3);
+    assert.equal(variants.size, count);
+    const scene = sceneFor(slug);
+    let previous = "legacy-id";
+    for (let i = 0; i < 1000; i++) {
+      const next = withSceneJoke(scene, crypto.randomUUID(), [previous, "pending.j2"]);
+      assert.match(next, /^[A-Za-z0-9_.:-]{1,64}$/);
+      assert.notEqual(sceneJoke(scene, lang, previous), sceneJoke(scene, lang, next));
+      assert.notEqual(sceneJoke(scene, lang, "pending.j2"), sceneJoke(scene, lang, next));
+      previous = next;
+    }
   }
 }
 const wink = {slug: "wink", verb: "подмигивает"};
