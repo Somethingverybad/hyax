@@ -132,8 +132,12 @@
   min-width: 0;
 }
 .mint-head-between > .group-room-door { margin-right: auto; }
-.mint-head-between:has(> .group-room-door) .liquid-island-float,
-.mint-head-between:has(> .group-room-door) .liquid-island-inner { max-width: 100%; }
+.mint-head-between:has(> .group-room-door) .liquid-island-float { max-width: 100%; }
+/* Measure natural text independently of the animated slot. Reserve header
+   padding, back badge, door, avatar, three gaps and the island padding. */
+.mint-head-between:has(> .group-room-door) .liquid-island-inner {
+  max-width: min(60vw - 40px, 100vw - 260px);
+}
 .mint-btn { height: 33px; padding: 0 13px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 12.7px; line-height: 1; }
 .mint-round { width: 40px; height: 40px; display: inline-flex; align-items: center; justify-content: center; }
 
