@@ -188,7 +188,7 @@
       ],
       "icon": "assets/icon.icns",
       "darkModeSupport": true,
-      "x64ArchFiles": "Contents/Resources/bin/nearby-mpc",
+      "x64ArchFiles": "Contents/Resources/bin/{nearby-mpc,glass.node}",
       "extraResources": [
         {
           "from": "electron/macos/glass.node",
