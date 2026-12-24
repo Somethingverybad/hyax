@@ -173,6 +173,11 @@ def _has_unlocked(room: Room, me) -> bool:
     ).exists()
 
 
+# Same as grouprights.is_group_chat: adding a third participant to a
+# direct chat sets is_group without changing its original kind.
+_GROUP_KINDS = ("group", "direct")
+
+
 def _resolve_room(pk, me, *, allow_idle=False) -> Room | None:
     try:
         uid = uuid.UUID(str(pk))
@@ -182,7 +187,7 @@ def _resolve_room(pk, me, *, allow_idle=False) -> Room | None:
     if not me or me.is_bot:
         qs = qs.filter(group_chat=None)
     else:
-        groups = ChatParticipant.objects.filter(user=me, chat__kind="group").values("chat_id")
+        groups = ChatParticipant.objects.filter(user=me, chat__is_group=True, chat__kind__in=_GROUP_KINDS).values("chat_id")
         qs = qs.filter(Q(group_chat=None) | Q(group_chat_id__in=groups))
     if not allow_idle:
         qs = qs.exclude(group_chat__isnull=False, mode="idle")
@@ -805,7 +810,7 @@ class GroupRoomView(APIView):
 
     def get(self, request, pk):
         me = _me(request)
-        chat = Chat.objects.filter(pk=pk, kind="group", participants=me).first() if me and not me.is_bot else None
+        chat = Chat.objects.filter(pk=pk, is_group=True, kind__in=_GROUP_KINDS, participants=me).first() if me and not me.is_bot else None
         if not chat:
             return Response(status=404)
         room = Room.objects.filter(group_chat=chat).first()
@@ -818,7 +823,7 @@ class GroupRoomView(APIView):
         me = _me(request)
         if not me or me.is_bot:
             return Response(status=403)
-        chat = Chat.objects.select_for_update().filter(pk=pk, kind="group", creator=me).first()
+        chat = Chat.objects.select_for_update().filter(pk=pk, is_group=True, kind__in=_GROUP_KINDS, creator=me).first()
         if not chat or not ChatParticipant.objects.filter(chat=chat, user=me).exists():
             return Response(status=403)
         ids = request.data.get("hosts", [])

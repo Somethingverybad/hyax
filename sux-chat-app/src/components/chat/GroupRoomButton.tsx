@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Check, Film, Images, Music2, Radio, Settings, X } from "lucide-react";
+import { Check, Film, Images, Music2, DoorClosed, DoorOpen, Settings, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, type ChatInfo, type GroupRoom, type Playlist, type Profile, type RoomMode } from "@/api/client";
 import { t } from "@/lib/i18n";
@@ -56,10 +56,13 @@ export default function GroupRoomButton({ chat, userId, compact }: Props) {
       const current = await api.groupRoom(chat.id);
       setRoom(current);
       setHosts(current.hosts);
-      if (setup || !current.id) {
+      if (current.owner && (setup || !current.id)) {
+        setPage("setup");
         const users = await api.getChatParticipants(chat.id);
         setMembers(users.filter(p => p.id !== userId && !p.is_bot));
-      } else if (current.can_start) {
+      } else {
+        setPage("lobby");
+        if (!current.id || !current.can_start) return;
         const data = await api.listPlaylistsWithCollab().catch(() => {
           toast.error(t("Не удалось загрузить плейлисты"));
           return { playlists: [], collab: [] };
@@ -103,28 +106,30 @@ export default function GroupRoomButton({ chat, userId, compact }: Props) {
         </Suspense>
       </div>, document.body);
   }
-  if (page === "closed" && (!room || (!room.id && !room.owner))) return null;
+  const canCreate = !room?.id && (room?.owner ?? chat.creator === userId);
   const live = !!room?.id && room.mode !== "idle";
-  const label = !room?.id ? t("Создать комнату") : live ? t("Войти в комнату") : t("Комната группы");
+  const label = canCreate ? t("Создать комнату") : live ? t("Войти в комнату") : t("Комната группы");
   return <>
-    <button type="button" title={label} aria-label={label} onClick={() => void load(!room?.id)}
-      className={cn("pointer-events-auto shrink-0 inline-flex items-center justify-center gap-1 h-10 min-w-10 rounded-full text-sm",
-        live ? "bg-primary text-primary-foreground px-2" : "text-primary", compact && !live && "mint-pill")}>
-      <Radio size={20} />
-      {live ? <span>{room.count}</span> : !compact && <span className="hidden lg:inline">{room?.id ? t("Комната") : t("Создать комнату")}</span>}
+    <button type="button" title={label} aria-label={label} aria-haspopup="dialog" onClick={() => void load(false)}
+      className={cn("group-room-door pointer-events-auto relative shrink-0 inline-flex items-center justify-center rounded-full",
+        compact ? "h-[43px] w-[43px] mint-pill" : "h-10 w-10 bg-surface-3 border border-border",
+        live && "!bg-primary !text-primary-foreground")}>
+      {live ? <DoorOpen size={22} aria-hidden /> : <DoorClosed className={compact ? "mint-ink" : "text-primary"} size={22} aria-hidden />}
+      {live && <span className="absolute -right-1 -top-1 rounded-full bg-background text-foreground border border-border px-1 min-w-[18px] text-[10px] leading-4 font-semibold">{room.count > 99 ? "99+" : room.count}</span>}
     </button>
     <Dialog.Root open={page !== "closed"} onOpenChange={open => { if (!open && !busy) setPage("closed"); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-[86] bg-black/60" />
         <Dialog.Content aria-describedby={undefined} className="fixed left-1/2 top-1/2 z-[87] w-[94vw] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-3xl border border-border bg-card text-foreground p-4 flex flex-col gap-4 max-h-[84dvh] shadow-xl">
           <div className="flex items-center gap-2">
-            <Radio className="text-primary" />
+            <DoorOpen className="text-primary" />
             <Dialog.Title className="font-semibold text-lg flex-1 truncate">{chat.name || t("Комната группы")}</Dialog.Title>
             {room?.owner && page === "lobby" && <button type="button" className="p-2" disabled={busy} onClick={() => void load(true)} aria-label={t("Ведущие")}><Settings size={20}/></button>}
             <Dialog.Close disabled={busy} aria-label={t("Закрыть")} className="p-2"><X size={20}/></Dialog.Close>
           </div>
           {failed ? <button type="button" onClick={() => void load(page === "setup")}>{t("Повторить")}</button>
             : busy || !room ? <p role="status">{t("Загрузка…")}</p>
+            : !room.id && !room.owner ? <p className="text-sm text-subtle">{t("Создать комнату может владелец группы.")}</p>
             : page === "setup" ? <>
               <div><b>{t("Ведущие")}</b><p className="text-sm text-subtle">{t("Только вы и выбранные участники сможете начинать и завершать сеансы.")}</p></div>
               <div className="overflow-y-auto min-h-0">

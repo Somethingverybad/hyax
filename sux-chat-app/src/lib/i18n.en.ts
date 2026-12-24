@@ -10,6 +10,7 @@ const en: Record<string, string> = {
   "Комната": "Room",
   "Не удалось начать сеанс": "Couldn't start session",
   "Не удалось сохранить изменения": "Couldn't save changes",
+  "Создать комнату может владелец группы.": "Only the group owner can create a room.",
   "Комната группы": "Group room",
   "Нет плейлистов": "No playlists",
   "Создать комнату": "Create room",

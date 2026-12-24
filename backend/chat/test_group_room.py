@@ -32,6 +32,22 @@ class GroupRoomTests(APITestCase):
     def mode(self, who, mode, **kwargs):
         return self.as_user(who).post(self.path + "mode/", {"mode": mode, **kwargs}, format="json")
 
+    def test_converted_direct_group(self):
+        Chat.objects.filter(pk=self.group.pk).update(kind="direct")
+        self.assertTrue(self.as_user(self.owner).get(self.url).data["owner"])
+        self.create()
+        self.assertEqual(self.mode(self.host, "video").status_code, 200)
+        self.assertEqual(self.as_user(self.admin).get(self.path).status_code, 200)
+        self.assertEqual(self.as_user(self.other).get(self.path).status_code, 404)
+        self.assertEqual(_room_join_state(self.rid, self.admin.user)[2], "ok")
+
+    def test_direct_and_channel_cannot_create(self):
+        for kind, group in [("direct", False), ("channel", True)]:
+            Chat.objects.filter(pk=self.group.pk).update(kind=kind, is_group=group)
+            self.assertEqual(self.as_user(self.owner).get(self.url).status_code, 404)
+            self.assertEqual(self.client.post(self.url).status_code, 403)
+        self.assertFalse(Room.objects.exists())
+
     def test_create_and_reopen(self):
         self.assertEqual(self.as_user(self.admin).post(self.url).status_code, 403)
         self.assertEqual(self.as_user(self.owner).post(self.url, {"hosts":[str(self.other.id)]}, format="json").status_code, 400)
