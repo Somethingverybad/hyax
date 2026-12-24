@@ -4,7 +4,7 @@ from .aura_gifts import AuraGiftsView, AuraGiftAcceptView, AuraGiftGrantView
 from .icon_gifts import AppIconGiftsView, AppIconGiftAcceptView, AppIconGiftGrantView, AppIconGiftSendView
 from .referrals import MyReferralsView, ReferralClaimView, ReferralDetectView, wyx_referral_page
 from .views import *
-from .vk_import import VkStickerImport
+from .vk_import import VkStickerImport, VkTesters
 from .scheduled import ScheduledItemView, ScheduledListView, ScheduledSendView
 from .radio import StationsView, StationView, StationControlView, StationListenView
 from .rooms import (
@@ -261,6 +261,7 @@ urlpatterns = [
     path('push/register/', PushRegisterView.as_view(), name='push-register'),
     path('push/reply/', PushReplyView.as_view(), name='push-reply'),
     path('saved-images/', SavedImagesView.as_view(), name='saved-images'),
+    path('vk-bridge/testers/', VkTesters.as_view()),
     path('sticker-packs/import-vk/', VkStickerImport.as_view()),
     path('sticker-packs/import-vk/<uuid:pk>/', VkStickerImport.as_view()),
     path('sticker-packs/import-telegram/', TelegramStickerImportView.as_view(), name='sticker-import-telegram'),

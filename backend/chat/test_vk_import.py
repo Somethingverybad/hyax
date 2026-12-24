@@ -12,7 +12,8 @@ from . import vk_import as vk
 
 
 class ImportTests(unittest.TestCase):
-    def test_owner(self):
+    @patch('chat.vk_access.tester_ids', return_value=[])
+    def test_owner(self, _ids):
         owner = uuid.uuid4()
         bot = SimpleNamespace(id=vk.BRIDGE, is_bot=True, bot_private=True, bot_owner_id=owner)
         self.assertEqual(vk.owner_for(bot), owner)
@@ -60,7 +61,8 @@ class ImportTests(unittest.TestCase):
             saved.objects.get_or_create.assert_called_once_with(user_id=owner, pack=packs.objects.create.return_value)
             stickers.objects.bulk_create.assert_called_once()
 
-    def test_existing_pack_skips_duplicates_and_appends_only_missing(self):
+    @patch('chat.vk_access.tester_ids', return_value=[])
+    def test_existing_pack_skips_duplicates_and_appends_only_missing(self, _ids):
         owner = uuid.uuid4()
         bot = SimpleNamespace(id=vk.BRIDGE, is_bot=True, bot_private=True, bot_owner_id=owner)
         data = dict(user_id=str(owner), product_id=1646, sticker_id=77704,
@@ -83,3 +85,35 @@ class ImportTests(unittest.TestCase):
             self.assertEqual(view.get(req, pid).data['status'], 'working')
             cache.get.return_value = 'failed'
             self.assertEqual(view.get(req, pid).data['status'], 'failed')
+
+    def test_private_bridge_acl(self):
+        owner, tester = uuid.uuid4(), uuid.uuid4()
+        bot = SimpleNamespace(id=vk.BRIDGE, is_bot=True, bot_private=True, bot_owner_id=owner)
+        req = SimpleNamespace(user=SimpleNamespace(profile=bot))
+        with patch('chat.vk_access.tester_ids', return_value=frozenset()):
+            self.assertEqual(vk.VkStickerImport().get(req).data['testers'], [str(owner)])
+            with self.assertRaises(PermissionDenied):
+                vk.owner_for(bot, str(tester))
+        with patch('chat.vk_access.tester_ids', return_value=frozenset([tester])):
+            self.assertEqual(vk.owner_for(bot, str(tester)), tester)
+            with self.assertRaises(PermissionDenied):
+                vk.owner_for(bot, str(uuid.uuid4()))
+            bot.bot_private = False
+            with self.assertRaises(PermissionDenied):
+                vk.owner_for(bot, str(tester))
+
+    def test_disconnect_retries_same_file(self):
+        from http.client import RemoteDisconnected
+        with patch.object(vk, 'fetch_png', side_effect=[RemoteDisconnected(), b'png']) as fetch, patch.object(vk.time, 'sleep') as sleep:
+            self.assertEqual(vk.download_sticker('42', False, vk.time.monotonic() + 300), b'png')
+            self.assertEqual([c.args for c in fetch.call_args_list], [('42',), ('42',)])
+            sleep.assert_called_once_with(1)
+
+    def test_retry_limits(self):
+        from urllib.error import HTTPError
+        for error, seconds, calls in [(HTTPError('', 403, '', {}, None), 300, 1),
+                                       (TimeoutError(), 10, 1), (ConnectionResetError(), 300, 4)]:
+            with patch.object(vk, 'fetch_animation', side_effect=error) as fetch, patch.object(vk.time, 'sleep'):
+                with self.assertRaises(type(error)):
+                    vk.download_sticker('42', True, vk.time.monotonic() + seconds)
+                self.assertEqual(fetch.call_count, calls)

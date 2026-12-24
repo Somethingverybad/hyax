@@ -30,3 +30,6 @@ lava_api.env
 __pycache__/
 *.py[cod]
 /backend/static/
+
+# Local VK bridge access list
+/backend/chat/vk_testers.json

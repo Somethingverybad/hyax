@@ -14,6 +14,7 @@ from rest_framework.response import Response
 from django.contrib.auth.models import User
 from django.contrib.auth import authenticate, login
 from .models import *
+from .vk_access import BRIDGE as VK_BRIDGE, allowed as private_recipients, closed_private_bots
 from .serializers import *
 from .s3 import s3_enabled, upload_file as s3_upload
 from rest_framework import viewsets, permissions, status
@@ -112,13 +113,15 @@ class ProfileViewSet(viewsets.ModelViewSet):
             # «Не показывать меня в поиске» — и по точному нику тоже, кроме тех,
             # с кем уже есть общий чат.
             me0 = getattr(self.request.user, 'profile', None)
-            queryset = queryset.filter(Q(hide_from_search=False) | Q(id__in=_contact_ids(me0)))
-            queryset = queryset.exclude(Q(is_bot=True, bot_private=True) & ~Q(bot_owner=me0))
+            # The exact bridge handle also works before the first DM, subject to the ACL below.
+            bridge = Q(pk=VK_BRIDGE, is_bot=True, bot_private=True)
+            queryset = queryset.filter(Q(hide_from_search=False) | Q(id__in=_contact_ids(me0)) | bridge)
+            queryset = queryset.exclude(closed_private_bots(me0))
             # Ботов по нику не ищут: к боту приходят по ссылке и нажимают
             # «Начать». В поиске бот виден, только если личка с ним уже есть.
             me = getattr(self.request.user, 'profile', None)
             my_direct = Chat.objects.filter(kind='direct', participants=me) if me else Chat.objects.none()
-            queryset = queryset.filter(Q(is_bot=False) | Q(chats__in=my_direct)).distinct()
+            queryset = queryset.filter(Q(is_bot=False) | Q(chats__in=my_direct) | bridge).distinct()
         elif self.action == 'list':
             queryset = queryset.none()
 
@@ -697,7 +700,7 @@ class ChatViewSet(viewsets.ModelViewSet):
         _ids = [str(x) for x in (_raw if isinstance(_raw, list) else [_raw]) if x]
         if _ids and _me is not None:
             try:
-                if Profile.objects.filter(id__in=_ids, is_bot=True, bot_private=True).exclude(bot_owner=_me).exists():
+                if Profile.objects.filter(closed_private_bots(_me), id__in=_ids).exists():
                     return Response({'detail': 'Бот не найден'}, status=404)
             except Exception:
                 pass  # кривой id участника — дальше разберётся обычная проверка
@@ -1231,6 +1234,8 @@ def _notify_new_message(message, profile, request):
                 # Адресату — на его языке: «подмигивает вам» / «winks at you» / «…당신에게…».
                 _lang = (getattr(_t, "language", "") or "")[:2]
                 _you = {"en": "you", "ko": "당신"}.get(_lang, "вам")
+                if _act.slug == "mog" or _act.slug.startswith("edit-"):
+                    _you = _t.username
                 from .presence import note_pushed as _note
                 _note([_t.id], message.chat.id)
                 notify_profiles(Profile.objects.filter(id=_t.id), title=push_title,
@@ -2264,10 +2269,10 @@ class MessageViewSet(viewsets.ModelViewSet):
                 return Response({"error": "Человек ещё не нажал «Начать» — бот не пишет первым"}, status=403)
             # Приватный бот: писать ему может только владелец, а сам он — только владельцу.
             if _ch and not profile.is_bot and Profile.objects.filter(
-                    chatparticipant__chat=_ch, is_bot=True, bot_private=True).exclude(bot_owner=profile).exists():
+                    closed_private_bots(profile), chatparticipant__chat=_ch).exists():
                 return Response({"error": "Бот недоступен"}, status=403)
             if _ch and profile.is_bot and profile.bot_private and Profile.objects.filter(
-                    chatparticipant__chat=_ch, is_bot=False).exclude(id=profile.bot_owner_id).exists():
+                    chatparticipant__chat=_ch, is_bot=False).exclude(id__in=private_recipients(profile)).exists():
                 return Response({"error": "Приватный бот пишет только владельцу"}, status=403)
             # Человек сам написал боту — это и есть «начал»: дальше бот может
             # отвечать. Раньше без нажатия «Начать» ответы бота сервер
@@ -2301,12 +2306,20 @@ class MessageViewSet(viewsets.ModelViewSet):
         action_id = request.data.get('action_id')
         if action_id:
             action_obj = ChatAction.objects.filter(id=action_id, is_active=True).first()
-            if not action_obj:
+            is_edit = bool(action_obj and action_obj.slug.startswith("edit-"))
+            is_mog = bool(action_obj and action_obj.slug == "mog")
+            if (not action_obj or (is_mog and request.data.get("mog_test") is not True)
+                    or (is_edit and request.data.get("edits_test") is not True)):
                 return Response({"error": "Такого действия нет"}, status=400)
+            from .premium_access import is_premium_profile as premium_for_action
+            if (is_mog or is_edit) and not premium_for_action(profile):
+                return Response({"error": "Для этого действия нужен Premium"}, status=403)
             _chat_for_action = Chat.objects.filter(id=_chat_id).first() if _chat_id else None
             if not _chat_for_action:
                 return Response({"error": "Чат не найден"}, status=404)
             target_id = request.data.get('target_id')
+            if (is_mog or is_edit) and (_chat_for_action.kind == "channel" or str(target_id) == str(profile.id)):
+                return Response({"error": "Выберите собеседника"}, status=400)
             if action_obj.solo or _chat_for_action.kind == 'channel':
                 action_target = None  # «про себя» или канал (действие на всех подписчиков)
             elif target_id:
@@ -5076,6 +5089,10 @@ class ActionsView(APIView):
         if request.query_params.get("all") and me and is_admin_profile(me):
             return Response({"actions": ChatActionAdminSerializer(ChatAction.objects.all(), many=True).data})
         qs = ChatAction.objects.filter(is_active=True)
+        if request.query_params.get("mog_test") != "1":
+            qs = qs.exclude(slug="mog")
+        if request.query_params.get("edits_test") != "1":
+            qs = qs.exclude(slug__startswith="edit-")
         if not (me and me.allow_adult):
             qs = qs.filter(adult=False)
         return Response({"actions": ChatActionSerializer(qs, many=True).data})
@@ -5950,6 +5967,33 @@ class PostCommentsView(APIView):
 class PostCommentDetailView(APIView):
     """DELETE — удалить коммент (автор или админ канала)."""
     permission_classes = [permissions.IsAuthenticated]
+
+    def patch(self, request, pk):
+        from .formatting import clean_entities, resolve_custom_emoji
+        from .wall import wall_ban
+        c = PostComment.objects.select_related("post", "author").filter(
+            pk=pk, deleted=False, post__deleted_for_all=False, post__chat__kind="wall").first()
+        if not c:
+            return Response({"error": "Комментарий не найден"}, status=404)
+        me = _prof(request)
+        if not me or c.author_id != me.id or wall_ban(me):
+            return Response({"error": "Нельзя изменить этот комментарий"}, status=403)
+        content = request.data.get("content")
+        if not isinstance(content, str) or (not content.strip() and not c.file_url):
+            return Response({"error": "Пустой комментарий"}, status=400)
+        content = content.strip()
+        if len(content) > 2000:
+            return Response({"error": "Максимум 2000 символов"}, status=400)
+        entities = [e for e in clean_entities(request.data.get("entities"), content) if e["type"] == "custom_emoji"]
+        entities = resolve_custom_emoji(entities) if entities else []
+        if (content, entities) != (c.content, c.entities):
+            updated = PostComment.objects.filter(pk=c.pk, deleted=False, edited_at=c.edited_at).update(
+                content=content, entities=entities, edited_at=timezone.now())
+            if not updated:
+                return Response({"error": "Комментарий уже изменён или удалён"}, status=409)
+            c.refresh_from_db()
+            _touch_post(c.post)
+        return Response(PostCommentSerializer(c).data)
 
     def delete(self, request, pk):
         c = PostComment.objects.filter(pk=pk).select_related("post", "post__chat").first()

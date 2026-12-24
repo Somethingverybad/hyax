@@ -1,4 +1,6 @@
-"""Private WYX bridge pilot. Only the pinned bot can import for its own owner."""
+"""Private WYX bridge for its owner and invited testers."""
+from http.client import IncompleteRead
+from urllib.error import HTTPError, URLError
 import logging
 import re
 import threading
@@ -17,14 +19,19 @@ from .bot_auth import BotTokenAuthentication
 from .models import StickerPack, Sticker, UserStickerPack
 from .vk_assets import ID, fetch_animation, fetch_png, to_tgs
 
-BRIDGE = uuid.UUID('f8bcc048-c6d1-40b0-ae33-881dc3c2864f')
+from .vk_access import BRIDGE, allowed
 log = logging.getLogger(__name__)
 
 
-def owner_for(bot):
+def owner_for(bot, requested=None):
     if not (bot and bot.id == BRIDGE and bot.is_bot and bot.bot_private and bot.bot_owner_id):
         raise PermissionDenied()
-    return bot.bot_owner_id
+    if requested is None:
+        return bot.bot_owner_id
+    for target in allowed(bot):
+        if str(target) == requested:
+            return target
+    raise PermissionDenied()
 
 
 def validate_items(data):
@@ -44,6 +51,29 @@ def validate_items(data):
     return result
 
 
+def download_sticker(sid, animated, deadline):
+    fetch = fetch_animation if animated else fetch_png
+    for attempt in range(4):
+        try:
+            raw = fetch(sid)
+            break
+        except (ConnectionError, TimeoutError, IncompleteRead, URLError) as exc:
+            if isinstance(exc, HTTPError) and exc.code not in (408, 429, 500, 502, 503, 504):
+                raise
+            delay = 2 ** attempt
+            if isinstance(exc, HTTPError):
+                retry_after = (exc.headers or {}).get('Retry-After')
+                if retry_after:
+                    if not retry_after.isdecimal() or len(retry_after) > 3:
+                        raise
+                    delay = max(delay, int(retry_after))
+            if attempt == 3 or time.monotonic() + delay + 15 >= deadline:
+                raise
+            log.info('VK sticker %s retry %d (%s)', sid, attempt + 1, type(exc).__name__)
+            time.sleep(delay)
+    return to_tgs(raw) if animated else raw
+
+
 def import_pack(owner, pack_id, title, items):
     directory = Path(settings.MEDIA_ROOT) / 'stickers'
     directory.mkdir(parents=True, exist_ok=True)
@@ -56,7 +86,7 @@ def import_pack(owner, pack_id, title, items):
                 raise TimeoutError()
             if index:
                 time.sleep(0.25)
-            data = to_tgs(fetch_animation(sid)) if animated else fetch_png(sid)
+            data = download_sticker(sid, animated, deadline)
             total += len(data)
             if total > 64 * 1024 * 1024:
                 raise ValueError('Pack too large')
@@ -106,9 +136,7 @@ class VkStickerImport(APIView):
     authentication_classes = [BotTokenAuthentication]
 
     def post(self, request):
-        owner = owner_for(getattr(request.user, 'profile', None))
-        if str(owner) != request.data.get('user_id'):
-            raise PermissionDenied()
+        owner = owner_for(getattr(request.user, 'profile', None), request.data.get('user_id') or '')
         items = validate_items(request.data)
         title = str(request.data.get('title') or '').strip()[:100] or 'Стикеры ВК'
         product = str(request.data.get('product_id'))
@@ -139,9 +167,68 @@ class VkStickerImport(APIView):
         threading.Thread(target=worker, args=(owner, pack_id, title, items, key, lock), daemon=True).start()
         return Response({'id': str(pack_id), 'status': 'working'}, status=202)
 
-    def get(self, request, pk):
-        owner = owner_for(getattr(request.user, 'profile', None))
+    def get(self, request, pk=None):
+        bot = getattr(request.user, 'profile', None)
+        owner = owner_for(bot, getattr(request, 'query_params', {}).get('user_id'))
+        if pk is None:
+            response = Response({'testers': sorted(map(str, allowed(bot)))})
+            response['Cache-Control'] = 'no-store'
+            return response
         state = cache.get(f'vk:pack:{owner}:{pk}')
         if state is None:
             state = 'done' if StickerPack.objects.filter(pk=pk, author_id=owner).exists() else 'failed'
         return Response({'status': state})
+
+
+class VkTesters(APIView):
+    authentication_classes = [BotTokenAuthentication]
+
+    @transaction.atomic
+    def post(self, request):
+        from .models import Profile, VkBridgeGrant
+        bot = getattr(request.user, 'profile', None)
+        owner = owner_for(bot)
+        data = request.data
+        if data.get('actor') != str(owner):
+            raise PermissionDenied()
+        action = data.get('action')
+        if action not in ('allow', 'deny', 'list', 'revoke'):
+            raise ValidationError('Неверная команда')
+        # Serialize mutations, including the limit and reissued invitations.
+        Profile.objects.select_for_update().get(pk=bot.id)
+        grants = VkBridgeGrant.objects
+        result = 'list'
+        if action == 'revoke':
+            try:
+                grant = uuid.UUID(str(data.get('grant')))
+            except ValueError:
+                raise ValidationError('Неверное приглашение')
+            result = 'removed' if grants.filter(pk=grant).delete()[0] else 'expired'
+        elif action != 'list':
+            name = data.get('username')
+            if not isinstance(name, str) or not (1 <= len(name) <= 150 and name == name.strip()
+                                             and name.isprintable() and '@' not in name and '/' not in name):
+                raise ValidationError('Неверный ник')
+            profiles = Profile.objects.filter(deactivated_at__isnull=True)
+            matches = list(profiles.filter(username=name).values_list('id', 'is_bot')[:2])
+            if not matches:
+                matches = list(profiles.filter(username__iexact=name).values_list('id', 'is_bot')[:2])
+            if len(matches) != 1 or matches[0][1]:
+                result = 'unknown'
+            elif matches[0][0] == owner:
+                result = 'owner'
+            else:
+                target = matches[0][0]
+                if action == 'deny':
+                    result = 'removed' if grants.filter(profile_id=target).delete()[0] else 'absent'
+                elif grants.filter(profile_id=target).exists():
+                    result = 'present'
+                elif grants.count() >= 100:
+                    result = 'full'
+                else:
+                    grants.create(profile_id=target)
+                    result = 'added'
+        entries = [{'grant': str(g), 'id': str(i), 'username': name}
+                   for g, i, name in grants.order_by('profile__username').values_list(
+                       'pk', 'profile_id', 'profile__username')]
+        return Response({'result': result, 'entries': entries}, headers={'Cache-Control': 'no-store'})

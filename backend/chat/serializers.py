@@ -682,10 +682,13 @@ class NotificationSoundSerializer(serializers.ModelSerializer):
 
 def can_contribute_playlist(pl, me, token: str = "") -> bool:
     """Может ли me добавлять треки в плейлист pl (владелец, коллаборатор или по contribute_policy)."""
-    if not pl or not me or me.is_bot:
+    if not pl or not me:
         return False
+    # Радио и мост загружают треки в созданные ими плейлисты.
     if pl.owner_id == me.id:
         return True
+    if me.is_bot:
+        return False
     from .models import Block, Chat, PlaylistCollaborator
     if Block.objects.filter(Q(blocker_id=pl.owner_id, blocked=me) | Q(blocker=me, blocked_id=pl.owner_id)).exists():
         return False
@@ -1164,14 +1167,14 @@ class PostCommentSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = PostComment
-        fields = ['id', 'post', 'author', 'parent', 'content', 'created_at', 'deleted',
+        fields = ['id', 'post', 'author', 'parent', 'content', 'created_at', 'edited_at', 'deleted',
                   'file_url', 'file_name', 'file_kind', 'file_size', 'file_width', 'file_height', 'entities']
         read_only_fields = fields
 
     def to_representation(self, obj):
         data = super().to_representation(obj)
         if obj.deleted:
-            data.update(content="", author=None, file_url="", file_name="", file_kind="", file_size=None, file_width=None, file_height=None, entities=[])
+            data.update(content="", edited_at=None, author=None, file_url="", file_name="", file_kind="", file_size=None, file_width=None, file_height=None, entities=[])
         return data
 
 

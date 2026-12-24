@@ -226,8 +226,9 @@ class Profile(models.Model):
     obs_key = models.CharField(max_length=48, blank=True, default="", db_index=True)
 
     def bot_closed_to(self, viewer) -> bool:
-        """Приватный бот закрыт для всех, кроме своего владельца."""
-        return bool(self.is_bot and self.bot_private and (viewer is None or self.bot_owner_id != getattr(viewer, "id", None)))
+        """Для закрытого моста дополнительно разрешены тестировщики."""
+        from .vk_access import allowed
+        return bool(self.is_bot and self.bot_private and (viewer is None or getattr(viewer, "id", None) not in allowed(self)))
 
     def __str__(self):
         return f"🤖 {self.username}" if self.is_bot else self.username
@@ -1000,6 +1001,7 @@ class PostComment(models.Model):
     # Свои эмодзи из наборов в тексте — как Message.entities, только custom_emoji.
     entities = models.JSONField(default=list, blank=True)
     deleted = models.BooleanField(default=False)
+    edited_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
 
     class Meta:
@@ -2734,3 +2736,9 @@ class PremiumGrant(models.Model):
 
     def active_at(self, now):
         return self.revoked_at is None and (self.expires_at is None or self.expires_at > now)
+
+
+class VkBridgeGrant(models.Model):
+    """One current invitation per WYX profile, with a fresh ID on reissue."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    profile = models.OneToOneField(Profile, on_delete=models.CASCADE, related_name='+')

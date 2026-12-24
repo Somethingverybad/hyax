@@ -2232,6 +2232,35 @@ class WallPostEditDeleteTests(TestCase):
         self.assertEqual(PostComment.objects.filter(post=self.post, deleted=False).count(), 0)
         self.assertEqual(self.comments().status_code, 404)
 
+    def test_wall_comment_edit(self):
+        from .models import WallBan
+        root = self.comment(self.author, "root").data["id"]
+        child = self.comment(self.reader, "draft", root).data
+        url = f"/api/posts/comments/{child['id']}/"
+        def edit(user, text):
+            return client_for(user).patch(url, {"content": text, "parent": None}, format="json")
+        self.assertEqual(edit(self.author, "other").status_code, 403)
+        self.assertEqual(edit(self.reader, " ").status_code, 400)
+        self.assertEqual(edit(self.reader, "x" * 2001).status_code, 400)
+        updated = edit(self.reader, " fixed ").data
+        self.assertTrue(updated["edited_at"])
+        self.assertEqual((updated["content"], str(updated["parent"]), updated["created_at"]),
+                         ("fixed", str(root), child["created_at"]))
+        WallBan.objects.create(user=self.reader)
+        self.assertEqual(edit(self.reader, "banned").status_code, 403)
+        PostComment.objects.filter(pk=child["id"]).update(deleted=True)
+        self.assertEqual(edit(self.reader, "deleted").status_code, 404)
+
+    def test_wall_edit_caption_keeps_file(self):
+        row = PostComment.objects.create(post=self.post, author=self.author, content="caption",
+                                         file_url="/media/uploads/a.jpg", file_kind="image")
+        url = f"/api/posts/comments/{row.pk}/"
+        r = client_for(self.author).patch(url, {"content": "", "file_url": "/media/b.jpg"}, format="json")
+        self.assertEqual((r.status_code, r.data["file_url"], r.data["content"]), (200, row.file_url, ""))
+        self.post.deleted_for_all = True
+        self.post.save(update_fields=["deleted_for_all"])
+        self.assertEqual(client_for(self.author).patch(url, {"content":"gone"}, format="json").status_code, 404)
+
     def test_comment_attachments(self):
         url = f"/api/posts/{self.post.id}/comments/"
         r = client_for(self.reader).post(url, {"content": "", "file_url": "/media/uploads/a.jpg", "file_kind": "image", "file_name": "a.jpg", "file_width": 800, "file_height": 600}, format="json")
@@ -3533,6 +3562,73 @@ class SoloActionTests(TestCase):
             ChatParticipant.objects.create(chat=self.group, user=p)
         self.act = ChatAction.objects.create(slug="zz-remember", name="Запомнить", verb="запомнил это", emoji="🧠", solo=True)
         self.wink = ChatAction.objects.create(slug="zz-wink", name="Подмигнуть", verb="подмигивает", emoji="😉")
+
+    def test_premium_edits_legacy_payload(self):
+        from unittest.mock import patch
+        from django.core.management import call_command
+        from .management.commands.seed_edits import EDITS
+        call_command("seed_edits")
+        call_command("seed_edits")
+        c = client_for(self.me)
+        for url in ["/api/actions/", "/api/actions/?mog_test=1"]:
+            self.assertFalse(any(a["slug"].startswith("edit-") for a in c.get(url).data["actions"]))
+        edits = [a for a in c.get("/api/actions/?edits_test=1").data["actions"] if a["slug"].startswith("edit-")]
+        self.assertEqual(len(edits), len(EDITS))
+        data = {"chat": str(self.group.id), "content": "", "target_id": str(self.b.id), "action_id": edits[0]["id"]}
+        self.assertEqual(c.post("/api/messages/", data, format="json").status_code, 400)
+        data["edits_test"] = True
+        self.assertEqual(c.post("/api/messages/", data, format="json").status_code, 403)
+        self.me.role = "premium"
+        self.me.save(update_fields=["role"])
+        c = client_for(self.me)
+        with patch("chat.fcm.notify_profiles"):
+            for a in edits:
+                data["action_id"] = a["id"]
+                r = c.post("/api/messages/", data, format="json")
+                self.assertEqual(r.status_code, 201, r.data)
+                payload = r.data["action"]
+                self.assertEqual(payload["fx"], "pop")
+                self.assertEqual(payload["slug"], a["slug"])
+                self.assertEqual(str(r.data["action_target"]["id"]), str(self.b.id))
+                for lang in ("ru", "en", "ko"):
+                    for view in ("self", "you"):
+                        template = payload[f"phrase_{lang}_{view}"]
+                        self.assertIn("{who}", template)
+                        self.assertIn("{whom}", template)
+        self.b.refresh_from_db()
+        self.assertEqual(self.b.vibe, 0)
+
+    def test_mog_only_in_test_catalog_and_premium_send(self):
+        from unittest.mock import patch
+        from .models import ChatAction
+        from django.core.management import call_command
+        call_command("seed_mog")
+        call_command("seed_mog")
+        mog = ChatAction.objects.get(slug="mog")
+        for lang in ("ru", "en", "ko"):
+            for view in ("self", "you", "third"):
+                text = mog.phrase(lang, "alice", "bob", view)
+                self.assertIn("alice", text)
+                self.assertIn("bob", text)
+                self.assertNotIn("{", text)
+        c = client_for(self.me)
+        def catalog(url):
+            return [a["slug"] for a in c.get(url).data["actions"]]
+        self.assertNotIn("mog", catalog("/api/actions/"))
+        self.assertIn("mog", catalog("/api/actions/?mog_test=1"))
+        data = {"chat": str(self.group.id), "content": "", "action_id": mog.id, "target_id": str(self.b.id)}
+        def send():
+            return c.post("/api/messages/", data, format="json")
+        self.assertEqual(send().status_code, 400)
+        data["mog_test"] = True
+        self.assertEqual(send().status_code, 403)
+        self.me.role = "premium"
+        self.me.save(update_fields=["role"])
+        with patch("chat.fcm.notify_profiles"):
+            response = client_for(self.me).post("/api/messages/", data, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["action"]["fx"], "pop")
+        self.assertEqual(response.data["action"]["slug"], "mog")
 
     def test_send_without_target(self):
         from unittest import mock

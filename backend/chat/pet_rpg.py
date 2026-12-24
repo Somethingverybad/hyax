@@ -515,8 +515,17 @@ def _try_social_encounter(pet: Pet, exp: PetExpedition, now, rng: random.Random)
     )
     if not candidates:
         return False
-    other_exp = rng.choice(candidates)
-    other_pet = other_exp.pet
+    candidate = rng.choice(candidates)
+    # Не ждём встречный шаг второго питомца, иначе два похода могут
+    # заблокировать друг друга. После захвата перечитываем оба состояния.
+    other_pet = Pet.objects.select_for_update(skip_locked=True).filter(pk=candidate.pet_id).first()
+    if other_pet is None:
+        return False
+    other_exp = PetExpedition.objects.filter(
+        pk=candidate.pk, pet=other_pet, status=PetExpedition.STATUS_ACTIVE,
+    ).first()
+    if other_exp is None:
+        return False
     if str(pet.id) in set(str(x) for x in (other_exp.encountered_pets or [])):
         return False
 
@@ -1448,18 +1457,37 @@ def complete_expedition(
     return {"expedition": exp, "trophies": all_trophies}
 
 
+@transaction.atomic
+def _process_expedition(pet_id, expedition_id, now, rng, *, recall=False, send_push=False):
+    # Дневник, фоновые задачи и несколько клиентов могут догонять один шаг.
+    # Сначала блокируем питомца, затем читаем актуальные карманы и курсор похода.
+    pet = Pet.objects.select_for_update().get(pk=pet_id)
+    exp = PetExpedition.objects.filter(
+        pk=expedition_id, pet=pet, status=PetExpedition.STATUS_ACTIVE,
+    ).first()
+    if exp is None or (recall and exp.kind != PetExpedition.KIND_NORMAL):
+        return None
+    while (
+        exp.status == PetExpedition.STATUS_ACTIVE
+        and exp.next_step_at <= now
+        and exp.next_step_at < exp.ends_at
+        and exp.steps_done < MAX_STEPS_PER_TRIP
+    ):
+        step_expedition(pet, exp, now=exp.next_step_at, rng=rng)
+    if exp.status == PetExpedition.STATUS_ACTIVE and (recall or exp.ends_at <= now):
+        return complete_expedition(
+            pet, exp, recalled=recall, now=now if recall else exp.ends_at,
+            send_push=send_push, rng=rng,
+        )
+    return None
+
+
 def recall_normal_expedition(pet: Pet, now=None, *, rng: random.Random | None = None) -> dict | None:
-    """Досрочно свернуть обычный поход при включении «Ходит со мной = ВКЛ», сохранив весь лут/опыт."""
-    now = now or timezone.now()
-    rng = rng or random.Random()
+    """Досрочно свернуть обычный поход с сохранением добычи."""
     exp = _active_expedition(pet)
     if not exp or exp.kind != PetExpedition.KIND_NORMAL:
         return None
-    # Сначала доиграем шаги, которые уже должны были наступить
-    while exp.status == PetExpedition.STATUS_ACTIVE and exp.next_step_at <= now and exp.steps_done < MAX_STEPS_PER_TRIP:
-        step_at = min(exp.next_step_at, now)
-        step_expedition(pet, exp, now=step_at, rng=rng)
-    return complete_expedition(pet, exp, recalled=True, now=now, send_push=False, rng=rng)
+    return _process_expedition(pet.pk, exp.pk, now or timezone.now(), rng or random.Random(), recall=True)
 
 
 def advance_pet_rpg(
@@ -1478,15 +1506,8 @@ def advance_pet_rpg(
 
     exp = _active_expedition(pet)
     if exp:
-        while (
-            exp.status == PetExpedition.STATUS_ACTIVE
-            and exp.next_step_at <= now
-            and exp.next_step_at < exp.ends_at
-            and exp.steps_done < MAX_STEPS_PER_TRIP
-        ):
-            step_expedition(pet, exp, now=exp.next_step_at, rng=rng)
-        if exp.status == PetExpedition.STATUS_ACTIVE and exp.ends_at <= now:
-            complete_expedition(pet, exp, recalled=False, now=exp.ends_at, send_push=send_push, rng=rng)
+        if exp.next_step_at <= now or exp.ends_at <= now:
+            _process_expedition(pet.pk, exp.pk, now, rng, send_push=send_push)
         pet.refresh_from_db()
         return pet
 

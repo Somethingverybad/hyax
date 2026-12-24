@@ -7,7 +7,7 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 from django.core.cache import cache
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase, skipUnlessDBFeature
 from django.utils import timezone
 
 from .compat import COMPAT_MIN_BUILDS
@@ -69,6 +69,44 @@ class PetZeroRpgTests(TestCase):
             follow_owner=False,
             bond=60,
         )
+
+    def test_same_step_and_return_from_stale_requests_preserve_pzd(self):
+        from .pet_rpg import _process_expedition
+
+        now = timezone.now()
+        exp = PetExpedition.objects.create(
+            pet=self.pet, started_at=now - timedelta(hours=1),
+            next_step_at=now, ends_at=now + timedelta(minutes=8),
+        )
+        trophy = {
+            "id": "pzd2", "code": "pzd_2", "kind": "trophy_pzd",
+            "emoji": "🪙", "value": 999, "meta": {"amount": 2},
+            "name": {"ru": "2 PZD", "en": "2 PZD", "ko": "2 PZD"},
+        }
+        with mock.patch("chat.pet_rpg._roll_trophy_for_step", return_value=trophy) as roll:
+            for _ in range(4):
+                _process_expedition(self.pet.id, exp.id, now, random.Random(2))
+            self.assertEqual(roll.call_count, 1)
+        self.assertEqual(PetDiaryEntry.objects.filter(expedition=exp).filter(kind="loot").count(), 1)
+        self.assertFalse(PzdTransaction.objects.filter(user=self.owner, kind="pet_expedition").exists())
+        for _ in range(2):
+            _process_expedition(self.pet.id, exp.id, exp.ends_at, random.Random(2))
+        self.owner.refresh_from_db()
+        self.assertEqual(self.owner.pzd_balance, 2)
+        self.assertEqual(PetDiaryEntry.objects.filter(expedition=exp).filter(kind="return").count(), 1)
+        self.assertEqual(PzdTransaction.objects.filter(user=self.owner, kind="pet_expedition").count(), 1)
+
+    def test_failed_step_does_not_leave_phantom_loot(self):
+        now = timezone.now()
+        exp = PetExpedition.objects.create(
+            pet=self.pet, next_step_at=now, ends_at=now + timedelta(minutes=8),
+        )
+        with mock.patch.object(PetExpedition, "save", side_effect=RuntimeError("failed step")):
+            with self.assertRaises(RuntimeError):
+                advance_pet_rpg(self.pet, now=now, rng=random.Random(2))
+        self.assertFalse(PetDiaryEntry.objects.filter(expedition=exp).exists())
+        exp.refresh_from_db()
+        self.assertEqual(exp.steps_done, 0)
 
     def _client(self, profile=None, build=NEW_BUILD):
         c = client_for(profile or self.owner)
@@ -1301,3 +1339,45 @@ class PetZeroRpgTests(TestCase):
                                         extra_events=events)["ru"].split()[0] for loc in ["dump", "market", "pier"]]
         self.assertNotEqual(words[0], words[1])
         self.assertEqual(words[0], words[2])
+
+
+@skipUnlessDBFeature("has_select_for_update")
+class ConcurrentExpeditionTests(TransactionTestCase):
+    def test_four_workers_process_one_step_and_one_return(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        from django.db import connections
+        from .pet_rpg import _process_expedition
+
+        now = timezone.now()
+        owner = make_user("rpg_concurrent")
+        owner.created_at = now - timedelta(days=20)
+        owner.save(update_fields=["created_at"])
+        pet = Pet.objects.create(owner=owner, level=85)
+        exp = PetExpedition.objects.create(
+            pet=pet, next_step_at=now, ends_at=now + timedelta(minutes=8),
+        )
+        barrier = Barrier(4, timeout=15)
+
+        def run(at):
+            try:
+                barrier.wait()
+                _process_expedition(pet.id, exp.id, at, random.Random(2))
+            finally:
+                connections.close_all()
+
+        trophy = {
+            "id": "pzd2", "code": "pzd_2", "kind": "trophy_pzd",
+            "emoji": "🪙", "value": 999, "meta": {"amount": 2},
+            "name": {"ru": "2 PZD", "en": "2 PZD", "ko": "2 PZD"},
+        }
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            with mock.patch("chat.pet_rpg._roll_trophy_for_step", return_value=trophy) as roll:
+                list(pool.map(run, [now] * 4))
+                self.assertEqual(roll.call_count, 1)
+            list(pool.map(run, [exp.ends_at] * 4))
+        owner.refresh_from_db()
+        self.assertEqual(owner.pzd_balance, 2)
+        for kind in ("loot", "return"):
+            self.assertEqual(PetDiaryEntry.objects.filter(expedition=exp, kind=kind).count(), 1)
+        self.assertEqual(PzdTransaction.objects.filter(user=owner, kind="pet_expedition").count(), 1)
