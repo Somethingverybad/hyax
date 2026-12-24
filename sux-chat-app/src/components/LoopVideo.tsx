@@ -1,5 +1,6 @@
+import { useDesktopMotionPaused } from "@/lib/desktopMotion";
 import { registerAvatar } from "@/lib/avatarStream";
-import { useDecorationVisible } from "@/hooks/use-decoration-visible";
+import { useDecorationInView } from "@/hooks/use-decoration-visible";
 import { useEffect, useRef, useState } from "react";
 import { applog } from "@/lib/applog";
 import { directMediaUrl } from "@/api/client";
@@ -43,7 +44,8 @@ const syncEpoch = new Map<string, number>();
 const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = false, avatar = false }: { avatar?: boolean; src: string; poster?: string; className?: string; alt?: string; loop?: boolean; preferWebp?: boolean }) => {
   const box = useRef<HTMLSpanElement>(null);
   const video = useRef<HTMLVideoElement>(null);
-  const visible = useDecorationVisible(box);
+  const visible = useDecorationInView(box);
+  const idle = useDesktopMotionPaused();
   const [playing, setPlaying] = useState(false);
   const [denied, setDenied] = useState(false);
   const [noWebp, setNoWebp] = useState(false);
@@ -57,7 +59,7 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
   const blockHiddenOrAudioVideo = !videoAvatars || (IS_IOS && preferWebp && noWebp && musicPlaying);
   useEffect(() => {
     const v = video.current;
-    if (!visible || !v || showWebp || blockHiddenOrAudioVideo) {
+    if (idle || !visible || !v || showWebp || blockHiddenOrAudioVideo) {
       if (v) { try { v.pause(); } catch { /* ignore */ } }
       setPlaying(false);
       return;
@@ -98,7 +100,7 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
       v.removeEventListener("loadeddata", onLoaded);
       try { v.pause(); } catch { /* ignore */ }
     };
-  }, [visible, src, showWebp, blockHiddenOrAudioVideo, loop, avatar]);
+  }, [idle, visible, src, showWebp, blockHiddenOrAudioVideo, loop, avatar]);
   // Постер и WebP кэшируются в IndexedDB (hyax-img). Для <video> на iOS
   // принципиально НЕ используем blob:-URL: в iOS 18 WKWebView несколько
   // одновременных <video src="blob:..."> вызывают зависание WebKit.GPU.
@@ -122,10 +124,10 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
   }, [netVideoUrl, visible]);
   const shouldRenderVideo = visible && !denied && !freezePoster && (!blockHiddenOrAudioVideo || !poster) && (!showWebp);
   useEffect(() => {
-    if (!avatar || !loop || !shouldRenderVideo || !video.current) return;
+    if (idle || !avatar || !loop || !shouldRenderVideo || !video.current) return;
     if (window.electronAPI?.platform !== "darwin") return;
     return registerAvatar(video.current);
-  }, [avatar, loop, shouldRenderVideo, videoSrc]);
+  }, [idle, avatar, loop, shouldRenderVideo, videoSrc]);
   // Освобождаем аппаратный видеодекодер сразу при размонтировании или уходе с экрана.
   useEffect(() => {
     const v = video.current;
@@ -142,7 +144,7 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
     <span ref={box} className={className} style={{ display: "inline-block", overflow: "hidden", position: "relative" }} aria-label={alt}>
       {posterUrl && <img src={posterUrl} alt="" decoding="async" draggable={false} className="absolute inset-0 w-full h-full object-cover" style={{ objectFit: "inherit" }} />}
       {/* В компактном списке и на iOS сначала используем анимированный WebP, затем видео. */}
-      {showWebp && visible && (
+      {showWebp && visible && (!idle || !posterUrl) && (
         <img src={cachedWebp || webpSrc} alt="" decoding="async" draggable={false} onError={() => {
           const alternate = directMediaUrl(webpSrc);
           if (alternate && alternate !== webpSrc) setWebpSrc(alternate);
@@ -155,7 +157,7 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
           ref={video}
           src={videoSrc}
           poster={posterUrl}
-          autoPlay={videoAvatars}
+          autoPlay={videoAvatars && !idle}
           loop={loop}
           muted
           playsInline

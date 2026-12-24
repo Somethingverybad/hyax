@@ -2111,6 +2111,11 @@ html.native-video .call-layer {
 @media (max-width: 767px) and (hover: none) {
   [data-shape="glass"] { --glass-blur: 10px; }
 }
+html[data-motion-idle] :is(.supra-shape, .vibe-unique-num, .vibe-unique-bar, .vibe-unique-badge),
+html[data-motion-idle] :is(.vibe-glow-bar, .vibe-unique-badge)::after,
+html[data-wyx-hidden] *,
+html[data-wyx-hidden] *::before,
+html[data-wyx-hidden] *::after,
 html.app-hidden *,
 html.app-hidden *::before,
 html.app-hidden *::after,

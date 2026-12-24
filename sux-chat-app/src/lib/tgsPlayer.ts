@@ -1,3 +1,4 @@
+import { desktopMotionPaused, subscribeDesktopMotion } from "./desktopMotion";
 import type { AnimationItem } from "lottie-web";
 import type { DotLottie } from "@lottiefiles/dotlottie-web";
 import { cachedImage, putCachedImageBlob } from "@/lib/imageCache";
@@ -394,6 +395,12 @@ const staticPosterQueue: Player[] = [];
 /** Поставленные на паузу pauseTgs(true) — их и снимет pauseTgs(false). */
 const held = new Set<Player>();
 
+subscribeDesktopMotion(() => {
+  const idle = desktopMotionPaused();
+  for (const p of live) if (!held.has(p)) p.hold(idle);
+  if (!idle) pump();
+});
+
 /**
  * Пауза всех живых анимаций на экране — пока открыто меню эффектов стикера:
  * под размытием они только грузили бы телефон, и меню выезжало рывками (баг-
@@ -403,7 +410,7 @@ export function pauseTgs(on: boolean) {
   if (on) {
     for (const p of live) if (p.hold(true)) held.add(p);
   } else {
-    for (const p of held) p.hold(false);
+    if (!desktopMotionPaused()) for (const p of held) p.hold(false);
     held.clear();
     schedulePosters();
   }
@@ -411,6 +418,7 @@ export function pauseTgs(on: boolean) {
 
 /** Выдать места ждущим (строго по очереди), остальным — застывший кадр. */
 function pump() {
+  if (desktopMotionPaused()) return;
   while (queue.length) {
     const p = queue[0];
     const fits = live.size === 0 || (live.size < LIVE_MAX && liveWeight + p.weight <= LIVE_BUDGET);
@@ -425,7 +433,7 @@ let posterActive = 0;
 const POSTER_CONCURRENCY = PHONE ? 2 : 4;
 /** Застывший кадр статичным иконкам (loop=false) и ждущим в очереди — с постоянным кэшем в IndexedDB. */
 function schedulePosters() {
-  if (held.size) return;
+  if (held.size || desktopMotionPaused()) return;
   while (posterActive < POSTER_CONCURRENCY) {
     const nextStatic = staticPosterQueue.shift();
     const next = nextStatic || queue.find((p) => p.needsPoster());
@@ -617,7 +625,7 @@ class Player {
     void loadThor().then((DL) => {
       if (this.state !== "live" || this.kill) return;
       const c = canvasIn(this.el);
-      const a = new DL(thorConfig(c, text, this.loop, true));
+      const a = new DL(thorConfig(c, text, this.loop, !desktopMotionPaused()));
       this.kill = () => { a.destroy(); c.width = 0; c.height = 0; c.remove(); };
       this.pauser = (on) => (on ? a.pause() : a.play());
       // Первый кадр нарисован — сохраняем постер в постоянный кэш и убираем подложку.
@@ -653,7 +661,7 @@ class Player {
   private startLottie(text: string) {
     void loadLottie().then((lottie) => {
       if (this.state !== "live" || this.kill) return;
-      const a: AnimationItem = lottie.loadAnimation({ container: this.el, renderer: this.renderer, loop: this.loop, autoplay: true, animationData: JSON.parse(text) });
+      const a: AnimationItem = lottie.loadAnimation({ container: this.el, renderer: this.renderer, loop: this.loop, autoplay: !desktopMotionPaused(), animationData: JSON.parse(text) });
       this.kill = () => {
         const canvases = Array.from(this.el.querySelectorAll("canvas"));
         a.destroy();

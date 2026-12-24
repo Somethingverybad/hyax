@@ -1,3 +1,4 @@
+import { useDesktopMotionPaused } from "@/lib/desktopMotion";
 import { useEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import type { ChatWallpaper } from "@/api/client";
@@ -64,6 +65,7 @@ export function WallpaperLayer({ info, active = true }: { info?: { wallpaper?: C
  *  видео крутится анимированный WebP того же ролика, а по первому касанию
  *  экрана пробуем снова запустить видео — и возвращаемся к нему. */
 export const WallpaperVideo = ({ src, poster, anim, active = true }: { src: string; poster?: string | null; anim?: string | null; active?: boolean }) => {
+  const idle = useDesktopMotionPaused();
   const ref = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
   const [denied, setDenied] = useState(false);
@@ -84,7 +86,7 @@ export const WallpaperVideo = ({ src, poster, anim, active = true }: { src: stri
     el.defaultMuted = true;
     el.setAttribute("muted", "");
     el.setAttribute("playsinline", "");
-    if (!active || (isIos && pageHidden)) { el.pause(); return; }
+    if (idle || !active || (isIos && pageHidden)) { el.pause(); return; }
     let gestureBound = false, cancelled = false;
     const unbind = () => { window.removeEventListener("touchend", onGesture); window.removeEventListener("pointerdown", onGesture); gestureBound = false; };
     const onGesture = () => { unbind(); el.play().catch(() => {}); };
@@ -101,7 +103,7 @@ export const WallpaperVideo = ({ src, poster, anim, active = true }: { src: stri
     // После preload="none" WebKit может не прислать loadeddata до вызова play().
     tryPlay();
     return () => { cancelled = true; unbind(); };
-  }, [src, active, isIos, pageHidden]);
+  }, [idle, src, active, isIos, pageHidden]);
   const showAnim = denied && !playing && !!anim;
   return (
     <>
@@ -120,7 +122,7 @@ export const WallpaperVideo = ({ src, poster, anim, active = true }: { src: stri
           onPause={() => setPlaying(false)}
           onError={() => setBroken(true)}
           className="absolute inset-0 w-full h-full object-cover transition-opacity duration-500"
-          style={{ opacity: playing ? 1 : 0 }}
+          style={{ opacity: playing || (idle && !poster) ? 1 : 0 }}
         />
       )}
     </>
