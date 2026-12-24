@@ -23,6 +23,83 @@
 .vibe-rank svg { color: #12121b; margin-right: 5px; }
 .vibe-rank[data-emblem="bolt"] svg { fill: currentColor; }
 .vibe-rank[data-emblem="crown"] { color: #ffe69b; letter-spacing: .13em; }
+.vibe-rank[data-emblem="wave"] {
+  background:
+    linear-gradient(115deg, var(--metal) 29px, transparent 29px),
+    repeating-linear-gradient(90deg, #52dfff1c 0 2px, transparent 2px 5px),
+    linear-gradient(#164772, #111734);
+}
+.vibe-rank[data-emblem="hunter"] {
+  color: #edffd8;
+  background:
+    linear-gradient(115deg, var(--metal) 29px, transparent 29px),
+    repeating-radial-gradient(circle at 16px 50%, transparent 0 9px, #baff501c 9px 10px),
+    linear-gradient(120deg, #304427, #101b16);
+}
+.vibe-rank[data-emblem="hunter"]::after {
+  background: linear-gradient(90deg, transparent 35%, #baff5033 49%, #cbff86 50%, transparent 51%);
+}
+.vibe-rank[data-emblem="train"] {
+  color: #fff5da;
+  background:
+    linear-gradient(115deg, var(--metal) 29px, transparent 29px),
+    repeating-linear-gradient(115deg, #ffb438 0 3px, transparent 3px 6px) right / 10px 100% no-repeat,
+    linear-gradient(#364251, #111820 65%, #273340);
+}
+.vibe-rank[data-emblem="train"]::after {
+  background:
+    linear-gradient(90deg, transparent, #fff6ce) left 3px / 75% 1px no-repeat,
+    linear-gradient(90deg, transparent, #ffc75e) right bottom 4px / 85% 2px no-repeat;
+}
+.vibe-rank[data-emblem="beast"] {
+  background:
+    linear-gradient(115deg, var(--metal) 29px, transparent 29px),
+    repeating-linear-gradient(125deg, transparent 0 6px, #ff673a44 7px 9px) right / 26px 100% no-repeat,
+    linear-gradient(110deg, #170c10, #702317);
+}
+.vibe-rank[data-emblem="beast"] svg { fill: currentColor; }
+.vibe-rank[data-emblem="aura"] {
+  color: #defff9;
+  text-shadow: 0 0 6px #53ffe788, 0 1px 2px #080919;
+  background:
+    linear-gradient(115deg, #adfff0, var(--metal) 29px, transparent 29px),
+    radial-gradient(ellipse at 75% 120%, #713bc9, transparent 65%),
+    linear-gradient(115deg, #145a58, #11122d 70%);
+}
+.vibe-rank[data-emblem="aura"]::after {
+  background: linear-gradient(115deg, transparent 15%, #5cffe466, #d9baff55, transparent 85%);
+}
+.vibe-rank[data-emblem="mega"] {
+  background:
+    linear-gradient(115deg, var(--metal) 29px, transparent 29px),
+    repeating-linear-gradient(115deg, #35dfff22 0 2px, transparent 2px 7px),
+    linear-gradient(135deg, #1274ab, #101631 75%);
+}
+.vibe-rank[data-emblem="copter"] {
+  background:
+    linear-gradient(115deg, var(--metal) 29px, transparent 29px),
+    repeating-linear-gradient(0deg, #76ffd014 0 1px, transparent 1px 4px),
+    linear-gradient(120deg, #195650, #0c1f29);
+}
+.vibe-rotor { transform-origin: 13.5px 3px; }
+@keyframes vibe-rotor-spin { 50% { transform: scaleX(.15); } }
+.vibe-rank[data-emblem="giga"] {
+  background:
+    linear-gradient(115deg, var(--metal) 29px, transparent 29px),
+    repeating-radial-gradient(ellipse at 70% 140%, transparent 0 7px, #f4aeff33 8px 9px),
+    linear-gradient(120deg, #230a41, #74218b);
+}
+.vibe-rank[data-emblem="tera"] {
+  color: #fff0bb;
+  text-shadow: 0 0 6px #ffb44188, 0 1px 2px #000;
+  background:
+    linear-gradient(115deg, #fff6c7, var(--metal) 29px, transparent 29px),
+    radial-gradient(ellipse at 70% 120%, #b95413, transparent 65%),
+    linear-gradient(135deg, #50280d, #15131b 70%);
+}
+.vibe-rank[data-emblem="tera"]::after {
+  background: linear-gradient(115deg, transparent 25%, #ffb63966, #fff6bb99, transparent 65%);
+}
 .vibe-rank::after {
   content: "";
   position: absolute;
@@ -32,6 +109,7 @@
   pointer-events: none;
 }
 @media (prefers-reduced-motion: no-preference) {
+  html:not([data-nav="off"]) .vibe-rotor { animation: vibe-rotor-spin .38s ease-in-out infinite; }
   html:not([data-nav="off"]) .vibe-rank::after { animation: vibe-metal 4.8s ease-in-out infinite; }
   html:not([data-nav="off"]) .vibe-rank svg { animation: vibe-stamp .42s ease-out; }
 }

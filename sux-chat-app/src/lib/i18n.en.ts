@@ -2433,6 +2433,7 @@ const en: Record<string, string> = {
   "Берсерк": "Berserker",
   "Титан": "Titan",
   "Колосс": "Colossus",
+  "Аурафармер": "Aura Farmer",
   "Бриллиантовый": "Diamond",
   "Эфир «{name}» в WYX": "Live «{name}» in WYX",
   "Эфир «{name}»": "Live «{name}»",
