@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { getLang, t as tr, tn, LANG_NAMES, type Lang } from "@/lib/i18n";
 import { actionName, actionPhrase, nextClientSendMeta } from "@/api/client";
-import { sceneFor } from "@/lib/actionScenes";
+import { sceneFor, sceneSound } from "@/lib/actionScenes";
 import { actionTemplate, sceneCaption, type ActionView } from "@/lib/actionText";
 import ActionEffect, { type ActionPlay } from "@/components/chat/ActionEffect";
 import type { ChatTranslate } from "@/api/client";
@@ -62,7 +62,7 @@ const GraffitiSheet = lazy(() => import("@/components/chat/Graffiti").then((m) =
 import PlaylistPicker, { fileTitle, type PickTrack } from "@/components/chat/PlaylistPicker";
 import SendToRoomModal from "@/components/music/SendToRoomModal";
 import type { Playlist } from "@/api/client";
-import { playSfx } from "@/lib/sfx";
+import { playSfx, prepareActionSound } from "@/lib/sfx";
 import { Linkify, extractExternalUrl, packLinkKind, profileLinkName, channelLinkRef, playlistLinkToken, stationLinkId, roomLinkId } from "@/lib/linkify";
 import { matchStore, splitShopCaption } from "@/lib/storeMeta";
 import ExternalLinkCard from "./ExternalLinkCard";
@@ -3804,10 +3804,11 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     setMessages((prev) => [...prev, optimistic]);
     lastSendTimeRef.current = Date.now();
     setTimeout(() => scrollToBottom(true), 50);
-    void playSfx("/sounds/send.mp3", { volume: 0.3 });
+    const scene = sceneFor(action.slug);
+    if (scene) prepareActionSound(sceneSound(scene));
+    else void playSfx("/sounds/send.mp3", { volume: 0.3 });
     try {
       await enqueueSend(forChat, async () => {
-        const scene = sceneFor(action.slug);
         const extra = scene ? { ...meta, [scene === "mog" ? "mog_test" : "edits_test"]: true } : meta;
         const sent = await api.sendAction(forChat, action.id, targetId, extra);
         setMessages((prev) => confirmSent(prev, tempId, sent));

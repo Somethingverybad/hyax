@@ -1,4 +1,4 @@
-import { sceneFor, edits } from "@/lib/actionScenes";
+import { sceneFor, edits, searchActions } from "@/lib/actionScenes";
 import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Crown, Search, Send, X } from "lucide-react";
@@ -29,11 +29,9 @@ export const ActionGrid = ({ onPick, compact }: { onPick: (a: ChatActionInfo) =>
   const [q, setQ] = useState("");
   useEffect(() => { loadActions().then(setList).catch(() => {}); }, []);
   if (!list.length) return <p className="text-sm text-muted-foreground text-center py-6">{t("Загрузка…")}</p>;
-  // Поиск — по названию на языке приложения и по-русски (кнопка и глагол).
-  const s = q.trim().toLowerCase();
-  const matches = list.filter(a => !s || [actionName(a, getLang()), a.name, a.name_en, a.verb].some(x => x?.toLowerCase().includes(s)));
+  const shown = searchActions(list, q);
   const premium = me?.is_premium === true ? list.filter(a => sceneFor(a.slug)) : [];
-  const shown = matches.filter(a => a.slug !== "mog" && !a.slug.startsWith("edit-"));
+
   return (
     <div>
       <div className={cn("flex items-center gap-2", compact ? "mx-2 mt-2" : "mx-4 mt-3")}>
@@ -43,7 +41,7 @@ export const ActionGrid = ({ onPick, compact }: { onPick: (a: ChatActionInfo) =>
             className="flex-1 min-w-0 bg-transparent outline-none text-body" />
           {q && <button type="button" onClick={() => setQ("")} aria-label={t("Очистить")} className="text-subtle"><X className="w-4 h-4" /></button>}
         </label>
-        {premium.length > 0 && (
+        {!q.trim() && premium.length > 0 && (
           <Dialog.Root open={premiumOpen} onOpenChange={setPremiumOpen}>
             <Dialog.Trigger className="flex h-10 shrink-0 items-center gap-1.5 rounded-md px-3 bg-amber-400/15 text-foreground text-sm font-semibold active:opacity-70">
               <Crown size={16} className="text-amber-500" /> Premium
@@ -88,9 +86,11 @@ export const ActionGrid = ({ onPick, compact }: { onPick: (a: ChatActionInfo) =>
     <div className={compact ? "grid grid-cols-1 min-[480px]:grid-cols-2 sm:grid-cols-3 gap-2 p-2" : "grid grid-cols-1 min-[480px]:grid-cols-2 gap-2 px-4 py-3"}>
       {shown.map((a) => (
         <button key={a.id} type="button" onClick={() => onPick(a)}
-          className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-surface-4 text-left active:opacity-70">
+          disabled={!!sceneFor(a.slug) && !me?.is_premium}
+          className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-surface-4 text-left active:opacity-70 disabled:opacity-60">
           <span className="text-xl leading-none shrink-0">{a.emoji}</span>
           <span className="text-sm leading-snug break-words min-w-0">{actionName(a, getLang())}</span>
+          {sceneFor(a.slug) && <Crown size={16} aria-label="Premium" className="ml-auto shrink-0 text-amber-500" />}
         </button>
       ))}
     </div>

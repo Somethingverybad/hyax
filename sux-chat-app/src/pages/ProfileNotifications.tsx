@@ -103,6 +103,7 @@ const ProfileNotifications = () => {
   };
 
   // Звук отправки — локально на устройстве, без сервера.
+  const [sfxActions, setSfxActions] = useState(() => getSetting("sfx_actions"));
   const [sfxSend, setSfxSend] = useState(() => getSetting("sfx_send"));
 
   return (
@@ -136,6 +137,12 @@ const ProfileNotifications = () => {
                 onChange={(e) => { setSfxSend(e.target.checked); setSetting("sfx_send", e.target.checked); }}
               />
             }
+          />
+          <SettingsRow
+            label={t("Звук Premium-действий")}
+            trailing={<input type="checkbox" className="w-5 h-5 accent-primary shrink-0"
+              aria-label={t("Звук Premium-действий")} checked={sfxActions}
+              onChange={e => { setSfxActions(e.target.checked); setSetting("sfx_actions", e.target.checked); }} />}
           />
         </SettingsCard>
 

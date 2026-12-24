@@ -145,6 +145,7 @@ const en: Record<string, string> = {
   "Добавлено в сохранёнки": "Added to saved",
   "Ничего не нашлось": "Nothing found",
   "Убрать": "Remove",
+  "Звук Premium-действий": "Premium action sounds",
   "Звук отправки сообщений": "Message send sound",
   "Мой звук уведомлений": "My notification sound",
   "Принимать Р.Ё.В": "Accept Ryov",

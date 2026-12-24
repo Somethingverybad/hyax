@@ -2,12 +2,12 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import Identicon from "@/components/Identicon";
 import { api } from "@/api/client";
 import { useVibeLevels, vibeState } from "@/lib/vibeLevels";
-import { readCache } from "@/lib/session-cache";
+import { applog } from "@/lib/applog";
 import { isAudioCaptureActive, playSfx } from "@/lib/sfx";
 import { getSetting } from "@/lib/settings";
 import "./MogBattle.css";
 
-import { type Scene } from "@/lib/actionScenes";
+import { sceneSound, type Scene } from "@/lib/actionScenes";
 import PremiumEdit from "./PremiumEdit";
 
 type Fighter = { id: string; avatar_url?: string | null; vibe?: number };
@@ -23,10 +23,10 @@ export default function MogBattle({ battle, phrase }: { battle: Battle; phrase: 
     if (scene === "mog" && sender.vibe == null) {
       void api.getVibe(sender.id).then(s => { if (!done) setScore(s.vibe); }).catch(() => {});
     }
-    const user = readCache<{notify_silent?: boolean}>("user");
-    const audible = (battle.outgoing ? getSetting("sfx_send") : !user?.notify_silent);
-    if (!document.hidden && audible && !isAudioCaptureActive()) {
-      void playSfx(scene === "mog" ? "/sounds/mog-808.mp3" : `/sounds/actions/${scene}.mp3`, { volume: 0.62 }).then(end => {
+    const skip = document.hidden ? "hidden" : !getSetting("sfx_actions") ? "disabled" : isAudioCaptureActive() ? "capture" : "";
+    if (skip) applog.info("action sound skipped " + skip);
+    else {
+      void playSfx(sceneSound(scene), { volume: 0.62, onError: () => applog.warn("action sound failed " + scene) }).then(end => {
         if (done) end(); else stop = end;
       }).catch(() => {});
     }

@@ -158,7 +158,7 @@ function soundEnded() {
 
 function context(): AudioContext | null {
   try {
-    if (!ctx) {
+    if (!ctx || ctx.state === "closed") {
       const Ctor = window.AudioContext || (window as any).webkitAudioContext;
       if (!Ctor) return null;
       ctx = new Ctor();
@@ -176,6 +176,7 @@ function load(url: string, c: AudioContext): Promise<AudioBuffer> {
       .then((r) => r.arrayBuffer())
       .then((b) => c.decodeAudioData(b));
     cache.set(url, p);
+    void p.catch(() => { if (cache.get(url) === p) cache.delete(url); });
   }
   return p;
 }
@@ -189,22 +190,32 @@ function ensureAmbientSession() {
   } catch { /* старый WebKit */ }
 }
 
+// Resume during the user gesture, before waiting for the send acknowledgement.
+export function prepareActionSound(url: string) {
+  if (document.hidden || !getSetting("sfx_actions") || isAudioCaptureActive()) return;
+  const c = context();
+  if (!c) return;
+  ensureAmbientSession();
+  playingNow += 1;
+  void Promise.all([c.resume(), load(url, c)]).catch(() => {}).finally(soundEnded);
+}
+
 /** Проиграть звук. Возвращает функцию остановки (нужна для зацикленного рингтона). */
 export async function playSfx(
   url: string,
-  opts: { volume?: number; loop?: boolean; onEnded?: () => void; tap?: boolean } = {}
+  opts: { volume?: number; loop?: boolean; onEnded?: () => void; tap?: boolean; onError?: () => void } = {}
 ): Promise<() => void> {
   // Звук отправки выключен в настройках — молчим (локальная настройка устройства).
   if (url.includes("/sounds/send") && !getSetting("sfx_send")) return () => {};
   const c = context();
-  if (!c) return () => {};
+  if (!c) { opts.onError?.(); return () => {}; }
   let released = false;
   const release = () => { if (released) return; released = true; soundEnded(); };
   try {
     // «ambient» смешивается с фоновой музыкой (Spotify и др.) на iOS и не ставит её на паузу.
     ensureAmbientSession();
-    if (c.state === "suspended") await c.resume();
     playingNow += 1;
+    if (c.state !== "running") await c.resume();
     const buf = await load(url, c);
     const src = c.createBufferSource();
     src.buffer = buf;
@@ -223,6 +234,7 @@ export async function playSfx(
     };
   } catch {
     release();
+    opts.onError?.();
     return () => {};
   }
 }
