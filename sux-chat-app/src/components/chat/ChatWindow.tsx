@@ -75,6 +75,7 @@ import PackLinkCard from "./PackLinkCard";
 import CustomEmoji from "./CustomEmoji";
 import ComposeMirror from "./ComposeMirror";
 import { readCache } from "@/lib/session-cache";
+import { captureChatAnchor, compensateChatAnchor, type ChatScrollAnchor } from "@/lib/chatScrollAnchor";
 import { MESSAGE_ITEMS, captureFeedPos, lastVisibleId, readFeedPos, restoreFeedPos, saveFeedPos } from "@/lib/feedPosition";
 import PlaylistLinkCard from "./PlaylistLinkCard";
 import StationLinkCard from "./StationLinkCard";
@@ -1828,12 +1829,14 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   const [loadingOlder, setLoadingOlder] = useState(false);
   const syncedAtRef = useRef<string | null>(null);
   const loadingOlderRef = useRef(false);
+  const historyGeneration = useRef(0);
   const olderCooldownRef = useRef(0);
   // Первая синхронизация после открытия чата ещё не прошла: то, что она
   // принесёт, — не «новые входящие», а пропущенное, звучать не должно.
   const primedRef = useRef(false);
   // Сохранение позиции прокрутки при подгрузке старых сообщений сверху.
-  const scrollAdjustRef = useRef<{ height: number; top: number; row: HTMLElement | null; rowTop: number } | null>(null);
+  const readingAnchor = useRef<ChatScrollAnchor | null>(null);
+  const scrollAdjustRef = useRef<{ feed: HTMLElement; height: number; anchor: ChatScrollAnchor | null } | null>(null);
   // Положение ленты. «Прижата к низу» (pinned) — человек смотрит на последние
   // сообщения: новые приходят с доездом вниз, а рост содержимого (догрузилась
   // картинка, развернулась расшифровка) низ не отрывает. Отлистал вверх —
@@ -2366,7 +2369,14 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     syncedAtRef.current = null;
     primedRef.current = false;
     pinnedRef.current = true;
+    historyGeneration.current++;
     verifiedTopRef.current = null;
+    readingAnchor.current = null;
+    scrollAdjustRef.current = null;
+    expandingRef.current = false;
+    loadingOlderRef.current = false;
+    olderCooldownRef.current = 0;
+    setLoadingOlder(false);
     windowedRef.current = false;
     setWindowed(false);
     jumpAnchorRef.current = null;
@@ -2625,27 +2635,24 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   // (.chat-scroll, overflow-anchor: none — спорило с прижимом к низу), и при
   // прокрутке вверх лента «прыгала» на тысячи пикселей (баг-репорт 3a6097a1:
   // высота 656 сообщений росла с 8 до 25 тысяч по мере догрузки). Якорь — строка
-  // у верхней трети экрана; выросло содержимое — возвращаем её туда, где была.
+  // у верхней границы ленты. Компенсируем только рост строк над ней.
   useEffect(() => {
     const el = scrollRef.current, feed = feedRef.current;
     if (!el || !feed || typeof ResizeObserver === "undefined") return;
-    let anchor: { row: HTMLElement; top: number } | null = null;
-    const pick = () => {
-      const viewTop = el.getBoundingClientRect().top + 8;
-      const rows = feed.querySelectorAll<HTMLElement>('[id^="msg-"]');
-      let row: HTMLElement | null = null;
-      for (const candidate of rows) {
-        if (candidate.getBoundingClientRect().bottom > viewTop) {
-          row = candidate;
-          break;
-        }
-      }
-      if (!row && rows.length) row = rows[rows.length - 1];
-      anchor = row ? { row, top: row.getBoundingClientRect().top } : null;
-    };
+    const pick = () => { readingAnchor.current = captureChatAnchor(el, feed); };
     const clearJumpAnchor = () => { jumpAnchorRef.current = null; };
     let raf = 0;
-    const onScroll = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; pick(); }); };
+    // rAF может прийти раньше ResizeObserver. Сначала учитываем рост
+    // строк, только затем запоминаем новое место чтения.
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(() => {
+        raf = 0;
+        if (!pinnedRef.current && !jumpAnchorRef.current && Date.now() > jumpingRef.current) {
+          compensateChatAnchor(el, feed, readingAnchor.current);
+        }
+        pick();
+      });
+    };
     let lastLogged = 0;
     const ro = new ResizeObserver(() => {
       const ja = jumpAnchorRef.current;
@@ -2665,10 +2672,9 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
         jumpAnchorRef.current = null;
       }
       // Прижатую к низу ленту держит соседний наблюдатель; свой доезд — не трогаем.
-      if (pinnedRef.current || Date.now() <= jumpingRef.current || !anchor?.row.isConnected) { pick(); return; }
-      const drift = anchor.row.getBoundingClientRect().top - anchor.top;
-      if (Math.abs(drift) > 1) {
-        el.scrollTop += drift;
+      if (pinnedRef.current || Date.now() <= jumpingRef.current) { pick(); return; }
+      const drift = compensateChatAnchor(el, feed, readingAnchor.current);
+      if (drift) {
         if (Date.now() - lastLogged > 1000) { lastLogged = Date.now(); logFeed(`hold ${drift > 0 ? "+" : ""}${Math.round(drift)}`); }
       }
       pick();
@@ -2694,33 +2700,31 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   // старой строки. Сохранённый scrollTop здесь нельзя восстанавливать: пока
   // React рисует страницу, палец и инерция успевают прокрутить ленту дальше.
   const rememberScrollAnchor = (el: HTMLElement) => {
-    const viewTop = el.getBoundingClientRect().top;
-    const rows = feedRef.current?.querySelectorAll<HTMLElement>('[id^="msg-"]');
-    let row: HTMLElement | null = rows?.[0] ?? null;
-    if (rows) {
-      for (const candidate of rows) {
-        if (candidate.getBoundingClientRect().bottom > viewTop) {
-          row = candidate;
-          break;
-        }
-      }
-    }
-    scrollAdjustRef.current = { height: el.scrollHeight, top: el.scrollTop, row, rowTop: row?.getBoundingClientRect().top ?? 0 };
+    const feed = feedRef.current;
+    if (!feed) return;
+    const anchor = captureChatAnchor(el, feed);
+    readingAnchor.current = anchor;
+    scrollAdjustRef.current = { feed, height: el.scrollHeight, anchor };
   };
   useLayoutEffect(() => {
     const a = scrollAdjustRef.current;
     const el = scrollRef.current;
-    if (!a || !el) return;
+    if (!a) return;
     scrollAdjustRef.current = null;
-    expandingRef.current = false;
-    const shift = a.row?.isConnected
-      ? a.row.getBoundingClientRect().top - a.rowTop + (el.scrollTop - a.top)
-      : el.scrollHeight - a.height;
-    el.scrollTop += shift;
-    loadingOlderRef.current = false;
-    setLoadingOlder(false);
+    if (expandingRef.current) expandingRef.current = false;
+    else {
+      loadingOlderRef.current = false;
+      setLoadingOlder(false);
+    }
+    if (!el || a.feed !== feedRef.current || !el.clientHeight) return;
+    if (a.anchor?.row.parentElement === a.feed) {
+      compensateChatAnchor(el, a.feed, a.anchor);
+    } else {
+      el.scrollTop += el.scrollHeight - a.height;
+    }
+    readingAnchor.current = captureChatAnchor(el, a.feed);
     olderCooldownRef.current = Date.now() + 350;
-  }, [messages, renderLimit]);
+  }, [renderLimit]);
 
   /** Слить ответ сервера в ленту: обновить по id, убрать удалённые,
    *  добавить новые. Локальные поля (ключ рендера, размеры, pending) не
@@ -3028,49 +3032,49 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
   /** Страница старее первого загруженного — при прокрутке к верху. */
   const loadOlder = async (forceServer = false): Promise<boolean> => {
     const id = chatId;
-    if (!id || loadingOlderRef.current || (!hasMoreRef.current && !forceServer)) return false;
+    if (!id || expandingRef.current || loadingOlderRef.current || (!hasMoreRef.current && !forceServer)) return false;
     const first = messagesListRef.current.find(m => !m.pending);
     if (!first) return false;
+    const generation = historyGeneration.current;
+    const stillOpen = () => id === chatIdRef.current && generation === historyGeneration.current;
     loadingOlderRef.current = true;
     setLoadingOlder(true);
     let deferredUnlock = false;
     try {
       if (!isSecret && !forceServer) {
         const local = await getHistoryOlder(id, first.created_at, 50).catch(() => null);
-        if (id !== chatIdRef.current) return false;
+        if (!stillOpen()) return false;
         if (local && (local.messages.length > 0 || !local.hasMore)) {
           const el = scrollRef.current;
-          if (el) rememberScrollAnchor(el);
           setHasMore(local.hasMore);
           hasMoreRef.current = local.hasMore;
           if (local.messages.length) {
-            if (el) {
-              deferredUnlock = true;
-              window.setTimeout(() => { loadingOlderRef.current = false; setLoadingOlder(false); }, 150);
+            if (el && feedRef.current) {
+              rememberScrollAnchor(el);
             }
             applyBatch(local.messages.map(prefillSecret), [], "prepend");
             setRenderLimit((l) => l + local.messages.length);
+            deferredUnlock = !!scrollAdjustRef.current;
           }
           return local.messages.length > 0;
         }
       }
       const r = await api.syncMessages(id, { before: first.created_at, limit: 50 });
-      if (id !== chatIdRef.current) return false;
+      if (!stillOpen()) return false;
       // В журнал: в нём запросы истории неотличимы от синхронизации
       // (адрес без параметров), а «история не подтягивается» иначе не разобрать.
       applog.info(`feed older +${r.messages.length} (было ${messagesListRef.current.length}), ещё ${r.has_more ? "есть" : "нет"}`);
       const el = scrollRef.current;
-      if (el) rememberScrollAnchor(el);
       setHasMore(r.has_more);
       hasMoreRef.current = r.has_more;
       if (!r.has_more) verifiedTopRef.current = id;
       if (r.messages.length) {
-        if (el) {
-          deferredUnlock = true;
-          window.setTimeout(() => { loadingOlderRef.current = false; setLoadingOlder(false); }, 150);
+        if (el && feedRef.current) {
+          rememberScrollAnchor(el);
         }
         applyBatch(r.messages, [], "prepend");
         setRenderLimit((l) => l + r.messages.length);
+        deferredUnlock = !!scrollAdjustRef.current;
         void writeMessages(
           id,
           [...r.messages, ...messagesListRef.current].filter((m) => belongsTo(m, id) && !m.pending),
@@ -3091,7 +3095,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
       applog.warn(`feed older: не загрузилось — ${(e as Error)?.message || e}`);
       return false;
     } finally {
-      if (!deferredUnlock) {
+      if (!deferredUnlock && stillOpen()) {
         loadingOlderRef.current = false;
         setLoadingOlder(false);
       }
@@ -3146,7 +3150,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     // долистает, они уже в ленте, и вставка не приходится на край под пальцем.
     if (!jumping && byUser && Date.now() >= olderCooldownRef.current && el.scrollTop < Math.max(600, el.clientHeight * 1.5)) {
       if (hiddenRowsRef.current > 0) {
-        if (!expandingRef.current) {
+        if (!expandingRef.current && !loadingOlderRef.current) {
           expandingRef.current = true;
           rememberScrollAnchor(el);
           setRenderLimit((l) => l + RENDER_STEP);
