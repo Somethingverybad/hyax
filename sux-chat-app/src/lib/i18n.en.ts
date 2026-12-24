@@ -1,5 +1,8 @@
 /** English. Keys are the Russian source strings. */
 const en: Record<string, string> = {
+  "Только в WYX на этом устройстве. Музыка и звонки звучат как обычно.": "Only in WYX on this device. Music and calls keep their volume.",
+  "Громкость уведомлений и эффектов": "Notification and effect volume",
+  "Громкость музыки": "Music volume",
   "Начать сеанс": "Start session",
   "Ведущие": "Hosts",
   "Только участники этой группы": "Only members of this group",

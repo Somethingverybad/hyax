@@ -210,7 +210,7 @@ const CallOverlay = ({
     let cancelled = false;
     if (Capacitor.isNativePlatform()) {
       // Android: прежний способ, из бандла.
-      playSfx("/sounds/call.mp3", { loop: true, volume: 0.8 }).then((s) => { if (cancelled) s(); else stop = s; });
+      playSfx("/sounds/call.mp3", { call: true, loop: true, volume: 0.8 }).then((s) => { if (cancelled) s(); else stop = s; });
     } else {
       // Веб и компьютер: звук из настроек (Профиль → Уведомления и звуки → Звук звонка).
       resolveRingtoneUrl(readCache<{ ringtone?: string }>("user")?.ringtone).then((url) => {
@@ -230,7 +230,7 @@ const CallOverlay = ({
     if (state !== "outgoing" || hasCallKit()) return;
     let stop: (() => void) | null = null;
     let cancelled = false;
-    void playSfx("/sounds/ringback.mp3", { loop: true, volume: 0.6 }).then((s) => { if (cancelled) s(); else stop = s; });
+    void playSfx("/sounds/ringback.mp3", { call: true, loop: true, volume: 0.6 }).then((s) => { if (cancelled) s(); else stop = s; });
     return () => {
       cancelled = true;
       stop?.();

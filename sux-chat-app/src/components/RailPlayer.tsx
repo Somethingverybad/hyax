@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { Pause, Play, SkipBack, SkipForward, Volume2, VolumeX, X, Music2, Plus, Download, PictureInPicture2 } from "lucide-react";
@@ -10,16 +10,9 @@ import { saveFileToDevice } from "@/lib/saveFile";
 import ShareTrackButton from "@/components/music/ShareTrackButton";
 import { hasPlayerWidget } from "@/lib/desktopPlayer";
 import { useRailCallActive } from "@/lib/railSlot";
-import { currentTrack, fmtTime, next, prev, seek, setVolume, stop, toggle, usePlayer, type Track } from "@/lib/player";
+import { currentTrack, fmtTime, next, prev, setVolume, stop, toggle, usePlayer, type Track } from "@/lib/player";
 
-/**
- * Плеер на десктопе — вертикально, под разделами у левого края (NavRail): на
- * месте всегда, а не всплывающей полоской сверху (MiniPlayer на этих экранах
- * не показывается). Ничего не играет — «Ничего не воспроизводится», клик
- * ведёт в «Музыку». Сверху вниз: назад, играть/пауза, вперёд, перемотка
- * (вертикальная полоса, клик — в это место), название, «Добавить себе»,
- * «Скачать», звук, закрыть.
- */
+/** На десктопе громкость трека и эфира регулируется прямо в панели разделов. */
 /** «Добавить себе» — в «Мою музыку»: из сообщения или поста — по id сообщения,
  *  чужой трек (плейлист, эфир, ссылка) — по id трека. */
 const addToMine = async (tk: Track) => {
@@ -33,10 +26,7 @@ const RailPlayer = ({ mint }: { mint: boolean }) => {
   const box = mint ? "mint-rail rail-player" : "rail-player flex flex-col items-center gap-1 py-2 border-t border-border w-full";
   const btn = "w-[46px] h-[30px] shrink-0 flex items-center justify-center rounded-[14px] transition-opacity active:opacity-60 disabled:opacity-40";
   const [adding, setAdding] = useState(false);
-  // Перемотка ведением: палец показывает место, плеер встаёт туда при отпускании.
-  // Хук — до раннего return: иначе при появлении трека хуков становилось больше,
-  // и React падал (#310), унося весь интерфейс (баг-репорт b3df29d5, Linux).
-  const [drag, setDrag] = useState<number | null>(null);
+  const beforeMute = useRef(1);
   // Свёрнутый звонок занял это место (lib/railSlot) — плеером управляют в «Музыке».
   const callHere = useRailCallActive();
 
@@ -50,11 +40,7 @@ const RailPlayer = ({ mint }: { mint: boolean }) => {
     );
   }
 
-  const frac = s.duration ? Math.min(1, s.time / s.duration) : 0;
-  const seekFrac = (e: React.PointerEvent) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    return Math.min(1, Math.max(0, (r.bottom - e.clientY) / r.height));
-  };
+  const percent = Math.round(s.volume * 100);
   const canAdd = tk.kind !== "voice" && (tk.source === "message" || tk.source === "track");
   const add = async () => {
     setAdding(true);
@@ -84,33 +70,13 @@ const RailPlayer = ({ mint }: { mint: boolean }) => {
           <SkipForward className="w-4 h-4" />
         </button>
       )}
-      {/* Перемотка снизу вверх, как громкость в системных плеерах. В эфире место
-          задаёт расписание станции — только показываем. */}
-      <span
-        role="slider"
-        aria-label={tr("Перемотка")}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={Math.round(frac * 100)}
-        title={`${fmtTime(s.time)}${s.duration ? ` / ${fmtTime(s.duration)}` : ""}`}
-        onPointerDown={(e) => {
-          if (s.live || !s.duration) return;
-          e.stopPropagation();
-          try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* не везде */ }
-          setDrag(seekFrac(e));
-        }}
-        onPointerMove={(e) => { if (drag !== null) setDrag(seekFrac(e)); }}
-        onPointerUp={(e) => { if (drag === null) return; setDrag(null); seek(seekFrac(e) * s.duration); }}
-        onPointerCancel={() => setDrag(null)}
-        style={{ touchAction: "none" }}
-        className={cn("relative my-1 w-1.5 h-14 shrink-0 rounded-full bg-black/15", !s.live && "cursor-pointer")}
-      >
-        <span className="absolute left-0 right-0 bottom-0 bg-primary rounded-full" style={{ height: `${(drag ?? frac) * 100}%` }} />
-        {drag !== null && (
-          <span className="absolute left-1/2 -translate-x-1/2 translate-y-1/2 w-3 h-3 rounded-full bg-primary shadow" style={{ bottom: `${drag * 100}%` }} />
-        )}
-      </span>
-      <span className="text-[10px] text-subtle tabular-nums">{fmtTime(s.time)}</span>
+      <input type="range" min={0} max={100} value={percent}
+        aria-label={tr("Громкость музыки")} aria-orientation="vertical" aria-valuetext={percent + "%"}
+        title={tr("Громкость музыки") + " · " + percent + "%"}
+        className="my-1 w-7 h-14 shrink-0 accent-primary cursor-pointer touch-none"
+        style={{ writingMode: "vertical-lr", direction: "rtl" }}
+        onChange={e => setVolume(e.currentTarget.valueAsNumber / 100)} />
+      <span className="text-[10px] text-subtle tabular-nums" title={fmtTime(s.time)}>{percent}%</span>
       <span className="rail-player-title rail-vertical text-caption" title={tk.title}>
         {s.live ? `📻 ${tk.title}` : tk.title}
       </span>
@@ -125,7 +91,10 @@ const RailPlayer = ({ mint }: { mint: boolean }) => {
           <Download className="w-4 h-4" />
         </button>
       )}
-      <button type="button" onClick={() => setVolume(s.volume > 0 ? 0 : 1)} className={cn(btn, "text-subtle")}
+      <button type="button" onClick={() => {
+        if (s.volume > 0) beforeMute.current = s.volume;
+        setVolume(s.volume > 0 ? 0 : beforeMute.current);
+      }} className={cn(btn, "text-subtle")}
         aria-label={s.volume > 0 ? tr("Выключить звук") : tr("Включить звук")} title={s.volume > 0 ? tr("Выключить звук") : tr("Включить звук")}>
         {s.volume === 0 ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
       </button>

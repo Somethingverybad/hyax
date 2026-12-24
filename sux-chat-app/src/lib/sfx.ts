@@ -10,6 +10,35 @@
 
 import { getSetting } from "./settings";
 
+// У интерфейса и питомцев свои долгоживущие контексты Web Audio.
+const outputs = new Map<BaseAudioContext, GainNode>();
+const volumeKey = "hyax:setting:sfx_volume";
+let level = 1;
+try {
+  const raw = localStorage.getItem(volumeKey);
+  if (raw?.trim() && Number(raw) >= 0 && Number(raw) <= 1) level = Number(raw);
+} catch { /* закрытое хранилище */ }
+
+export function getSfxVolume() { return level; }
+
+export function setSfxVolume(value: number) {
+  if (!Number.isFinite(value)) return;
+  level = Math.max(0, Math.min(1, value));
+  for (const output of outputs.values()) output.gain.value = level;
+  try { localStorage.setItem(volumeKey, String(level)); } catch { /* до перезапуска */ }
+}
+
+export function sfxOutput(context: BaseAudioContext) {
+  let output = outputs.get(context);
+  if (!output) {
+    output = context.createGain();
+    output.gain.value = level;
+    output.connect(context.destination);
+    outputs.set(context, output);
+  }
+  return output;
+}
+
 let ctx: AudioContext | null = null;
 const cache = new Map<string, Promise<AudioBuffer>>();
 // Сколько звуков идёт сейчас: после последнего контекст приостанавливаем —
@@ -192,7 +221,7 @@ function ensureAmbientSession() {
 
 // Resume during the user gesture, before waiting for the send acknowledgement.
 export function prepareActionSound(url: string) {
-  if (document.hidden || !getSetting("sfx_actions") || isAudioCaptureActive()) return;
+  if (level === 0 || document.hidden || !getSetting("sfx_actions") || isAudioCaptureActive()) return;
   const c = context();
   if (!c) return;
   ensureAmbientSession();
@@ -203,10 +232,14 @@ export function prepareActionSound(url: string) {
 /** Проиграть звук. Возвращает функцию остановки (нужна для зацикленного рингтона). */
 export async function playSfx(
   url: string,
-  opts: { volume?: number; loop?: boolean; onEnded?: () => void; tap?: boolean; onError?: () => void } = {}
+  opts: { call?: boolean; volume?: number; loop?: boolean; onEnded?: () => void; tap?: boolean; onError?: () => void } = {}
 ): Promise<() => void> {
   // Звук отправки выключен в настройках — молчим (локальная настройка устройства).
   if (url.includes("/sounds/send") && !getSetting("sfx_send")) return () => {};
+  if (!opts.call && level === 0) {
+    opts.onEnded?.();
+    return () => {};
+  }
   const c = context();
   if (!c) { opts.onError?.(); return () => {}; }
   let released = false;
@@ -223,7 +256,7 @@ export async function playSfx(
     src.onended = () => { release(); opts.onEnded?.(); };
     const gain = c.createGain();
     gain.gain.value = opts.volume ?? 1;
-    src.connect(gain).connect(c.destination);
+    src.connect(gain).connect(opts.call ? c.destination : sfxOutput(c));
     src.start();
     return () => {
       try {

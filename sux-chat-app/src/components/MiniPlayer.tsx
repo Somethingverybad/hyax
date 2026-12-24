@@ -1,8 +1,8 @@
 import { t as tr } from "@/lib/i18n";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
-import { Pause, Play, SkipBack, SkipForward, X, Volume1, Volume2, VolumeX } from "lucide-react";
-import { currentTrack, fmtTime, next, prev, seek, setVolume, stop, toggle, usePlayer } from "@/lib/player";
+import { Pause, Play, SkipBack, SkipForward, X } from "lucide-react";
+import { currentTrack, fmtTime, next, prev, seek, stop, toggle, usePlayer } from "@/lib/player";
 import ShareTrackButton from "@/components/music/ShareTrackButton";
 import { useIsMobile } from "@/hooks/use-mobile";
 
@@ -65,14 +65,16 @@ const SeekBar = ({ time, duration, live }: { time: number; duration: number; liv
 };
 
 const MiniPlayer = () => {
+  const mobile = useIsMobile();
+  return mobile && !window.electronAPI ? <MobilePlayer /> : null;
+};
+
+const MobilePlayer = () => {
   const s = usePlayer();
   const t = currentTrack();
   const box = useRef<HTMLDivElement>(null);
-  // На вкладке «Музыка» плеер — часть экрана (PlayerPanel), полоска там лишняя.
   const { pathname } = useLocation();
-  // Десктоп: на экранах с панелью разделов слева плеер стоит в ней (RailPlayer).
-  const desktop = useIsMobile() === false;
-  const onMusicTab = pathname.startsWith("/music") || (desktop && /^\/(chat|wall|saved|profile)\/?$/.test(pathname));
+  const onMusicTab = pathname.startsWith("/music");
   // Голосовое из открытого чата: им управляет сам пузырь в ленте, полоска не нужна —
   // появится, когда из чата выйдут (lib/player: Track.chatId).
   const inItsChat = !!t && t.kind === "voice" && !!t.chatId && s.openChat === t.chatId;
@@ -102,7 +104,7 @@ const MiniPlayer = () => {
   return (
     <div
       ref={box}
-      className="player-bar fixed left-0 right-0 z-[19] px-2 md:left-auto md:right-3 md:w-[380px]"
+      className="player-bar fixed left-0 right-0 z-[19] px-2"
       style={{ top: "var(--diary-player-top, var(--player-top, calc(var(--sat) + 56px)))" }}
     >
       <div className="rounded-lg border border-border bg-surface-2 shadow-lg overflow-hidden">
@@ -128,14 +130,6 @@ const MiniPlayer = () => {
               {fmtTime(s.time)}{s.duration ? ` / ${fmtTime(s.duration)}` : ""}
               {s.live ? ` · 📻 ${s.live.name}` : s.queue.length > 1 && ` · ${tr("{i} из {n}", { i: s.index + 1, n: s.queue.length })}`}
             </div>
-          </div>
-          {/* Громкость — только на десктопе: на телефоне есть кнопки, а место дорого. */}
-          <div className="hidden md:flex items-center gap-1 shrink-0" title={tr("Громкость")}>
-            <button type="button" onClick={() => setVolume(s.volume > 0 ? 0 : 1)} className="w-7 h-7 flex items-center justify-center text-subtle" aria-label={s.volume > 0 ? tr("Выключить звук") : tr("Включить звук")}>
-              {s.volume === 0 ? <VolumeX className="w-4 h-4" /> : s.volume < 0.5 ? <Volume1 className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-            </button>
-            <input type="range" min={0} max={1} step={0.02} value={s.volume} onChange={(e) => setVolume(Number(e.target.value))}
-              className="w-20 h-1 accent-primary cursor-pointer" aria-label={tr("Громкость")} />
           </div>
           {t.kind !== "voice" && <ShareTrackButton track={t} className="w-8 h-8" />}
           <button type="button" onClick={stop} className="w-8 h-8 shrink-0 flex items-center justify-center text-subtle" aria-label={tr("Закрыть плеер")}>

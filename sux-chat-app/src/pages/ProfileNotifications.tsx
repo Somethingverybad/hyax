@@ -1,3 +1,4 @@
+import { getSfxVolume, setSfxVolume } from "@/lib/sfx";
 import { refreshIosPush } from "@/lib/iosPush";
 import { nativeCall } from "@/lib/nativeCall";
 import { signedIn } from "@/lib/signedIn";
@@ -103,6 +104,7 @@ const ProfileNotifications = () => {
   };
 
   // Звук отправки — локально на устройстве, без сервера.
+  const [volume, setVolume] = useState(() => Math.round(getSfxVolume() * 100));
   const [sfxActions, setSfxActions] = useState(() => getSetting("sfx_actions"));
   const [sfxSend, setSfxSend] = useState(() => getSetting("sfx_send"));
 
@@ -125,6 +127,21 @@ const ProfileNotifications = () => {
           </SettingsCard>
         )}
         <SettingsCard>
+          <label className="block px-4 py-3 border-b border-border">
+            <span className="flex items-center justify-between gap-3">
+              {t("Громкость уведомлений и эффектов")}
+              <span className="tabular-nums text-primary">{volume}%</span>
+            </span>
+            <input type="range" min={0} max={100} value={volume}
+              aria-label={t("Громкость уведомлений и эффектов")} aria-valuetext={volume + "%"}
+              className="block mt-2 w-full h-7 accent-primary cursor-pointer"
+              onChange={e => {
+                const n = e.currentTarget.valueAsNumber;
+                setVolume(n);
+                setSfxVolume(n / 100);
+              }} />
+            <span className="text-sm text-subtle">{t("Только в WYX на этом устройстве. Музыка и звонки звучат как обычно.")}</span>
+          </label>
           <SettingsRow
             label={t("Звук отправки сообщений")}
             hint={t("Звук при нажатии кнопки отправки. Выключите — сообщения будут уходить без звука")}

@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { api, mediaUrl, type Pet, type PetBrief, type PetDiaryEntryInfo, type PetMood, type PetRpgState, type PetTrophyEventPayload } from "@/api/client";
 import { ACCOUNT_CHANGED_EVENT, accountKey } from "@/lib/accounts";
 import { t } from "@/lib/i18n";
-import { playSfx, onBeforeAudioCapture } from "@/lib/sfx";
+import { sfxOutput, playSfx, onBeforeAudioCapture } from "@/lib/sfx";
 import { onUserMessage } from "@/lib/userSocket";
 import { Capacitor } from "@capacitor/core";
 import { Haptics, ImpactStyle } from "@capacitor/haptics";
@@ -674,7 +674,7 @@ export function croakAt(ctx: BaseAudioContext, t0: number, volume = 0.2): void {
     g.gain.exponentialRampToValueAtTime(volume, at + 0.015);
     g.gain.setValueAtTime(volume, at + dur * 0.55);
     g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
-    osc.connect(am).connect(band).connect(g).connect(ctx.destination);
+    osc.connect(am).connect(band).connect(g).connect(sfxOutput(ctx));
     osc.start(at); lfo.start(at); osc.stop(at + dur + 0.02); lfo.stop(at + dur + 0.02);
   }
 }
@@ -695,7 +695,7 @@ export function pantAt(ctx: BaseAudioContext, t0: number, volume = 0.18): void {
     g.gain.setValueAtTime(0.0001, at);
     g.gain.exponentialRampToValueAtTime(vol, at + dur * 0.3);
     g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
-    src.connect(band).connect(g).connect(ctx.destination);
+    src.connect(band).connect(g).connect(sfxOutput(ctx));
     src.start(at); src.stop(at + dur);
   };
   for (let i = 0; i < 4; i++) {
@@ -758,7 +758,7 @@ export function chatter(volume = 0.16): void {
       band.Q.value = 4;
       const g = ctx.createGain();
       g.gain.value = volume * (0.7 + Math.random() * 0.3) * (i < 2 || i > n - 3 ? 0.6 : 1);
-      src.connect(band).connect(g).connect(ctx.destination);
+      src.connect(band).connect(g).connect(sfxOutput(ctx));
       src.start(at); src.stop(at + len);
     }
     schedulePetAudioSuspend(1400);
@@ -798,7 +798,7 @@ export function purr(volume = 0.22): void {
     env.gain.exponentialRampToValueAtTime(volume, t0 + 0.18);
     env.gain.setValueAtTime(volume, t0 + dur - 0.45);
     env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    src.connect(band).connect(pulse).connect(env).connect(ctx.destination);
+    src.connect(band).connect(pulse).connect(env).connect(sfxOutput(ctx));
     lfo.start(t0); src.start(t0);
     lfo.stop(t0 + dur); src.stop(t0 + dur);
     schedulePetAudioSuspend(2000);

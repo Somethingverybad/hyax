@@ -1,3 +1,4 @@
+import { getSfxVolume } from "@/lib/sfx";
 import { t, tn } from "@/lib/i18n";
 import { writeClipboard } from "@/lib/clipboard";
 import { useEffect, useState } from "react";
@@ -39,6 +40,7 @@ const SoundPackPage = () => {
 
   const toggle = (s: { id: string; url: string }) => {
     if (playing === s.id) { audio.pause(); setPlaying(null); return; }
+    audio.volume = getSfxVolume();
     audio.src = mediaUrl(s.url);
     audio.play().then(() => setPlaying(s.id)).catch(() => toast.error(t("Не удалось воспроизвести")));
   };
