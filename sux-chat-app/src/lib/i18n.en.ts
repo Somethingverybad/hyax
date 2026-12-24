@@ -2771,7 +2771,6 @@ const en: Record<string, string> = {
   "Новогодняя": "New Year",
   "Тёмное стекло": "Dark Glass",
   "Классическая": "Classic",
-  "+500 вайба за каждого друга": "+500 vibe for each friend",
   "Отправьте другу свою ссылку: когда он скачает WYX и зарегистрируется, вам начислится +500 вайба (+5 PZD).": "Send your link to a friend: when they get WYX and sign up, you receive +500 vibe (+5 PZD).",
   "Отправьте другу свою ссылку: когда он скачает WYX и зарегистрируется, вам начислится +500 вайба.": "Send your link to a friend: when they get WYX and sign up, you receive +500 vibe.",
   "Копия": "Copy",

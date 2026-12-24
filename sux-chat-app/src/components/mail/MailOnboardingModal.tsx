@@ -142,9 +142,12 @@ export default function MailOnboardingModal({
 
   const copyAddress = async (addr: string) => {
     if (!addr) return;
-    const ok = await writeClipboard(addr);
-    if (ok) toast.success(t("Адрес скопирован"));
-    else toast.error(t("Не удалось скопировать адрес"));
+    try {
+      await writeClipboard(addr);
+      toast.success(t("Адрес скопирован"));
+    } catch {
+      toast.error(t("Не удалось скопировать адрес"));
+    }
   };
 
   const handleSave = async () => {
@@ -326,12 +329,11 @@ export default function MailOnboardingModal({
                               type="button"
                               disabled={boxBusyId === mb.id}
                               onClick={async () => {
-                                const ok = await confirmDialog({
-                                  title: t("Удалить ящик {addr}?", { addr: mb.address }),
-                                  description: t("Письма этого ящика сохранятся в общей истории."),
-                                  confirmText: t("Удалить"),
-                                  destructive: true,
-                                });
+                                const ok = await confirmDialog(
+                                  t("Удалить ящик {addr}?", { addr: mb.address }) + "\n" +
+                                  t("Письма этого ящика сохранятся в общей истории."),
+                                  { ok: t("Удалить"), danger: true },
+                                );
                                 if (!ok) return;
                                 setBoxBusyId(mb.id);
                                 try {

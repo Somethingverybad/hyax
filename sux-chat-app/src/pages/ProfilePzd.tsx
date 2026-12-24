@@ -169,7 +169,7 @@ export default function ProfilePzd() {
         sub: "Visa · Mastercard · PayPal",
         currencies: isRu ? ["RUB", "USD", "EUR"] : ["USD", "EUR"],
         enabled: anyEnabled,
-      }]
+      }] satisfies PaymentMethodOption[]
   ).filter((m) => m.enabled && m.currencies.includes(currency) && (isRu || m.provider === "lava"));
 
   useEffect(() => {
