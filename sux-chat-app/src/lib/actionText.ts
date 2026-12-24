@@ -49,9 +49,23 @@ export function ruYou(verb: string, acc = false): string {
   return p ? `{who} ${v} ${PREP[p]}` : `${acc ? "Вас" : "Вам"} ${v} {who}`;
 }
 
+const mogTemplates = {
+  ru: "@{who} могает @{whom}",
+  en: "@{who} mogs @{whom}",
+  ko: "@{who} 님이 @{whom} 님을 압도해요",
+};
+
+export function sceneCaption(action: ChatActionInfo, lang: string, who: string, whom: string): string {
+  return actionTemplate(action, lang, "self")
+    .replace(/\{who(m)?\}/g, (_, target) => target ? whom : who);
+}
+
 /** Шаблон с {who}/{whom} для языка и того, кто читает. */
 export function actionTemplate(a: ChatActionInfo, lang: string, view: ActionView): string {
   const l = lang === "en" || lang === "ko" ? lang : "ru";
+  // Older cached Mog messages contain second-person phrases without both handles.
+  if (a.slug === "mog") return mogTemplates[l];
+  if (a.slug?.startsWith("edit-") && l === "ru" && a.phrase_ru_self) return a.phrase_ru_self;
   if (a.solo && view === "you") view = "third"; // адресата нет — читаем как остальные
   const suffix = view === "self" ? "_self" : view === "you" ? "_you" : "";
   const get = (k: string) => ((a as unknown as Record<string, string | undefined>)[k] || "").trim();

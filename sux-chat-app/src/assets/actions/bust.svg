@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 360">
+ <defs>
+  <linearGradient id="stone" x2=".9" y2=".38"><stop stop-color="#2a303c"/><stop offset=".42" stop-color="#a0aabe"/><stop offset=".78" stop-color="#fbfeff"/><stop offset="1" stop-color="#8694a9"/></linearGradient>
+  <linearGradient id="neck" x2=".1" y2="1"><stop stop-color="#121521"/><stop offset=".69" stop-color="#566478"/><stop offset="1" stop-color="#0a0b10"/></linearGradient>
+  <filter id="grain"><feTurbulence baseFrequency=".54" numOctaves="3" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter>
+  <clipPath id="cut"><path d="M8 347 20 295 44 272 124 241 145 211 143 177 120 146 110 78 139 31 207 12 270 30 301 71 293 112 307 150 291 161 289 189 275 232 260 238 316 261 366 275 391 309 399 350Z"/></clipPath>
+ </defs>
+ <g clip-path="url(#cut)">
+  <path fill="url(#neck)" d="M0 0H400V360H0Z"/>
+  <path fill="url(#stone)" d="m-5 333 56-65 73-27 26-41 28 64 69 55-85-31-89-1-31 22ZM265 235l37 25 71 11 27 56-42-28-68-4-29 17Z"/>
+  <path fill="#283143" d="m46 278 78-37 24-37-26 60ZM173 190l83 54 8 58-60-56Z"/>
+  <path fill="#c5cedc" d="m132 186 45 52 13 27 54 43-63-36Z"/>
+  <path fill="#151827" d="m15 338 84-45 58 1 97 28 61-22 58 7-112 43Z"/>
+  <path fill="url(#stone)" d="m112 83 60-55 107 6 23 38-8 37 11 41-15 12 1 37-16 37-28 7-77-38-24-38-19-12Z"/>
+  <path fill="#30384b" d="m112 83 53-42 39 19-14 51 17 20-22 24 15 35 43 40-75-28-25-42-21-12Z"/>
+  <path fill="#141928" d="m99 94 22-56L200 0l78 17 30 51-57-13-33 12-20 29-17-17-14 56-30-25Z"/>
+  <path fill="#798499" d="m122 74 29-45 57-20-53 46 86-37-20 27-60 22 53-4-37 25-19 23-14-22Z"/>
+  <path fill="#c4ccdb" d="m202 49 58-31 26 17-26-3-25 16 49-1 11 16-42-9Z"/>
+  <path fill="#9eaabe" d="m129 126 13-9 18 16-3 32-16-7Z"/>
+  <path fill="#262a38" d="m136 129 11 3 8 19-9-6-4 7Z"/>
+  <path fill="#fafcff" d="m201 94 17-27 64-1 9 23-27 12-36-10Z"/>
+  <path fill="#374255" d="m187 100 30-8 43 16-18 18-36-5Z"/>
+  <path fill="#151b2c" d="m198 101 52 8-7 11-26-7ZM273 106l25-16-2 24-20 7Z"/>
+  <path fill="#f8fcff" d="m211 111 31 3-8 4ZM278 112l15-6-5 7Z"/>
+  <path fill="#626e86" d="m265 105 10 39-16 10 17 7-31-5 13-13Z"/>
+  <path fill="#fbfdff" d="m265 104 28 27 16 20-32-7Z"/>
+  <path fill="#232c3b" d="m255 150 31 8 19-8-10 14-22 1Z"/>
+  <path fill="#f5faff" d="m192 132 45-5 11 12-27 10Z"/>
+  <path fill="#59677d" d="m187 132 31 20 31-8-26 31-26 3Z"/>
+  <path fill="#202739" d="m225 183 30-12 11 3 11-2 15 7-37 1Z"/>
+  <path fill="#fbfdff" d="m235 184 44-1-12 6-18 1Z"/>
+  <path fill="#374155" d="m165 159 36 30 29 17 56-10-9 36-27 12-80-38Z"/>
+  <path fill="url(#stone)" d="m221 208 38-11 24 4-9 26-26 5Z"/>
+  <path fill="#fff" d="m161 172 33 27 48 33-65-28Z"/>
+  <path filter="url(#grain)" opacity=".18" d="M0 0H400V360H0Z"/>
+ </g>
+</svg>

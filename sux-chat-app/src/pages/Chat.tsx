@@ -22,7 +22,6 @@ import EmailPrompt from "@/components/EmailPrompt";
 import { applog } from "@/lib/applog";
 import { t as tr } from "@/lib/i18n";
 import { clearMessageCache } from "@/lib/messageCache";
-import { getPushSecret } from "@/lib/pushSecret";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useNavigate, useLocation } from "react-router-dom";
 import ChatSidebar from "@/components/chat/ChatSidebar";
@@ -34,7 +33,6 @@ import { syncThemeFromProfile } from "@/lib/theme";
 import { api, mediaUrl, type WallState, type ChatWallpaper } from "@/api/client";
 import { resolveMediaUrl } from "@/hooks/use-media-url";
 import { syncNotificationSounds } from "@/lib/notificationSounds";
-import { requestMediaPermissionsOnce } from "@/lib/permissions";
 import { playSfx } from "@/lib/sfx";
 import { rovOn, rovOff, onRovState } from "@/lib/rov";
 import { ensureNotifyPermission, showDesktopNotification } from "@/lib/desktopNotify";
@@ -48,7 +46,6 @@ import {
   useMailController,
 } from "@/components/mail/MailWorkspace";
 import { toast } from "sonner";
-import { FirebaseMessaging } from '@capacitor-firebase/messaging';
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import logo from "@/assets/logo.png";
@@ -96,13 +93,6 @@ interface ProfileType {
 
 /** savedMode — вкладка «Избранное»: вместо списка сразу открыт личный чат
  *  без собеседника (сервер создаёт его при первом обращении). */
-/** Пушей через Google на этом телефоне нет (Huawei без сервисов Google) —
- *  не пробуем заново при каждом открытии экрана чатов до перезапуска. */
-let pushUnavailable = false;
-/** Слушатели FCM вешаем один раз на приложение, чтобы при переключении
- *  аккаунта не плодить дубли и не трогать PushOpen в App.tsx. */
-let pushListenersBound = false;
-
 // Список и Стена под memo здесь, у места использования: их файлы правит
 // другая работа, а перерисовка при каждой смене выбранного чата не нужна.
 const MemoSidebar = memo(ChatSidebar);
@@ -776,12 +766,9 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
         // экран входа при живом токене.
         try {
           if (Capacitor.isNativePlatform()) {
-            await initPushNotifications(profile.id);
             // Аудио-стикеры: докачиваем caf-файлы каталога в Library/Sounds,
             // чтобы пуш мог сослаться на них по имени. Фоном, без ожидания.
             syncNotificationSounds();
-            // Камера и микрофон — спрашиваем один раз при первом запуске.
-            void requestMediaPermissionsOnce();
           } else {
             // Веб/десктоп: разрешение на системные баннеры (self-guard внутри).
             ensureNotifyPermission();
@@ -800,61 +787,6 @@ const Chat = ({ savedMode = false, wallMode = false, mailMode = false, screenAct
   // Один раз на экран: navigate меняется при каждом переходе, и эффект шёл заново.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // 🔔 Функция инициализации push-уведомлений
-  // Firebase, а не @capacitor/push-notifications: тот на iOS отдаёт сырой
-  // APNs-токен, который FCM отправить не может. Firebase SDK сам меняет его
-  // на FCM-овский — бэкенд работает с iOS и будущим Android одинаково.
-  const initPushNotifications = async (_userId: string) => {
-    if (pushUnavailable) return;
-    try {
-      let permission = await FirebaseMessaging.checkPermissions();
-      if (permission.receive === 'prompt' || permission.receive === 'prompt-with-rationale') {
-        permission = await FirebaseMessaging.requestPermissions();
-      }
-      if (permission.receive !== 'granted') return;
-
-      if (!pushListenersBound) {
-        pushListenersBound = true;
-        // Токен ротируется — слушаем и перерегистрируем для текущего активного аккаунта.
-        await FirebaseMessaging.addListener('tokenReceived', (e) => {
-          if (e?.token) sendPushTokenToServer(e.token);
-        });
-
-        // Тап по пушу ведёт в чат — слушатель живёт в App.tsx (PushOpen): этот
-        // экран на «Музыке» или в профиле размонтирован, и переключение чата
-        // здесь уходило в никуда.
-
-        // Тихий пуш «отбой»: звонящий отменил вызов, пока наш WebSocket молчал.
-        await FirebaseMessaging.addListener('notificationReceived', (e) => {
-          const d = ((e as any)?.notification?.data as Record<string, string>) || {};
-          if (d.type === 'call_ended' && d.call_id) {
-            // Звонки ведёт CallHost — передаём ему.
-            window.dispatchEvent(new CustomEvent("hyax:call-ended-push", { detail: { callId: String(d.call_id) } }));
-          }
-        });
-      }
-
-      const { token } = await FirebaseMessaging.getToken();
-      await sendPushTokenToServer(token);
-    } catch (error) {
-      if (/MISSING_INSTANCEID_SERVICE|SERVICE_NOT_AVAILABLE|Google Play services/i.test(String((error as Error)?.message || error))) {
-        pushUnavailable = true;
-        console.warn('Push: на телефоне нет сервисов Google — пуши через FCM недоступны');
-        return;
-      }
-      console.error('Error initializing push notifications:', error);
-    }
-  };
-
-  // 🔔 Функция отправки push-токена на сервер
-  const sendPushTokenToServer = async (token: string) => {
-    try {
-      await api.registerPushToken(token, Capacitor.getPlatform(), (await getPushSecret()) || undefined);
-    } catch (error) {
-      console.error('Error sending push token to server:', error);
-    }
-  };
 
   // 🔔 Автообновление списка чатов
   useEffect(() => {

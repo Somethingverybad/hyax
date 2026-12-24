@@ -1,3 +1,4 @@
+import { canRetryMessage } from "@/lib/deliveryRecovery";
 import { applog, safePath } from "@/lib/applog";
 import { APP_BUILD } from "@/lib/appVersion";
 import { keepScreenAwake } from "@/lib/screenAwake";
@@ -187,6 +188,29 @@ async function fetchWithFallbackRaw(input: RequestInfo, init?: RequestInit): Pro
   // Молча повторяем — для человека это просто чуть дольше загрузка, а не
   // сообщение об ошибке. Повторяем только чтение (GET/HEAD): повтор отправки
   // мог бы продублировать сообщение, если сервер успел его принять.
+  // A session can stay on the final direct host after a network change.
+  // Give a failed message one last attempt via the CDN with its original ID.
+  const recoverMessage = async (err: unknown): Promise<Response> => {
+    const origin = originOf(url);
+    if (!ENV_ORIGIN && origin && url === origin + "/api/messages/" &&
+        canRetryMessage(url, init) && (err as Error)?.name !== "AbortError") {
+      applog.warn("http POST /api/messages/ retry via CDN");
+      await sleep(500);
+      if (!init?.signal?.aborted) {
+        try {
+          const res = await fetch(retarget(url, origin, CDN_RESERVE_ORIGIN), init);
+          if (res.ok && apiOrigin === DIRECT_RESERVE_ORIGIN) {
+            apiOrigin = CDN_RESERVE_ORIGIN;
+            API_URL = apiOrigin + "/api";
+          }
+          done(res);
+          return res;
+        } catch (retryError) { err = retryError; }
+      }
+    }
+    done(null, err);
+    throw err;
+  };
   const idempotent = method === "GET" || method === "HEAD";
   const RETRY_DELAYS = [250, 700, 1500];
   const retriable = (status: number) => status === 502 || status === 503 || status === 504 || status === 429;
@@ -226,7 +250,7 @@ async function fetchWithFallbackRaw(input: RequestInfo, init?: RequestInit): Pro
         await sleep(RETRY_DELAYS[attempt++]);
         continue;
       }
-      done(null, e); throw e;
+      return recoverMessage(e);
     }
     let lastErr: unknown = e;
     // Адрес запроса — на исходном звене (base); раньше на третьем шаге его
@@ -251,8 +275,7 @@ async function fetchWithFallbackRaw(input: RequestInfo, init?: RequestInit): Pro
       await sleep(RETRY_DELAYS[attempt++]);
       continue;
     }
-    done(null, lastErr);
-    throw lastErr;
+    return recoverMessage(lastErr);
   }
   }
 }
@@ -3343,7 +3366,8 @@ export const api = {
 
   // ===== ДЕЙСТВИЯ («подмигнуть», «обнять») =====
   getActions: async (): Promise<ChatActionInfo[]> => {
-    const res = await fetchWithAuth(`${API_URL}/actions/`, { method: "GET", headers: authHeaders() });
+    // Existing API requires these capability flags for the new scene slugs.
+    const res = await fetchWithAuth(`${API_URL}/actions/?mog_test=1&edits_test=1`, { method: "GET", headers: authHeaders() });
     if (!res.ok) throw new LError(`HTTP ${res.status}`);
     return (await res.json()).actions || [];
   },

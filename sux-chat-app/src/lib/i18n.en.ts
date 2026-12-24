@@ -1,5 +1,11 @@
 /** English. Keys are the Russian source strings. */
 const en: Record<string, string> = {
+  "Включить уведомления?": "Turn on notifications?",
+  "Откройте настройки WYX и разрешите уведомления": "Open WYX settings and allow notifications.",
+  "Получайте уведомления о новых сообщениях, даже когда WYX закрыт.": "Get notified about new messages even when WYX is closed.",
+  "Разрешить уведомления": "Allow notifications",
+  "Уведомления отключены в iOS": "Notifications are off in iOS",
+  "Не удалось подключить уведомления": "Couldn’t set up notifications",
   "Неон": "Neon",
   "Пиксельное пламя": "Pixel flame",
   "Гирлянда": "Garland",

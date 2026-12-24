@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { dropTime } from "@/lib/actionScenes";
+import MogBattle, { type Battle } from "./MogBattle";
 import { createPortal } from "react-dom";
 import { Capacitor } from "@capacitor/core";
 import NotoEmoji from "@/components/NotoEmoji";
@@ -28,7 +30,7 @@ export const ACTION_FX_OPTIONS: { key: ActionFx; label: string }[] = [
   { key: "hug", label: "Объятие: плашку сжимает с боков" },
   { key: "wink", label: "Подмигивание: плашка становится глазом и подмигивает" },
 ];
-export type ActionPlay = { emoji: string; phrase: ReactNode; fx?: string | null };
+export type ActionPlay = { battle?: Battle; emoji: string; phrase: ReactNode; fx?: string | null };
 const fxOf = (v?: string | null): ActionFx => (v === "throw" || v === "hug" || v === "wink" ? v : "pop");
 
 const ACTION_MS = 2800;
@@ -62,7 +64,7 @@ const softHaptic = () => {
 
 const ActionEffect = ({ play, onDone }: { play: ActionPlay; onDone: () => void }) => {
   const fx = fxOf(play.fx);
-  const total = fx === "throw" ? THROW_MS : ACTION_MS;
+  const total = play.battle ? (play.battle.scene === "mog" ? 3000 : 4000) : fx === "throw" ? THROW_MS : ACTION_MS;
   // «Бросок»: летят все эмодзи действия (у «двух тапков» — оба), не больше трёх.
   const [thrown] = useState(() => (play.emoji.match(EMOJI_SEQ) || [play.emoji]).slice(0, 3));
   const [copies] = useState<Copy[]>(() => {
@@ -84,9 +86,10 @@ const ActionEffect = ({ play, onDone }: { play: ActionPlay; onDone: () => void }
       return;
     }
     applog.info(`action effect ${fx} ${play.emoji}`);
-    softHaptic();
+    if (!play.battle) softHaptic();
     const timers = [setTimeout(onDone, total + 100)];
-    if (fx === "throw") timers.push(setTimeout(impact, Math.round(THROW_MS * 0.27)));
+    if (play.battle) timers.push(setTimeout(impact, dropTime(play.battle.scene)));
+    else if (fx === "throw") timers.push(setTimeout(impact, Math.round(THROW_MS * 0.27)));
     return () => timers.forEach(clearTimeout);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -210,6 +213,7 @@ const ActionEffect = ({ play, onDone }: { play: ActionPlay; onDone: () => void }
   };
 
   if (skip.current) return null;
+  if (play.battle) return createPortal(<MogBattle battle={play.battle} phrase={play.phrase} />, document.body);
   const pillBody = (
     <>
       <span className="inline-block align-middle mr-2" style={{ width: 34, height: 34 }}>

@@ -16,7 +16,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { getLang, t as tr, tn, LANG_NAMES, type Lang } from "@/lib/i18n";
 import { actionName, actionPhrase, nextClientSendMeta } from "@/api/client";
-import { actionTemplate, type ActionView } from "@/lib/actionText";
+import { sceneFor } from "@/lib/actionScenes";
+import { actionTemplate, sceneCaption, type ActionView } from "@/lib/actionText";
 import ActionEffect, { type ActionPlay } from "@/components/chat/ActionEffect";
 import type { ChatTranslate } from "@/api/client";
 import { Brush, Languages, Quote, TextSelect, Send, Paperclip, X, Check, CheckCheck, Clock, Download, Image as ImageIcon, Smile, MoreVertical, Music2, Phone, Mic, Trash2, Play, Pause, Video, UserPlus, ChevronLeft, Reply, FileText, Pin, Forward, Bookmark, Radio, Users, Copy, Vibrate, ArrowDown, Loader2, Pencil, Flag, ListMusic, CheckCircle2, Bot, Eye, Lock, ChevronUp, Square, Bold, Italic, Underline, Strikethrough, Code, EyeOff, Shuffle, KeyRound, MapPin, Braces, Sparkles, Images, LayoutGrid, BellOff } from "lucide-react";
@@ -1494,7 +1495,14 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     const whom = last.action_target?.username || "";
     const phrase = actionTemplate(last.action!, myLang, view).split(/(\{who\}|\{whom\})/).filter(Boolean).map((part, i) =>
       part === "{who}" ? <b key={i}>{who}</b> : part === "{whom}" ? <b key={i}>{whom}</b> : <span key={i}>{part}</span>);
-    const play = { emoji: last.action!.emoji, phrase, fx: last.action!.fx, key: now };
+    const target = last.action_target;
+    const opponent = target?.id === userId ? readCache<Profile>("user") :
+      group?.participants?.find(p => p.id === target?.id);
+    const scene = sceneFor(last.action?.slug);
+    const battle = scene && target && last.sender?.id
+      ? { scene, sender: last.sender, target: { id: target.id, avatar_url: opponent?.avatar_url } }
+      : undefined;
+    const play = { emoji: last.action!.emoji, phrase, fx: last.action!.fx, key: now, battle };
     if (actionFxTimer.current) clearTimeout(actionFxTimer.current);
     actionFxTimer.current = setTimeout(() => { actionFxTimer.current = null; setActionFx(play); }, ACTION_FX_SETTLE_MS);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3784,11 +3792,12 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     const forChat = chatId;
     // «Про себя» (solo) — адресата нет и в личке.
     const target = action.solo ? null : targetId ? (group?.participants || []).find((p) => p.id === targetId) || (peer && peer.id === targetId ? peer : null) : peer;
+    const me = readCache<Profile>("user");
     const meta = nextClientSendMeta();
     const tempId = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const optimistic: Message = {
       id: tempId, content: `${action.emoji} ${action.verb}${target ? ` ${target.username}` : ""}`, file_url: null, file_name: null,
-      sender_id: userId, sender: { id: userId } as Profile,
+      sender_id: userId, sender: { id: userId, username: me?.username || "" } as Profile,
       created_at: meta.client_sent_at, client_id: meta.client_id, client_sent_at: meta.client_sent_at,
       action, action_target: target ? { id: target.id, username: target.username } : null, pending: true, _key: tempId,
     };
@@ -3798,8 +3807,15 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
     void playSfx("/sounds/send.mp3", { volume: 0.3 });
     try {
       await enqueueSend(forChat, async () => {
-        const sent = await api.sendAction(forChat, action.id, targetId, meta);
+        const scene = sceneFor(action.slug);
+        const extra = scene ? { ...meta, [scene === "mog" ? "mog_test" : "edits_test"]: true } : meta;
+        const sent = await api.sendAction(forChat, action.id, targetId, extra);
         setMessages((prev) => confirmSent(prev, tempId, sent));
+        if (scene && forChat === chatIdRef.current && target && sent?.action?.slug === action.slug) {
+          const phrase = sceneCaption(action, myLang, sent.sender?.username || me?.username || tr("Кто-то"), sent.action_target?.username || target.username);
+          setActionFx({ key: Date.now(), emoji: action.emoji, phrase,
+            battle: { scene, outgoing: true, sender: me?.id === userId ? me : { id: userId }, target } });
+        }
       });
     } catch (e: any) {
       setMessages((prev) => prev.filter((m) => m.id !== tempId));
@@ -5683,7 +5699,7 @@ const ChatWindow = ({ chatId, userId, premium, onBack, title, peer, onCall, grou
                   <button type="button"
                     onClick={() => { hideKeyboard(); setMenuPos(null); setMenuMessage(message); }}
                     onContextMenu={(e) => { e.preventDefault(); hideKeyboard(); setMenuMessage(message); setMenuPos({ x: e.clientX, y: e.clientY }); }}
-                    className={cn("max-w-[85%] px-3.5 py-1.5 rounded-full bg-surface-3 text-small text-foreground/90 text-center", message.pending && "opacity-60")}>
+                    className={cn("max-w-[85%] [overflow-wrap:anywhere] px-3.5 py-1.5 rounded-full bg-surface-3 text-small text-foreground/90 text-center", message.pending && "opacity-60")}>
                     <span className="mr-1">{message.action.emoji}</span>
                     {phraseNodes}
                   </button>

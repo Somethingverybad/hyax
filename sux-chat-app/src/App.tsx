@@ -1,3 +1,4 @@
+import PushStartup from "@/components/PushStartup";
 import { ScreenLoading } from "@/components/LoadingSkeleton";
 import { ConfirmHost } from "@/lib/confirm";
 import AccountSwitcherSheet from "@/components/AccountSwitcherSheet";
@@ -585,6 +586,7 @@ const App = () => {
             <ThemeFromProfile />
             <DeviceBuildReporter />
             <PushOpen />
+            <SafeBoundary name="PushStartup"><PushStartup /></SafeBoundary>
             <PrefetchScreens />
             <DesktopNavRail />
             <DesktopTabHosts />

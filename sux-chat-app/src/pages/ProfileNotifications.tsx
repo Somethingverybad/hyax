@@ -1,3 +1,5 @@
+import { refreshIosPush } from "@/lib/iosPush";
+import { nativeCall } from "@/lib/nativeCall";
 import { signedIn } from "@/lib/signedIn";
 import { t } from "@/lib/i18n";
 import { Capacitor } from "@capacitor/core";
@@ -33,6 +35,14 @@ const Toggle = ({ checked, onChange, label }: { checked: boolean; onChange: (v: 
 const ProfileNotifications = () => {
   const navigate = useNavigate();
   const [profile, setProfile] = useState<Profile | null>(readCache<Profile>("user"));
+  const [push, setPush] = useState<Awaited<ReturnType<typeof refreshIosPush>>>();
+  useEffect(() => {
+    if (Capacitor.getPlatform() !== "ios") return;
+    const check = () => { if (!document.hidden) void refreshIosPush(true).then(setPush); };
+    check();
+    document.addEventListener("visibilitychange", check);
+    return () => document.removeEventListener("visibilitychange", check);
+  }, []);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [petsHiddenNow, setPetsHiddenNow] = useState(petsHidden);
   const petsOn = usePetsAvailable();
@@ -100,6 +110,19 @@ const ProfileNotifications = () => {
       <ScreenHeader title={t("Уведомления")} />
 
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
+        {push === "denied" && (
+          <SettingsCard>
+            <SettingsRow label={t("Уведомления отключены в iOS")}
+              hint={t("Откройте настройки WYX и разрешите уведомления")}
+              onClick={() => void nativeCall.openSettings().catch(() => toast.error(t("Откройте настройки WYX и разрешите уведомления")))} />
+          </SettingsCard>
+        )}
+        {push === "failed" && (
+          <SettingsCard>
+            <SettingsRow label={t("Не удалось подключить уведомления")} hint={t("Повторить")}
+              onClick={() => void refreshIosPush(true).then(setPush)} />
+          </SettingsCard>
+        )}
         <SettingsCard>
           <SettingsRow
             label={t("Звук отправки сообщений")}
