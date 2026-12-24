@@ -1,3 +1,4 @@
+import { observeDecoration } from "./decorationVisibility";
 import { desktopMotionPaused, subscribeDesktopMotion } from "./desktopMotion";
 import type { AnimationItem } from "lottie-web";
 import type { DotLottie } from "@lottiefiles/dotlottie-web";
@@ -449,16 +450,14 @@ function schedulePosters() {
   }
 }
 
-let io: IntersectionObserver | null = null;
-const byEl = new Map<Element, Player>();
+const observations = new WeakMap<Element, () => void>();
 const observe = (el: Element, p: Player) => {
-  io = io || new IntersectionObserver((entries) => {
-    for (const e of entries) byEl.get(e.target)?.setVisible(e.isIntersecting);
-  }, { rootMargin: "80px" });
-  byEl.set(el, p);
-  io.observe(el);
+  observations.set(el, observeDecoration(el, visible => p.setVisible(visible), 80));
 };
-const unobserve = (el: Element) => { byEl.delete(el); io?.unobserve(el); };
+const unobserve = (el: Element) => {
+  observations.get(el)?.();
+  observations.delete(el);
+};
 
 /** Холст для ThorVG — во всю площадь стикера, как у lottie-web. */
 const canvasIn = (el: HTMLElement) => {

@@ -46,3 +46,23 @@ test("scroll alone, hidden chats and removed rows do not rewind the reader", () 
   assert.equal(adjust(), 0);
   assert.equal(scroller.scrollTop, 4500);
 });
+
+test("reuse rows during scrolling, refresh immediately on prepend and remeasure late media", () => {
+  let dirty = false, scans = 0;
+  const env = { MutationObserver: class {
+    observe() {}
+    takeRecords() { const pending = dirty; dirty = false; return pending ? [{}] : []; }
+  }};
+  vm.runInNewContext(stripTypeScriptTypes(source).replace(/^export /gm, ""), env);
+  const rows = [{offsetTop:0,offsetHeight:80},{offsetTop:80,offsetHeight:80}];
+  const feed = {querySelectorAll: () => { scans++; return [...rows]; },getBoundingClientRect:()=>({top:-90})};
+  const pick = () => env.captureChatAnchor({clientHeight:500,getBoundingClientRect:()=>({top:0})},feed).row;
+  for (let i=0;i<100;i++) assert.equal(pick(),rows[1]);
+  rows[0].offsetHeight = rows[1].offsetTop = 120;
+  assert.equal(pick(), rows[0]);
+  assert.equal(scans, 1);
+  rows.forEach(row => row.offsetTop += 200);
+  rows.unshift({offsetTop:0,offsetHeight:200}); dirty = true;
+  assert.equal(pick(),rows[0]);
+  assert.equal(scans,2);
+});

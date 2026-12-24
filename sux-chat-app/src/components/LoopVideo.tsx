@@ -150,7 +150,7 @@ const LoopVideo = ({ src, poster, className, alt, loop = true, preferWebp = fals
           if (alternate && alternate !== webpSrc) setWebpSrc(alternate);
           else { setNoWebp(true); applog.warn(`loop webp: не загрузился ${webpSrc.split("/")[2] || "?"}`); }
         }}
-          className="absolute inset-0 w-full h-full object-cover" style={{ objectFit: "inherit" }} />
+          className="absolute inset-0 w-full h-full object-cover" style={{ objectFit: "inherit", willChange: window.electronAPI && !idle ? "transform" : undefined }} />
       )}
       {shouldRenderVideo && (
         <video

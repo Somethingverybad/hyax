@@ -3,6 +3,7 @@ import { mediaUrl } from "@/api/client";
 import { mountTgs, subscribeTgsReady } from "@/lib/tgsPlayer";
 import { useCachedImage } from "@/lib/imageCache";
 import { animVideo } from "@/lib/animMedia";
+import { useDecorationVisible } from "@/hooks/use-decoration-visible";
 import LoopVideo from "@/components/LoopVideo";
 
 /**
@@ -59,7 +60,16 @@ const StickerView = ({ url, alt, className, loop = true }: { url: string; alt?: 
 /** Видеостикер .webm — тоже через IndexedDB-кэш, чтобы не перезагружался и работал офлайн. */
 const CachedWebm = ({ src, alt, className, loop }: { src: string; alt?: string; className?: string; loop: boolean }) => {
   const s = useCachedImage(src);
-  return s ? <video src={s} className={className} autoPlay loop={loop} muted playsInline aria-label={alt} /> : <span className={className} aria-hidden />;
+  const ref = useRef<HTMLVideoElement>(null);
+  const managed = !!window.electronAPI && !!s;
+  const visible = useDecorationVisible(ref, managed);
+  useEffect(() => {
+    const video = ref.current;
+    if (!managed || !video || !visible || (!loop && video.ended)) return;
+    void video.play().catch(() => {});
+    return () => video.pause();
+  }, [managed, visible, s, loop]);
+  return s ? <video ref={ref} src={s} className={className} autoPlay={!managed} preload={managed ? "metadata" : "auto"} loop={loop} muted playsInline aria-label={alt} /> : <span className={className} aria-hidden />;
 };
 
 /** Статичный стикер — через кэш картинок (иначе при каждом открытии окна

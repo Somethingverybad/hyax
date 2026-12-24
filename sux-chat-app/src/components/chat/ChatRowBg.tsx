@@ -460,10 +460,13 @@ function ChatRowVideo({ url }: { url: string }) {
 export default function ChatRowBg({ value, roundedClass = "md:rounded-r-lg" }: { value?: string | null; roundedClass?: string }) {
   const { backgrounds: bgAnim } = usePerfEffects();
   const preset = isChatRowPreset(value) ? value : null;
-  const tilt = useSharedTilt(Boolean(bgAnim && preset && isTiltPreset(preset)));
+  const artwork = useRef<HTMLDivElement>(null);
+  const canTilt = Boolean(bgAnim && preset && isTiltPreset(preset));
+  const inView = useDecorationVisible(artwork, canTilt && !!window.electronAPI);
+  const tilt = useSharedTilt(canTilt && (!window.electronAPI || inView));
   if (!value) return null;
   return (
-    <div className={`pointer-events-none absolute inset-0 overflow-hidden ${roundedClass}`} aria-hidden>
+    <div ref={artwork} className={`pointer-events-none absolute inset-0 overflow-hidden ${roundedClass}`} aria-hidden>
       {preset ? (
         <PresetArtwork preset={preset} tilt={tilt} />
       ) : isVideoBg(value) ? (
