@@ -43,24 +43,29 @@ try {
     $local = (& $gitExe -C $RepoDir rev-parse HEAD).Trim()
     $remote = (& $gitExe -C $RepoDir rev-parse origin/main).Trim()
 
-    if (($local -eq $remote) -and (-not $Force)) {
-        exit 0
+    if ($local -notmatch '^[0-9a-f]{40}$' -or $remote -notmatch '^[0-9a-f]{40}$') {
+        throw 'Invalid Git revision'
     }
+    $state = Join-Path $RootDir 'applied.txt'
+    if (!(Test-Path $state)) { Set-Content $state $local -Encoding Ascii }
+    $applied = (Get-Content $state -Raw).Trim()
+    if ($applied -notmatch '^[0-9a-f]{40}$') { throw 'Invalid applied revision' }
+    & $gitExe -C $RepoDir diff --quiet HEAD -- backend scripts/win-node-sync.ps1
+    if ($LASTEXITCODE -ne 0) { throw 'Windows API has local changes' }
+    $running = (Get-ScheduledTask -TaskName 'wyx-api').State -eq 'Running'
+    if ($local -eq $remote -and $applied -eq $remote -and !$Force -and $running) { exit 0 }
 
-    $reqChanged = ''
-    $torrentReqChanged = ''
-    $backendChanged = ''
+    $changed = @(& $gitExe -C $RepoDir diff --name-only $applied $remote -- backend/)
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot compare Windows backend revisions' }
+    $reqChanged = $changed -contains 'backend/requirements.txt'
+    $torrentReqChanged = $changed -contains 'backend/requirements-torrent.txt'
+    $backendChanged = $changed.Count -gt 0 -or !$running
     if ($local -ne $remote) {
-        $reqChanged = ((& $gitExe -C $RepoDir diff --name-only $local $remote -- backend/requirements.txt) -join "`n").Trim()
-        $torrentReqChanged = ((& $gitExe -C $RepoDir diff --name-only $local $remote -- backend/requirements-torrent.txt) -join "`n").Trim()
-        $backendChanged = ((& $gitExe -C $RepoDir diff --name-only $local $remote -- backend/) -join "`n").Trim()
         Write-SyncLog "Updating $local -> $remote"
-        & $gitExe -C $RepoDir reset --hard origin/main | Out-Null
-        if ($LASTEXITCODE -ne 0) {
-            throw "git reset failed with exit code $LASTEXITCODE"
+        & $gitExe -C $RepoDir merge --ff-only origin/main | Out-Null
+        if ($LASTEXITCODE -ne 0 -or (& $gitExe -C $RepoDir rev-parse HEAD).Trim() -ne $remote) {
+            throw 'Windows fast-forward failed'
         }
-    } else {
-        Write-SyncLog "Forced sync on $local"
     }
 
     $repoScript = Join-Path $RepoDir 'scripts\win-node-sync.ps1'
@@ -129,7 +134,7 @@ try {
         for ($i = 0; $i -lt 20; $i++) {
             Start-Sleep -Seconds 1
             try {
-                $resp = Invoke-WebRequest -Uri 'http://10.10.0.2:8000/api/wall/' -Headers @{ Host = 'hyax.ru' } -TimeoutSec 3 -UseBasicParsing
+                $resp = Invoke-WebRequest -Uri 'http://10.10.0.2:8000/api/rooms/group/00000000-0000-4000-8000-000000000001/' -Headers @{ Host = 'hyax.ru' } -TimeoutSec 3 -UseBasicParsing
                 $statusCode = [int]$resp.StatusCode
             } catch [System.Net.WebException] {
                 if ($_.Exception.Response) {
@@ -146,11 +151,17 @@ try {
         }
 
         $headNow = (& $gitExe -C $RepoDir rev-parse --short HEAD).Trim()
-        Write-SyncLog "Health check http://10.10.0.2:8000/api/wall/ on $headNow -> HTTP $statusCode"
+        Write-SyncLog "Health check http://10.10.0.2:8000/api/rooms/group/00000000-0000-4000-8000-000000000001/ on $headNow -> HTTP $statusCode"
         if ($statusCode -ne 401) {
             throw "Health check failed with HTTP $statusCode"
         }
     }
+    Set-Content "$state.tmp" $remote -Encoding Ascii
+    Move-Item "$state.tmp" $state -Force
+    Write-SyncLog "Applied $remote"
+} catch {
+    Write-SyncLog "ERROR $($_.Exception.Message)"
+    throw
 } finally {
     if ($lockStream) {
         $lockStream.Close()
