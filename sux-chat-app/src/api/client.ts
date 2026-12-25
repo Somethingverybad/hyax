@@ -2067,14 +2067,20 @@ async function uploadWithProgress(
   const token = await getFreshAccessToken();
   const started = performance.now();
   const size = (() => { let n = 0; formData.forEach((v) => { if (v instanceof Blob) n += v.size; }); return Math.round(n / 1024); })();
-  const attempt = (target: string) => new Promise<any>((resolve, reject) => {
+  // Android wall attachments request browser progress. If WebView cannot
+  // send the multipart body, retry the file via the same bridge as chat
+  // before switching the API origin. Never retry the post itself here.
+  const browser = (window as Window & {
+    CapacitorWebXMLHttpRequest?: Pick<XMLHttpRequest, "open" | "send" | "abort" | "setRequestHeader">;
+  }).CapacitorWebXMLHttpRequest;
+  let useBrowser = !!browser && (!!onTransfer || webProgress);
+  const send = (target: string) => new Promise<any>((resolve, reject) => {
+    if (signal?.aborted) { reject(cancelled()); return; }
     applog.info(`upload start ${safePath(target)} ${size}KB`);
     const xhr = new XMLHttpRequest();
     // Для историй нужен прогресс отправки. CapacitorHttp подменяет POST и
     // возвращает только ответ сервера, без событий xhr.upload.
-    const webXhr = (onTransfer || webProgress) ? (window as Window & {
-      CapacitorWebXMLHttpRequest?: Pick<XMLHttpRequest, "open" | "send" | "abort" | "setRequestHeader">;
-    }).CapacitorWebXMLHttpRequest : undefined;
+    const webXhr = useBrowser ? browser : undefined;
     (webXhr?.open ?? xhr.open).call(xhr, "POST", target);
     if (token) (webXhr?.setRequestHeader ?? xhr.setRequestHeader).call(xhr, "Authorization", `Bearer ${token}`);
     if (webProgress) xhr.timeout = 120_000;
@@ -2114,6 +2120,16 @@ async function uploadWithProgress(
     signal?.addEventListener("abort", onCancel, { once: true });
     (webXhr?.send ?? xhr.send).call(xhr, formData);
   });
+  const attempt = async (target: string) => {
+    try { return await send(target); }
+    catch (error: any) {
+      if (!useBrowser || !webProgress || onTransfer || error?.status !== 0 || isUploadCancelled(error)) throw error;
+      useBrowser = false;
+      applog.warn("upload: WebView network error, retry via Capacitor");
+      onProgress?.(0);
+      return send(target);
+    }
+  };
   const awake = `upload:${Math.random().toString(36).slice(2)}`;
   keepScreenAwake(awake, true);
   try {

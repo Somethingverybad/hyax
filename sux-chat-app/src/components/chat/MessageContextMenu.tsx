@@ -22,6 +22,14 @@ const ITEM_H = 44;
 const GAP = 8;
 const EDGE = 12;
 
+// The overlay already blurs the feed. Keep a solid base under the theme's
+// gradient even when WebView drops the nested backdrop layer after scaling.
+const menuSurface = {
+  backgroundColor: "hsl(var(--surface-2))",
+  WebkitBackdropFilter: "none",
+  backdropFilter: "none",
+};
+
 const cssPx = (name: string) => {
   const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const n = parseFloat(v);
@@ -90,7 +98,10 @@ const MessageContextMenu = ({ anchor, isOwn, items, mine, onReact, onMoreReactio
   useEffect(() => {
     const el = overlayRef.current;
     if (!el) return;
-    const block = (e: TouchEvent) => e.preventDefault();
+    const block = (e: TouchEvent) => {
+      if (e.target instanceof Element && e.target.closest("[data-menu-scroll]")) return;
+      e.preventDefault();
+    };
     el.addEventListener("touchmove", block, { passive: false });
     return () => el.removeEventListener("touchmove", block);
   }, []);
@@ -113,7 +124,7 @@ const MessageContextMenu = ({ anchor, isOwn, items, mine, onReact, onMoreReactio
   return (
     <div
       ref={overlayRef}
-      className="fixed inset-0 z-[70] touch-none"
+      className="fixed inset-0 z-[70] touch-pan-y"
       style={{
         background: shown ? "rgba(0,0,0,0.35)" : "rgba(0,0,0,0)",
         backdropFilter: shown ? "blur(14px)" : "blur(0px)",
@@ -131,8 +142,9 @@ const MessageContextMenu = ({ anchor, isOwn, items, mine, onReact, onMoreReactio
         <>
           {/* Быстрые реакции — над пузырём */}
           <div
-            className="ui-card fixed h-12 rounded-full bg-surface-2/95 flex items-center px-1.5 gap-0.5 shadow-lg"
+            className="ui-card fixed h-12 rounded-full bg-surface-2 flex items-center px-1.5 gap-0.5 shadow-lg"
             style={{
+              ...menuSurface,
               left: geo.barLeft, width: geo.barW, top: geo.top - GAP - REACT_H,
               transformOrigin: isOwn ? "right bottom" : "left bottom",
               transform: shown ? "scale(1)" : "scale(0.6)",
@@ -176,8 +188,11 @@ const MessageContextMenu = ({ anchor, isOwn, items, mine, onReact, onMoreReactio
 
           {/* Меню — под пузырём */}
           <div
-            className="ui-card fixed rounded-2xl bg-surface-2/95 py-1.5 shadow-xl overflow-hidden"
+            data-menu-scroll=""
+            className="ui-card fixed rounded-2xl bg-surface-2 py-1.5 shadow-xl overflow-y-auto overscroll-contain"
             style={{
+              ...menuSurface,
+              maxHeight: `calc(100% - ${geo.top + geo.height + GAP + EDGE}px - var(--sab, 0px))`,
               left: geo.menuLeft, width: geo.menuW, top: geo.top + geo.height + GAP,
               transformOrigin: isOwn ? "right top" : "left top",
               transform: shown ? "scale(1)" : "scale(0.7)",
