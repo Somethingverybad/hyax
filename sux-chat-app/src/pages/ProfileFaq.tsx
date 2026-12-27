@@ -1,11 +1,10 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { ChevronDown, ChevronRight, ExternalLink } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import ScreenHeader from "@/components/ScreenHeader";
 import { SettingsCard, SettingsTitle } from "@/components/settings";
 import { canSeePurchases } from "@/lib/device";
 import { useT } from "@/lib/i18n";
-import { openExternal } from "@/lib/linkify";
 
 function Question({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -73,13 +72,8 @@ export default function ProfileFaq() {
               <Shortcut to="/profile/pets">{t("Открыть питомцев")}</Shortcut>
             </Question>
             <Question title={t("Как предложить своего питомца?")}>
-              <p>{t("В «Бестиарии» опишите внешность, характер и повадки питомца. Можно приложить фото и видео. Нажмите «Предложить». Описание и вложения увидят все, а ваше имя останется скрытым. За понравившихся питомцев можно голосовать.")}</p>
+              <p>{t("В «Бестиарии» опишите внешность, характер и повадки питомца. Добавьте фото или видео и нажмите «Предложить». Все смогут увидеть заявку и проголосовать. Имя автора видно только администраторам и поддержке WYX.")}</p>
               <Shortcut to="/profile/bestiary">{t("Бестиарий")}</Shortcut>
-              <p>{t("Хотите нарисовать питомца сами? В Студии WYX есть инструкция, исходники кота и просмотрщик анимаций. Проверьте своего персонажа, соберите папку в ZIP и отправьте архив команде WYX на почту.")}</p>
-              <a className="inline-block select-text underline" href="mailto:Ancher001@yandex.ru">Ancher001@yandex.ru</a>
-              <button type="button" className={action + " w-full"} onClick={() => openExternal("https://wyx.su/studio#/pets")}>
-                {t("Питомцы в Студии WYX")}<ExternalLink aria-hidden className="h-4 w-4 shrink-0" />
-              </button>
             </Question>
             <Question title={t("Что такое походы и как отправить питомца?")}>
               <p>{t("В походе питомец набирается опыта, ведёт дневник и ищет трофеи. Он может принести карточку или украшение. Находки вы получите, когда питомец вернётся.")}</p>

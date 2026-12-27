@@ -6,13 +6,16 @@ import uuid
 import shutil
 
 from django.conf import settings
+from django.db import transaction
+from django.utils import timezone
 from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .ideabox import MIN_IDEA_LEN, _me, idea_payload
-from .models import Idea
+from .ideabox import IDEAS_CHAT_NAME, MIN_IDEA_LEN, _me, idea_payload, user_chat
+from .models import Chat, Idea, Message
+from .moderation import sync_staff_membership, system_bot, system_chat
 
 
 def _prepare(upload, directory):
@@ -48,6 +51,43 @@ def _prepare(upload, directory):
     return "video" if video else "image", path
 
 
+def _notify_staff(messages):
+    from .views import _notify_new_message, _socket_new_message
+    _notify_new_message(messages[0], messages[0].sender, None)
+    for message in messages[1:]:
+        _socket_new_message(message, None)
+
+
+@transaction.atomic
+def _publish(author, text, uploads):
+    """Keep public voting anonymous. Replies to any staff copy reach the author."""
+    from .views import _forward_copy
+    inbox = user_chat(author)
+    staff = sync_staff_membership(system_chat(IDEAS_CHAT_NAME))
+    bot = system_bot()
+    album = uuid.uuid4() if len(uploads) > 1 else None
+    staff_album = uuid.uuid4() if album else None
+    copies = []
+    for index, (_, upload) in enumerate(uploads or [(None, {})]):
+        original = Message.objects.create(
+            chat=inbox, sender=author, album_id=album,
+            content=f"🐾 Бестиарий\n{text}" if index == 0 else "",
+            file_url=upload.get("file_url"), file_name=upload.get("file_name"),
+            file_size=upload.get("file_size"), poster_url=upload.get("poster_url"),
+            file_width=upload.get("width"), file_height=upload.get("height"),
+            file_preview=upload.get("preview") or "",
+        )
+        copy = _forward_copy(original, staff, bot, album_id=staff_album)
+        copy.origin_message = original
+        copy.save(update_fields=["origin_message"])
+        copies.append(copy)
+    Chat.objects.filter(pk__in=[staff.pk, inbox.pk]).update(updated_at=timezone.now())
+    media = [{"kind": kind, "url": f["file_url"], "poster": f["poster_url"]} for kind, f in uploads]
+    idea = Idea.objects.create(author=author, text=text, pet_media=media)
+    transaction.on_commit(lambda: _notify_staff(copies), robust=True)
+    return idea
+
+
 class BestiaryView(APIView):
     permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser]
@@ -64,7 +104,7 @@ class BestiaryView(APIView):
         if (len(files) > 6 or any(len(request.FILES.getlist(k)) != 1 for k in request.FILES)
                 or sum(f.size for f in files) > 30 * 1024 * 1024):
             return Response({"error": "До 6 файлов, всего до 30 МБ"}, status=400)
-        media = []
+        uploads = []
         with tempfile.TemporaryDirectory() as tmp:
             try:
                 prepared = [_prepare(f, Path(tmp)) for f in files]
@@ -76,6 +116,6 @@ class BestiaryView(APIView):
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(path), dest)
                 result = _finalize_file(relative, path.name, dest.stat().st_size, path.suffix, "", False)
-                media.append({"kind": kind, "url": result["file_url"], "poster": result["poster_url"]})
-        idea = Idea.objects.create(author=me, text=text, pet_media=media)
+                uploads.append((kind, result))
+        idea = _publish(me, text, uploads)
         return Response({"idea": idea_payload(idea, me, {})}, status=201)

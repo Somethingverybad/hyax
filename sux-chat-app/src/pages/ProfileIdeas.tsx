@@ -178,7 +178,7 @@ export default function ProfileIdeas({ bestiary = false }: { bestiary?: boolean 
             />
             {bestiary && <BestiaryPicker files={files} onChange={setFiles} busy={sending} />}
             <p className="mt-2 text-caption text-subtle leading-snug">
-              {bestiary ? tr("Описание, фото и видео увидят все без вашего имени. За голос вы получите +5 вайба, за каждый лайк вашей идеи — +10.") : tr("Идею увидят все — без вашего имени. Голос за чужую идею: +5 к вайбометру, лайк вашей: +10 вам.")}
+              {bestiary ? tr("Описание, фото и видео увидят все. Ваше имя видно только администраторам и поддержке WYX. За голос вы получите +5 вайба, за каждый лайк вашей идеи — +10.") : tr("Идею увидят все — без вашего имени. Голос за чужую идею: +5 к вайбометру, лайк вашей: +10 вам.")}
             </p>
             <div className="mt-2 flex justify-end">
               <button type="button" onClick={submit} disabled={sending || draft.trim().length < 3}
