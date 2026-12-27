@@ -1618,6 +1618,7 @@ export interface VibeReason { id: number; name: string; points: number }
 export interface VibeLevel { min_vibe: number; name: string; color: string; glow: boolean }
 export interface VibeLevelsConfig { bar_length: number; levels: VibeLevel[] }
 export interface IdeaItem {
+  pet_media?: { kind: "image" | "video"; url: string; poster?: string | null }[];
   id: string; text: string; likes: number; dislikes: number; status: "" | "done" | "hidden";
   created_at: string; done_at: string | null; mine: boolean; my_vote: number;
   /** Голосовая идея: само голосовое; transcript — состояние расшифровки, пока текста нет
@@ -3849,8 +3850,17 @@ export const api = {
     if (!res.ok) throw new LError(body?.error || "Не удалось отправить");
     return body;
   },
-  getIdeas: async (sort: "top" | "new" | "done" | "mine", page: number, size = 20): Promise<IdeasPage> => {
-    const res = await fetchWithAuth(`${API_URL}/ideas/?sort=${sort}&page=${page}&size=${size}`, { method: "GET", headers: authHeaders() });
+  createPetIdea: async (text: string, files: File[]): Promise<{ idea: IdeaItem }> => {
+    const data = new FormData();
+    data.append("text", text);
+    files.forEach((f, i) => data.append("media" + i, f, f.name));
+    const res = await fetchWithAuthMultipart(`${API_URL}/upload/bestiary/`, { method: "POST", body: data });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok || !body.idea) throw new LError(body.error || "Не удалось отправить");
+    return body;
+  },
+  getIdeas: async (sort: "top" | "new" | "done" | "mine", page: number, size = 20, bestiary = false): Promise<IdeasPage> => {
+    const res = await fetchWithAuth(`${API_URL}/ideas/?sort=${sort}&page=${page}&size=${size}${bestiary ? "&section=bestiary" : ""}`, { method: "GET", headers: authHeaders() });
     if (!res.ok) throw new LError(`HTTP ${res.status}`);
     return res.json();
   },
@@ -4916,7 +4926,7 @@ export const api = {
   // ---- Жалобы и блокировки ----
 
   /** Пожаловаться. Уходит в системный чат «Жалобы» к support/admin. */
-  report: async (data: { target_type: ReportTarget; target_id: string; reason: ReportReason; comment?: string }): Promise<void> => {
+  report: async (data: { target_type: ReportTarget; target_id: string; reason: ReportReason; profile_part?: "avatar" | "name" | "bio" | "profile"; comment?: string }): Promise<void> => {
     const res = await fetchWithAuth(`${API_URL}/reports/`, {
       method: "POST",
       headers: authHeaders(),

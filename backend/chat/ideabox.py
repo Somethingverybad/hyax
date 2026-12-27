@@ -169,9 +169,15 @@ def deliver_idea(message: Message, author: Profile, thank: bool = True) -> Idea 
                 me = str(author.id)
                 if me not in (message.transcript_for or []):
                     message.transcript_for = [*(message.transcript_for or []), me]
-                message.transcript_status = "pending"
-                message.save(update_fields=["transcript_for", "transcript_status", "updated_at"])
-                transcribe_async(message.id)
+                # MessageViewSet may have queued transcription before the idea existed.
+                message.save(update_fields=["transcript_for", "updated_at"])
+                message.refresh_from_db(fields=["transcript_status", "voice_transcript", "transcript_lang"])
+                if message.transcript_status == "done":
+                    idea_transcribed(message)
+                elif message.transcript_status != "pending":
+                    message.transcript_status = "pending"
+                    message.save(update_fields=["transcript_status"])
+                    transcribe_async(message.id)
     except Exception:
         logger.exception("Идея %s не попала в список", message.id)
     if not thank:
@@ -368,7 +374,7 @@ def render(viewer):
     того, кто смотрит (чат у каждого свой)."""
     admin = _is_admin(viewer)
     lang = lang_of(viewer)
-    ideas = list(top_qs()[:TOP_SIZE])
+    ideas = list(top_qs().filter(pet_media__isnull=True)[:TOP_SIZE])
     title = tr("🏆 Топ-10 идей", lang)
     mine = dict(IdeaVote.objects.filter(voter=viewer, idea__in=ideas).values_list("idea_id", "value"))
     lines = [title, ""]
@@ -449,6 +455,13 @@ def handle_press(msg, profile, data, request=None, caps=()):
     return out
 
 
+def _media_url(url):
+    if url and url.startswith("s3://"):
+        from .s3 import presigned_get_cached
+        return presigned_get_cached(url[5:])
+    return url
+
+
 def idea_payload(idea, viewer, my_votes):
     m = idea.message if idea.message_id else None
     voice = None
@@ -460,6 +473,10 @@ def idea_payload(idea, viewer, my_votes):
     return {
         "id": str(idea.id),
         "text": idea.text,
+        "pet_media": [
+            {"kind": item["kind"], "url": _media_url(item["url"]), "poster": _media_url(item.get("poster"))}
+            for item in idea.pet_media or []
+        ],
         # Голосовая идея: само голосовое и, пока текста нет, состояние расшифровки
         # (pending / error / done-«тишина»).
         "voice": voice,
@@ -804,6 +821,7 @@ class IdeasListView(APIView):
             qs = Idea.objects.filter(author=me).exclude(status="hidden").select_related("message").order_by("-created_at")
         else:
             qs = {"top": top_qs, "new": new_qs, "done": done_qs}.get(sort, top_qs)()
+        qs = qs.filter(pet_media__isnull=request.query_params.get("section") != "bestiary")
         try:
             size = min(50, max(1, int(request.query_params.get("size") or 20)))
             page = max(1, int(request.query_params.get("page") or 1))
@@ -860,15 +878,16 @@ class IdeaActionView(APIView):
                 from .views import _notify_new_message
                 chat = sync_staff_membership()
                 bot = system_bot()
+                section = "Бестиарий" if idea.pet_media is not None else "Долгий ящик"
                 reason = " ".join(str(request.data.get("reason") or "").split())[:300]
                 text = "\n".join(filter(None, [
-                    f"🚩 Жалоба на идею в «Долгом ящике» от {me.username}",
+                    f"🚩 Жалоба на идею · «{section}» от {me.username}",
                     f"Причина: {reason}" if reason else None,
                     f"Автор: {idea.author.username if idea.author else 'удалён'}",
                     "",
                     f"«{_clip(idea.text, 1000)}»",
                     "",
-                    f"Убрать — кнопка 🗑 в Профиль → Долгий ящик. id: {idea.id}",
+                    f"Убрать — кнопка 🗑 в Профиль → {section}. id: {idea.id}",
                 ]))
                 m = Message.objects.create(chat=chat, sender=bot, content=text)
                 Chat.objects.filter(id=chat.id).update(updated_at=timezone.now())

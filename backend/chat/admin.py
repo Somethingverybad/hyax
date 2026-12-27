@@ -136,13 +136,22 @@ class ProfileAdmin(admin.ModelAdmin):
 @admin.register(Report)
 class ReportAdmin(admin.ModelAdmin):
     """Жалобы. Разбирают их в чате «Жалобы», здесь — архив и статусы."""
-    list_display = ("created_at", "reason", "target_type", "target_profile", "reporter", "status")
+    list_display = ("created_at", "reason", "target_type", "target_preview", "target_profile", "reporter", "status")
     list_editable = ("status",)
     list_filter = ("status", "reason", "target_type")
     search_fields = ("target_id", "comment", "snapshot", "reporter__username", "target_profile__username")
-    readonly_fields = ("created_at", "reporter", "target_type", "target_id", "target_profile", "reason", "comment", "snapshot")
+    readonly_fields = ("created_at", "reporter", "target_type", "target_preview", "target_id", "target_profile", "reason", "comment", "snapshot")
     ordering = ("-created_at",)
     actions = ("mark_actioned", "mark_rejected")
+
+    @admin.display(description="На что пожаловались")
+    def target_preview(self, obj):
+        from .moderation import report_target_path
+        preview = " ".join(obj.snapshot.split()) or f"Нет снимка · {obj.target_id}"
+        if len(preview) > 200:
+            preview = preview[:199] + "…"
+        path = report_target_path(obj)
+        return format_html('<a href="{}">{}</a>', path, preview) if path else preview
 
     @admin.action(description="Приняты меры")
     def mark_actioned(self, request, queryset):

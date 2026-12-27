@@ -1657,6 +1657,8 @@ class Idea(models.Model):
     author = models.ForeignKey(Profile, on_delete=models.SET_NULL, null=True, blank=True, related_name="ideas")
     message = models.ForeignKey(Message, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     text = models.TextField()
+    # NULL — обычная идея, список (включая пустой) — предложение в Бестиарии.
+    pet_media = models.JSONField(null=True, blank=True)
     likes = models.IntegerField(default=0)
     dislikes = models.IntegerField(default=0)
     status = models.CharField(max_length=8, blank=True, default="")

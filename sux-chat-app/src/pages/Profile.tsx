@@ -44,7 +44,7 @@ import ImageCropper from "@/components/ImageCropper";
 const SAVED_ACCESS: Record<string, string> = { all: "все", selected: "избранные", none: "только вы" };
 import {
   Camera, LogOut, Share2, Copy, Pencil, Images, Bell, Lock, Palette, AtSign, Tag, AlignLeft, Trash2,
-  RefreshCw, Bug, Eraser, Check, UserPlus,
+  RefreshCw, Bug, CircleHelp, PawPrint, Eraser, Check, UserPlus,
   Sticker, Activity, Flame, Lightbulb, Sparkles, Mic, Heart, Mail,
 } from "lucide-react";
 import { useMailPrefs } from "@/lib/wyxMail";
@@ -824,6 +824,12 @@ const ProfilePage = () => {
               />
             )}
             <SettingsRow
+              icon={CircleHelp}
+              label={t("ЧаВо?")}
+              hint={t("Вайб, питомцы и походы")}
+              onClick={() => navigate("/profile/faq")}
+            />
+            <SettingsRow
               icon={Bug}
               label={t("Сообщить о проблеме")}
               hint={t("Скриншот и лог уйдут разработчикам")}
@@ -840,6 +846,12 @@ const ProfilePage = () => {
           </SettingsCard>
 
           <SettingsCard>
+            <SettingsRow
+              icon={PawPrint}
+              label={t("Бестиарий")}
+              hint={t("Предлагайте питомцев и голосуйте за любимых")}
+              onClick={() => navigate("/profile/bestiary")}
+            />
             <SettingsRow
               icon={Lightbulb}
               label={t("Долгий ящик")}

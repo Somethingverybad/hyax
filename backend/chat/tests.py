@@ -568,6 +568,53 @@ class ModerationNoticeTests(TestCase):
         from .moderation import REPORTS_CHAT_NAME
         return list(Message.objects.filter(chat__name=REPORTS_CHAT_NAME).values_list("content", flat=True))
 
+    def test_report_context_survives_deletion(self):
+        from .models import Report
+        from .admin import ReportAdmin
+        from unittest.mock import patch
+        chat = Chat.objects.create(kind="group", name="Группа <b>тест</b>")
+        msg = Message.objects.create(chat=chat, sender=self.b, voice_url="/private/audio")
+        with patch("chat.views._notify_new_message"):
+            res = client_for(self.a).post("/api/reports/", {
+                "target_type": "message", "target_id": str(msg.id), "reason": "spam",
+            }, format="json")
+        self.assertEqual(res.status_code, 201)
+        text = self._staff_msgs()[0]
+        self.assertIn(f"/admin/chat/message/{msg.id}/change/", text)
+        self.assertIn("Голосовое сообщение", text)
+        self.assertNotIn("/private/audio", text)
+        self.assertNotIn("wyx.su/c/", text)
+        msg.delete()
+        report = Report.objects.get(pk=res.data["id"])
+        self.assertIn(str(chat.id), report.snapshot)
+        self.assertIn("&lt;b&gt;тест", ReportAdmin(Report, None).target_preview(report))
+
+    def test_public_post_link_and_wall(self):
+        from .views import _report_snapshot
+        chat = Chat.objects.create(kind="channel", is_public=True, name="Новости")
+        msg = Message.objects.create(chat=chat, sender=self.b, content="Текст поста")
+        snapshot, _ = _report_snapshot("message", msg.id)
+        self.assertIn("Канал «Новости»", snapshot)
+        self.assertIn(f"/c/{chat.id}?post={msg.id}", snapshot)
+        chat.kind = "wall"
+        chat.save()
+        snapshot, _ = _report_snapshot("message", msg.id)
+        self.assertIn("Стена", snapshot)
+        self.assertIn("Текст поста", snapshot)
+        self.assertNotIn("/c/", snapshot)
+
+    def test_profile_report_names_part_and_links_profile(self):
+        from unittest.mock import patch
+        with patch("chat.views._notify_new_message"):
+            res = client_for(self.a).post("/api/reports/", {
+                "target_type": "user", "target_id": str(self.b.id), "reason": "spam",
+                "profile_part": "name",
+            }, format="json")
+        self.assertEqual(res.status_code, 201)
+        text = self._staff_msgs()[0]
+        self.assertIn("Имя пользователя «mod_b»", text)
+        self.assertIn("https://wyx.su/u/mod_b", text)
+
     def test_report_pushes_staff(self):
         from unittest import mock
         with mock.patch("chat.views._notify_new_message") as push:

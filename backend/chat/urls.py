@@ -47,6 +47,7 @@ from .pet_rpg import (
 from .pet_editions import PetGiftsView, PetGiftAcceptView, PetGiftGrantView, PetEditionBuyView
 from .pet_rpg_pool import PetRpgStudioPoolView, PetRpgStudioPoolDetailView
 from .pzd import PzdPacksView, PzdCheckoutView, PzdOrderStatusView
+from .bestiary import BestiaryView
 from .ideabox import IdeaboxView, IdeasListView, IdeaActionView, VibeView, VibeHistoryView, VibeLevelsView, VibeAdjustView, VibeReasonsView
 from .polls import PollVoteView, PollVotersView
 from .live import LiveSpeechView, LiveTextView
@@ -118,6 +119,7 @@ urlpatterns = [
     path('admin/vpn/bundle/', AdminVpnBundleView.as_view(), name='admin-vpn-bundle'),
     path('secret-chats/', SecretChatCreateView.as_view(), name='secret-create'),
     path('ideabox/', IdeaboxView.as_view(), name='ideabox'),
+    path('upload/bestiary/', BestiaryView.as_view(), name='bestiary'),
     path('ideas/', IdeasListView.as_view(), name='ideas'),
     path('ideas/<uuid:idea_id>/<str:act>/', IdeaActionView.as_view(), name='idea-action'),
     path('vibe/history/', VibeHistoryView.as_view(), name='vibe-history'),

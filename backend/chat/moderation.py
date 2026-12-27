@@ -10,6 +10,10 @@
 некому).
 """
 import logging
+from uuid import UUID
+from urllib.parse import quote
+
+from django.urls import reverse
 
 from django.contrib.auth.models import User
 
@@ -83,23 +87,40 @@ def sync_staff_membership(chat=None):
     return chat
 
 
+def report_target_path(report):
+    """Только зарегистрированные карточки админки. Старые ID могут быть произвольными."""
+    model = {
+        "message": "message", "chat": "chat", "user": "profile",
+        "sound_pack": "soundpack", "sticker_pack": "stickerpack", "theme": "theme",
+    }.get(report.target_type)
+    try:
+        pk = UUID(str(report.target_id))
+    except ValueError:
+        return None
+    return reverse(f"admin:chat_{model}_change", args=[pk]) if model else None
+
+
 def _describe(report):
-    """Текст сообщения в чат. Со снимком: на что жаловались, могут удалить."""
     who = report.reporter.username if report.reporter else "неизвестно"
     lines = [
         f"🚩 {report.get_reason_display()}",
-        f"Объект: {report.get_target_type_display()} {report.target_id}",
+        f"На что: {report.get_target_type_display()}",
+        report.snapshot or "Объект недоступен, снимка нет",
         f"От: {who}",
     ]
     if report.target_profile:
         lines.append(f"На кого: {report.target_profile.username}")
     if report.comment:
         lines.append(f"Комментарий: {report.comment}")
-    if report.snapshot:
-        lines.append("")
-        lines.append(f"Содержимое на момент жалобы:\n{report.snapshot}")
-    lines.append("")
-    lines.append(f"id жалобы: {report.id}")
+    path = report_target_path(report)
+    if path and report.snapshot:
+        route = {"theme": "t", "sound_pack": "sp", "sticker_pack": "stp"}.get(report.target_type)
+        if route:
+            lines.append(f"https://wyx.su/{route}/{report.target_id}")
+        elif report.target_type == "user" and report.target_profile:
+            lines.append("https://wyx.su/u/" + quote(report.target_profile.username, safe=""))
+        lines.append(f"Открыть в админке: https://hyax.ru{path}")
+    lines.extend([f"ID объекта: {report.target_id}", f"id жалобы: {report.id}"])
     return "\n".join(lines)
 
 

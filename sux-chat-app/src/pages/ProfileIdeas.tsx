@@ -5,6 +5,7 @@ import { useSearchParams } from "react-router-dom";
 import { ThumbsUp, ThumbsDown, Check, Undo2, Trash2, Sparkles, Send, Flag, Play, Pause, Mic, Video } from "lucide-react";
 import { isCurrent, playQueue, usePlayer, fmtTime } from "@/lib/player";
 import { toast } from "sonner";
+import { BestiaryGallery, BestiaryPicker } from "@/components/BestiaryMedia";
 import ScreenHeader from "@/components/ScreenHeader";
 import { api, type IdeaItem } from "@/api/client";
 import { cn } from "@/lib/utils";
@@ -56,7 +57,8 @@ function VoiceIdea({ idea }: { idea: IdeaItem }) {
   );
 }
 
-export default function ProfileIdeas() {
+export default function ProfileIdeas({ bestiary = false }: { bestiary?: boolean }) {
+  const [files, setFiles] = useState<File[]>([]);
   const [params, setParams] = useSearchParams();
   const tab = (TABS.some((t) => t.id === params.get("tab")) ? params.get("tab") : "top") as Tab;
   const [items, setItems] = useState<IdeaItem[] | null>(null);
@@ -76,7 +78,7 @@ export default function ProfileIdeas() {
     const req = ++reqRef.current;
     setLoading(true);
     try {
-      const d = await api.getIdeas(t, p, PAGE);
+      const d = await api.getIdeas(t, p, PAGE, bestiary);
       if (req !== reqRef.current) return;
       setItems((prev) => (p === 1 || !prev ? d.items : [...prev, ...d.items.filter((i) => !prev.some((x) => x.id === i.id))]));
       setPage(d.page); setPages(d.pages); setCount(d.count); setAdmin(d.is_admin); setVibe(d.my_vibe);
@@ -85,7 +87,7 @@ export default function ProfileIdeas() {
     } finally {
       if (req === reqRef.current) setLoading(false);
     }
-  }, []);
+  }, [bestiary]);
   useEffect(() => { setItems(null); void load(tab, 1); }, [tab, load]);
   // Голосовая идея ещё расшифровывается — через несколько секунд перечитаем первую страницу.
   const pending = !!items?.some((i) => i.voice && !i.text && i.transcript === "pending");
@@ -141,9 +143,11 @@ export default function ProfileIdeas() {
     if (sending || text.length < 3) return;
     setSending(true);
     try {
-      await api.createIdea(text);
+      if (bestiary) await api.createPetIdea(text, files);
+      else await api.createIdea(text);
+      setFiles([]);
       setDraft("");
-      toast.success(tr("Идея в ящике — спасибо!"));
+      toast.success(bestiary ? tr("Предложение опубликовано в Бестиарии") : tr("Идея в ящике — спасибо!"));
       if (tab === "new" || tab === "mine") void load(tab, 1);
       else setParams({ tab: "mine" }, { replace: true });
     } catch (e: any) {
@@ -154,7 +158,7 @@ export default function ProfileIdeas() {
   return (
     <div className="h-screen flex flex-col bg-background">
       <ScreenHeader
-        title={tr("Долгий ящик")}
+        title={bestiary ? tr("Бестиарий") : tr("Долгий ящик")}
         right={vibe !== null ? (
           <span className="shrink-0 min-w-10 h-10 px-1 inline-flex items-center justify-end gap-1 text-small text-subtle tabular-nums" title={tr("Ваш вайбометр")}>
             <Sparkles className="w-4 h-4 text-primary" />{vibe}
@@ -165,14 +169,16 @@ export default function ProfileIdeas() {
         <div className="max-w-xl mx-auto px-4 py-4 space-y-3">
           <section className="ui-card rounded-lg bg-surface-2 border border-border p-4">
             <textarea
+              disabled={sending}
               value={draft}
               onChange={(e) => setDraft(e.target.value.slice(0, 4000))}
               rows={3}
-              placeholder={tr("Что добавить, что поменять, что бесит?")}
+              placeholder={bestiary ? tr("Как выглядит питомец? Опишите характер и повадки") : tr("Что добавить, что поменять, что бесит?")}
               className="w-full resize-none bg-background border border-border rounded-md px-3 py-2.5 text-body focus:outline-none focus:border-amber placeholder:text-muted-foreground"
             />
+            {bestiary && <BestiaryPicker files={files} onChange={setFiles} busy={sending} />}
             <p className="mt-2 text-caption text-subtle leading-snug">
-              {tr("Идею увидят все — без вашего имени. Голос за чужую идею: +5 к вайбометру, лайк вашей: +10 вам.")}
+              {bestiary ? tr("Описание, фото и видео увидят все без вашего имени. За голос вы получите +5 вайба, за каждый лайк вашей идеи — +10.") : tr("Идею увидят все — без вашего имени. Голос за чужую идею: +5 к вайбометру, лайк вашей: +10 вам.")}
             </p>
             <div className="mt-2 flex justify-end">
               <button type="button" onClick={submit} disabled={sending || draft.trim().length < 3}
@@ -182,7 +188,7 @@ export default function ProfileIdeas() {
             </div>
           </section>
 
-          <label className="ui-card rounded-lg bg-surface-2 border border-border px-4 py-3 flex items-center gap-3 cursor-pointer">
+          {!bestiary && <label className="ui-card rounded-lg bg-surface-2 border border-border px-4 py-3 flex items-center gap-3 cursor-pointer">
             <span className="flex-1 min-w-0">
               <span className="block text-body">{tr("Показывать в списке чатов")}</span>
               <span className="block text-caption text-subtle leading-snug">{tr("Строка «Долгий ящик» над чатами")}</span>
@@ -190,7 +196,7 @@ export default function ProfileIdeas() {
             <input type="checkbox" className="w-5 h-5 accent-primary shrink-0"
               checked={sections.ideabox}
               onChange={async (e) => { if (!(await setSection("ideabox", e.target.checked))) toast.error(tr("Не удалось сохранить")); }} />
-          </label>
+          </label>}
 
           <div className="flex gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist">
               {TABS.map((t) => (
@@ -214,6 +220,7 @@ export default function ProfileIdeas() {
                   <div className="flex items-start gap-3">
                     {tab === "top" && <span className="shrink-0 w-6 text-h2 text-subtle tabular-nums">{i + 1}</span>}
                     <div className="min-w-0 flex-1">
+                      {!!idea.pet_media?.length && <BestiaryGallery items={idea.pet_media} />}
                       {idea.voice && <VoiceIdea idea={idea} />}
                       {idea.text ? (
                         <p className="text-body whitespace-pre-wrap break-words">{idea.text}</p>

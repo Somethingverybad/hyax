@@ -81,6 +81,7 @@ const SharedPlaylist = lazy(() => import("@/pages/SharedPlaylist"));
 const AirLink = lazy(() => import("@/pages/AirLink"));
 const RoomLink = lazy(() => import("@/pages/RoomLink"));
 const ProfileAppearance = lazy(() => import("./pages/ProfileAppearance"));
+const ProfileFaq = lazy(() => import("./pages/ProfileFaq"));
 const ProfileBugReport = lazy(() => import("./pages/ProfileBugReport"));
 const AdminMetrics = lazy(() => import("./pages/AdminMetrics"));
 const ProfileIdeas = lazy(() => import("./pages/ProfileIdeas"));
@@ -628,12 +629,14 @@ const App = () => {
                 <Route path="/profile/privacy" element={<ProfilePrivacy />} />
                 <Route path="/profile/saved-access" element={<ProfileSavedAccess />} />
                 <Route path="/profile/appearance" element={<ProfileAppearance />} />
+                <Route path="/profile/faq" element={<ProfileFaq />} />
                 <Route path="/profile/bugreport" element={<ProfileBugReport />} />
                 <Route path="/profile/aura" element={<ProfileAura />} />
                 <Route path="/profile/cards" element={<ProfileCollectibles />} />
                 <Route path="/profile/cards/:profileId" element={<ProfileCollectibles />} />
                 {/* «Долгий ящик»: идеи, голоса, реализованное (chat/ideabox.py). */}
-                <Route path="/profile/ideas" element={<ProfileIdeas />} />
+                <Route path="/profile/ideas" element={<ProfileIdeas key="ideas" />} />
+                <Route path="/profile/bestiary" element={<ProfileIdeas key="bestiary" bestiary />} />
                 <Route path="/profile/vibe-levels" element={<ProfileVibeLevels />} />
                 <Route path="/profile/actions" element={<ProfileActions />} />
                 <Route path="/profile/reactions" element={<ProfileQuickReaction />} />

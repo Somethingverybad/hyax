@@ -6394,26 +6394,58 @@ class MusicView(APIView):
 
 # ---- Жалобы и блокировки (App Store 1.2: контроль пользовательского контента) ----
 
-def _report_snapshot(target_type, target_id):
+def _report_location(chat):
+    if chat.kind == "wall":
+        return "Стена"
+    if chat.kind == "channel" or chat.kind == "group" or chat.is_group:
+        kind = "Канал" if chat.kind == "channel" else "Группа"
+        title = " ".join((chat.name or "").split())[:120] or "без названия"
+        return f"{kind} «{title}»"
+    return "Избранное" if chat.kind == "saved" else "Личная переписка"
+
+
+def _report_snapshot(target_type, target_id, profile_part=""):
     """Что именно вызвало жалобу — текстом, на момент подачи.
 
     Автор может удалить сообщение или переименовать пак сразу после жалобы;
     без снимка модератор увидел бы пустоту. Возвращает (текст, на кого жалоба).
     """
     if target_type == "message":
-        m = Message.objects.filter(id=target_id).select_related("sender").first()
+        m = Message.objects.filter(id=target_id).select_related("sender", "chat").first()
         if not m:
             return "", None
-        parts = [f"«{(m.content or '')[:500]}»" if m.content else "(без текста)"]
+        kind = "Пост" if m.chat.kind in ("wall", "channel") else "Сообщение"
+        when = m.created_at.isoformat(timespec="seconds")
+        parts = [f"«{m.content[:500]}»"] if m.content else []
         if m.file_url:
-            parts.append(f"вложение: {m.file_name or m.file_url}")
-        return " · ".join(parts), m.sender
+            parts.append(f"Файл «{m.file_name[:160]}»" if m.file_name else "Файл")
+        for present, label in (
+            (m.voice_url, "Голосовое сообщение"), (m.video_url, "Видеосообщение"),
+            (m.sticker_id or m.sticker_file, "Стикер"), (m.sound_id, "Звук"),
+            (m.action_id, "Действие"), (m.poll_id, "Опрос"),
+        ):
+            if present:
+                parts.append(label)
+        body = " · ".join(parts) or "Без текста"
+        snapshot = f"{_report_location(m.chat)} • {kind} от {when}\n{body}\nID чата: {m.chat_id}"
+        if m.chat.kind == "channel" and m.chat.is_public:
+            snapshot += f"\nhttps://wyx.su/c/{m.chat_id}?post={m.id}"
+        return snapshot, m.sender
     if target_type == "user":
         p = Profile.objects.filter(id=target_id).first()
-        return (f"{p.username} — {(p.bio or '')[:200]}" if p else ""), p
+        if not p:
+            return "", None
+        if profile_part == "avatar":
+            return f"Аватар пользователя {p.username} · {p.avatar_url or 'не установлен'}", p
+        if profile_part == "name":
+            return f"Имя пользователя «{p.username}»", p
+        if profile_part == "bio":
+            return f"О себе · {p.username}\n{(p.bio or 'Не заполнено')[:1000]}", p
+        label = "Весь профиль" if profile_part == "profile" else "Профиль (раздел не указан)"
+        return f"{label} · {p.username}\n{(p.bio or '')[:200]}".strip(), p
     if target_type == "chat":
         c = Chat.objects.filter(id=target_id).first()
-        return (f"{c.name or c.username or c.id} ({c.kind})" if c else ""), (c.creator if c else None)
+        return (f"{_report_location(c)} · {c.id}" if c else ""), (c.creator if c else None)
     if target_type == "sound_pack":
         pack = SoundPack.objects.filter(id=target_id).first()
         if not pack:
@@ -6466,7 +6498,7 @@ class ReportView(APIView):
         if not target_id:
             return Response({"error": "Не указан объект"}, status=400)
 
-        snapshot, target_profile = _report_snapshot(target_type, target_id)
+        snapshot, target_profile = _report_snapshot(target_type, target_id, request.data.get("profile_part"))
         # На себя жаловаться незачем — обычно это промах по меню.
         if target_profile and target_profile.id == me.id:
             return Response({"error": "Это ваш собственный контент"}, status=400)

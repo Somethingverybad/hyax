@@ -33,14 +33,16 @@ const ReportSheet = ({
   onClose: () => void;
 }) => {
   const [reason, setReason] = useState<ReportReason | null>(null);
+  const [part, setPart] = useState<"avatar" | "name" | "bio" | "profile" | "">("");
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
+  const ready = reason && (target.type !== "user" || part) && !busy;
 
   const submit = async () => {
-    if (!reason || busy) return;
+    if (!reason || !ready) return;
     setBusy(true);
     try {
-      await api.report({ target_type: target.type, target_id: target.id, reason, comment: comment.trim() || undefined });
+      await api.report({ target_type: target.type, target_id: target.id, profile_part: target.type === "user" && part || undefined, reason, comment: comment.trim() || undefined });
       toast.success(t("Жалоба отправлена"));
       onClose();
     } catch (e: any) {
@@ -53,7 +55,7 @@ const ReportSheet = ({
   return (
     <div className="fixed inset-0 z-[95] bg-black/60 flex items-end md:items-center md:justify-center" onClick={onClose}>
       <div
-        className="w-full md:w-[420px] bg-surface-2 rounded-t-[16px] md:rounded-lg md:border md:border-border p-5 pb-[calc(var(--sab)+20px)] md:pb-5 relative"
+        className="w-full md:w-[420px] max-h-full overflow-y-auto overscroll-contain bg-surface-2 rounded-t-[16px] md:rounded-lg md:border md:border-border p-5 pb-[calc(var(--sab)+20px)] md:pb-5 relative"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="md:hidden absolute top-2 left-1/2 -translate-x-1/2 w-9 h-1 rounded-full bg-foreground/20" aria-hidden />
@@ -64,6 +66,21 @@ const ReportSheet = ({
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {target.type === "user" && (
+          <fieldset className="mb-4">
+            <legend className="mb-2 text-body font-medium">{t("На что жалуетесь?")}</legend>
+            <div className="flex flex-wrap gap-2">
+              {([["avatar", "Аватар"], ["name", "Имя"], ["bio", "О себе"], ["profile", "Весь профиль"]] as const).map(([id, label]) => (
+                <button key={id} type="button" aria-pressed={part === id} onClick={() => setPart(id)}
+                  className={cn("rounded-full px-3 min-h-10 text-sm", part === id ? "bg-primary text-primary-foreground" : "bg-surface-4")}>
+                  {t(label)}
+                </button>
+              ))}
+            </div>
+            <p className="mt-2 text-sm text-subtle">{t("Чтобы пожаловаться на сообщение или пост, выберите «Пожаловаться» в его меню.")}</p>
+          </fieldset>
+        )}
 
         <div className="rounded-lg bg-surface-4 divide-y divide-border overflow-hidden">
           {REASONS.map((r) => (
@@ -91,7 +108,7 @@ const ReportSheet = ({
         <button
           type="button"
           onClick={submit}
-          disabled={!reason || busy}
+          disabled={!ready}
           className="mt-3 w-full h-11 rounded-md bg-primary text-primary-foreground font-medium active:opacity-90 disabled:opacity-40"
         >
           {busy ? t("Отправляю…") : t("Отправить жалобу")}
